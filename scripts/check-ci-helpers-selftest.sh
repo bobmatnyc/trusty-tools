@@ -1815,8 +1815,9 @@ echo "ci.yml pull_request types and draft gating (#10465):"
 ci_pr_types="$(pr_trigger_block "${CI_WF:-.github/workflows/ci.yml}" |
   grep -E '^    types:' | sed -e 's/^[^[]*\[//' -e 's/\].*$//' -e 's/,/ /g' |
   tr -s ' ' '\n' | grep -v '^$' | sort | tr '\n' ' ')"
-assert_eq "ci.yml pull_request types are exactly opened/synchronize/reopened/edited" \
-  "edited opened reopened synchronize " "${ci_pr_types}"
+# #14750: no `edited` — a title/body edit must start no CI run at all.
+assert_eq "ci.yml pull_request types are exactly opened/synchronize/reopened" \
+  "opened reopened synchronize " "${ci_pr_types}"
 assert_eq "ci.yml pull_request trigger does not list ready_for_review" "0" \
   "$(pr_trigger_block "${CI_WF:-.github/workflows/ci.yml}" | grep -cE '^    types:.*ready_for_review' || true)"
 # shellcheck disable=SC2126  # `grep -c` over several files prints one count per file

@@ -25,11 +25,15 @@ print(json.dumps({name: module.__file__ for name, module in sys.modules.items() 
 """
 
 
-def staged():
+def installer():
     spec = importlib.util.spec_from_file_location("install_mobile_gateway", HERE / "install-mobile-gateway.py")
-    installer = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(installer)
-    return installer.MODULES
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def staged():
+    return installer().MODULES
 
 
 class StagedModules(unittest.TestCase):
@@ -70,6 +74,23 @@ class StagedModules(unittest.TestCase):
                 self.assertIn("IndexError", result.stderr)
                 # A cache folder inside the signed Mac app breaks its signature.
                 self.assertFalse((Path(temp) / "__pycache__").exists())
+
+
+class OwnerLimit(unittest.TestCase):
+    def test_the_install_sets_the_owner_limit_only_where_none_is_named(self):
+        """#14837: 20 USD a day, written into the gateway's settings; a value already there stays."""
+        module = installer()
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp)
+            path = state / module.MARIN_SETTINGS
+            module.set_marin_limit(state)
+            self.assertEqual(json.loads(path.read_text()), {"spend_limit_usd": 20})
+            path.write_text(json.dumps({"price_per_minute_usd": 0.03, "spend_limit_usd": None}))
+            module.set_marin_limit(state)
+            self.assertEqual(json.loads(path.read_text()), {"price_per_minute_usd": 0.03, "spend_limit_usd": None})
+            path.write_text(json.dumps({"price_per_minute_usd": 0.03}))
+            module.set_marin_limit(state)
+            self.assertEqual(json.loads(path.read_text()), {"price_per_minute_usd": 0.03, "spend_limit_usd": 20})
 
 
 if __name__ == "__main__":

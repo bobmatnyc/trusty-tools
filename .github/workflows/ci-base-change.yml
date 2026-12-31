@@ -1,0 +1,36 @@
+# Name the next step when a PR's base branch changes to main (#14750).
+#
+# ci.yml does not trigger on `edited`: GitHub sends title, body and base edits
+# all as `edited`, and any CI run on a text edit either duplicated the verdict
+# or, all jobs skipped, left the PR BLOCKED. So a retarget onto main starts no
+# CI run. No required result from the old base can be at the head: every
+# required context's workflow runs only for PRs into main, so a PR stacked on
+# another branch has no `CI gate` and stays BLOCKED until a CI run reports it.
+# Close and reopen the PR to start that run with no new commit; a push also
+# starts one. This job says so on the PR. It reports no required context, so
+# its skipped run on a text edit changes no merge state. The invariant is
+# asserted in scripts/ci-gate-selftest.sh.
+name: CI base change
+
+on:
+  pull_request:
+    types: [edited]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  base-changed:
+    name: PR base changed (re-run CI)
+    if: github.event.changes.base != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Name the step that runs CI against the new base
+        env:
+          OLD_BASE: ${{ github.event.changes.base.ref.from }}
+          NEW_BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          msg="Base changed from ${OLD_BASE} to ${NEW_BASE}; a PR with no CI run against ${NEW_BASE} misses the required CI gate check and stays blocked until one runs; earlier results from a run against ${NEW_BASE} still count. To run CI now, close and reopen the PR (a push also starts a run)."
+          echo "::warning::${msg}"
+          echo "${msg}" >> "$GITHUB_STEP_SUMMARY"

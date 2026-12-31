@@ -31,7 +31,7 @@ import tarfile
 import time
 from typing import Any, Callable
 
-from . import metrics, recovery
+from . import metrics, recovery, template
 from .gate import GRACE_S, Gate
 from .nodes import CHECKOUT_SCRIPT, LIMIT_EXIT, LINK_MODELS, Node, NodeError, TooLate, not_this_runs_tunnel
 from .rpc import RpcError, RpcPipe
@@ -71,11 +71,12 @@ def base_diff(src: str, sha: str, gate: Gate) -> bytes:
 
 
 def checkout(state: dict[str, Any], run_dir: RunDir, node: Node) -> None:
-    """Put the pinned SHA's files in the coding container's work dir."""
+    """Put the pinned SHA's files in the coding container's work dir, and a template's instructions in its home (#14197)."""
     src = state.get("source_dir") or prepare_source(state, run_dir, node.gate)
     out = node.shell(CHECKOUT_SCRIPT, stdin=base_diff(src, state["sha"], node.gate)).decode().strip().splitlines()
     state["checkout_tree"] = out[-1].strip() if out else None
     state["times"]["checkout_done"] = now_iso()
+    template.deliver(state, run_dir, node)
 
 
 def _test_input(state: dict[str, Any], patch: bytes, gate: Gate) -> bytes:

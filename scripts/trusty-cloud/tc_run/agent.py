@@ -245,7 +245,7 @@ class Agent:
         """The signer (same host, its JSON log) stops, refuses on budget/deadline, or dies: the end of a running task."""
         if self.state.get("signer_log"):
             watch = stops.SignerWatch(self.state["signer_log"], lambda r: self.completion.signer_ended(r, watch.at),
-                                      self.stop, expect_fake=self.state.get("upstream") == "fake")
+                                      self.stop, self.state.get("upstream") == "fake", self.state.get("signer_checked"))
             watch.start()
 
     def open_link(self) -> None:

@@ -33,6 +33,7 @@ from gateway import (
 )
 import access_log
 import marin_speech
+import marin_usage
 import okg_reads
 import okg_switch
 import phone_reads
@@ -305,6 +306,12 @@ class MobileGateway(access_log.AccessLogged, Gateway):
                 self.headers.get("X-TA-Session", ""), workspace=bool(workspace_route.fullmatch(self.path))
             )
 
+    def marin_device(self):
+        """#14837: the paired device a Marin conversation is bound to, the fingerprint of the session's key."""
+        with self.server.sessions.lock:
+            row = self.server.sessions.sessions.get(self.headers.get("X-TA-Session", ""))
+        return fingerprint(row["key"]) if row else ""
+
     def authenticate_empty(self):
         """The status of a signed request that carries no body: 200, or the refusal to send."""
         if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
@@ -330,7 +337,15 @@ class MobileGateway(access_log.AccessLogged, Gateway):
         if self.command == "GET" and self.path == "/api/speech/controls":
             status = self.authenticate_empty()
             return marin_speech.send_controls(self) if status == 200 else self.send_error(status)
+        if marin_usage.matches(self.command, self.path):  # #14837: Marin use today and this month
+            return marin_usage.serve(self)
+        conversation = marin_usage.conversation_route(self.command, self.path)
+        if conversation:  # #14837: the start and the end of a Marin conversation
+            return marin_usage.serve_conversation(self, conversation[1])
         if self.command == "POST" and self.path == "/api/speech/prepare":
+            # #14837: not a conversation, and never refused for the limit. It opens the worker's realtime
+            # connection and sends no response.create; the provider bills only responses, so an unused connection
+            # costs nothing. The speech request that takes it counts its own use.
             status = self.authenticate_empty()
             if status != 200:
                 return self.send_error(status)
@@ -418,6 +433,7 @@ class MobileServer(ThreadingHTTPServer):
         # #14306: the owner token beside the device store; Gateway.forward adds it for a signed
         # phone write. Never set owner_admin here: that flag opens the Mac-only admin routes.
         self.phone_owner_file = store.path.parent / "owner-token"
+        self.marin_usage = marin_usage.Ledger(store.path.parent)  # #14837: shared with the Mac gateway
         self.connections = {}
         self.connection_lock = threading.Lock()
         super().__init__(("127.0.0.1", port), MobileGateway)

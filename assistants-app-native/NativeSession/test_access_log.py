@@ -271,6 +271,8 @@ class FieldTest(GatewayCase):
             ("GET", "/api/assistants/uat/chat/stream/turn_0123456789abcdef"): ("/api/assistants/uat/chat/stream/{stream}", "read"),
             ("POST", "/api/assistants/uat/threads/thr_0123456789abcdef/name"): ("/api/assistants/uat/threads/{thread}/name", "thread_write"),
             ("POST", "/api/assistants/uat/threads/thr_0123456789abcdef/feedback"): ("/api/assistants/uat/threads/{thread}/feedback", "thread_write"),
+            ("POST", "/api/assistants/uat/threads/thr_0123456789abcdef/project/accept"):  # #14797
+                ("/api/assistants/uat/threads/{thread}/project/accept", "thread_write"),
             ("POST", "/mobile/renew"): ("/mobile/renew", "renew"),
             ("GET", "/mobile/renew"): ("other", None),
             ("POST", "/api/assistants/uat/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/dismiss"):

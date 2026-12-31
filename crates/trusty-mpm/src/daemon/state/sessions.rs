@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 
+use crate::client::resolver::resolve_unique;
 use crate::core::agent::{Delegation, DelegationId, DelegationSource, DelegationStatus};
 use crate::core::project::ProjectInfo;
 use crate::core::session::{Session, SessionId};
@@ -16,6 +17,7 @@ use crate::core::twin_identity::ClaudeProcess;
 
 use super::core::PAIR_CODE_TTL;
 use super::core::{DaemonState, ReapResult};
+use crate::daemon::error::DaemonError;
 use crate::daemon::tmux::TmuxDriver;
 
 /// How long a live delegation may go without a terminal signal before tracking
@@ -390,17 +392,33 @@ impl DaemonState {
     /// Why: the `session stop` / `session info` subcommands accept either a
     /// UUID or the friendly `tm-<adj>-<noun>` name the daemon prints on
     /// start; resolving both keeps the CLI ergonomic.
-    /// What: tries to parse `key` as a UUID first; on failure scans the
-    /// registry for a session whose `tmux_name` matches.
-    /// Test: `find_session_by_id_or_name`.
-    pub fn find_session(&self, key: &str) -> Option<Session> {
+    /// What: a UUID reaches its own session. Otherwise only sessions whose
+    /// `tmux_name` equals `key` count, never a prefix, and of those the most
+    /// alive one is found (#14104).
+    ///
+    /// # Errors
+    ///
+    /// [`DaemonError::SessionNotFound`] for no match;
+    /// [`DaemonError::Unprocessable`] naming every full id when several equally
+    /// alive sessions share the name. Not a 409: `resume` and `run` read that
+    /// as "not paused" and "stopped" and exit 0.
+    ///
+    /// Test: `find_session_by_id_or_name`,
+    /// `delete_by_shared_name_removes_the_live_session_on_both_transports_14104`,
+    /// `delete_by_a_name_two_live_sessions_share_is_refused_on_both_transports_14104`,
+    /// `delete_takes_no_prefix_and_an_exact_id_as_before_14104`.
+    pub fn find_session(&self, key: &str) -> Result<Session, DaemonError> {
+        let missing = || DaemonError::SessionNotFound { id: key.to_owned() };
         if let Ok(uuid) = uuid::Uuid::parse_str(key) {
-            return self.session(SessionId(uuid));
+            return self.session(SessionId(uuid)).ok_or_else(missing);
         }
-        self.sessions
-            .iter()
-            .find(|e| e.value().tmux_name == key)
-            .map(|e| e.value().clone())
+        // #14104: exact names only, so the resolver's prefix rule cannot apply.
+        let mut named = self.list_sessions();
+        named.retain(|s| s.tmux_name == key);
+        resolve_unique(&named, key)
+            .map_err(DaemonError::Unprocessable)?
+            .cloned()
+            .ok_or_else(missing)
     }
 
     /// Drop dead tmux sessions and mark Stopped ones whose process has exited.

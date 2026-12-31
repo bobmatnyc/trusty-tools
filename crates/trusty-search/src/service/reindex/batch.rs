@@ -16,7 +16,7 @@
 
 use crate::core::indexer::{CommitTimings, IndexFileOutcome, ParsedBatch};
 use crate::core::registry::{IndexHandle, IndexId};
-use crate::service::walker::should_skip_content;
+use crate::service::walker::skip_minified_content;
 use dashmap::DashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering as AtomicOrdering};
@@ -608,8 +608,8 @@ pub(super) async fn prepare_batch_payload(ctx: &BatchCtx, batch: &[PathBuf]) -> 
                 continue;
             }
         };
-        if should_skip_content(&path, &content) {
-            tracing::debug!("reindex: skipping minified content in {}", path.display());
+        // #14864: the one minified check every content-indexing path shares.
+        if skip_minified_content("reindex", &path, &content) {
             emit_skip(ctx, &rel, Some("minified")).await;
             continue;
         }

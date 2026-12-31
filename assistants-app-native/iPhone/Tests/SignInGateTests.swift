@@ -56,6 +56,32 @@ import os
         XCTAssertNotNil(gate.store)
     }
 
+    /// Why: the console has no lock state, so after five minutes away the phone itself must send no yes (#12975).
+    /// What: the yes is the first thing after the away time, still in the background: its signature is refused,
+    /// the gateway sees no turn, and the gate drops everything.
+    func testAfterTheAwayLockNoYesIsSignedOrSent() async throws {
+        let gate = try await connectedGate()
+        let session = try XCTUnwrap(gate.session)
+        try await settle()
+        let api = ChatAPI(session: session)
+        let thread = ThreadKey(assistant: "offline-test", thread: "t")
+        func turns() -> Int { GatewayStub.state.withLock { $0.others } }
+        let before = turns()
+        _ = try? await api.submit("yes", to: thread) // The stub's reply is no receipt, but the turn went out.
+        XCTAssertEqual(turns(), before + 1, "the stub sees a yes before the lock")
+
+        gate.enteredBackground()
+        time.advance(SignInWindow.away)
+        do {
+            _ = try await api.submit("yes", to: thread)
+            XCTFail("a yes was sent after five minutes away")
+        } catch { XCTAssertEqual(error as? SignInExpiry, .away) }
+        XCTAssertThrowsError(try session.signed(URLRequest(url: session.base.appending(path: "probe"))))
+        try await waitForLock(gate)
+        assertDropped(gate)
+        XCTAssertEqual(turns(), before + 1, "a request reached the gateway after the lock")
+    }
+
     func testRunningTurnDoesNotResetStamps() async throws {
         let gate = try await connectedGate()
         let session = try XCTUnwrap(gate.session)

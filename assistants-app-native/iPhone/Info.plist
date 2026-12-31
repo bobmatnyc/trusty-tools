@@ -37,6 +37,8 @@
 	<string>Use the microphone to dictate messages or talk with your assistant.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Recognize your speech for dictation and hands-free conversations.</string>
+	<key>TAPasskeyDomain</key>
+	<string>$(TA_PASSKEY_DOMAIN)</string>
 	<key>TAAppIDPrefix</key>
 	<string>$(TA_APP_ID_PREFIX)</string>
 	<key>TAServiceIDPrefix</key>

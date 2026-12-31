@@ -7,6 +7,7 @@
 //! Test: Covered via `tool_list_response()` in `tools::tests`.
 
 use super::schema::{account_schema, tool};
+use crate::api::auth::oauth::ScopePreset;
 use serde_json::{Value, json};
 
 /// Append the accounts tool group to the registry.
@@ -76,10 +77,11 @@ pub(super) fn append(tools: &mut Vec<Value>) {
                 "description": "Optional path to a JSON file holding THIS profile's own OAuth client (flat {client_id,client_secret}, or Google's downloaded installed/web shape). When given, this profile authorizes and refreshes with that client instead of the shared global one — never pass raw client_id/secret values here, only a file path.",
             },
             // #10746: ok-T20 read-only scope preset; #10873: requires profile.
+            // #14744: the enum is the parser's own name list.
             "scopes": {
                 "type": "string",
-                "enum": ["readonly", "readonly-calendar"],
-                "description": "Optional scope preset. \"readonly\" requests only openid, userinfo.email, gmail.readonly, drive.readonly and documents.readonly; \"readonly-calendar\" requests those five plus calendar.readonly (Calendar list and free/busy reads). On either preset write tools fail with an error naming the missing scope. Requires a \"profile\" other than the default \"gworkspace-mcp\", which keeps its full-scope token. Omit for the full default scope set. Any other value is refused.",
+                "enum": ScopePreset::NAMES,
+                "description": "Optional scope preset. \"readonly\" requests only openid, userinfo.email, gmail.readonly, drive.readonly and documents.readonly; \"readonly-calendar\" requests those five plus calendar.readonly (Calendar list and free/busy reads). On either read-only preset write tools fail with an error naming the missing scope. \"personal\" requests the full default set without gmail.settings.basic, so Gmail filter and settings tools fail at Google. Requires a \"profile\" other than the default \"gworkspace-mcp\", which keeps its full-scope token. Omit for the full default scope set. Any other value is refused.",
             },
         }),
         &[],

@@ -35,7 +35,7 @@
 #   bitten twice by a gate reporting success while checking nothing (#5620's
 #   `0 compared` printing [PASS]; the type gap #5723 closed). Every one of these
 #   is a NO VERDICT (3), never a pass:
-#     - the rustdoc build fails, or nightly is unavailable
+#     - the rustdoc build fails, or the pinned nightly is not installed
 #     - a `# Code Contract` block exists and does not parse
 #     - zero contracts are extracted
 #     - either artifact is missing, unreadable, or an unknown artifact_version
@@ -45,6 +45,7 @@
 #   bash scripts/check_contracts.sh --crate trusty-common
 #   UPDATE_CONTRACTS=1 bash scripts/check_contracts.sh --crate trusty-common
 #   bash scripts/check_contracts.sh --diff <baseline.json> <current.json>
+#   bash scripts/check_contracts.sh --print-toolchain   # the pinned nightly
 #
 # Exit:
 #   0  the artifact matches the source (or --diff found no contract change)
@@ -55,7 +56,8 @@
 # Test: `scripts/check_contracts_selftest.sh`.
 #
 # Portability: bash 3.2 (macOS system bash) and bash 5 (Linux CI). POSIX tools
-# plus `git`, `cargo`, `rustup` (nightly, for rustdoc JSON) and `python3`.
+# plus `git`, `cargo`, `rustup` (the pinned nightly, for rustdoc JSON) and
+# `python3`.
 
 set -euo pipefail
 
@@ -70,6 +72,12 @@ EXIT_NO_VERDICT=3
 CRATE=""
 DIFF_A=""
 DIFF_B=""
+
+# The one place the nightly's date is written: pre-publish.yml installs what
+# --print-toolchain prints. rustdoc JSON's format changes between nightlies, so
+# move the date only to a nightly whose format_version extract_contracts.py
+# lists in SUPPORTED_FORMAT_VERSIONS. nightly-2026-12-30 writes format 62.
+CONTRACT_NIGHTLY="nightly-2026-12-29"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -89,6 +97,10 @@ while [[ $# -gt 0 ]]; do
       DIFF_A="$2"
       DIFF_B="$3"
       shift 3
+      ;;
+    --print-toolchain)
+      echo "$CONTRACT_NIGHTLY"
+      exit 0
       ;;
     -h | --help)
       awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0" >&2
@@ -134,11 +146,15 @@ fi
 # ---------------------------------------------------------------------------
 ARTIFACT="${REPO_ROOT}/crates/${CRATE}/contracts.json"
 
-if ! rustup toolchain list 2>/dev/null | grep -q '^nightly'; then
+# Only the pinned nightly counts. Another one may write a JSON format the
+# extractor refuses, so it is never used in its place.
+TOOLCHAINS="$(rustup toolchain list 2>/dev/null || true)"
+if ! grep -qE "^${CONTRACT_NIGHTLY}(-|[[:space:]]|\$)" <<<"$TOOLCHAINS"; then
   {
-    echo "NO VERDICT: rustdoc JSON needs the nightly toolchain and none is installed."
-    echo "            Nothing was checked. Install it:"
-    echo "              rustup toolchain install nightly --profile minimal"
+    echo "NO VERDICT: rustdoc JSON needs the toolchain ${CONTRACT_NIGHTLY}, which is not"
+    echo "            installed. No other nightly is used instead. Nothing was checked."
+    echo "            Install it:"
+    echo "              rustup toolchain install ${CONTRACT_NIGHTLY} --profile minimal"
   } >&2
   exit "$EXIT_NO_VERDICT"
 fi
@@ -189,9 +205,9 @@ CRATE_US="$(printf '%s' "$CRATE" | tr '-' '_')"
 DOC_JSON="${REPO_ROOT}/target/doc/${CRATE_US}.json"
 
 echo "CONTRACTS ${CRATE}"
-echo "  building rustdoc JSON (nightly, $(printf '%s' "$FEATURES" | tr ',' '\n' | grep -c . ) feature(s))..."
+echo "  building rustdoc JSON (${CONTRACT_NIGHTLY}, $(printf '%s' "$FEATURES" | tr ',' '\n' | grep -c . ) feature(s))..."
 if ! SKIP_UI_BUILD=1 RUSTDOCFLAGS="-Z unstable-options --output-format json" \
-  cargo +nightly rustdoc -p "$CRATE" --lib --no-default-features \
+  cargo "+${CONTRACT_NIGHTLY}" rustdoc -p "$CRATE" --lib --no-default-features \
   --features "$FEATURES" > "${SCRATCH}/rustdoc.log" 2>&1; then
   # `tail -20` CANNOT show why this build failed, and reporting it as though it
   # could is what made this gate unactionable. rustdoc prints diagnostics in

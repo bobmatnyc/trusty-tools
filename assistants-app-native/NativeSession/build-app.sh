@@ -40,6 +40,15 @@ app="Trusty Assistants.app"
 # Identifier prefixes: Config/Local.xcconfig, else the neutral Shared.xcconfig default.
 app_ids=$(/opt/homebrew/bin/python3 -I NativeSession/local_ids.py TA_APP_ID_PREFIX)
 service_ids=$(/opt/homebrew/bin/python3 -I NativeSession/local_ids.py TA_SERVICE_ID_PREFIX)
+# Passkey relying-party id; empty turns passkeys off and signs as before. A set
+# one adds the webcredentials entitlement, which macOS honours only with a
+# provisioning profile for this App ID, so the build needs one.
+passkey_domain=$(/opt/homebrew/bin/python3 -I NativeSession/local_ids.py TA_PASSKEY_DOMAIN)
+profile=${TRUSTY_MAC_PROVISIONING_PROFILE:-}
+if [ -n "$passkey_domain" ] && [ ! -f "$profile" ]; then
+  echo "error: TA_PASSKEY_DOMAIN is set, so TRUSTY_MAC_PROVISIONING_PROFILE must name the app's .provisionprofile." >&2
+  exit 1
+fi
 # Publish only a complete, verified bundle. Keep staging on the same volume.
 staging=$(mktemp -d "./.trusty-build.XXXXXXXX")
 trap 'rm -rf "$staging"' EXIT
@@ -65,6 +74,7 @@ PLIST
 plutil -insert CFBundleIdentifier -string "$app_ids.nativeprototype" "$contents/Info.plist"
 plutil -insert TAAppIDPrefix -string "$app_ids" "$contents/Info.plist"
 plutil -insert TAServiceIDPrefix -string "$service_ids" "$contents/Info.plist"
+plutil -insert TAPasskeyDomain -string "$passkey_domain" "$contents/Info.plist"
 plutil -insert TrustyBuildID -string "$(uuidgen)" "$contents/Info.plist"
 swift NativeSession/enroll.swift > "$contents/Resources/enrollment.json.next"
 mv "$contents/Resources/enrollment.json.next" "$contents/Resources/enrollment.json"
@@ -75,14 +85,21 @@ mkdir -p "$contents/Resources/Fonts"
 cp Sources/TrustyDesktop/Resources/Fonts/* "$contents/Resources/Fonts/"
 # Links to the texts of another app: -L copies the texts. A missing one ends the build.
 cp -L TrustyVoiceParakeet/Licenses/{CC-BY-4.0,FluidAudio-LICENSE,Parakeet-CREDITS,fastcluster-LICENSE}.txt "$contents/Resources/"
-cp NativeSession/{gateway,marin_speech,speech_pauses,spoken_numbers,upstream_peer}.py "$contents/Resources/"
+cp NativeSession/{gateway,marin_speech,marin_usage,speech_pauses,spoken_numbers,upstream_peer}.py "$contents/Resources/"
 cp .build/release/TrustyDesktop "$contents/MacOS/TrustyAssistants.next"
 mv "$contents/MacOS/TrustyAssistants.next" "$contents/MacOS/TrustyAssistants"
 # Record the commit only when the checkout was the same before and after the build.
 if [ -n "$commit" ] && [ "$(source_commit)" = "$commit" ]; then
   plutil -insert TrustySourceCommit -string "$commit" "$contents/Info.plist"
 fi
-codesign --force --sign "$signer" "$candidate"
+sign_args=()
+if [ -n "$passkey_domain" ]; then
+  cp "$profile" "$contents/embedded.provisionprofile"
+  /opt/homebrew/bin/python3 -I NativeSession/local_ids.py --entitlements NativeSession/TrustyAssistants.entitlements \
+    > "$staging/app.entitlements"
+  sign_args=(--entitlements "$staging/app.entitlements")
+fi
+codesign --force --sign "$signer" ${sign_args[@]+"${sign_args[@]}"} "$candidate"
 codesign --verify --strict "$candidate"
 /opt/homebrew/bin/python3 - "$candidate" "$app" <<'PYTHON'
 import ctypes

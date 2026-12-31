@@ -1354,6 +1354,20 @@ git -C <architect> archive <sha> scripts | tar -x -C $TMP
 python3 -I -B tests/fixtures/replay/gen_feeds.py $TMP/scripts <target>/debug/trusty-architect-replay [script...]
 ```
 
+Live mode (#14224, `TRUSTY_ARCHITECT_FEEDS_LIVE=1`): `tests/feeds_live_14224.rs`
+replays the recordings a second time with the trial-store paths
+renamed to the live ones; no recorded value is changed. One allowed
+difference: `no-rig` is left out, because a board table that is missing, does
+not load or lists no boards ends the live `board-feed` with exit 1 (the
+script has its table in its code, so it cannot be missing). Not recorded yet: the
+script changes after that commit, which are the tmux name restore (architect
+`e9549f0413`) and the GitHub cooldown stamp (`a30b62c647`). `gen_feeds.py`
+holds their cases under the names `dashboard_feed_live` and `board_feed_live`
+(not in the default set). `../open_cases/14224-feeds.txt` lists every case
+not compared in live mode, and `cargo test` prints each as `NOT RECORDED`.
+Record them with the scripts at architect `354ab9ec57` or later, replay both
+directories in that test file, then delete the lines (a test fails until then).
+
 ## architect_mcp (#12300 W4c)
 
 Fifty-three runs of `architect-mcp.py` at the Architect freeze `0fbbc81eed`,
@@ -1384,7 +1398,7 @@ sender, text and id is made up, and no name has the `tm-` session shape
   that commit too.
 - `help*`, `bad-arg-*`: the argparse paths. `--done` in `help-reply` and
   `bad-arg-reply-text-missing` was added by hand: the option is the port's
-  own (#14516).
+  own (#14516). So was the `codex wake:` line of `reply-ok-plain`.
 
 Not recorded: a run that ends in a traceback (see the README's MCP bridge
 departures), and a status command whose output is not UTF-8 (a fake's
@@ -1419,3 +1433,25 @@ the live Rust poller; `tests/runtime_selftest_checks.rs` covers those.
 ```sh
 python3 -B tests/fixtures/replay/gen_runtime_selftest.py $FROZEN/scripts trusty-architect-replay
 ```
+
+## Dashboard re-freeze at architect `bf50404ff8`
+
+The dashboard sets were re-recorded from one Architect commit, `bf50404ff8`,
+exported with `git archive` to a temp directory: `architect_mcp`,
+`dashboard-db`, `dashboard_add`, `dashboard_attach`, `dashboard_derive`,
+`dashboard_ids`, `dashboard_jsonl`, `dashboard_qual`, `dashboard_schema`,
+`dashboard_store`, `dashboard_updates`, `ids36`, `owner_answers`,
+`pending-answers`, `questions_rc` (each recording re-run through `record`
+with its own recorded argv, stdin, env, files, fake stubs and clock, and the
+program its section names), `dashboard_feed` and `board_feed`
+(`gen_feeds.py`), and `../dashboard-db/frozen-schemas.json` (that commit's
+`schemas/dashboard`). This replaces the commits named in the sections above
+for the recordings that replay the same at that commit. The 33 recordings
+whose output changed there (in `architect_mcp`, `dashboard-db`,
+`dashboard_derive`, `dashboard_store`, `owner_answers` and
+`dashboard_updates`) keep their earlier recordings and commits, each named in
+its own `sources.json` row, as does `dashboard-db/help-top.json` (the help
+at `bf50404ff8` names a private brief path). The owner-answer text in
+`dashboard_updates` comes from `dashboard_updates/driver.py`: before the run
+it replaces the owner name in `item_entries` with `$REPLAY_OWNER_NAME`
+(default `Owner`).
