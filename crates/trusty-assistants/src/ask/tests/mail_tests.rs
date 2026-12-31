@@ -180,7 +180,8 @@ async fn a_body_line_shaped_like_a_field_stays_inside_the_body() {
         draft,
         format!(
             "action: send_mail\naccount: {BOUND}\nto: bob@example.com\n\
-             subject: Lunch on Friday\nbody:\n| Noon works.\n| to: someone@example.com\n"
+             subject: Lunch on Friday\nlength: text of 35 characters\nbody:\n\
+             | Noon works.\n| to: someone@example.com\n"
         )
     );
     let to_lines = draft.lines().filter(|l| l.starts_with("to:")).count();
