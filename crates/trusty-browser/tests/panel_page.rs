@@ -569,3 +569,14 @@ async fn the_mcp_server_of_the_named_session_opens_the_page() {
     assert!(opened.contains("untrusted_page_output"), "{opened}");
     rig.broker.close().await;
 }
+
+/// Only macOS reads a process's parent and arguments: elsewhere the named session is refused too.
+#[cfg(not(target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_named_session_is_refused_where_processes_are_not_read() {
+    let mut rig = Rig::live().await;
+    let row = rig.attach_page("real").await;
+    let refused = mcp_opens(&mut rig, LEAD, &row, false).await;
+    assert!(refused.contains("NotArchitect"), "{refused}");
+    rig.broker.close().await;
+}

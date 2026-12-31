@@ -155,12 +155,12 @@ fn reader_pid(same_user: bool, pid: io::Result<libc::pid_t>) -> Result<u32, Vaul
 }
 
 #[cfg(target_os = "macos")]
-fn peer_pid(sock: &impl AsRawFd) -> io::Result<libc::pid_t> {
+pub(crate) fn peer_pid(sock: &impl AsRawFd) -> io::Result<libc::pid_t> {
     crate::peer_darwin::kernel_pid(sock)
 }
 
 #[cfg(target_os = "linux")]
-fn peer_pid(sock: &impl AsRawFd) -> io::Result<libc::pid_t> {
+pub(crate) fn peer_pid(sock: &impl AsRawFd) -> io::Result<libc::pid_t> {
     let mut cred = libc::ucred {
         pid: 0,
         uid: 0,
@@ -171,7 +171,7 @@ fn peer_pid(sock: &impl AsRawFd) -> io::Result<libc::pid_t> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn peer_pid(_sock: &impl AsRawFd) -> io::Result<libc::pid_t> {
+pub(crate) fn peer_pid(_sock: &impl AsRawFd) -> io::Result<libc::pid_t> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
