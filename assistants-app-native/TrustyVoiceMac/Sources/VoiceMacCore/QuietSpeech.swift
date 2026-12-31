@@ -39,11 +39,11 @@ extension RecognitionNumbers {
 /// its first attempt, and there is no other doubt. Everything unknown holds the text.
 /// Test: `QuietSpeechTests`; the limits: `remote-model-test.sh measure`
 enum QuietSpeech {
-    /// THE SWITCH. Off: a quiet text is held as before, and the rule only speaks to the log. The owner has not agreed yet,
-    /// and the limits are not measured.
-    static let isSwitchedOn = false
+    /// THE SWITCH. On: a quiet text that the rule accepts goes in like a loud one, and every other quiet text is held.
+    /// Off: each quiet text is held, and the rule only speaks to the log.
+    static let isSwitchedOn = true
 
-    /// STARTING VALUES, NOT MEASURED.
+    /// Each limit itself is still accepted.
     enum Limit {
         /// L: the mean log probability is at least this.
         static let meanLogProbability: Float = -0.5

@@ -7,7 +7,8 @@ import VoiceMacCore
 // What: engine-check <parakeet|whisper> <models folder> <samples folder> [download] [remove]. With whisper, `measure` instead
 // of the last two only prints the numbers of each sample; see Measure.swift. Each sample is
 // x.wav, 16 kHz mono, with its English words in x.txt. An empty x.txt means that no text at all may come.
-// The words of a sample "…-quiet" must come too; with Whisper they must be uncertain, so that the app holds them.
+// The words of a sample "…-quiet" must come too; with Whisper they must be uncertain, so that the app holds them, unless the
+// rule for quiet speech accepts them.
 // All words of a sample "…-pauses" must come, and no other. Loads the model, recognizes each sample, prints times
 // and the edges at which a long sound was cut, and exits 1 when fewer than 8 of 10 words are right. It is not part of the app.
 // Test: scripts/remote-model-test.sh
@@ -86,7 +87,7 @@ func expectedWords(of wave: URL) throws -> [String] {
         let right = expected.count - change.removals.count
         let hasWords = hasPauses ? change.isEmpty : right * 10 >= expected.count * 8
         let isRight = heard.isComplete && hasWords && (!expected.isEmpty || heard.text.isEmpty)
-            && (heard.isUncertain == (id == .whisper && name.hasSuffix("-quiet")))
+            && (heard.isUncertain == (id == .whisper && name.hasSuffix("-quiet") && heard.numbers.quietVerdict != .insert))
         if !isRight { failures += 1 }
         print("\(isRight ? "RIGHT" : "WRONG") \(name): \(right) of \(expected.count) words\(heard.isUncertain ? ", held in the pane" : ""): \(heard.text)")
     }

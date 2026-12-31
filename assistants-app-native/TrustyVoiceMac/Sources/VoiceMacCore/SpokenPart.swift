@@ -22,8 +22,9 @@ public struct SpokenPart: Equatable, Sendable {
 /// What: a `Recognizer` that says where it heard each part. Only silence is left out, before and after the
 /// recognition. Quiet sound makes the text uncertain, so that it is kept and not inserted; so does a long stretch
 /// without a pause, where a word may be missing. Marks and descriptions of noise are no words; a part in round
-/// brackets can be both, so it is uncertain. `QuietSpeech` has the rule for a quiet recording, which is switched off.
-/// Test: `SpokenPartTests`
+/// brackets can be both, so it is uncertain. One exception: a quiet recording that the rule of `QuietSpeech` accepts is not
+/// uncertain and goes in without a question. Rarely that can be a sentence that nobody said.
+/// Test: `SpokenPartTests`, `QuietSpeechTests`
 public protocol PartRecognizer: Recognizer {
     /// `edges` are the samples at which a long sound is cut, in order; empty when it is not cut.
     func parts(of samples: [Float], edges: [Int]) async throws -> [SpokenPart]

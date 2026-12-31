@@ -4,15 +4,15 @@ import LocalSpeechFakes
 import Testing
 @testable import VoiceMacCore
 
-/// The app as it would be with the rule switched on.
-private struct WithQuietRule: Recognizer {
+/// The app as it would be with the rule switched off.
+private struct WithoutQuietRule: Recognizer {
     let minimumSamples = 0
     let base: FakePartRecognizer
     func load(from folder: URL) async throws {}
     func unload() async {}
     func text(of samples: [Float]) async throws -> String { try await recognition(of: samples).text }
     func recognition(of samples: [Float]) async throws -> Recognition {
-        try await base.recognition(of: samples, quietRuleIsOn: true)
+        try await base.recognition(of: samples, quietRuleIsOn: false)
     }
 }
 
@@ -49,13 +49,14 @@ private let cases: [QuietCase] = [
     let model = TemporaryModel()
     let recognizer = FakePartRecognizer()
 
-    private func dictate(_ samples: [Float], _ parts: [SpokenPart], ruleIsOn: Bool, prepare: @MainActor (Rig) -> Void = { _ in },
+    /// With the rule on, this is the recognizer as the app uses it, without a word about the rule.
+    private func dictate(_ samples: [Float], _ parts: [SpokenPart], ruleIsOn: Bool = true, prepare: @MainActor (Rig) -> Void = { _ in },
                          atStop: @MainActor (Rig) -> Void = { _ in }) async throws -> Rig {
         let store = FakeStore()
         try await model.store.download { _ in }
         store.engine = .whisper
         recognizer.found = parts
-        let used: any Recognizer = ruleIsOn ? WithQuietRule(base: recognizer) : recognizer
+        let used: any Recognizer = ruleIsOn ? recognizer : WithoutQuietRule(base: recognizer)
         let engine = ModelTranscriber(store: model.store, recognizer: used, log: FakeLog()) { _, take in
             _ = take(samples)
             return true
@@ -78,7 +79,27 @@ private let cases: [QuietCase] = [
 
     // MARK: The rule
 
-    @Test func theRuleIsNotSwitchedOnYet() { #expect(!QuietSpeech.isSwitchedOn) }
+    @Test func theRuleIsSwitchedOn() { #expect(QuietSpeech.isSwitchedOn) }
+
+    @Test func anAcceptedQuietTextGoesInWithoutANotice() async throws {
+        let rig = try await dictate(words, [SpokenPart(" Yes.", from: 0, to: 1.9, window: sure)])
+        #expect(rig.app.phase == .idle && rig.app.heldWords == nil && !rig.app.needsHeldNotice)
+        #expect(rig.mac.fields[1]?.text == "Yes." && rig.mac.presses == 1)
+        #expect(rig.app.history.entries.map(\.text) == ["Yes."] && rig.app.history.entries.allSatisfy { $0.kept == nil })
+        #expect(rig.log.events.contains(.inserted) && !rig.log.events.contains(.held(.tooQuiet)))
+    }
+
+    /// Too near the background, not sure, or a number that is missing: held with its whole text, which is also in the list.
+    @Test(arguments: cases.filter { $0.verdict != .insert }) func aRefusedQuietTextIsStillHeld(_ row: QuietCase) async throws {
+        let parts = row.windows.enumerated().map { index, window in
+            SpokenPart(" Yes.", from: Double(index) * 2, to: Double(index) * 2 + 1.9, window: window)
+        }
+        let rig = try await dictate(row.samples, parts), text = parts.map { _ in "Yes." }.joined(separator: " ")
+        #expect(rig.app.phase == .held(text, .tooQuiet))
+        #expect(rig.mac.fields[1]?.text == "" && rig.mac.presses == 0)
+        #expect(rig.app.history.entries.map(\.text) == [text])
+        #expect(numbers(rig).map(\.isInserted) == [false] && numbers(rig).map(\.quietRule) == [row.verdict])
+    }
 
     /// The rows of the table in the scope, with the switch in both positions.
     @Test(arguments: cases) func aQuietTextGoesInOnlyWithTheRuleAndAllItsSigns(_ row: QuietCase) async throws {
@@ -86,12 +107,13 @@ private let cases: [QuietCase] = [
         recognizer.found = row.windows.enumerated().map { index, window in
             SpokenPart(" Yes.", from: Double(index) * 2, to: Double(index) * 2 + 1.9, window: window)
         }
-        let today = try await recognizer.recognition(of: samples, quietRuleIsOn: false)
-        #expect(today.isUncertain && today.doubts == [.quietRecording] && today.numbers.quietVerdict == verdict)
-        #expect(try await recognizer.recognition(of: samples) == today)
+        let before = try await recognizer.recognition(of: samples, quietRuleIsOn: false)
+        #expect(before.isUncertain && before.doubts == [.quietRecording] && before.numbers.quietVerdict == verdict)
         let later = try await recognizer.recognition(of: samples, quietRuleIsOn: true)
+        // What the app does.
+        #expect(try await recognizer.recognition(of: samples) == later)
         #expect(later.isUncertain == (verdict != .insert) && later.doubts == (verdict == .insert ? [] : [.quietRecording]))
-        #expect(later.text == today.text && later.numbers == today.numbers)
+        #expect(later.text == before.text && later.numbers == before.numbers)
     }
 
     @Test(arguments: [false, true]) func silenceNeverReachesWhisper(ruleIsOn: Bool) async throws {

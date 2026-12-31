@@ -271,10 +271,13 @@ recording is louder than 0.02 (the limit of WhisperKit's `EnergyVAD`), when a pa
 than a tenth of the loudest sound, or when a part is only words in round brackets. An uncertain text is kept, complete,
 and not inserted. When the only doubt is quiet sound, the reason is "Too quiet".
 
-`QuietSpeech` has a rule that would insert the text of a quiet recording when its words are clearly above the background, Whisper was sure at
-its first attempt, and there is no other doubt. The rule is switched off (`isSwitchedOn`), so every quiet text is kept. Its limits are starting
-values and not measured; `scripts/remote-model-test.sh measure` prints the numbers for them. Meanwhile the rule only writes what it
-would say into the log.
+There is one exception. The text of a quiet recording goes in without a question when its words are clearly above the background, Whisper was
+sure at its first attempt, and there is no other doubt (`QuietSpeech`). It then has the same checks of the password field, the clipboard and the
+target field as a loud one. Every other quiet text is kept, also when Whisper gives a number that is missing or makes no sense.
+`scripts/remote-model-test.sh measure` prints the numbers for the limits. The rule is for Whisper only: Apple and Parakeet report no doubt, so
+their text goes in at every loudness, as before.
+
+Known risk: rarely, a sentence that nobody said can be inserted. Command-Z removes it.
 
 Whisper takes 30 seconds at once, and WhisperKit's own cut between two windows can lose a word. So the app cuts a
 recording over 30 seconds itself, in the middle of a silent pause: at least 0.2 seconds at or below 0.003. It takes
