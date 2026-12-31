@@ -43,7 +43,7 @@ mod claude_code_agents;
 mod claude_code_sandbox;
 #[cfg(test)]
 use claude_code_sandbox::managed_sandbox_at;
-use claude_code_sandbox::{inplace_tail_args, managed_sandbox};
+use claude_code_sandbox::{inplace_tail_args, managed_sandbox, mark_worker_spec};
 
 /// Claude Code's live-session registry, for the remote-name check (#9025).
 ///
@@ -581,8 +581,10 @@ pub fn build_inplace_resume_command_under(
 }
 
 /// [`build_inplace_resume_command_under`] writing its prompt file under
-/// `prompt_dir`.
-/// Test: `inplace_resume_command_refuses_when_the_prompt_file_cannot_be_written`.
+/// `prompt_dir`. #14843 fix c: a pane marked `TM_WORKER_SANDBOX=1` keeps the
+/// worker sandbox.
+/// Test: `inplace_resume_command_refuses_when_the_prompt_file_cannot_be_written`,
+/// `the_inplace_relaunch_keeps_the_worker_sandbox_14843`.
 fn build_inplace_resume_command_with(
     fw: &FrameworkPaths,
     prompt_dir: &Path,
@@ -615,8 +617,10 @@ fn build_inplace_resume_command_with(
     let prompt_file = prompt_file?;
     // #12077: the pane's switch, which its spawn spec set when it opted in.
     let opted_in = crate::core::claude_sandbox::sandbox_opted_in();
-    // #14843: the pane cannot prove it is a worker; only the daemon's spawn can.
-    let sandbox = managed_sandbox(cwd, &config_dir, profile, opted_in, false)?;
+    // See #14843 fix c: the marker the worker's spawn spec set.
+    let marker = std::env::var_os(crate::core::worker_sandbox::WORKER_SANDBOX_ENV);
+    let worker = crate::core::worker_sandbox::worker_marked(marker.as_deref());
+    let sandbox = managed_sandbox(cwd, &config_dir, profile, opted_in, worker)?;
     let mut args = compose_inplace_args(
         cwd,
         Some(&config_dir),
@@ -706,8 +710,9 @@ impl ClaudeCodeAdapter {
     }
 
     /// This adapter for a worker session (#14843): its spawn and resume carry
-    /// the worker sandbox, opted in or not; off by default.
-    /// Test: `a_worker_launch_is_sandboxed_without_the_opt_in_14843`.
+    /// the worker sandbox, opted in or not, and the worker marker; off by
+    /// default.
+    /// Test: `a_worker_spec_carries_the_marker_and_the_honest_switch_14843`.
     pub fn with_worker_sandbox(mut self, worker: bool) -> Self {
         self.worker = worker;
         self
@@ -925,7 +930,8 @@ impl RuntimeAdapter for ClaudeCodeAdapter {
         // previous session-scoped behaviour exactly.
         let spawn_pane = self.tmux.get_pane_id(tmux_name);
         // #10127: an Architect lockdown error refuses the spawn.
-        let spec = managed_launch::spawn_spec(&launch).map_err(lockdown_refusal)?;
+        let mut spec = managed_launch::spawn_spec(&launch).map_err(lockdown_refusal)?;
+        mark_worker_spec(&mut spec, self.worker, self.claude_sandbox); // See #14843
         // #8233: spec files land under the named state home, not `$HOME`.
         managed_launch::deliver_in(
             self.tmux.as_ref(),
@@ -1101,11 +1107,12 @@ impl RuntimeAdapter for ClaudeCodeAdapter {
         // The probe is passed unevaluated: a launch with no stored id has
         // nothing to look up and must not spawn `claude` at all.
         // #10127: an Architect lockdown error refuses the resume.
-        let spec =
+        let mut spec =
             claude_code_agents::relaunch_spec(&launch, claude_session_id, effective_id, || {
                 claude_code_agents::query_registry(&claude_bin, Some(&config_dir))
             })
             .map_err(lockdown_refusal)?;
+        mark_worker_spec(&mut spec, self.worker, self.claude_sandbox); // See #14843
         // Sibling-window hijack fix (follow-up to #2456): when the caller
         // supplies the record's own `pane_id`, target it directly — tmux's
         // session-scoped send resolves to whichever pane/window is currently

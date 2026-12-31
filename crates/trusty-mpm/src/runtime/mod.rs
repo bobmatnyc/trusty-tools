@@ -341,7 +341,7 @@ pub fn build_record_adapter(
 /// a `tcode` worker gets no Claude Code sandbox (named gap).
 /// Test: `the_micro_probe_runs_off_the_async_worker`,
 /// `a_micro_request_starts_a_new_session_beside_any_live_session`,
-/// `a_worker_launch_is_sandboxed_without_the_opt_in_14843`.
+/// `a_worker_launch_gets_the_narrow_policy_14843`.
 pub async fn build_launch_adapter(
     record: &crate::session_manager::SessionRecord,
     tmux: Arc<dyn ManagedTmuxDriver + Send + Sync>,

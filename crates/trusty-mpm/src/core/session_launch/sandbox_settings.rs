@@ -40,8 +40,7 @@ mod sandbox_roles;
 pub enum SandboxRole {
     /// A PM: sandboxed, and may reach its workspace's private tmux server.
     Pm,
-    /// A dispatched agent: the PM policy without the tmux socket, plus the
-    /// trusty-memory store deny (#14843). A worker session launches as one.
+    /// A dispatched agent: the PM policy without the tmux socket.
     Agent,
     /// The Architect: `sandbox.enabled: false` (it runs unsandboxed, #8928).
     Architect,
@@ -70,9 +69,10 @@ pub struct SandboxInputs {
     /// #13351: where the launch's user-tier cleanup may write; `Off` unless
     /// [`super::launch_sandbox_inputs`] read `TRUSTY_SANDBOX=1`.
     pub sandbox_scope: crate::core::launch_home::SandboxScope,
-    /// #14843: the trusty-memory store paths the agent role denies
+    /// #14843: the trusty-memory store paths a worker launch denies
     /// (`crate::core::worker_sandbox::memory_store_deny_paths`); never the
-    /// daemon socket or its lock files.
+    /// daemon socket or its lock files. Only the worker policy reads it, and
+    /// only a worker launch fills it: no role's policy here names it.
     pub memory_store_deny: Vec<PathBuf>,
 }
 
@@ -129,17 +129,12 @@ pub const DENIED_ENV_VARS: [&str; 11] = [
 /// `.claude/**` rule (#8928 rulings). Never
 /// the sccache socket: whoever connects names the compiler, and the server
 /// runs it outside the sandbox, so `RUSTC_WRAPPER=""` turns sccache off (#8928
-/// fix round). The Architect gets `enabled: false` only. #14843: the Agent
-/// role also denies each [`SandboxInputs::memory_store_deny`] path to the
-/// sandbox (`denyRead`, `denyWrite`) and to the Read and Edit rules (Edit
-/// covers Write).
+/// fix round). The Architect gets `enabled: false` only.
 /// Test: `the_pm_policy_names_every_socket_and_no_local_binding`,
 /// `the_agent_policy_has_no_tmux_socket`, `the_architect_policy_disables_the_sandbox`,
 /// `sandboxed_roles_never_reach_the_sccache_socket`,
 /// `the_project_policy_pins_the_permissive_booleans_off`,
-/// `only_the_architect_gets_the_sccache_client_env`,
-/// `the_agent_payload_denies_the_store_under_the_override_14843`,
-/// `a_pm_payload_names_no_store_path_14843`.
+/// `only_the_architect_gets_the_sccache_client_env`.
 pub fn project_policy(role: SandboxRole, inputs: &SandboxInputs) -> Value {
     if role == SandboxRole::Architect {
         // #10102: the unsandboxed role builds through the sccache server.
@@ -165,11 +160,6 @@ pub fn project_policy(role: SandboxRole, inputs: &SandboxInputs) -> Value {
         fw.join("twin/armed"),
     ];
     let secrets = [home.join(".ssh"), home.join(".aws"), ws.join(".env")];
-    // See #14843: only the agent role (a worker) loses the memory store.
-    let store: &[PathBuf] = match role {
-        SandboxRole::Agent => inputs.memory_store_deny.as_slice(),
-        _ => &[],
-    };
     let mut allow_write = vec![
         home.join(".cargo/registry"),
         home.join(".cargo/git"),
@@ -208,15 +198,6 @@ pub fn project_policy(role: SandboxRole, inputs: &SandboxInputs) -> Value {
     ] {
         deny.push(format!("Edit(/{})", ws.join(file).display()));
     }
-    // #14843: an `Edit` rule also covers the Write tool, as for the anchors.
-    for path in store {
-        for tool in ["Read", "Edit"] {
-            deny.push(format!("{tool}(/{})", path.display()));
-            deny.push(format!("{tool}(/{}/**)", path.display()));
-        }
-    }
-    let deny_read: Vec<PathBuf> = secrets.iter().chain(store).cloned().collect();
-    let deny_write: Vec<PathBuf> = anchors.iter().chain(store).cloned().collect();
     // #10107: the permissive booleans are pinned off, so an operator's `true`
     // in the project file is replaced rather than kept by the merge.
     json!({
@@ -231,8 +212,8 @@ pub fn project_policy(role: SandboxRole, inputs: &SandboxInputs) -> Value {
             "allowAppleEvents": false,
             "filesystem": {
                 "disabled": false,
-                "denyRead": paths(&deny_read),
-                "denyWrite": paths(&deny_write),
+                "denyRead": paths(&secrets),
+                "denyWrite": paths(&anchors),
                 "allowWrite": paths(&allow_write),
             },
             "network": {

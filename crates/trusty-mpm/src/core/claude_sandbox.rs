@@ -395,14 +395,17 @@ pub fn unix_socket_refusal(settings: &Value, expected: &[String]) -> Option<Stri
 /// The `allowUnixSockets` entries of a payload that sandboxes (#12077).
 ///
 /// What: `Ok(None)` for an explicit `sandbox.enabled: false` (the unsandboxed
-/// Architect); `Ok(Some(entries))` for `true`.
+/// Architect), and for tm's own `allowAllUnixSockets: true` (the narrow
+/// worker policy, #14843), which lists no socket to check; else
+/// `Ok(Some(entries))` for `true`.
 ///
 /// # Errors
 ///
 /// The refusal reason when `sandbox.enabled` is absent or not a boolean.
 ///
 /// Test: `a_carrier_socket_tm_did_not_add_refuses_the_opted_in_launch_12077`,
-/// `a_sandbox_payload_without_enabled_refuses_the_launch_12077`.
+/// `a_sandbox_payload_without_enabled_refuses_the_launch_12077`,
+/// `a_worker_spec_carries_the_marker_and_the_honest_switch_14843`.
 pub fn sandboxed_unix_sockets(payload: &Value) -> Result<Option<Vec<String>>, String> {
     // #12077: only an explicit `false` skips the check; absent or mistyped refuses.
     match payload.pointer("/sandbox/enabled") {
@@ -414,6 +417,10 @@ pub fn sandboxed_unix_sockets(payload: &Value) -> Result<Option<Vec<String>>, St
                 other.map_or_else(|| "nothing".to_owned(), Value::to_string)
             ));
         }
+    }
+    // See #14843: the narrow worker policy allows every socket by design.
+    if payload.pointer("/sandbox/network/allowAllUnixSockets") == Some(&Value::Bool(true)) {
+        return Ok(None);
     }
     let list = payload.pointer("/sandbox/network/allowUnixSockets");
     Ok(Some(

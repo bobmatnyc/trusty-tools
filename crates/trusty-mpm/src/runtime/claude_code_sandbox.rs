@@ -3,12 +3,41 @@
 //!
 //! Why: every managed spawn, resume and in-place relaunch goes through one
 //! sandbox step; #12077 makes the sandbox opt-in and carries it inline.
-//! What: [`managed_sandbox`], [`managed_sandbox_at`] and [`inplace_tail_args`].
-//! Test: `claude_code_tests.rs`.
+//! What: [`managed_sandbox`], [`managed_sandbox_at`] and [`inplace_tail_args`];
+//! #14843: [`worker_sandbox_at`] and [`mark_worker_spec`].
+//! Test: `claude_code_tests.rs`, `worker_sandbox_tests.rs`.
 
 use std::path::Path;
 
 use super::RuntimeError;
+use super::launch_spec::LaunchSpec;
+
+/// Marks a launch `spec` for the pane's own in-place relaunch (#14843 fix c).
+///
+/// Why: the relaunch runs in the pane, which cannot ask the daemon whether it
+/// is a worker; it reads its env, as it reads the opt-in switch (#12077).
+/// What: a `worker` spec sets `TM_WORKER_SANDBOX=1` and, when the operator
+/// did not opt in (`opted_in` false), unsets `TM_CLAUDE_SANDBOX`, which the
+/// carried payload set; any other spec unsets the marker. The marker is the
+/// pane's own env: a command in the worker can drop it for a later relaunch,
+/// as it can drop the switch.
+/// Test: `a_worker_spec_carries_the_marker_and_the_honest_switch_14843`.
+pub(super) fn mark_worker_spec(spec: &mut LaunchSpec, worker: bool, opted_in: bool) {
+    use crate::core::claude_sandbox::SANDBOX_OPT_IN_ENV as SWITCH;
+    use crate::core::worker_sandbox::WORKER_SANDBOX_ENV as MARKER;
+    spec.env_set.retain(|(name, _)| name != MARKER);
+    spec.env_unset.retain(|name| name != MARKER);
+    if !worker {
+        spec.env_unset.push(MARKER.to_owned());
+        return;
+    }
+    spec.env_set.push((MARKER.to_owned(), "1".to_owned()));
+    if !opted_in {
+        spec.env_set.retain(|(name, _)| name != SWITCH);
+        spec.env_unset.retain(|name| name != SWITCH);
+        spec.env_unset.push(SWITCH.to_owned());
+    }
+}
 
 /// The sandbox step of a managed launch in `cwd` (#10102).
 ///
@@ -50,12 +79,13 @@ pub(super) fn managed_sandbox(
 /// The sandbox step of a worker session's managed launch (#14843).
 ///
 /// Why: a worker reaches memory only through the daemon, so its launch
-/// always carries the agent policy, which denies the trusty-memory store.
+/// always carries a policy that denies the trusty-memory store: the narrow
+/// worker policy, or the agent role plus the store deny when opted in.
 /// What: [`crate::core::worker_sandbox::worker_launch_sandbox`] for the
 /// payload (refused with no home, never dropped), then the same no-write
 /// cleanup step as [`managed_sandbox_at`] for `profile`'s role and the
 /// operator's own `opted_in`.
-/// Test: `a_worker_launch_is_sandboxed_without_the_opt_in_14843`,
+/// Test: `a_worker_launch_gets_the_narrow_policy_14843`,
 /// `a_worker_launch_with_no_home_is_refused_14843`.
 pub(super) fn worker_sandbox_at(
     cwd: &Path,

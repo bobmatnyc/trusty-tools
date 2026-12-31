@@ -1559,3 +1559,37 @@ async fn a_spawn_with_an_unknown_kind_is_refused_and_starts_nothing() {
     let sessions = fx.state.session_manager().await.list().await;
     assert!(sessions.is_empty(), "a session was created: {sessions:?}");
 }
+
+/// #14843 fix b: a worker spawn on a runtime other than Claude Code is
+/// refused with a message that names the runtime, and no session starts:
+/// only Claude Code carries the worker sandbox.
+/// Red at 86cf7922ad: the worker spawn went ahead on `tcode`.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_worker_on_another_runtime_is_refused_and_starts_nothing_14843() {
+    let fx = decommissioned_widget_on_main().await;
+    for runtime in ["tcode", "tcode-micro"] {
+        let mut params = on_main_params(&fx.checkout);
+        params.runtime = Some(runtime.to_owned());
+        let id = ManagedSessionId::new();
+        let got = super::super::worker_spawn::spawn_managed_with_kind(
+            &fx.state,
+            id,
+            params,
+            Some("worker"),
+        )
+        .await;
+        let err = got.expect_err("a non-claude-code worker is refused");
+        assert!(
+            err.contains("only on the claude-code runtime") && err.contains(runtime),
+            "{runtime}: {err}"
+        );
+        let mgr = fx.state.session_manager().await;
+        assert!(
+            !mgr.scope().is_worker(&id),
+            "{runtime}: a reservation was left"
+        );
+    }
+    let sessions = fx.state.session_manager().await.list().await;
+    assert!(sessions.is_empty(), "a session was created: {sessions:?}");
+}
