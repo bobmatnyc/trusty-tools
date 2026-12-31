@@ -14,6 +14,8 @@ enum LinkError: LocalizedError, Equatable {
     case notSent(String)
     // A turn that was sent, or may have been.
     case notConfirmed, noAnswer, failed(String), stopped, stoppedTooLate, stopNotConfirmed
+    // #14811: a turn that was marked as spoken.
+    case spokenRefused, spokenUnmarked(cancelled: Bool)
 
     var errorDescription: String? {
         switch self {
@@ -42,6 +44,9 @@ enum LinkError: LocalizedError, Equatable {
         case .stopped: "Cancelled. The assistant stopped working on this turn."
         case .stoppedTooLate: "The assistant had finished before the cancel arrived. Its answer is in Trusty Assistants."
         case .stopNotConfirmed: "The Mac did not confirm the cancel. The assistant may still be working on this turn."
+        case .spokenRefused: "Trusty Assistants did not accept this spoken turn. Nothing was approved, and the turn was not sent again. Trusty Assistants may need an update or a restart."
+        case .spokenUnmarked(cancelled: true): "Trusty Assistants did not confirm that this turn was spoken, so the turn was cancelled. Trusty Assistants must be updated first."
+        case .spokenUnmarked(cancelled: false): "Trusty Assistants did not confirm that this turn was spoken, and it did not confirm the cancel. Look at this turn in Trusty Assistants, then update Trusty Assistants."
         }
     }
 
@@ -66,7 +71,7 @@ enum LinkError: LocalizedError, Equatable {
 extension LinkError: ReplyFailure {
     var wasSent: Bool {
         switch self {
-        case .notConfirmed, .noAnswer, .failed, .stopped, .stoppedTooLate, .stopNotConfirmed: true
+        case .notConfirmed, .noAnswer, .failed, .stopped, .stoppedTooLate, .stopNotConfirmed, .spokenRefused, .spokenUnmarked: true
         default: false
         }
     }

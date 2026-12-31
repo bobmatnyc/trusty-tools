@@ -21,6 +21,7 @@ import TrustyVoiceKit
             asked.value += 1
             if let refusal { throw refusal }
         }, configuration: FakeMac.configuration, pollPause: .milliseconds(1), surface: PairedGateway.surface))
+        mac[FakeMac.turnPath] = receipt(#","spoken":true"#)
     }
 
     private let counter: Counter
@@ -64,6 +65,11 @@ import TrustyVoiceKit
         try Task.checkCancellation()
         try await Task.sleep(for: .milliseconds(1))
     }
+}
+
+/// The answer to a turn, with `end` as its last fields.
+private func receipt(_ end: String) -> FakeMac.Reply {
+    .json(200, #"{"turn_id":"TURN","attachments":[],"thread":{"id":"\#(FakeMac.thread)"}\#(end)}"#)
 }
 
 private func chunk(_ text: String) -> String { "event: chunk\ndata: {\"text\": \"\(text)\"}\n\n" }
@@ -187,8 +193,12 @@ struct GatewayTurnTests {
         #expect(rig.mac.count("/api/assistants/izzie/threads") == 1, "one new chat")
         let posts = rig.mac.requests.filter { $0.path == FakeMac.turnPath }
         #expect(posts.count == 2)
-        #expect(try JSONDecoder().decode([String: String].self, from: posts[0].body)
-            == ["text": "What time is it?", "thread_id": FakeMac.thread, "client_surface": "macos"])
+        for (post, text) in zip(posts, ["What time is it?", "And now?"]) {
+            let expected = #"{"client_surface":"macos","spoken":true,"text":"\#(text)","thread_id":"\#(FakeMac.thread)"}"#
+            let fields = try JSONSerialization.jsonObject(with: post.body)
+            #expect(String(decoding: try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys), as: UTF8.self) == expected)
+            #expect(post.body.count == expected.utf8.count)
+        }
     }
 
     /// The header with the session is only for paired devices; see RequestSigning.swift.
@@ -217,7 +227,7 @@ struct GatewayTurnTests {
         #expect(turn.problem == nil)
     }
 
-    @Test(arguments: [FakeMac.Reply.fail(.networkConnectionLost), .fail(.timedOut), .json(502, "{}"), .json(409, "{}")])
+    @Test(arguments: [FakeMac.Reply.fail(.networkConnectionLost), .fail(.timedOut), .json(503, "{}"), .json(409, "{}"), .json(200, "?")])
     func aFailedPostIsNotConfirmedAndNotRepeated(reply: FakeMac.Reply) async throws {
         let rig = try await Rig.ready()
         rig.mac[FakeMac.turnPath] = reply
@@ -309,12 +319,153 @@ struct GatewayTurnTests {
     @Test func eachProblemSaysWhatBecameOfTheTurn() {
         let cases: [(LinkError, LinkProblem.Turn, Bool)] = [
             (.locked, .notSent, true), (.unpaired, .notSent, true), (.notSent("x"), .notSent, true), (.approval, .notSent, false),
-            (.notConfirmed, .notConfirmed, true), (.noAnswer, .sent, true), (.failed("x"), .sent, false), (.stopped, .sent, false)]
+            (.notConfirmed, .notConfirmed, true), (.noAnswer, .sent, true), (.failed("x"), .sent, false), (.stopped, .sent, false),
+            (.spokenRefused, .sent, true), (.spokenUnmarked(cancelled: true), .sent, true), (.spokenUnmarked(cancelled: false), .sent, true)]
         for (error, turn, ends) in cases {
             let problem = LinkProblem(error)
             #expect(problem.turn == turn, "\(error)")
             #expect(problem.endsListening == ends, "\(error)")
         }
+    }
+}
+
+/// The list of the assistants, with `fields` as the last ones of the default assistant.
+private func list(_ fields: String, others: String = "") -> String {
+    #"{"default":"izzie","assistants":[{"id":"izzie","name":"Izzie"\#(fields)}\#(others)]}"#
+}
+
+private let mark = #","features":["spoken_turn_v1"]"#
+
+private let unclearLists: [(String, SpokenTurnRefusal)] = [
+    (list(""), SpokenTurnRefusal.needsUpdate), (list(#","features":null"#), .needsUpdate),
+    (list(#","features":"spoken_turn_v1""#), .needsUpdate), (list(#","features":{"spoken_turn_v1":true}"#), .needsUpdate),
+    (list(#","features":true"#), .needsUpdate), (list(#","features":[]"#), .needsUpdate),
+    (list(#","features":["spoken_turn_v2","spoken_turn","Spoken_Turn_V1"]"#), .needsUpdate),
+    (list(#","features":[["spoken_turn_v1"]]"#), .needsUpdate),
+    (list("", others: #",{"id":"other"\#(mark)}"#), .needsUpdate),
+    (list(mark, others: #",{"id":"izzie","features":[]}"#), .needsUpdate),
+    (#"{"default":"izzie","assistants":[],"features":["spoken_turn_v1"]}"#, .needsUpdate),
+    (#"{"assistants":[{"id":"izzie"\#(mark)}]}"#, .unusableAnswer), (#"{"default":"izzie"}"#, .unusableAnswer),
+    ("", .unusableAnswer), ("<html>", .unusableAnswer)
+]
+
+private let failedLists: [(FakeMac.Reply, SpokenTurnRefusal)] = [
+    (FakeMac.Reply.fail(.notConnectedToInternet), SpokenTurnRefusal.unreachable), (.fail(.timedOut), .unreachable),
+    (.json(404, "{}"), .unusableAnswer), (.json(500, list(mark)), .unusableAnswer), (.json(502, "{}"), .unusableAnswer),
+    (.json(401, "{}"), .sessionEnded)
+]
+
+/// #14811: the mark of a spoken turn, from the question before the start to the receipt.
+@MainActor @Suite(.timeLimit(.minutes(1)))
+struct SpokenTurnTests {
+    private func refusal(_ rig: Rig) async -> SpokenTurnRefusal? {
+        do { try await rig.gateway.requireSpokenTurns() } catch {
+            if let refusal = error as? SpokenTurnRefusal { return refusal }
+            Issue.record(error)
+        }
+        return nil
+    }
+
+    @Test func aKnownMarkAllowsAConversationAndIsAskedAnew() async throws {
+        let rig = try await Rig.ready()
+        rig.mac["/api/assistants"] = .json(200, list(#","features":["other","spoken_turn_v1"]"#, others: #",{"id":"other","features":7}"#))
+        #expect(await refusal(rig) == nil)
+        #expect(await refusal(rig) == nil)
+        #expect(rig.mac.count("/api/assistants") == 2)
+        rig.mac["/api/assistants"] = .json(200, list(""))
+        #expect(await refusal(rig) == .needsUpdate)
+        #expect(rig.mac.count("/api/assistants/izzie/threads") == 0, "the question starts nothing")
+    }
+
+    @Test(arguments: unclearLists)
+    func onlyAClearYesAllowsAConversation(body: String, expected: SpokenTurnRefusal) async throws {
+        let rig = try await Rig.ready()
+        rig.mac["/api/assistants"] = .json(200, body)
+        #expect(await refusal(rig) == expected)
+    }
+
+    @Test(arguments: failedLists)
+    func aFailedCheckIsNamed(reply: FakeMac.Reply, expected: SpokenTurnRefusal) async throws {
+        let rig = try await Rig.ready()
+        rig.mac["/api/assistants"] = reply
+        #expect(await refusal(rig) == expected)
+        #expect(rig.mac.count("/api/assistants") == 1)
+        #expect(rig.gateway.state == (expected == .sessionEnded ? .locked : .ready))
+    }
+
+    @Test func withoutASessionNothingIsAsked() async throws {
+        let new = Rig()
+        #expect(await refusal(new) == .notPaired)
+        let rig = try await Rig.ready()
+        rig.gateway.lock()
+        #expect(await refusal(rig) == .notConnected)
+        #expect(rig.mac.count("/api/assistants") == 0)
+    }
+
+    /// The chat stays with its assistant when the user chooses another default one.
+    @Test func theAssistantOfTheChatCounts() async throws {
+        let rig = try await Rig.ready()
+        #expect(await rig.turn().problem == nil)
+        rig.mac["/api/assistants"] = .json(200, #"{"default":"other","assistants":[{"id":"izzie"},{"id":"other"\#(mark)}]}"#)
+        #expect(await refusal(rig) == .needsUpdate)
+        rig.mac["/api/assistants"] = .json(200, #"{"default":"other","assistants":[{"id":"izzie"\#(mark)},{"id":"other"}]}"#)
+        #expect(await refusal(rig) == nil)
+    }
+
+    @Test(arguments: ["", #","spoken":null"#, #","spoken":false"#, #","spoken":"true""#, #","spoken":1"#, #","spoken":[true]"#])
+    func aReceiptWithoutTheMarkIsCancelledAndNotAnswered(end: String) async throws {
+        let rig = try await Rig.ready()
+        rig.mac[FakeMac.turnPath] = receipt(end)
+        let turn = await rig.turn()
+        #expect(turn.grown.isEmpty)
+        #expect(turn.problem == LinkProblem(LinkError.spokenUnmarked(cancelled: true)))
+        #expect(rig.mac.turns(FakeMac.cancelPath) == [FakeMac.turn(1)])
+        #expect(rig.mac.count(FakeMac.streamPath) == 0)
+        #expect(rig.mac.count(FakeMac.turnPath) == 1)
+    }
+
+    @Test(arguments: [FakeMac.Reply.json(500, "{}"), .fail(.networkConnectionLost), .json(200, #"{"turn_id":"TURN","state":"cancelling"}"#),
+                      .json(200, #"{"turn_id":"TURN","state":"done"}"#), .json(200, #"{"turn_id":"turn_x","state":"interrupted"}"#)])
+    func aCancelThatFailsAsWellIsSaid(reply: FakeMac.Reply) async throws {
+        let rig = try await Rig.ready()
+        rig.mac[FakeMac.turnPath] = receipt("")
+        rig.mac[FakeMac.cancelPath] = reply
+        let turn = await rig.turn()
+        #expect(turn.grown.isEmpty)
+        #expect(turn.problem == LinkProblem(LinkError.spokenUnmarked(cancelled: false)))
+        #expect(turn.problem?.message.contains("did not confirm the cancel") == true)
+        #expect(rig.mac.count(FakeMac.cancelPath) == 1)
+        #expect(rig.mac.count(FakeMac.streamPath) == 0)
+    }
+
+    @Test func a502IsARefusalAndNotRepeated() async throws {
+        let rig = try await Rig.ready()
+        rig.mac[FakeMac.turnPath] = .json(502, "{}")
+        #expect(await rig.turn().problem == LinkProblem(LinkError.spokenRefused))
+        #expect(rig.mac.count(FakeMac.turnPath) == 1)
+        #expect(rig.mac.count(FakeMac.streamPath) == 0)
+    }
+
+    /// The post only stores the turn. An older assistant refuses when the stream asks it.
+    @Test func a502OfAnOlderAssistantComesInTheStream() async throws {
+        let rig = try await Rig.ready()
+        func failure(_ kind: String) -> FakeMac.Reply {
+            .stream("event: failure\ndata: {\"error\": \"console POST /ask: HTTP 502: x; \(kind)\"}\n\nevent: done\ndata: {}\n\n")
+        }
+        rig.mac[FakeMac.streamPath] = failure("protocol_mismatch")
+        let old = await rig.turn()
+        #expect(old.grown.isEmpty)
+        #expect(old.problem == LinkProblem(LinkError.spokenRefused))
+        #expect(rig.mac.count(FakeMac.turnPath) == 1)
+        rig.mac[FakeMac.streamPath] = failure("ask")
+        #expect(await rig.turn().problem == LinkProblem(LinkError.failed("console POST /ask: HTTP 502: x; ask")))
+    }
+
+    @Test func eachSpokenRefusalHasOneSentence() {
+        let texts = SpokenTurnRefusal.allCases.map(\.localizedDescription)
+        #expect(Set(texts).count == SpokenTurnRefusal.allCases.count)
+        for text in texts { #expect(text.hasSuffix(".") && text.filter { $0 == "." }.count == 1, "\(text)") }
+        #expect(SpokenTurnRefusal.needsUpdate.localizedDescription.hasPrefix("Trusty Assistants must be updated first"))
     }
 }
 

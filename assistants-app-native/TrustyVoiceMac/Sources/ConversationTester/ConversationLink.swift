@@ -9,7 +9,7 @@ import TrustyVoiceKit
 /// Why: the rules of a conversation are tried without a gateway.
 /// What: one turn of the assistant for the words of one finished turn of the user. The stream gives the whole answer
 /// so far each time it grows, as Markdown, and finishes, or throws a `LinkProblem`. Ending the reading (a cancelled
-/// task) cancels the turn. The text is posted at most once.
+/// task) cancels the turn. The text is posted at most once, and marked as spoken (#14811).
 /// Test: `GatewayTurnTests`
 @MainActor public protocol AssistantTurn: AnyObject, Sendable {
     func reply(to text: String) -> AsyncThrowingStream<String, any Error>
@@ -47,6 +47,11 @@ import TrustyVoiceKit
     func leave() async
     /// Removes the key and the address of this app only. The gateway keeps the device until it is revoked there.
     func unpair()
+
+    /// #14811: call it before each start of a conversation, in the state `ready`, and start only when it returns. It asks
+    /// anew each time, for the assistant that gets the next turn. Throws a `SpokenTurnRefusal`, or `CancellationError`
+    /// after a cancel or a lock.
+    func requireSpokenTurns() async throws
 
     /// Marin. One request for each part; a cancelled reading ends it. A failure is a `LinkProblem` with the reason, or
     /// `SpeechSourceError.timedOut`. There is no other voice behind it.
@@ -93,6 +98,31 @@ public struct LinkProblem: LocalizedError, Equatable, Sendable {
     }
 
     public var errorDescription: String? { message }
+}
+
+/// Why: #14811: a spoken "yes" must never approve an action, so the assistant must know which turns are spoken.
+/// What: why no conversation can start, with one sentence for each case. Only a clear yes of Trusty Assistants is none of these.
+/// Test: `onlyAClearYesAllowsAConversation`, `aFailedCheckIsNamed`, `eachSpokenRefusalHasOneSentence`
+public enum SpokenTurnRefusal: LocalizedError, Equatable, Sendable, CaseIterable {
+    /// The answer was read, and the assistant does not name the mark. Also when it does not run.
+    case needsUpdate
+    case unusableAnswer
+    case unreachable
+    case notPaired
+    /// Paired, without a session.
+    case notConnected
+    case sessionEnded
+
+    public var errorDescription: String? {
+        switch self {
+        case .needsUpdate: "Trusty Assistants must be updated first, because your assistant does not report that it can tell spoken turns from typed ones."
+        case .unusableAnswer: "Trusty Assistants did not say clearly whether it can tell spoken turns from typed ones, so no conversation can start now."
+        case .unreachable: "The gateway of Trusty Assistants cannot be reached, so check the network and Tailscale."
+        case .notPaired: "Trusty Voice is not paired with Trusty Assistants, so pair it before you start a conversation."
+        case .notConnected: "Trusty Voice is not connected to your assistant, so unlock it first."
+        case .sessionEnded: "The session with your assistant has ended, so unlock to start a new one."
+        }
+    }
 }
 
 /// Why: the user must know what a pairing allows before the approval, and how to end it.

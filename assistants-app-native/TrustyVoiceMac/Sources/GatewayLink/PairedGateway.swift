@@ -102,9 +102,19 @@ import TrustyVoiceKit
 
     // MARK: Turns
 
+    public func requireSpokenTurns() async throws {
+        let known: Bool
+        do { known = try await link.knowsSpokenTurns() } catch {
+            if Task.isCancelled || error is CancellationError { throw CancellationError() }
+            throw SpokenTurnRefusal(error)
+        }
+        guard known else { throw SpokenTurnRefusal.needsUpdate }
+    }
+
     public var cancelsRunningTurn: Bool { true }
 
     /// `AssistantLink.ask` has the rules: one post at most, one turn at a time, a cancel also at the assistant.
+    /// #14811: this is the only call of `ask` in this app, and it marks every turn as spoken.
     public func reply(to text: String) -> AsyncThrowingStream<String, any Error> {
         let (stream, output) = AsyncThrowingStream.makeStream(of: String.self, throwing: (any Error).self)
         cancelProblem = nil
@@ -112,7 +122,7 @@ import TrustyVoiceKit
         let work = Task {
             defer { turns[id] = nil }
             do {
-                _ = try await link.ask(text, growing: output)
+                _ = try await link.ask(text, spoken: true, growing: output)
                 output.finish()
             } catch {
                 let cause = error as? LinkError ?? .noAnswer

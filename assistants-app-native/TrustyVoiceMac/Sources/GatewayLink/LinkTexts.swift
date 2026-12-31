@@ -1,6 +1,21 @@
 import ConversationTester
+import Foundation
 
 // The rules of a failure are those of the iPhone app. Only sentences about its buttons, Face ID or Settings differ here.
+
+extension SpokenTurnRefusal {
+    /// Why the question had no answer. Test: `aFailedCheckIsNamed`
+    init(_ error: any Error) {
+        self = switch error {
+        case LinkError.unpaired: .notPaired
+        case LinkError.expired: .sessionEnded
+        // `ChatError`: the key of the session cannot sign.
+        case is LinkError, is ChatError: .notConnected
+        case is URLError: .unreachable
+        default: .unusableAnswer
+        }
+    }
+}
 
 extension LinkProblem {
     /// Test: `eachProblemSaysWhatBecameOfTheTurn`

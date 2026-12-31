@@ -16,6 +16,10 @@ struct AssistantClient: Sendable {
     struct Refusal: Error { let status: Int }
     /// An answer that this app does not understand.
     struct Malformed: Error {}
+    /// The Mac took a turn that was marked as spoken, but its receipt does not repeat the mark (#14811).
+    struct Unmarked: Error { let turn: String }
+    /// In the `features` of an assistant that knows the mark (#14811).
+    static let spokenFeature = "spoken_turn_v1"
 
     let session: NativeSession
     /// The app that sends the turns, one of the names in `ClientSurface` of the assistant.
@@ -29,6 +33,27 @@ struct AssistantClient: Sendable {
         return reply.default
     }
 
+    /// Why: #14811: an assistant that does not know the mark would take a spoken "yes" for a typed one.
+    /// What: true only when the entry of `assistant`, or of the default one without a name, has the mark in a list of
+    /// strings. Throws when the answer as a whole cannot be read.
+    /// Test: `onlyAClearYesAllowsAConversation` of Trusty Voice for the Mac
+    func knowsSpokenTurns(_ assistant: String?) async throws -> Bool {
+        struct Entry: Decodable {
+            let id: String
+            let features: [String]
+            enum CodingKeys: CodingKey { case id, features }
+            init(from decoder: any Decoder) throws {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                id = try fields.decode(String.self, forKey: .id)
+                features = (try? fields.decode([String].self, forKey: .features)) ?? []
+            }
+        }
+        struct Reply: Decodable { let `default`: String; let assistants: [Entry] }
+        let reply: Reply = try await send(["assistants"])
+        let entries = reply.assistants.filter { $0.id == assistant ?? reply.default }
+        return entries.count == 1 && entries[0].features.contains(Self.spokenFeature)
+    }
+
     func newChat(with assistant: String) async throws -> VoiceChat {
         struct Reply: Decodable { let id: String; let assistant: String }
         let reply: Reply = try await send(["assistants", assistant, "threads"], body: [:])
@@ -37,11 +62,18 @@ struct AssistantClient: Sendable {
     }
 
     /// Hands the turn over and returns its id. The assistant starts only when `answer` opens the stream.
-    func post(_ text: String, to chat: VoiceChat) async throws -> String {
-        struct Reply: Decodable { struct Thread: Decodable { let id: String }; let turn_id: String; let thread: Thread }
-        let reply: Reply = try await send(["assistants", chat.assistant, "chat", "turn"],
-                                          body: ["text": text, "thread_id": chat.thread, "client_surface": surface])
+    /// With `spoken` the turn is marked, and a receipt without the mark throws `Unmarked` (#14811).
+    func post(_ text: String, to chat: VoiceChat, spoken: Bool = false) async throws -> String {
+        struct Marked: Encodable { let text: String; let thread_id: String; let client_surface: String; let spoken: Bool }
+        struct Reply: Decodable { struct Thread: Decodable { let id: String }; let turn_id: String; let thread: Thread; let spoken: Echo? }
+        let parts = ["assistants", chat.assistant, "chat", "turn"]
+        let reply: Reply = if spoken {
+            try await send(parts, json: JSONEncoder().encode(Marked(text: text, thread_id: chat.thread, client_surface: surface, spoken: true)))
+        } else {
+            try await send(parts, body: ["text": text, "thread_id": chat.thread, "client_surface": surface])
+        }
         guard reply.thread.id == chat.thread, reply.turn_id.wholeMatch(of: /turn_[0-9a-f]{16}/) != nil else { throw Malformed() }
+        if spoken, reply.spoken?.isTrue != true { throw Unmarked(turn: reply.turn_id) }
         return reply.turn_id
     }
 
@@ -93,14 +125,24 @@ struct AssistantClient: Sendable {
         return reply.state
     }
 
+    /// Any JSON value. Only `true` counts, and another type does not make the receipt unreadable: its turn must be cancelled.
+    private struct Echo: Decodable {
+        let isTrue: Bool
+        init(from decoder: any Decoder) throws { isTrue = (try? decoder.singleValueContainer().decode(Bool.self)) == true }
+    }
+
     private func url(_ parts: [String]) -> URL { parts.reduce(session.base) { $0.appending(path: $1) } }
 
     private func send<Reply: Decodable>(_ parts: [String], body: [String: String]? = nil) async throws -> Reply {
+        try await send(parts, json: body.map { try JSONEncoder().encode($0) })
+    }
+
+    private func send<Reply: Decodable>(_ parts: [String], json: Data?) async throws -> Reply {
         var request = URLRequest(url: url(parts), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        if let body {
+        if let json {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(body)
+            request.httpBody = json
         }
         let (data, response) = try await session.transport.data(for: session.signed(request))
         guard let http = response as? HTTPURLResponse else { throw Malformed() }
