@@ -227,18 +227,21 @@ struct SessionView: View {
         .frame(minWidth: 770, minHeight: 570)
         .background(Foundry.canvas).tint(Foundry.accent)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if update.availableID != nil {
+            if update.availableID != nil || update.staged != nil {
                 HStack(spacing: 12) {
                     Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(Foundry.accent)
                     VStack(alignment: .leading) {
-                        Text("A new build is ready.").font(.headline)
+                        Text(update.staged.map { "Build \($0.number) is ready." } ?? "A new build is ready.").font(.headline)
                         if let detail = update.error ?? relaunchBlocker {
                             Text(detail).font(.caption).foregroundStyle(Foundry.secondary)
                         }
                     }
                     Spacer()
                     Button("Later") { update.later() }
-                    Button("Relaunch") { if relaunchBlocker == nil { update.relaunch() } }
+                    // #14911: a staged build installs through install-ta-mac-app.sh after the quit.
+                    Button(update.availableID == nil ? "Relaunch to update" : "Relaunch") {
+                        if relaunchBlocker == nil { update.relaunch() }
+                    }
                         .disabled(relaunchBlocker != nil || update.relaunching)
                 }
                 .padding(12).background(Foundry.raised).foregroundStyle(Foundry.text)
