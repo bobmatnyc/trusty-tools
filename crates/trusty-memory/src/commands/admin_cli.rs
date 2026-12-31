@@ -6,7 +6,8 @@
 //! compaction, migration, import, backup and restore, reclaim, audits) move to
 //! a separate binary that agents cannot use.
 //! What: [`AdminCli`] is the binary's clap tree; [`run_admin`] runs the agent
-//! check ([`super::admin_gate::admin_caller_check`]) and then dispatches to
+//! check ([`super::admin_gate::admin_caller_check`]), then the operator
+//! presence check ([`super::admin_presence`], #14843), and then dispatches to
 //! the same library handlers the verbs used before. [`moved_to_admin`] is the
 //! error `trusty-memory` answers for a verb that moved here.
 //! Test: `every_admin_verb_parses`, `moved_verb_names_the_admin_binary`,
@@ -16,6 +17,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use super::admin_gate::admin_caller_check;
+use super::admin_presence::{authenticator, run_present};
 use super::audit_secrets::AuditArgs;
 use super::backfill_report::ReportOptions;
 use super::kg_rebuild::KgRebuildOptions;
@@ -35,8 +37,10 @@ pub const ADMIN_BIN: &str = "trusty-memory-admin";
     long_about = "Offline maintenance and recovery for trusty-memory palaces. These verbs \
                   open palace stores directly, so the binary refuses to run under an agent \
                   (a Claude Code process in its ancestry, an unreadable ancestry, or an \
-                  agent-session environment marker). Normal memory use goes through the \
-                  daemon: `trusty-memory` and the MCP tools."
+                  agent-session environment marker). It then asks for Touch ID or the \
+                  login password before every verb, and refuses over SSH and off macOS \
+                  (exit 77). Normal memory use goes through the daemon: `trusty-memory` \
+                  and the MCP tools."
 )]
 pub struct AdminCli {
     /// Increase tracing verbosity (`-v` = debug, `-vv` = trace).
@@ -98,20 +102,29 @@ pub enum AdminCommand {
     Doctor,
 }
 
-/// Run one admin verb, after the agent check.
+/// Run one admin verb, after the agent check and the presence check.
 ///
-/// Why: the check runs before any argument is acted on, so no verb can open a
-/// store for an agent caller.
-/// What: [`admin_caller_check`]; a refusal is the error (exit 1). Then one
-/// arm per [`AdminCommand`], each calling the handler the verb used before.
-/// Test: `every_admin_verb_parses`; the check itself in
+/// Why: both checks run before any argument is acted on, so no verb can open
+/// a store for an agent caller or without a person at the Mac.
+/// What: [`admin_caller_check`] first, the deny-list filter; its refusal is
+/// the error (exit 1). Then [`run_present`] with the production
+/// [`authenticator`]; its refusal is a
+/// [`PresenceRefused`](super::admin_presence::PresenceRefused) (exit 77).
+/// Then [`dispatch`].
+/// Test: `every_admin_verb_parses`; the agent check in
 /// `agent_ancestor_is_refused`, `unreadable_ancestry_is_refused`; that it runs
-/// before the verb in `admin_binary_refuses_an_agent_marker_before_any_verb_runs`.
+/// before the verb in `admin_binary_refuses_an_agent_marker_before_any_verb_runs`;
+/// the presence check in `admin_binary_refuses_without_presence_and_writes_nothing`.
 pub async fn run_admin(command: AdminCommand) -> Result<()> {
     admin_caller_check()?;
-    // Seam for check (3), operator presence (macOS LocalAuthentication) per
-    // destructive run: an owner decision, not implemented (mm-T0q). It would
-    // go here, after the agent check and before any store opens.
+    // See #14843: operator presence, before any store opens.
+    let auth = authenticator();
+    run_present(command, auth.as_ref(), dispatch).await
+}
+
+/// One arm per [`AdminCommand`], each calling the handler the verb used
+/// before. Reached only through [`run_admin`]'s two checks.
+async fn dispatch(command: AdminCommand) -> Result<()> {
     match command {
         AdminCommand::Import { source } => super::kuzu_import::handle_import(source).await,
         AdminCommand::KgRebuild(options) => {

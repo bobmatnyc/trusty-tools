@@ -15,6 +15,8 @@
 // mm-T0q: the operator-only `trusty-memory-admin` binary and its agent check.
 pub mod admin_cli;
 pub mod admin_gate;
+// #14843: the operator-presence check of `trusty-memory-admin`.
+pub mod admin_presence;
 // #8645: `audit secrets --count-only` — read-only re-screen of stored drawers.
 pub mod audit_secrets;
 // #12742: `audit hygiene` — stale and duplicate drawer counts for the checkup.

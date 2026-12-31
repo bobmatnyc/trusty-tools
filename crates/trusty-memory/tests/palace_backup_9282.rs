@@ -530,6 +530,8 @@ fn run_in(override_dir: &Path, cwd: &Path, args: &[&str]) -> Output {
         .args(args)
         .current_dir(cwd)
         .env("TRUSTY_DATA_DIR_OVERRIDE", override_dir)
+        // #14843: the debug-only test seam answers the presence check.
+        .env("TRUSTY_MEMORY_ADMIN_TEST_PRESENCE", "granted")
         .env("TRUSTY_SKIP_PALACE_ENFORCEMENT", "1")
         .env("RUST_LOG", "warn")
         .output()
@@ -1009,6 +1011,8 @@ fn admin_binary_refuses_an_agent_marker_before_any_verb_runs() {
             .args(["palace", "backup", "cli-agent"])
             .current_dir(src.path())
             .env("TRUSTY_DATA_DIR_OVERRIDE", src.path())
+            // #14843: granted, so only the agent check can refuse here.
+            .env("TRUSTY_MEMORY_ADMIN_TEST_PRESENCE", "granted")
             .env("TRUSTY_SKIP_PALACE_ENFORCEMENT", "1")
             .env("RUST_LOG", "warn")
             .env(marker, value)
@@ -1023,6 +1027,49 @@ fn admin_binary_refuses_an_agent_marker_before_any_verb_runs() {
         assert!(
             !legacy_manual(&dd).join("cli-agent").exists(),
             "{marker}: no backup written"
+        );
+    }
+    assert_eq!(
+        stamped_tree(&dd.join("palaces")),
+        before,
+        "the palace is untouched"
+    );
+}
+
+/// Why (#14843): owner ruling 2026-12-31 — a person at the Mac approves every
+/// admin run. A declined or unavailable presence check must refuse with exit
+/// 77 and touch nothing: no store opens and no backup is written.
+/// Catches: the presence check removed from `run_admin`, or moved after the
+/// dispatch: on this seeded palace the backup would then succeed. Red before
+/// #14843: the binary ignored the seam and wrote the backup.
+/// Under an agent shell the ancestry check refuses first (exit 1), so this
+/// runs in CI or on the Linux build host.
+/// Test: itself.
+#[test]
+fn admin_binary_refuses_without_presence_and_writes_nothing() {
+    let src = tempfile::tempdir().expect("src");
+    seed_on_disk(src.path(), "cli-presence");
+    let dd = data_dir(src.path());
+    let before = stamped_tree(&dd.join("palaces"));
+    for answer in ["declined", "unavailable"] {
+        let out = Command::new(bin())
+            .args(["palace", "backup", "cli-presence"])
+            .current_dir(src.path())
+            .env("TRUSTY_DATA_DIR_OVERRIDE", src.path())
+            .env("TRUSTY_SKIP_PALACE_ENFORCEMENT", "1")
+            .env("RUST_LOG", "warn")
+            .env("TRUSTY_MEMORY_ADMIN_TEST_PRESENCE", answer)
+            .output()
+            .expect("spawn trusty-memory-admin");
+        assert_eq!(out.status.code(), Some(77), "{answer}: {}", text(&out));
+        assert!(
+            text(&out).contains("operator presence was not confirmed"),
+            "{answer}: {}",
+            text(&out)
+        );
+        assert!(
+            !legacy_manual(&dd).join("cli-presence").exists(),
+            "{answer}: no backup written"
         );
     }
     assert_eq!(

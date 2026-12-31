@@ -1,0 +1,133 @@
+//! The operator-presence check of `trusty-memory-admin` (#14843, refs
+//! #14699).
+//!
+//! Why: owner ruling 2026-12-31, "close the admin isolation gap before
+//! shipping". The agent check refuses a caller with Claude Code in its
+//! ancestry, but an agent can start the binary detached, with no agent above
+//! it. A person at the Mac must approve each run.
+//! What: [`run_present`] asks an [`Authenticator`] with a prompt that names
+//! the verb and its arguments ([`presence_prompt`]). Anything but
+//! [`PresenceOutcome::Granted`] is [`PresenceRefused`], and the verb does not
+//! run. [`authenticator`] is the production seam, [`LocalAuthenticator`]
+//! (Touch ID, else the login password; `Unavailable` over SSH and off macOS).
+//! A debug build with the test-only `admin-presence-fake` feature also reads
+//! `TRUSTY_MEMORY_ADMIN_TEST_PRESENCE`; a release build has no such code.
+//! Test: `admin_presence_tests.rs`; the binary in `palace_backup_9282.rs`
+//! (`admin_binary_refuses_without_presence_and_writes_nothing`).
+
+use std::future::Future;
+
+use anyhow::Result;
+use trusty_common::presence_local::{Authenticator, LocalAuthenticator, PresenceOutcome};
+
+use super::admin_cli::AdminCommand;
+
+/// The exit code of a presence refusal. The agent check's refusal exits 1.
+pub const PRESENCE_REFUSED_EXIT: u8 = 77;
+
+/// The presence check did not grant the run.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "trusty-memory-admin refuses: operator presence was not confirmed ({0}). Run it from a \
+     terminal on the Mac and approve the Touch ID or password prompt. Nothing was opened or \
+     written."
+)]
+pub struct PresenceRefused(pub String);
+
+/// The prompt text: the verb as typed, then every parsed argument.
+///
+/// Why: the person approving must see what they approve, not a generic
+/// "trusty-memory-admin wants to run".
+/// Test: `the_prompt_names_the_verb_and_its_arguments`.
+pub fn presence_prompt(command: &AdminCommand) -> String {
+    let verb = match command {
+        AdminCommand::Import { .. } => "import",
+        AdminCommand::KgRebuild(_) => "kg-rebuild",
+        AdminCommand::Rooms { .. } => "rooms",
+        AdminCommand::Palace { .. } => "palace",
+        AdminCommand::Audit(_) => "audit",
+        AdminCommand::BackfillReport(_) => "backfill-report",
+        AdminCommand::Doctor => "doctor",
+    };
+    format!("run trusty-memory-admin {verb} with {command:?}")
+}
+
+/// Ask `auth`, then run `command` through `run` only on `Granted`.
+///
+/// Why: a refusal must have no side effect, so the check runs before `run`
+/// is called and nothing else happens on the refusal path.
+/// What: `Declined` (cancelled, failed, timed out) and `Unavailable` (SSH, no
+/// GUI session, off macOS, an error building the prompt) are both
+/// [`PresenceRefused`].
+/// Test: `granted_presence_runs_the_verb`,
+/// `declined_presence_refuses_and_runs_nothing`,
+/// `unavailable_presence_refuses_and_runs_nothing`,
+/// `off_macos_the_local_authenticator_refuses`.
+pub async fn run_present<F, Fut>(
+    command: AdminCommand,
+    auth: &dyn Authenticator,
+    run: F,
+) -> Result<()>
+where
+    F: FnOnce(AdminCommand) -> Fut,
+    Fut: Future<Output = Result<()>>,
+{
+    match auth.authenticate(&presence_prompt(&command)) {
+        PresenceOutcome::Granted => run(command).await,
+        PresenceOutcome::Declined(why) => Err(PresenceRefused(format!("declined: {why}")).into()),
+        PresenceOutcome::Unavailable(why) => {
+            Err(PresenceRefused(format!("unavailable: {why}")).into())
+        }
+    }
+}
+
+/// The authenticator `run_admin` asks.
+///
+/// Why: production must always reach the real prompt. What: a release build
+/// returns [`LocalAuthenticator`] unconditionally, because the test seam is
+/// compiled only under `cfg(all(feature = "admin-presence-fake",
+/// debug_assertions))`.
+/// Test: by reading the cfg; the debug seam in `palace_backup_9282.rs`.
+pub fn authenticator() -> Box<dyn Authenticator> {
+    // See #14843: the integration tests' seam; absent from a release build.
+    #[cfg(all(feature = "admin-presence-fake", debug_assertions))]
+    if let Some(fake) = test_seam::from_env() {
+        return fake;
+    }
+    Box::new(LocalAuthenticator)
+}
+
+/// The integration tests' presence answer (#14843). Debug builds with the
+/// test-only feature only.
+#[cfg(all(feature = "admin-presence-fake", debug_assertions))]
+mod test_seam {
+    use trusty_common::presence_local::{Authenticator, PresenceOutcome};
+
+    /// `granted`, `declined`, or anything else for `Unavailable`.
+    const VAR: &str = "TRUSTY_MEMORY_ADMIN_TEST_PRESENCE";
+
+    /// A fixed answer.
+    struct Scripted(PresenceOutcome);
+
+    impl Authenticator for Scripted {
+        fn authenticate(&self, _reason: &str) -> PresenceOutcome {
+            self.0.clone()
+        }
+    }
+
+    /// The scripted answer when the variable is set; unset uses the real
+    /// prompt.
+    pub(super) fn from_env() -> Option<Box<dyn Authenticator>> {
+        let value = std::env::var(VAR).ok()?;
+        let outcome = match value.as_str() {
+            "granted" => PresenceOutcome::Granted,
+            "declined" => PresenceOutcome::Declined("test seam: declined".to_owned()),
+            other => PresenceOutcome::Unavailable(format!("test seam: {other}")),
+        };
+        Some(Box::new(Scripted(outcome)))
+    }
+}
+
+#[cfg(test)]
+#[path = "admin_presence_tests.rs"]
+mod tests;

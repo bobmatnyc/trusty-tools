@@ -106,6 +106,8 @@ fn run(override_dir: &Path, args: &[&str]) -> Output {
         .args(args)
         .current_dir(override_dir)
         .env("TRUSTY_DATA_DIR_OVERRIDE", override_dir)
+        // #14843: the debug-only test seam answers the presence check.
+        .env("TRUSTY_MEMORY_ADMIN_TEST_PRESENCE", "granted")
         .env("RUST_LOG", "warn")
         .output()
         .expect("spawn trusty-memory")
