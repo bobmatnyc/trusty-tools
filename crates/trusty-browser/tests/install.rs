@@ -85,7 +85,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// of every root and same-origin frame from the text of each, also when repeated with other white space, gives
 /// no text that its element, slot or frame skips (content-visibility, a closed details), and
 /// pages.js starts each marker line with a random value that the reply names.
-const EMBEDDED_SIGNATURE: &str = "f208ea710f41cf6ba986847e45e5fbac35029330e63eb4c211f9090c40cf3605";
+const EMBEDDED_SIGNATURE: &str = "02d26eaf8d6485e6b8e68e0ff219aac872563c8099e9371949a1788496073e2e";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

@@ -610,6 +610,37 @@ def test_a_scoped_read_counts_the_skipped_text_of_its_scope_only(show):
     assert read(tab, scope_ref=ref)["text_omitted"] == [{"kind": "offscreen_text", "count": 3}]
 
 
+# #14812: a form answers each of these with its field of that name, before the property of the element.
+NAMES = ["assignedSlot", "checkVisibility", "childNodes", "closest", "getRootNode", "innerText", "lastChild", "nodeType",
+         "parentElement", "previousSibling", "querySelector", "shadowRoot"]
+
+
+def form(name, attrs=""):
+    return (f'<form {attrs}><input type="hidden" name="{name}">FORM<p>KID</p><p style="display:none">LEAK</p>'
+            f'<p autocomplete="one-time-code">LEAK7</p>{shadow("NEST")}</form>')
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_a_field_name_does_not_change_the_text_of_a_page(show, name):
+    def result(field):
+        return read(show("<p>TOP</p>" + UNDRAWN + form(field) + shadow(form(field)) +
+                         shadow("<slot></slot>", light=UNDRAWN + form(field, CONTENTS))))
+
+    named = result(name)
+    assert [named["text"].count(word) for word in ["TOP", "FORM", "KID", "NEST", "LEAK"]] == [1, 3, 3, 3, 0], named
+    plain = result("plain")
+    assert (named["text"], named.get("text_omitted")) == (plain["text"], plain.get("text_omitted"))
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_a_field_name_hides_neither_a_secret_nor_skipped_text(show, name):
+    field = f'<input type="hidden" name="{name}">'
+    result = read(show(f'<div autocomplete="one-time-code" style="display:none">8841<form>{field}<b>2210</b></form></div>'
+                       f'<p>COPY 8841 2210</p>{FAR}<form style="content-visibility:auto">OWN{field}</form>'))
+    assert result["text"].split() == ["COPY", "TOP"], result
+    assert result["text_omitted"] == [{"kind": "offscreen_text", "count": 1}], result
+
+
 # #14812: <use> draws a definition elsewhere; a definition that no shown <use> draws gives no text.
 SYMBOL = '<svg width=9 height=9>{}<symbol id="s"><text y=9>WORD<tspan style="display:none">LEAK</tspan></text></symbol>{}</svg>'
 USE = '<svg width=90 height=30><use href="#{}" y=9 /></svg>'

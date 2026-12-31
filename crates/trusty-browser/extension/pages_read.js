@@ -57,6 +57,13 @@ globalThis.TrustyPageRead = (() => {
     };
     // #12246 review: an <input> value is never in innerText, so it is never a replacement part.
     const field = el => el.localName !== "input" && secret(el);
+    // #14812: a <form> answers `form.childNodes` with its field of that name, so a page can replace any property of it.
+    // Its prototype still has the real one. A frame's elements have prototypes of their own, so no instanceof here.
+    // Test: tests/js/form_field_names.test.mjs.
+    const dom = (node, name) => {
+      const proto = Object.getPrototypeOf(node), value = name in proto ? Reflect.get(proto, name, node) : node[name];
+      return typeof value === "function" ? value.bind(node) : value;
+    };
     // #12246: an element's innerText with the content of every secret field inside it removed, so no read, name
     //   or text match carries a secret contenteditable's or textarea's content. The secret list is built once.
     let secretList = null;
@@ -105,7 +112,7 @@ globalThis.TrustyPageRead = (() => {
       const out = [], next = [el];
       for (let node; (node = next.pop());) {
         if (node.nodeType === 3) out.push(node.data);
-        for (let child = node.lastChild; child; child = child.previousSibling) next.push(child);
+        for (let child = dom(node, "lastChild"); child; child = dom(child, "previousSibling")) next.push(child);
       }
       return out.join(" ");
     }
@@ -131,7 +138,7 @@ globalThis.TrustyPageRead = (() => {
       for (const el of fields) {
         // #14496: a select's value is one short option and may equal unrelated text, so it is no part either.
         for (const part of [el.innerText, el.textContent, el.localName === "select" ? null : el.value,
-          el.querySelector?.(undrawn) ? drawnText(el, true) : null]) {
+          dom(el, "querySelector")?.(undrawn) ? drawnText(el, true) : null]) {
           if (typeof part === "string" && part.trim()) parts.add(part).add(part.trim());
         }
       }
@@ -410,9 +417,10 @@ globalThis.TrustyPageRead = (() => {
     function* walk(root, seen = null, hidden = false) {
       for (const el of root.nodeType === 1 ? [root, ...root.querySelectorAll("*")] : root.querySelectorAll("*")) {
         yield el;
-        if (el.shadowRoot) {
-          seen?.entered(el, el.shadowRoot);
-          yield* walk(el.shadowRoot, seen, hidden);
+        const inside = dom(el, "shadowRoot");
+        if (inside) {
+          seen?.entered(el, inside);
+          yield* walk(inside, seen, hidden);
         } else seen?.unentered(el);
         if (el.localName !== "iframe" && el.localName !== "frame") continue;
         const visible = shown(el);
@@ -428,15 +436,16 @@ globalThis.TrustyPageRead = (() => {
     const styleOf = el => el.ownerDocument.defaultView.getComputedStyle(el);
     // The shadow root of `el`; a closed one only where chrome.dom is, so never in a bare page.
     function rootOf(el) {
-      if (el.shadowRoot) return el.shadowRoot;
+      const open = dom(el, "shadowRoot");
+      if (open) return open;
       try { return globalThis.chrome?.dom?.openOrClosedShadowRoot?.(el) ?? null; } catch { return null; }
     }
     // #14812: the slot that draws `node`, or null. assignedSlot is null for a slot in a closed root, so such a root's
     // slots are asked for their nodes, once for each host.
     const closedSlots = new Map();
     function slotOf(node) {
-      const host = node.parentElement;
-      if (node.assignedSlot || !host || host.shadowRoot) return node.assignedSlot ?? null;
+      const host = dom(node, "parentElement"), slot = dom(node, "assignedSlot");
+      if (slot || !host || dom(host, "shadowRoot")) return slot ?? null;
       if (!closedSlots.has(host)) {
         const root = rootOf(host);
         closedSlots.set(host, root && new Map([...root.querySelectorAll("slot")]
@@ -445,8 +454,10 @@ globalThis.TrustyPageRead = (() => {
       return closedSlots.get(host)?.get(node) ?? null;
     }
     // The flat-tree parent of `node`; null for an unslotted child of a shadow host, which is never drawn.
-    const above = node => slotOf(node) ?? (node.parentElement ? rootOf(node.parentElement) ? null : node.parentElement :
-      node.getRootNode().host ?? null);
+    function above(node) {
+      const slot = slotOf(node), parent = dom(node, "parentElement");
+      return slot ?? (parent ? rootOf(parent) ? null : parent : dom(node, "getRootNode")().host ?? null);
+    }
     // #14810: false when `el` is not rendered, where innerText answers the raw text of everything under it. An element
     // with display:contents has no box of its own, so its flat-tree parent answers; an unslotted one is never drawn.
     // `inside` asks for what stands directly in `el`: an element that skips its content is itself rendered (#14812).
@@ -457,11 +468,11 @@ globalThis.TrustyPageRead = (() => {
       while (node.ownerDocument?.defaultView && styleOf(node).display === "contents") {
         if (shut()) return false;
         const parent = above(node);
-        if (!parent) return !node.parentElement;
+        if (!parent) return !dom(node, "parentElement");
         child = node;
         node = parent;
       }
-      if (node.checkVisibility?.() === false) return false;
+      if (dom(node, "checkVisibility")?.() === false) return false;
       if (!inside && !child) return true;
       const css = styleOf(node);
       return !(css.contentVisibility === "hidden" && (/^(i?frame|fieldset|button)$/.test(node.localName) || !/^(inline|ruby|ruby-text|(inline-)?table|table-(row|(row|header|footer)-group))$/.test(css.display))) && !shut();
@@ -477,7 +488,7 @@ globalThis.TrustyPageRead = (() => {
     function guarded(el) {
       for (let node = el; node;) {
         if (secret(node)) return true;
-        node = node.parentElement ?? node.getRootNode().host ?? node.ownerDocument.defaultView?.frameElement;
+        node = dom(node, "parentElement") ?? dom(node, "getRootNode")().host ?? node.ownerDocument.defaultView?.frameElement;
       }
       return false;
     }
@@ -510,26 +521,30 @@ globalThis.TrustyPageRead = (() => {
     // content-visibility:auto skips it. Asks only for the state; the text is neither read nor laid out for this.
     const returned = new WeakSet();
     function offscreen(el) {
-      const text = [...el.childNodes].find(node => node.nodeType === 3 && /\S/.test(node.data) && !returned.has(node));
+      const text = [...dom(el, "childNodes")].find(node => node.nodeType === 3 && /\S/.test(node.data) && !returned.has(node));
       if (!text || ["textarea","canvas","iframe","object","audio","video"].includes(el.localName)) return false;
       const slot = slotOf(text);
       if (!slot && rootOf(el)) return false;
       let box = slot ?? el;
       while (box && styleOf(box).display === "contents") box = above(box);
       if (!box) return false;
-      if (box.checkVisibility?.({contentVisibilityAuto:true}) !== false) {
+      if (dom(box, "checkVisibility")?.({contentVisibilityAuto:true}) !== false) {
         // An element that skips its content is itself visible; then innerText leaves out what stands directly in it.
-        if (styleOf(box).contentVisibility !== "auto" || el.innerText === undefined) return false;
+        const own = dom(el, "innerText");
+        if (styleOf(box).contentVisibility !== "auto" || own === undefined) return false;
         const plain = string => string.replace(/\s+/g, "").toLowerCase();
-        if (slot ? plain(el.innerText).includes(plain(text.data)) : el.innerText.trim()) return false;
+        if (slot ? plain(own).includes(plain(text.data)) : own.trim()) return false;
       }
       return styleOf(slot ?? el).visibility === "visible" && rendered(slot ?? el, true, text) &&
-        !el.closest(UNDRAWN.join()) && !guarded(el) && onPage(el);
+        !dom(el, "closest")(UNDRAWN.join()) && !guarded(el) && onPage(el);
     }
     // The text `node` draws: its innerText, or drawnText where innerText is missing (an SVG) or holds undrawn text.
     // A secret field gives none unless `whole`: its drawn text is neither its innerText nor its textContent (#14812).
-    const shownText = (node, whole = false) => !whole && secret(node) ? "" :
-      node.innerText === undefined || node.querySelector?.(undrawn) ? drawnText(node, whole) : node.innerText;
+    function shownText(node, whole = false) {
+      if (!whole && secret(node)) return "";
+      const text = dom(node, "innerText");
+      return text === undefined || dom(node, "querySelector")?.(undrawn) ? drawnText(node, whole) : text;
+    }
     // #14810: the text drawn under `parent`, read node by node, since a shadow root has no innerText. The caller
     // removes what repeats a secret of any root, from the whole text of this one. `box` is the element that draws
     // `parent`: a shadow root's host, else `parent` itself.
@@ -540,8 +555,9 @@ globalThis.TrustyPageRead = (() => {
       let out = "", last = "", gap = false;
       const put = text => { if (text) { out += text; last = text.at(-1); } gap = false; };
       const inline = text => put(/\s/.test(last) ? text.trimStart() : gap && !/^\s/.test(text) ? " " + text : text);
-      for (const node of parent.childNodes) {
-        if (node.nodeType === 3) {
+      for (const node of dom(parent, "childNodes")) {
+        const type = dom(node, "nodeType");
+        if (type === 3) {
           const range = node.ownerDocument.createRange();
           range.selectNodeContents(node);
           const slot = slotOf(node);
@@ -555,7 +571,7 @@ globalThis.TrustyPageRead = (() => {
           if (/^(pre|break)/.test(css.whiteSpace)) put(node.data); else inline(node.data.replace(/\s+/g, " "));
           continue;
         }
-        if (node.nodeType !== 1 || ["style","script","template","noscript"].includes(node.localName)) continue;
+        if (type !== 1 || ["style","script","template","noscript"].includes(node.localName)) continue;
         if (UNDRAWN.includes(node.localName)) {
           const text = usedText(node, whole);
           if (text) inline(text);
