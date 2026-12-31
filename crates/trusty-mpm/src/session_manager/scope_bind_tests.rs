@@ -154,7 +154,7 @@ async fn spawn_registers_the_pane_root_and_the_spawn_time_palace() {
         .status()
         .is_ok_and(|s| s.success())
         && std::process::Command::new("git")
-            .args(["remote", "add", "origin", "git@github.com:other/b.git"])
+            .args(["remote", "add", "origin", "https://example.com/other/b.git"])
             .current_dir(project.path())
             .status()
             .is_ok_and(|s| s.success());
