@@ -29,9 +29,14 @@
 #     *.bak-*        the owner's backups of earlier hand-copied deploys
 #   Only after every tree is copied does it write the sha and a newline to
 #   <dest>/SOURCE_SHA (through a temp file and mv), so the sha names the whole
-#   src-root, and runs
-#     launchctl kickstart -k gui/<uid>/com.bobmatnyc.ta-chat
-#   unless --no-restart. --dry-run prints the rsync plan
+#   src-root, and, unless --no-restart, restarts gui/<uid>/com.bobmatnyc.ta-chat
+#   gracefully (#14797): `launchctl kill TERM`, a wait of up to
+#   STOP_WAIT_SECS (default 20, env TA_CHAT_STOP_WAIT_SECS) for the old pid
+#   to leave `launchctl print`, then a plain `launchctl kickstart` and a
+#   check for a new pid. An old pid still there after the wait prints
+#   HUNG pid=<pid> and exits 1 with no further signal; a new pid from
+#   KeepAlive during the wait counts as restarted; a job not running gets
+#   the kickstart only. --dry-run prints the rsync plan
 #   (--dry-run --itemize-changes) and the steps it would take, and changes
 #   nothing in <dest>. <dest> must already hold a server.py, so a wrong
 #   --dest cannot be emptied by --delete. The temp dir is removed on exit.
@@ -131,7 +136,47 @@ done <<< "$TREES_OUT"
 RSYNC=(rsync -a --delete
   --exclude 'test_*.py' --exclude '__pycache__/' --exclude '/.run/'
   --exclude '/SOURCE_SHA' --exclude '*.bak-*')
-KICK=(launchctl kickstart -k "gui/$(id -u)/$LABEL")
+# See #14797: graceful stop and start (TERM, bounded wait, plain kickstart).
+JOB="gui/$(id -u)/$LABEL"
+STOP=(launchctl kill TERM "$JOB")
+KICK=(launchctl kickstart "$JOB")
+STOP_WAIT_SECS="${TA_CHAT_STOP_WAIT_SECS:-20}"
+START_WAIT_SECS=10
+case "$STOP_WAIT_SECS" in ''|*[!0-9]*) die "TA_CHAT_STOP_WAIT_SECS must be whole seconds, got: $STOP_WAIT_SECS" 2 ;; esac
+
+# job_pid: the job's pid from `launchctl print`; empty when it is not running.
+job_pid() {
+  { launchctl print "$JOB" 2>/dev/null || true; } | awk '$1 == "pid" && $2 == "=" { print $3; exit }'
+}
+
+# restart: stop the running pid with TERM, wait, start; exits 1 on a hung pid.
+restart() {
+  local old new waited=0
+  old="$(job_pid)"
+  if [ -n "$old" ]; then
+    "${STOP[@]}" || die "copied, but ${STOP[*]} failed"
+    while new="$(job_pid)"; [ "$new" = "$old" ]; do
+      if [ "$waited" -ge "$STOP_WAIT_SECS" ]; then
+        echo "HUNG pid=$old"
+        die "pid $old still running ${STOP_WAIT_SECS}s after TERM; not restarted"
+      fi
+      sleep 1
+      waited=$((waited + 1))
+    done
+    if [ -n "$new" ]; then
+      echo "restarted $LABEL by KeepAlive: pid $old -> $new"
+      return 0
+    fi
+  fi
+  "${KICK[@]}" || die "copied, but ${KICK[*]} failed"
+  waited=0
+  while new="$(job_pid)"; [ -z "$new" ] || [ "$new" = "$old" ]; do
+    [ "$waited" -lt "$START_WAIT_SECS" ] || die "${KICK[*]} gave no new pid within ${START_WAIT_SECS}s"
+    sleep 1
+    waited=$((waited + 1))
+  done
+  echo "restarted $LABEL: pid ${old:-none} -> $new"
+}
 
 if [ "$DRY" -eq 1 ]; then
   echo "dry run: $SHA -> $ROOT"
@@ -143,7 +188,13 @@ if [ "$DRY" -eq 1 ]; then
     "${RSYNC[@]}" --dry-run --itemize-changes "$TMP/$tree/" "$to/"
   done
   echo "would write $SHA to $DEST/SOURCE_SHA"
-  if [ "$RESTART" -eq 1 ]; then echo "would run: ${KICK[*]}"; else echo "would not restart (--no-restart)"; fi
+  if [ "$RESTART" -eq 1 ]; then
+    echo "would run: ${STOP[*]} (if the job is running)"
+    echo "would wait up to ${STOP_WAIT_SECS}s for the old pid to exit; still there: print HUNG pid=<pid>, exit 1"
+    echo "would run: ${KICK[*]} (unless KeepAlive already started a new pid), then check for a new pid"
+  else
+    echo "would not restart (--no-restart)"
+  fi
   exit 0
 fi
 
@@ -155,8 +206,7 @@ printf '%s\n' "$SHA" > "$DEST/.SOURCE_SHA.tmp"
 mv -f "$DEST/.SOURCE_SHA.tmp" "$DEST/SOURCE_SHA"
 echo "deployed $SHA to $ROOT: ${TREES[*]}"
 if [ "$RESTART" -eq 1 ]; then
-  "${KICK[@]}" || die "copied, but ${KICK[*]} failed"
-  echo "restarted $LABEL"
+  restart
 else
   echo "not restarted (--no-restart)"
 fi
