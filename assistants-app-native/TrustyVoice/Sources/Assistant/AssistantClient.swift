@@ -18,6 +18,8 @@ struct AssistantClient: Sendable {
     struct Malformed: Error {}
 
     let session: NativeSession
+    /// The app that sends the turns, one of the names in `ClientSurface` of the assistant.
+    var surface = "ios"
 
     /// The assistant that the Mac names as `default`.
     func defaultAssistant() async throws -> String {
@@ -38,13 +40,15 @@ struct AssistantClient: Sendable {
     func post(_ text: String, to chat: VoiceChat) async throws -> String {
         struct Reply: Decodable { struct Thread: Decodable { let id: String }; let turn_id: String; let thread: Thread }
         let reply: Reply = try await send(["assistants", chat.assistant, "chat", "turn"],
-                                          body: ["text": text, "thread_id": chat.thread, "client_surface": "ios"])
+                                          body: ["text": text, "thread_id": chat.thread, "client_surface": surface])
         guard reply.thread.id == chat.thread, reply.turn_id.wholeMatch(of: /turn_[0-9a-f]{16}/) != nil else { throw Malformed() }
         return reply.turn_id
     }
 
     /// Runs the turn and returns the whole answer. Leaving the stream does not stop the assistant; `stop` does.
-    func answer(to turn: String, in chat: VoiceChat) async throws -> String {
+    /// `growing` gets the answer so far each time it grows. It is not finished here.
+    func answer(to turn: String, in chat: VoiceChat,
+                growing: AsyncThrowingStream<String, any Error>.Continuation? = nil) async throws -> String {
         struct Event: Decodable { var text: String?; var error: String? }
         // The Mac sends a sign of life every 5 s, so a minute of silence means that the connection is gone.
         var request = URLRequest(url: url(["assistants", chat.assistant, "chat", "stream", turn]),
@@ -60,7 +64,10 @@ struct AssistantClient: Sendable {
                 kind = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
             } else if line.hasPrefix("data:") {
                 switch kind {
-                case "chunk": text += try JSONDecoder().decode(Event.self, from: Data(line.dropFirst(5).utf8)).text ?? ""
+                case "chunk":
+                    let new = try JSONDecoder().decode(Event.self, from: Data(line.dropFirst(5).utf8)).text ?? ""
+                    text += new
+                    if !new.isEmpty { growing?.yield(text) }
                 case "failure":
                     // After the answer it only says that the Mac could not save it.
                     guard text.isEmpty else { return text }

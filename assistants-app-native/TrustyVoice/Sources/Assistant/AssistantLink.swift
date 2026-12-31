@@ -65,6 +65,7 @@ final class AssistantLink {
     @ObservationIgnored private let configuration: () -> URLSessionConfiguration
     @ObservationIgnored private let pollPause: Duration
     @ObservationIgnored private let clock: SignInClock
+    @ObservationIgnored private let surface: String
     @ObservationIgnored private var attempt = UUID()
     @ObservationIgnored private var context: LAContext?
     @ObservationIgnored private var handshake: SessionTransport?
@@ -78,12 +79,14 @@ final class AssistantLink {
          authorize: @escaping @MainActor (LAContext) async throws -> Void = AssistantLink.confirmOwner,
          configuration: @escaping () -> URLSessionConfiguration = { .ephemeral },
          pollPause: Duration = .seconds(1),
-         clock: SignInClock = .live) {
+         clock: SignInClock = .live,
+         surface: String = "ios") {
         self.store = store
         self.authorize = authorize
         self.configuration = configuration
         self.pollPause = pollPause
         self.clock = clock
+        self.surface = surface
         do { show(try store.load()) } catch {
             // Never act as if unpaired: there may be a pairing that cannot be read now.
             phase = .locked
@@ -265,7 +268,8 @@ final class AssistantLink {
 
     /// Sends the text and returns the assistant's answer. Cancelling the calling task, or `cancelTurn`, also stops
     /// the assistant on the Mac. One turn at a time: the next one waits, also while the one before it is cancelled.
-    func ask(_ text: String) async throws -> String {
+    /// `growing` gets the answer so far each time it grows.
+    func ask(_ text: String, growing: AsyncThrowingStream<String, any Error>.Continuation? = nil) async throws -> String {
         guard !SpokenApproval.matches(text) else { throw LinkError.approval }
         guard let session else { throw notConnected }
         let id = UUID()
@@ -277,7 +281,7 @@ final class AssistantLink {
             } catch { throw LinkError.cancelledBeforeSending }
             // Never to another session than the one it was meant for.
             guard self.session === session else { throw notConnected }
-            return try await turn(text, session)
+            return try await turn(text, session, growing)
         }
         asks.append(Ask(id: id, task: task))
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
@@ -340,8 +344,9 @@ final class AssistantLink {
 
     private var notConnected: LinkError { phase == .unpaired ? .unpaired : .locked }
 
-    private func turn(_ text: String, _ session: NativeSession) async throws -> String {
-        let client = AssistantClient(session: session)
+    private func turn(_ text: String, _ session: NativeSession,
+                      _ growing: AsyncThrowingStream<String, any Error>.Continuation?) async throws -> String {
+        let client = AssistantClient(session: session, surface: surface)
         let chat = try await prepare(client)
         // In its own task: a cancel must not lose the id of the turn, which the cancel on the Mac needs.
         let id: String
@@ -363,7 +368,7 @@ final class AssistantLink {
         } catch { throw LinkError.notConfirmed }
         do {
             try Task.checkCancellation()
-            return try await client.answer(to: id, in: chat)
+            return try await client.answer(to: id, in: chat, growing: growing)
         } catch {
             if Task.isCancelled { throw await stop(id, in: chat, client) }
             if let error = error as? LinkError { throw error }
