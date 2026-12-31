@@ -202,7 +202,9 @@ class DailyLimit(test_mobile_gateway.GatewayHarness):
 
     def assertLimited(self, reply, spent=0.024, limit=0.024):
         self.assertEqual(reply[0], 429)
-        resets = datetime.datetime(2026, 3, 5).astimezone().isoformat(timespec="seconds")
+        # The next local midnight after the ledger's day, in this host's zone, as the gateway computes it.
+        tomorrow = self.ledger.today() + datetime.timedelta(days=1)
+        resets = datetime.datetime.combine(tomorrow, datetime.time()).astimezone().isoformat(timespec="seconds")
         self.assertEqual({key: reply[1][key] for key in ("code", "spent_today_usd", "limit_usd", "resets_at")},
                          {"code": "marin_daily_limit", "spent_today_usd": spent, "limit_usd": limit,
                           "resets_at": resets})
@@ -210,13 +212,16 @@ class DailyLimit(test_mobile_gateway.GatewayHarness):
 
     def test_start_below_the_limit_and_refused_above_it(self):
         self.limit(0.024)
+        self.assertEqual(self.ledger.today(), datetime.date(2026, 3, 4))
         self.ledger.record(30.0, {})
         status, body = self.start()
         self.assertEqual((status, body["expires_after_idle_s"]), (200, 600))
         self.assertRegex(body["id"], r"^[0-9a-f]{32}$")
         self.assertNotEqual(self.start()[1]["id"], body["id"])  # ids are never reused
         self.ledger.record(30.0, {})
-        self.assertLimited(self.start())
+        reply = self.start()
+        self.assertLimited(reply)
+        self.assertTrue(reply[1]["resets_at"].startswith("2026-03-05T00:00:00"), reply[1]["resets_at"])
         self.assertEqual(self.request("POST", self.START)[0], 401)
 
     def test_a_live_conversation_is_never_refused_for_the_limit(self):
