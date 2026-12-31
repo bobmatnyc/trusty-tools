@@ -270,6 +270,23 @@ class DailyLimit(test_mobile_gateway.GatewayHarness):
         self.assertEqual(self.speak()[1]["code"], "marin_usage_unavailable")
         self.assertAdmitted(self.speak(conversation))
 
+    def test_an_unsaved_count_refuses_new_requests_until_it_is_saved(self):
+        """A failed save keeps the cost in memory; new requests get 503 until the next save adds it (#14837)."""
+        self.limit(1)
+        conversation = self.start()[1]["id"]
+        self.ledger.record(30.0, {"output_tokens": 2})
+        with patch("marin_usage.tempfile.mkstemp", side_effect=OSError("No space left on device")), \
+                patch("sys.stderr"):
+            marin_usage.count_use(MagicMock(server=self.server), 60 * 48000, {"output_tokens": 5})
+            self.assertEqual(self.speak()[1]["code"], "marin_usage_unavailable")
+            status, body = self.start()
+            self.assertEqual((status, body["code"]), (503, "marin_usage_unavailable"))
+            self.assertAdmitted(self.speak(conversation))
+        self.assertAdmitted(self.speak())  # the store took the save again
+        today = self.ledger.report()["today"]
+        self.assertEqual((today["sessions"], today["seconds"], today["usage"]), (2, 90.0, {"output_tokens": 7}))
+        self.assertEqual(self.start()[0], 200)
+
     def test_prepare_is_not_a_conversation(self):
         self.limit(0.024)
         self.ledger.record(60.0, {})

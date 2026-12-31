@@ -281,6 +281,8 @@ class Gateway(BaseHTTPRequestHandler):
     speech_limit = 1024 * 1024
 
     def speak(self, body):
+        # #14837: the panel is a client without a conversation id by design: this gateway has no
+        # /api/speech/conversation route, so each of its speech requests is checked as a new start.
         return marin_speech.serve(self, body)
 
     def may_deliver(self):

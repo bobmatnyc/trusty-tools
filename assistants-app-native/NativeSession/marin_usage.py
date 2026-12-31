@@ -158,6 +158,8 @@ class Ledger:
         self.today, self.clock = today, clock
         # The live conversations this process has seen: running ones go on while the file is unreadable.
         self.live, self.memory = {}, threading.Lock()
+        # #14837: use whose save failed; added at the next save, and new requests are refused until then.
+        self.unsaved = {"sessions": 0, "seconds": 0, "usage": {}}
 
     def lock(self):
         self.folder.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -207,21 +209,43 @@ class Ledger:
         """Add one session of `seconds` spoken and its `usage` numbers to today's total.
 
         Precondition: `seconds` is finite and not negative; `usage` maps field names to ints.
-        Postcondition: today's `sessions` grew by one and `seconds` by `seconds`; at most MAX_DAYS days remain.
+        Postcondition: today's `sessions` grew by one and `seconds` by `seconds`, plus any `unsaved` use, which
+        is then zero; at most MAX_DAYS days remain. When the file cannot be read or saved, the session is added
+        to `unsaved` instead and the error is raised: the cost is never dropped.
         """
         number(seconds, 0)
         if not isinstance(usage, dict) or any(type(n) is not int or n < 0 for n in usage.values()):
             raise ValueError("Invalid usage")
+        with self.memory:
+            self.unsaved["sessions"] += 1
+            self.unsaved["seconds"] += seconds
+            add_usage(self.unsaved["usage"], usage)
+        self.save()
+
+    def save(self):
+        """Add the `unsaved` use to today's total in the file; on success `unsaved` is zero, else it is kept."""
         with self.lock():
+            with self.memory:
+                pending = {"sessions": self.unsaved["sessions"], "seconds": self.unsaved["seconds"],
+                           "usage": dict(self.unsaved["usage"])}
+            if not pending["sessions"]:
+                return
             state = self.read()
             days = state["days"]
             day = days.setdefault(self.today().isoformat(), {"sessions": 0, "seconds": 0, "usage": {}})
-            day["sessions"] += 1
-            day["seconds"] += seconds
-            for name, count in usage.items():
+            day["sessions"] += pending["sessions"]
+            day["seconds"] += pending["seconds"]
+            for name, count in pending["usage"].items():
                 if name in day["usage"] or len(day["usage"]) < MAX_FIELDS:
                     day["usage"][name] = day["usage"].get(name, 0) + count
             self.write({name: days[name] for name in sorted(days)[-MAX_DAYS:]}, state["conversations"])
+            with self.memory:  # only this process adds to `unsaved`, and never under the file lock
+                self.unsaved["sessions"] -= pending["sessions"]
+                self.unsaved["seconds"] -= pending["seconds"]
+                for name, count in pending["usage"].items():
+                    self.unsaved["usage"][name] -= count
+                    if not self.unsaved["usage"][name]:
+                        del self.unsaved["usage"][name]
 
     def current(self, state, now):
         """The conversations of `state` that had a request in the last IDLE seconds."""
@@ -231,11 +255,13 @@ class Ledger:
         """Raise Refused when today's estimated spend reached the limit; OSError or ValueError when it is unknown.
 
         An unset limit reads nothing, so a request without a conversation works as before the limit existed.
+        With a limit set, use whose save failed is saved first; while that fails, every new request is refused.
         """
         settings = self.settings()
         limit = settings["spend_limit_usd"]
         if limit is None:
             return
+        self.save()  # #14837: an unsavable count refuses new requests, never admits them below a stale total
         with self.lock():
             day = self.load().get(self.today().isoformat(), {"seconds": 0})
         spent = round(day["seconds"] / 60 * settings["price_per_minute_usd"], 4)
@@ -411,6 +437,8 @@ def admit(handler, conversation):
     if not (isinstance(conversation, str) and CONVERSATION.fullmatch(conversation)):
         conversation = None
     try:
+        # Set on every request: a keep-alive handler must not carry an earlier request's conversation.
+        handler.marin_conversation = None
         if ledger.admit(conversation, device(handler)) is True:
             handler.marin_conversation = conversation
     except Refused as refusal:
