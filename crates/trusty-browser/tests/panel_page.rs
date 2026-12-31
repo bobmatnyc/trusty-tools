@@ -7,6 +7,8 @@
 mod common;
 #[path = "panel_page/env.rs"]
 mod env;
+#[path = "panel_page/replies.rs"]
+mod replies;
 
 use env::*;
 use serde_json::{Value, json};

@@ -304,7 +304,7 @@ pub fn page_frame() -> Value {
 }
 
 /// The worker's answer to `page_tab` on the synthetic page.
-fn probed() -> Value {
+pub fn probed() -> Value {
     json!({"access": true, "document": DOCUMENT, "origin": ORIGIN, "title": TITLE})
 }
 

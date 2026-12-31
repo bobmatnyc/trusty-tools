@@ -135,6 +135,7 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
             };
             // #14102: outside the journal and the audit, so a retry does not repeat it.
             let response = core.headers.tell(session.id, response);
+            let response = crate::panel_pages::marked(&request, response); // #14813: page data.
             if write_frame(&mut writer, &response).await.is_err() {
                 break;
             }
