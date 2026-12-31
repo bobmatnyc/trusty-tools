@@ -12,12 +12,23 @@ use super::support::{Bed, FAR};
 use crate::engine::palace::Drawer;
 use crate::engine::retrieval::embedder::shared_embedder;
 use crate::engine::retrieval::handle::PalaceHandle;
+use crate::engine::retrieval::l1::FIRST_MATCH_LAYER;
 use crate::engine::retrieval::layers::recall_across_palaces_reporting;
 
 async fn ask(handles: &[Arc<PalaceHandle>], request: &RecallRequest) -> CheckedPalaces {
     let embedder = shared_embedder().await.expect("embedder");
     let policy = Replaced::LeaveOut;
     recall_all(handles, &embedder, request, policy, Budgets::default()).await
+}
+
+/// How many of `layers` are query matches (mm-T0r).
+fn matches_in(layers: &[u8]) -> usize {
+    layers.iter().filter(|l| **l >= FIRST_MATCH_LAYER).count()
+}
+
+/// How many of `layers` are the L0 identity row.
+fn identity_rows(layers: &[u8]) -> usize {
+    layers.iter().filter(|l| **l == 0).count()
 }
 
 /// The same drawer is in both palaces: it is one memory.
@@ -34,7 +45,10 @@ async fn a_drawer_in_two_palaces_is_counted_and_shown_once() {
 
     let got = ask(&[a, b], &RecallRequest::new("#5290", 10)).await;
     let ids: Vec<_> = got.hits.iter().map(|(_, h)| h.result.drawer.id).collect();
-    assert_eq!(ids.len(), 10);
+    // mm-T0r: `top_k` counts the matches; the identity row follows them once.
+    let layers: Vec<u8> = got.hits.iter().map(|(_, h)| h.result.layer).collect();
+    assert_eq!(matches_in(&layers), 10, "{layers:?}");
+    assert_eq!(identity_rows(&layers), 1, "{layers:?}");
     assert_eq!(ids.iter().filter(|i| **i == id).count(), 1);
     assert!(ids[..2].contains(&id) && ids[..2].contains(&other));
     let report = got.text_search.expect("a report");
@@ -126,7 +140,10 @@ async fn the_older_cross_palace_function_finds_the_holder() {
         let handles = [Arc::clone(&a), Arc::clone(&b)];
         let got = recall_across_palaces_reporting(&handles, &embedder, "#5290", 10, false).await;
         let got = got.expect("recall").results;
-        assert_eq!(got.len(), 10);
+        // mm-T0r: `top_k` counts the matches; the identity row appears once.
+        let layers: Vec<u8> = got.iter().map(|r| r.result.layer).collect();
+        assert_eq!(matches_in(&layers), 10, "on={on}: {layers:?}");
+        assert_eq!(identity_rows(&layers), 1, "on={on}: {layers:?}");
         assert_eq!(got[0].result.drawer.id == holder, on);
         assert_eq!(got.iter().any(|r| r.result.drawer.id == holder), on);
     }

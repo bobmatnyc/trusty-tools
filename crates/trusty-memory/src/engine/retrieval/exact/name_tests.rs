@@ -170,7 +170,7 @@ async fn s6_every_literal_keeps_a_place() {
 #[tokio::test]
 async fn with_the_switch_off_recall_is_unchanged() {
     use crate::engine::retrieval::embedder::shared_embedder;
-    use crate::engine::retrieval::l1::merge_lane;
+    use crate::engine::retrieval::l1::{FIRST_MATCH_LAYER, keep_matches, merge_lane};
     use crate::engine::retrieval::layers::{recall, recall_deep, retrieve_l2, retrieve_l3};
     use crate::engine::retrieval::scope::RecallScope;
 
@@ -185,21 +185,38 @@ async fn with_the_switch_off_recall_is_unchanged() {
 
     let asked = bed.ask().await;
     assert!(asked.text_search.is_none(), "nothing was looked up");
+    // mm-T0r: the hits are the matches; the L0/L1 rows are the context.
+    let asked_context: Vec<_> = asked.context.iter().map(|h| row(&h.result)).collect();
     let asked: Vec<_> = asked.hits.iter().map(|h| row(&h.result)).collect();
     let lane = retrieve_l2(handle, embedder, "#5290", None, 10).await;
-    let want = merge_lane(handle, &RecallScope::All, lane.expect("l2"));
-    let want: Vec<_> = want.iter().take(10).map(row).collect();
+    let mut want = merge_lane(handle, &RecallScope::All, lane.expect("l2"));
+    // mm-T0r: `top_k` query matches, and every L0/L1 row beside them.
+    keep_matches(&mut want, 10);
+    let want_matches: Vec<_> = want
+        .iter()
+        .filter(|r| r.layer >= FIRST_MATCH_LAYER)
+        .map(row)
+        .collect();
+    let want_context: Vec<_> = want
+        .iter()
+        .filter(|r| r.layer < FIRST_MATCH_LAYER)
+        .map(row)
+        .collect();
+    let want: Vec<_> = want.iter().map(row).collect();
     let plain = recall(handle, embedder, "#5290", 10).await.expect("recall");
     assert!(plain.iter().all(|r| r.drawer.id != holder));
     assert_eq!(plain.iter().map(row).collect::<Vec<_>>(), want);
-    assert_eq!(asked, want);
+    assert_eq!(want_matches.len(), 10, "ten matches: {want:?}");
+    assert_eq!(asked, want_matches);
+    assert_eq!(asked_context, want_context);
 
     let lane = retrieve_l3(handle, embedder, "#5290", None, 10).await;
-    let want = merge_lane(handle, &RecallScope::All, lane.expect("l3"));
+    let mut want = merge_lane(handle, &RecallScope::All, lane.expect("l3"));
+    keep_matches(&mut want, 10);
     let deep = recall_deep(handle, embedder, "#5290", 10).await;
     assert_eq!(
         deep.expect("deep").iter().map(row).collect::<Vec<_>>(),
-        want.iter().take(10).map(row).collect::<Vec<_>>()
+        want.iter().map(row).collect::<Vec<_>>()
     );
 
     // One call can turn it on without the palace.

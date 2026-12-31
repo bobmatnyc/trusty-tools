@@ -594,7 +594,7 @@ async fn a_bm25_only_match_takes_the_one_slot_while_warming() {
                 assert!(ids.is_empty(), "{tool}: no lane, no match: {result:#}");
             }
             assert!(
-                result["context"].as_array().expect("context").len() >= 1,
+                !result["context"].as_array().expect("context").is_empty(),
                 "{tool} lane={with_lane}: the essential rows are delivered: {result:#}"
             );
         }
