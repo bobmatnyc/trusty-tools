@@ -21,6 +21,7 @@ sys.dont_write_bytecode = True
 # The app starts this script in isolated Python mode.
 sys.path.append(str(Path(__file__).resolve().parent))
 import marin_speech
+import marin_usage
 import upstream_peer
 
 from cryptography.exceptions import InvalidSignature
@@ -500,6 +501,8 @@ def main():
         "ta-session-v1", challenge, enrolled["uid"], grant["key"]]))
     with ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as server:
         server.prepared_voice = marin_speech.PreparedVoice()
+        # #14837: the phone gateway's state folder; its GET /api/speech/usage reads this count too.
+        server.marin_usage = marin_usage.Ledger(Path.home() / "Library/Application Support/Trusty Mobile Gateway")
         server.owner_admin = not phone
         if sys.argv[1:] == ["--mac-unlock"]:
             server.mac_owner_file = Path.home() / "Library/Application Support/Trusty Mobile Gateway/owner-token"

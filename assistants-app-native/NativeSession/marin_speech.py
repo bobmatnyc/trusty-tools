@@ -18,6 +18,7 @@ sys.path.append(str(Path(__file__).resolve().parent))  # the worker runs this fi
 from speech_pauses import ABBREVIATIONS, pause_parts, without_quotes  # noqa: E402, F401
 from spoken_numbers import (AMOUNT, CLOCK, MONEY, ORDINAL, ORDINALS, OUTSIDE, PLAIN, TENS, UNITS,  # noqa: E402, F401
                             cardinals, number_phrases, simple_pieces, spoken_number, with_unit)
+from marin_usage import UsageTally, add_usage, count_use, send_usage  # noqa: E402 - #14837
 
 MODEL = "gpt-realtime-2.1-mini"
 TM = Path.home() / ".cargo/bin/tm"
@@ -320,22 +321,25 @@ def worker(fd):
             finally:
                 os._exit(0)  # dedicated worker; the OS closes the provider socket
 
-        produced = False
+        produced, tally = False, None
         try:
             with provider_connection() as ws:
+                tally = UsageTally(ws)
                 with channel.makefile("rb") as reader:
                     raw = reader.readline(1024 * 1024 + 2)
                 if not raw:
                     return
                 request = json.loads(raw)
                 threading.Thread(target=watch_peer, daemon=True).start()
-                for event in render(ws, request["text"], request.get("controls")):
+                for event in render(tally, request["text"], request.get("controls")):
                     channel.sendall(line(event))
                     produced = True
+            send_usage(channel, tally)
             channel.sendall(line({"done": True}))
         except Exception as error:
             reason = (error.reason if isinstance(error, SpeechFailure)
                       else "timed_out" if isinstance(error, TimeoutError) else "worker_failed")
+            send_usage(channel, tally)  # #14837: a failed session still counts what it used
             channel.sendall(line({"error": INTERRUPTED if produced else UNAVAILABLE, "reason": reason}))
 
 
@@ -497,7 +501,7 @@ def serve(handler, body):
     started = done = False
     proc = None
     begun = time.monotonic()
-    reason, status, frames, audio_bytes, skipped = "other", None, 0, 0, 0
+    reason, status, frames, audio_bytes, skipped, usage = "other", None, 0, 0, 0, {}
     try:
         prepared = getattr(handler.server, "prepared_voice", None)
         relay, proc = (prepared.take() if prepared else None) or open_worker()
@@ -534,6 +538,9 @@ def serve(handler, body):
                     frame = bytes(buffer[:end + 1])
                     del buffer[:end + 1]
                     event = json.loads(frame)
+                    if "usage" in event:
+                        add_usage(usage, event["usage"])  # #14837: counted here, never sent to the client
+                        continue
                     if not handler.may_deliver():
                         return
                     if event.get("error"):
@@ -576,6 +583,7 @@ def serve(handler, body):
         if not done:
             log_end(reason, status, begun, len(text), frames, audio_bytes, skipped)
         if proc is not None:
+            count_use(handler, audio_bytes, usage)  # #14837: also a session that failed midway
             # Peer EOF releases the worker (including its live provider socket).
             # Give tm time to close the grant before terminating a stuck launcher.
             try:
