@@ -5,6 +5,7 @@ import os
 /// What: an `AVAudioEngine` with voice processing, a microphone tap and a player. Each `start` builds a
 /// new engine. The capture's queue and the conversation's queue both call it, so a lock guards the
 /// engine; the player's callbacks take only the lock of `waiting`, because stopping the player waits for them.
+/// On a Mac a start that fails with voice processing is tried once more with the other `VoiceSetup`.
 /// Test: `anIdleEngineRefusesAudio`. The rest needs a real device; the simulator can abort the process
 /// when it opens the microphone.
 final class VoiceEngine: CaptureSource, @unchecked Sendable {
@@ -32,6 +33,9 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
     private let delays = OSAllocatedUnfairLock(initialState: VoiceLatency())
     var latency: VoiceLatency { delays.withLock { $0 } }
     private let outputs = MacOutput()
+    /// How the two sides of the voice unit are set. Guarded by lock.
+    private var setup = VoiceSetup.unitFormat
+    private let log = Logger(subsystem: "TrustyVoiceKit", category: "conversation")
     var output: VoiceOutput { outputs.current }
     #endif
 
@@ -58,15 +62,28 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
     func start(_ receive: @escaping @Sendable (SourceEvent) -> Void) throws {
         lock.lock()
         defer { lock.unlock() }
-        processingFailure = nil
-        let engine = AVAudioEngine()
-        self.engine = engine
         self.receive = receive
         isPaused = false
         #if os(macOS)
         // Without an output the engine can raise an uncatchable exception.
         if case .noOutput(let name) = outputs.readNow().problem { throw UnheardReply.noOutput(name) }
+        setup = .unitFormat
+        do { try open(receive) } catch {
+            guard processingFailure != nil else { throw error }
+            closeEngine()
+            setup = .oneChannel
+            try open(receive)
+        }
+        #else
+        try open(receive)
         #endif
+    }
+
+    /// One try with a new engine. Call with the lock held.
+    private func open(_ receive: @escaping @Sendable (SourceEvent) -> Void) throws {
+        processingFailure = nil
+        let engine = AVAudioEngine()
+        self.engine = engine
         try policy.activateShared()
         if echo == .systemRemoval {
             do {
@@ -74,6 +91,9 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
                 guard engine.inputNode.isVoiceProcessingEnabled else { throw VoiceProcessingOff() }
             } catch {
                 processingFailure = error
+                #if os(macOS)
+                logFormats(engine, error)
+                #endif
                 throw error
             }
             #if os(macOS)
@@ -95,7 +115,10 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
         do { try run(engine, receive) } catch {
             #if os(macOS)
             // The Mac says only here that its microphone and speaker do not work together with voice processing.
-            if echo == .systemRemoval, !(error is MicrophoneSource.Failure) { processingFailure = error }
+            if echo == .systemRemoval, !(error is MicrophoneSource.Failure) {
+                processingFailure = error
+                logFormats(engine, error)
+            }
             #endif
             throw error
         }
@@ -126,18 +149,47 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
         defer { lost.forEach { $0(false) } }
         lock.lock()
         defer { lock.unlock() }
-        guard let engine else { return }
+        receive = nil
+        guard engine != nil else { return }
+        closeEngine()
+        isPaused = false
+        try policy.releaseShared()
+    }
+
+    /// Call with the lock held.
+    private func closeEngine() {
         if let configuration { NotificationCenter.default.removeObserver(configuration) }
         configuration = nil
         session = nil
-        receive = nil
+        guard let engine else { return }
         if player.engine != nil { player.stop() }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         self.engine = nil
-        isPaused = false
-        try policy.releaseShared()
     }
+
+    #if os(macOS)
+    /// The engine must be stopped. The connection is made anew at each start, because a new device can bring other formats.
+    /// Returns the format for the tap.
+    private func matchSides(of engine: AVAudioEngine) -> AVAudioFormat? {
+        let formats = setup.formats(hardware: .init(engine.inputNode.inputFormat(forBus: 0)),
+                                    unit: .init(engine.inputNode.outputFormat(forBus: 0)))
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: formats.speaker.audioFormat)
+        return formats.microphone?.audioFormat
+    }
+
+    /// Numbers only, never what was said.
+    private func logFormats(_ engine: AVAudioEngine, _ error: any Error) {
+        let microphone = SoundFormat(engine.inputNode.outputFormat(forBus: 0)), speaker = SoundFormat(engine.outputNode.inputFormat(forBus: 0))
+        let devices = "\(SoundFormat(engine.inputNode.inputFormat(forBus: 0))) and \(SoundFormat(engine.outputNode.outputFormat(forBus: 0)))"
+        let cause = error as NSError
+        log.error("""
+            Echo removal did not start, set-up \(String(describing: self.setup), privacy: .public), \(cause.domain, privacy: .public) \
+            \(cause.code, privacy: .public). App side: microphone \(microphone.description, privacy: .public), \
+            speaker \(speaker.description, privacy: .public). Devices: \(devices, privacy: .public).
+            """)
+    }
+    #endif
 
     /// Call with the lock held.
     private func run(_ engine: AVAudioEngine, _ receive: @escaping @Sendable (SourceEvent) -> Void) throws {
@@ -145,10 +197,16 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
         let hardware = input.outputFormat(forBus: 0)
         // installTap raises an uncatchable exception on an empty format.
         guard hardware.sampleRate > 0, hardware.channelCount > 0 else { throw MicrophoneSource.Failure.noInput }
+        #if os(macOS)
+        guard input.inputFormat(forBus: 0).sampleRate > 0 else { throw MicrophoneSource.Failure.noInput }
+        let tapFormat = echo == .systemRemoval ? matchSides(of: engine) : nil
+        #else
+        let tapFormat: AVAudioFormat? = nil
+        #endif
         let drainer = TailDrain()
         self.drainer = drainer
         // Short buffers notice the user sooner. The system may choose a longer one.
-        input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(hardware.sampleRate / 50), format: nil) {
+        input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(hardware.sampleRate / 50), format: tapFormat) {
             @Sendable [echo, waiting, mute, clock] buffer, time in
             guard let copy = Self.firstChannel(of: buffer) else { return }
             if echo == .noInterruption {
@@ -237,3 +295,11 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
         }
     }
 }
+
+#if os(macOS)
+private extension SoundFormat {
+    init(_ format: AVAudioFormat) { self.init(rate: format.sampleRate, channels: format.channelCount) }
+    /// Float samples, one block for each channel. `VoiceSetup` gives one or two channels only.
+    var audioFormat: AVAudioFormat? { AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels) }
+}
+#endif

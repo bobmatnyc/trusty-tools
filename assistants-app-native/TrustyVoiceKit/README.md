@@ -54,6 +54,8 @@ await conversation.stop()                      // ends everything
 - With `session: .appOwned` the app activates `.playAndRecord` with `.voiceChat` before `start()`.
 - A conversation needs the system's echo cancellation and does not start without it. `echo: .headphones` and
   `echo: .noInterruption` start without it. With the second one the microphone's sound counts as silence while a reply plays.
+- On a Mac both sides of the voice unit get one format after voice processing is on (`VoiceSetup`). A start that fails is tried once more with
+  one channel at the microphone's rate. A failure is logged with the numbers of the formats.
 - Do not run it at the same time as a `Dictation` or a `StreamingCapture`.
 
 Known limit: when a reply ends without a pause, up to 0.3 s of the user's voice just before its end is not

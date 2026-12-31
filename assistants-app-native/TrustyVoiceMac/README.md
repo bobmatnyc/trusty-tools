@@ -131,14 +131,22 @@ interruption, the echo check and the choice of the voice are TrustyVoiceKit's, a
 - Small sounds ("Right.", "Hmm.") are heard and never written: at most one for a text, not for each, never the same twice in a
   row, English only, with a switch.
 - A voice pauses the reading at once, and words that are not its own end it. Typed text ends it too.
-- macOS removes the app's voice from the microphone's sound. If that does not start, the user can go on with headphones, or
-  without interruption: then the microphone's sound counts as silence while the app reads.
+- macOS removes the app's voice from the microphone's sound. If that does not start, the kit tries once more with another
+  sound format; then the user can go on with headphones, or without interruption: the microphone's sound counts as silence while the app reads.
 - Before the first reading and during each one the app knows whether the speaker of macOS is muted, at volume zero or gone. It says so with
   the speaker's name, and "Try Again" reads the same text once more. It never changes the volume. "Unknown" stops nothing.
 - A turn that the kit marks as a possible echo, and that has at least half of its words from the reading, is shown but not read.
 - `MicrophoneDesk` gives the microphone to a dictation or to one tester. The dictation shortcut ends a conversation and starts
   nothing; the next press dictates. Closing or leaving Full, sleep and a locked screen end it too.
 - Recognition is Apple's, on this Mac only. The texts are in memory until the next Start.
+
+Hand test with this Mac's microphone and speaker, for each new pair of devices. It is off by default, plays nothing, and the terminal needs
+the permission for the microphone. The second line shows a failed first try with the numbers of the formats:
+
+```bash
+TRUSTY_VOICE_DEVICES=1 swift test -j 2 --filter echoRemovalStartsOnThisMac
+log show --last 5m --predicate 'subsystem == "TrustyVoiceKit" AND category == "conversation"'
+```
 
 ## Icon
 
