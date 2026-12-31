@@ -105,6 +105,14 @@ def shadow_pages(port):
     middle = '<div style="position:relative;width:310px">' + frame("/covered") + \
         '<div style="position:absolute;inset:0;background:red"></div></div>'
     return {
+        ("b.test", "/denied"): "<title>D</title><button>d</button><p>LEAK-DENIED</p>" + frame("/inner-leaf", where=a),
+        ("b.test", "/denied-hides"): "<title>D</title><button>d</button>" + frame("/inner-leaf", hide, a),
+        ("a.test", "/inner-leaf"): "<title>I</title><p>LEAFTEXT</p>",
+        ("a.test", "/d-near"): page(light=frame("/denied")),
+        ("a.test", "/d-far"): page(light="<div style='height:3000px'></div>" + frame("/denied")),
+        ("a.test", "/d-hidden"): page(light=frame("/denied", hide)),
+        ("a.test", "/d-hides"): page(light=frame("/denied-hides")),
+        ("a.test", "/d-shadows"): page(("open", frame("/denied")), ("open", frame("/denied", hide))),
         ("b.test", "/base"): "<title>B</title><button>base</button>",
         ("b.test", "/g"): "<title>G</title><button>g</button><p>GTEXT</p>",
         ("b.test", "/far"): "<title>F</title><p>FARTEXT</p>",

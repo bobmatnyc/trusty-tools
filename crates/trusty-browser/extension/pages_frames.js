@@ -83,7 +83,10 @@ globalThis.TrustyFrameActs = (() => {
   //   by its origin. Frames in the shadow trees of one document share the place "?", so there a frame is shown or
   //   hidden only when all it could be are. "unplaced" is every other case, a missing record included, and its
   //   text is withheld: telling such frames apart would mean hiding the agent's marks, and Cancel with them.
-  // Test: tests/js/text_omitted.test.mjs `a frame's text is asked for only when every frame it can be is shown`.
+  //   How a document that was not looked into, such as one without permission, shows a frame inside it cannot be
+  //   known. That step hides nothing here, so such a frame is "shown" when every known step shows it.
+  // Test: tests/js/text_omitted.test.mjs `a frame's text is asked for only when every frame it can be is shown`;
+  //   tests/extension/test_read_text_frames.py `test_a_permitted_frame_inside_a_denied_one_follows_the_known_steps`.
   function textGaps(hits, read, denied) {
     const records = new Map(), landed = new Map();
     for (const hit of hits) {
@@ -97,9 +100,9 @@ globalThis.TrustyFrameActs = (() => {
       return !above || (landed.get(above) ?? 0) >= (records.get(above)?.length ?? 1);
     };
     const judge = place => {
-      if (!complete(place)) return "unplaced";
       // A drawn document cannot be the one under display:none.
       const could = (records.get(place) ?? []).filter(f => f.boxed);
+      if (!complete(place)) return could.every(f => f.shown) ? "shown" : "unplaced";
       if (!could.length) return records.has(place) ? "hidden" : "unplaced";
       return could.every(f => f.shown) ? "shown" : could.some(f => f.shown) ? "unplaced" : "hidden";
     };

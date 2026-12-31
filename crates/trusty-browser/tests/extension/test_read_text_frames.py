@@ -87,6 +87,24 @@ def test_only_shown_frames_in_shadow_trees_give_text(site, tmp_path, path, wante
     browse(tmp_path, site, ["a.test", "b.test"], body, path)
 
 
+# #14812: a.test holds a frame of b.test, which has no permission, and that one a frame of a.test. How b.test shows it
+# cannot be known, so only the known steps decide; "/d-hides" is the limit that the README names.
+@pytest.mark.parametrize("path, leaves, omitted", [
+    ("/d-near", 1, {}),
+    ("/d-far", 1, {}),
+    ("/d-hidden", 0, {"hidden_frame": 1}),
+    ("/d-shadows", 0, {"unplaced_frame": 2}),
+    ("/d-hides", 1, {}),
+])
+def test_a_permitted_frame_inside_a_denied_one_follows_the_known_steps(site, tmp_path, path, leaves, omitted):  # noqa: F811
+    def body(ask, _child):
+        result = ask("page_read", TEXT)["result"]
+        assert (result["text"].count("LEAFTEXT"), counts(result)) == (leaves, omitted), result
+        assert "LEAK" not in json.dumps(result)
+        assert [d["reason"] for d in result["denied_frames"]] == ["no_permission"]
+    browse(tmp_path, site, ["a.test"], body, path)
+
+
 @pytest.mark.parametrize("granted", [["a.test", "b.test"], ["a.test"]], ids=["granted", "denied"])
 def test_a_shown_object_is_counted_beside_other_frames(site, tmp_path, granted):  # noqa: F811
     def body(ask, _child):

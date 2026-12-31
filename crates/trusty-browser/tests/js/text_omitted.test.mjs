@@ -94,7 +94,11 @@ test("a frame's text is asked for only when every frame it can be is shown", asy
     ["0", [at("0")], "shown"],
     ["0", [at("0", HID)], "hidden"],
     ["0/3", [at("0", HID), at("0/3")], "hidden"],
-    ["0/3", [at("0")], "unplaced"],            // Nothing says how the frame between shows it.
+    ["0/3", [at("0")], "shown"],               // The frame between was not looked into: only the known step decides.
+    ["0/3", [at("0")], "hidden", false],
+    ["0/3", [at("0", HID)], "hidden"],
+    ["0/3/1", [at("0")], "shown"],
+    ["?/0", [at("?"), at("?", HID)], "unplaced"],
     ["?", [at("?"), at("?")], "shown"],
     ["?", [at("?", HID), at("?", HID)], "hidden"],
     ["?", [at("?"), at("?", HID)], "unplaced"],
@@ -104,7 +108,9 @@ test("a frame's text is asked for only when every frame it can be is shown", asy
     ["", [at("0")], "unplaced"],               // Only the top document has this place.
     [undefined, [at("0")], "unplaced"],
     // Of the two frames at "?", one was not looked into, and this may be a frame in it.
-    ["?/0", [at("?"), at("?"), at("?/0")], "unplaced"],
+    ["?/0", [at("?"), at("?"), at("?/0")], "shown"],
+    ["?/0", [at("?"), at("?"), at("?/0", HID)], "unplaced"],
+    ["?/0", [at("?"), at("?"), at("?/0", NONE)], "shown"],
   ]) {
     const w = worker([
       {id:0, origin:TOP, text:"TOP", frames:{place:"", frames:records.map(f => ({...f, unread:false}))}},
