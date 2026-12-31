@@ -488,7 +488,8 @@ impl CodeIndexer {
         }
         // #10738: bump unless the reopened corpus carries the stored identity.
         crate::service::index_identity::reconcile_on_attach(&self.index_id, &corpus);
-        self.install_corpus(Some(corpus)); // #14194: the word index follows too.
+        // #14194: the word index follows too.
+        self.install_corpus(Some(corpus));
         // #13894: the load merges into the maps, which can hold a discarded
         // staged run's chunks. A quarantined index answers no search, so they
         // go before the load, not after it.
