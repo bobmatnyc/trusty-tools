@@ -46,19 +46,65 @@ struct StagedBuild: Equatable {
         return check.terminationStatus == 0
     }
 
-    /// After this app quits: start the autobuild agent, which installs the staged build only
-    /// through install-ta-mac-app.sh, wait for its stamp to move on (900 s at most), then open
-    /// the app at its path, new or, after a refusal, the old one.
+    /// #14911: where the relaunch helper says why the app reopened without the update.
+    static let resultName = "relaunch-result"
+
+    /// Why: #14911 a quit for an update that cannot start would leave the app closed.
+    /// What: nil when `launchctl print <service>` succeeds, else the reason with launchctl's
+    /// own words. Asked before the app quits.
+    /// Test: `BuildUpdateTests.testRelaunchNeedsTheAgentBeforeQuitting`.
+    static func agentProblem(service: String, launchctl: String = "/bin/launchctl") -> String? {
+        let check = Process()
+        let errors = Pipe()
+        check.executableURL = URL(fileURLWithPath: launchctl)
+        check.arguments = ["print", service]
+        check.standardInput = FileHandle.nullDevice
+        check.standardOutput = FileHandle.nullDevice
+        check.standardError = errors
+        do { try check.run() } catch { return "The update agent can’t be checked: " + error.localizedDescription }
+        let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        check.waitUntilExit()
+        guard check.terminationStatus != 0 else { return nil }
+        let words = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "The update agent isn’t loaded, so the app stays open." + (words.isEmpty ? "" : " launchctl: " + words)
+    }
+
+    /// The helper's note from the last relaunch, read once and deleted (#14911).
+    static func takeResult(state: URL) -> String? {
+        let file = state.appendingPathComponent(resultName)
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        try? FileManager.default.removeItem(at: file)
+        let note = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return note.isEmpty ? nil : note
+    }
+
+    /// Why: #14911 an install the agent defers, or a kickstart that fails, must not leave the
+    /// app closed for the whole wait.
+    /// What: after this app quits, start the autobuild agent, which installs the staged build
+    /// only through install-ta-mac-app.sh. Then open the app at its path, new or old:
+    /// at once when kickstart fails, as soon as the agent's run ends with the build still staged
+    /// (a deferral), when the stamp moves on, and after 900 s at most. A reopen without the
+    /// update writes the reason, kickstart's own error included, to `$6`.
+    /// Arguments: pid, app, service, stamp, sha, result file, launchctl, open.
+    /// Test: `BuildUpdateTests.testDeferredOrFailedInstallReopensTheAppPromptly`.
     static let relaunchScript = """
-        while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.1; done
-        end=$(( $(/bin/date +%s) + 900 ))
-        while [ "$(/bin/date +%s)" -lt "$end" ]; do
-          /bin/launchctl kickstart "$3" >/dev/null 2>&1
-          /bin/sleep 20
-          sha=""; status=""
-          { read -r sha status < "$4"; } 2>/dev/null
-          if [ "$sha" != "$5" ] || [ "$status" != staged ]; then break; fi
+        pid=$1 app=$2 service=$3 stamp=$4 sha=$5 result=$6 launchctl=$7 open=$8
+        while /bin/kill -0 "$pid" 2>/dev/null; do /bin/sleep 0.1; done
+        /bin/rm -f "$result"
+        reopen() { if [ -n "$1" ]; then printf '%s\\n' "$1" > "$result"; fi; exec "$open" "$app"; }
+        staged() { s=""; t=""; { read -r s t < "$stamp"; } 2>/dev/null; [ "$s" = "$sha" ] && [ "$t" = staged ]; }
+        if ! said=$("$launchctl" kickstart "$service" 2>&1); then
+          reopen "The update did not start, so this build stays staged. launchctl kickstart: $said"
+        fi
+        start=$(/bin/date +%s)
+        while staged; do
+          waited=$(( $(/bin/date +%s) - start ))
+          if [ "$waited" -ge 900 ]; then reopen "The update did not finish within 15 minutes; this build stays staged."; fi
+          if [ "$waited" -ge 2 ] && ! "$launchctl" print "$service" 2>/dev/null | /usr/bin/grep -q 'state = running'; then
+            if staged; then reopen "The update did not run now, so this build stays staged. It installs later."; fi
+          fi
+          /bin/sleep 1
         done
-        exec /usr/bin/open "$2"
+        reopen ""
         """
 }

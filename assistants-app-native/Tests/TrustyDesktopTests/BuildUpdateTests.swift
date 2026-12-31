@@ -65,6 +65,88 @@ final class BuildUpdateTests: XCTestCase {
         XCTAssertNotNil(other.staged, "the same build, valid again, is offered")
     }
 
+    /// #14911: a fake launchctl and open. `opened` receives the path open was given.
+    private static func tools(_ folder: URL, kickstart: String, print: String) throws
+        -> (launchctl: String, open: String, opened: URL) {
+        let opened = folder.appendingPathComponent("opened")
+        let launchctl = folder.appendingPathComponent("launchctl"), open = folder.appendingPathComponent("open")
+        try Data("#!/bin/sh\ncase \"$1\" in kickstart) \(kickstart) ;; print) \(print) ;; esac\n".utf8).write(to: launchctl)
+        try Data("#!/bin/sh\nprintf '%s' \"$1\" > '\(opened.path)'\n".utf8).write(to: open)
+        for tool in [launchctl, open] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        }
+        return (launchctl.path, open.path, opened)
+    }
+
+    /// Runs the relaunch helper as BuildUpdate does, for an app that has quit; returns the seconds
+    /// it took. A helper still waiting after 30 s is ended, and the caller's checks fail.
+    private static func relaunch(_ state: URL, _ tools: (launchctl: String, open: String, opened: URL)) throws -> TimeInterval {
+        let quit = Process()
+        quit.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try quit.run()
+        quit.waitUntilExit()
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = ["-c", StagedBuild.relaunchScript, "trusty-relaunch", String(quit.processIdentifier),
+                            "/Applications/Example.app", "gui/501/" + StagedBuild.agentLabel,
+                            state.appendingPathComponent("stamp").path, sha,
+                            state.appendingPathComponent(StagedBuild.resultName).path, tools.launchctl, tools.open]
+        let began = Date()
+        try helper.run()
+        while helper.isRunning, Date().timeIntervalSince(began) < 30 { Thread.sleep(forTimeInterval: 0.1) }
+        if helper.isRunning { helper.terminate() }
+        return Date().timeIntervalSince(began)
+    }
+
+    /// #14911: the app never stays closed while an install cannot go ahead, and says why.
+    func testDeferredOrFailedInstallReopensTheAppPromptly() throws {
+        let state = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: state) }
+        let result = state.appendingPathComponent(StagedBuild.resultName)
+        func note() -> String { (try? String(contentsOf: result, encoding: .utf8)) ?? "" }
+
+        // The agent runs and ends, and the build is still staged: the install was deferred.
+        try Self.stage(state, stamp: Self.sha + " staged\n")
+        var fake = try Self.tools(state, kickstart: "exit 0", print: "echo 'state = not running'")
+        XCTAssertLessThan(try Self.relaunch(state, fake), 15, "a deferral reopens the app at once")
+        XCTAssertEqual(try String(contentsOf: fake.opened, encoding: .utf8), "/Applications/Example.app")
+        XCTAssertTrue(note().contains("did not run now"), note())
+        let update = BuildUpdate(appURL: state, runningID: nil, state: state, runningNumber: 110,
+                                 runningIdentifier: "com.example.native") { _ in true }
+        update.check()
+        XCTAssertEqual(update.error, "The update did not run now, so this build stays staged. It installs later.")
+        XCTAssertNotNil(update.staged, "the build is offered again")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: result.path), "the note is shown once")
+
+        // kickstart fails: the app opens at once, and launchctl's words are kept.
+        try FileManager.default.removeItem(at: fake.opened)
+        fake = try Self.tools(state, kickstart: "echo 'Could not find service' >&2; exit 113", print: "exit 113")
+        XCTAssertLessThan(try Self.relaunch(state, fake), 5)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fake.opened.path), "the app reopens")
+        XCTAssertTrue(note().contains("launchctl kickstart: Could not find service"), note())
+
+        // The install runs and the stamp moves on: the app opens with no note.
+        try FileManager.default.removeItem(at: fake.opened)
+        let stamp = state.appendingPathComponent("stamp").path
+        fake = try Self.tools(state, kickstart: "printf '%s installed' \(Self.sha) > '\(stamp)'", print: "echo 'state = running'")
+        XCTAssertLessThan(try Self.relaunch(state, fake), 15)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fake.opened.path), "the app reopens")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: result.path), "an install leaves no note")
+    }
+
+    /// #14911: with the agent not loaded the app does not quit; launchctl's words are shown.
+    func testRelaunchNeedsTheAgentBeforeQuitting() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var fake = try Self.tools(folder, kickstart: "exit 0", print: "exit 0")
+        XCTAssertNil(StagedBuild.agentProblem(service: "gui/501/example", launchctl: fake.launchctl))
+        fake = try Self.tools(folder, kickstart: "exit 0", print: "echo 'Could not find service' >&2; exit 113")
+        let problem = StagedBuild.agentProblem(service: "gui/501/example", launchctl: fake.launchctl)
+        XCTAssertEqual(problem, "The update agent isn’t loaded, so the app stays open. launchctl: Could not find service")
+    }
+
     func testStagedStateFollowsTheScriptDefault() {
         XCTAssertEqual(StagedBuild.defaultState(["TA_AUTOBUILD_STATE": "/tmp/ab"]).path, "/tmp/ab")
         XCTAssertTrue(StagedBuild.defaultState([:]).path.hasSuffix("/.local/state/ta-mac-autobuild"))

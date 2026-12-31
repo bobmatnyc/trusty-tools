@@ -32,6 +32,7 @@ final class BuildUpdate {
     private var verified: [String: Bool] = [:]
     private var deferredStaged: String?
     private(set) var staged: StagedBuild?
+    private var resultRead = false // #14911: the last relaunch's note is shown once
 
     init(appURL: URL = Bundle.main.bundleURL,
          runningID: String? = Bundle.main.object(forInfoDictionaryKey: "TrustyBuildID") as? String,
@@ -52,6 +53,10 @@ final class BuildUpdate {
     /// running one, and its signature verifies; each sha is verified once.
     /// Test: `BuildUpdateTests.testStagedBuildOfferedOnlyWhenNewerAndValid`.
     func checkStaged() {
+        if !resultRead { // #14911: why the last relaunch reopened this app without the update
+            resultRead = true
+            error = StagedBuild.takeResult(state: state) ?? error
+        }
         guard let runningNumber, let build = StagedBuild.read(state: state), build.number > runningNumber,
               build.sha != deferredStaged, build.identifier != nil, build.identifier == runningIdentifier else {
             staged = nil
@@ -90,9 +95,16 @@ final class BuildUpdate {
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/bin/sh")
         if availableID == nil, let staged {
-            helper.arguments = ["-c", StagedBuild.relaunchScript, "trusty-relaunch", pid, appURL.path,
-                                "gui/\(getuid())/" + StagedBuild.agentLabel,
-                                state.appendingPathComponent("stamp").path, staged.sha]
+            let service = "gui/\(getuid())/" + StagedBuild.agentLabel
+            // #14911: never quit for an update whose agent cannot start it.
+            if let problem = StagedBuild.agentProblem(service: service) {
+                error = problem
+                return
+            }
+            helper.arguments = ["-c", StagedBuild.relaunchScript, "trusty-relaunch", pid, appURL.path, service,
+                                state.appendingPathComponent("stamp").path, staged.sha,
+                                state.appendingPathComponent(StagedBuild.resultName).path,
+                                "/bin/launchctl", "/usr/bin/open"]
         } else {
             helper.arguments = ["-c", """
                 while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.1; done
