@@ -341,8 +341,10 @@ def cmd_stop(args: argparse.Namespace) -> int:
     """End the run and wait for its agent's end. With no live agent, remove what carries the run's name in-process."""
     rd, record = _existing(args.run_id), None
     up = _agent_up(rd)
-    if up:
-        record = _ask(rd, "stop")["result"]
+    if up and (answer := ctl.ask_to_end(rd.ctl_sock, "stop")):
+        if not answer.get("ok"):
+            raise UsageError(answer.get("error", "the agent refused"))
+        record = answer["result"]
         for error in record.get("errors") or []:            # e.g. the agent could not save run.json
             print(f"tc-run: {error}", file=sys.stderr)
     if not _wait_agent_gone(rd, cut=True, asked=up):
@@ -462,7 +464,7 @@ def cmd_teardown(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
     up = _agent_up(rd)
     if up:
-        ctl.request(rd.ctl_sock, "shutdown")
+        ctl.ask_to_end(rd.ctl_sock, "shutdown")
     if not _wait_agent_gone(rd, cut=True, asked=up):
         return 1
     state, _ = records.load(rd)

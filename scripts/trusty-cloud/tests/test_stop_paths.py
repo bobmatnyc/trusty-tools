@@ -32,9 +32,9 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 from pinned import pin_known_hosts  # noqa: E402
-from tc_run import cli, ctl, nodes  # noqa: E402
+from tc_run import cli, ctl, nodes, records  # noqa: E402
 from tc_run.agent import Agent  # noqa: E402
-from tc_run.rundir import RunDir, pid_alive, write_atomic  # noqa: E402
+from tc_run.rundir import RunDir, now_iso, pid_alive, write_atomic  # noqa: E402
 from test_stops import StopCase, git  # noqa: E402
 from test_tc_signer import cred_json  # noqa: E402
 
@@ -825,6 +825,62 @@ class FakeNodeTest(NodeCase):
             self.assertIn(b"start", fake.stdout.readline())
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertEqual(list(self.node_state()["containers"]), ["c-fwd"])
+
+
+class EndingAgentTest(NodeCase):
+    """#14692: an agent that is ending answers a ping, then takes its socket away; only its lock says that it is gone."""
+
+    def ask(self, verb, how, lives=False):
+        """`verb` on a run whose agent, played by a thread, answers one ping and no more."""
+        args = ["start", "--node", "local", "--repo", str(self.repo), "--sha", "HEAD", "--task", "t", "--test", "true"]
+        run_id, self.rd, state = cli.register(cli._parser().parse_args(args))
+        state.update(agent_pid=os.getpid(), agent_lock=True, node_status="failed", records={"format": 2, "state": "complete"},
+                     cleanup={"result": "clean"}, stop={"by": "boot", "reason": "r", "at": now_iso(), "cleanup": "clean"})
+        self.rd.save(state)
+        lock, sock, away, request = records.hold(self.rd), ctl.listen(self.rd.ctl_sock), threading.Event(), ctl.request
+
+        def end():
+            for answer in (b'{"ok": true}\n', b"")[:2 if how == "no answer" else 1]:
+                conn, _ = sock.accept()
+                ctl.read_line(conn)
+                conn.sendall(answer)
+                conn.close()
+                if how == "no answer":
+                    away.set()
+            sock.close()
+            if how != "refused":
+                self.rd.ctl_sock.unlink()
+            if not lives:
+                os.close(lock)
+            away.set()
+
+        def after(path, op, *rest, **fields):
+            if op != "ping":
+                self.assertTrue(away.wait(WAIT_S))
+            return request(path, op, *rest, **fields)
+
+        agent = threading.Thread(target=end, daemon=True)
+        agent.start()
+        with mock.patch.object(ctl, "request", after):
+            said = self.verb(verb, run_id)
+        agent.join(WAIT_S)
+        if lives:
+            os.close(lock)
+        return said
+
+    def test_a_verb_goes_on_when_the_agent_takes_its_socket_away(self):
+        for verb, want in (("teardown", "teardown:clean\n"), ("stop", "stopped:boot patch_saved:false cleanup:clean\n")):
+            for how in ("gone", "refused", "no answer"):
+                with self.subTest(verb=verb, how=how):
+                    self.assertEqual(self.ask(verb, how), (0, want, ""))
+
+    def test_a_lost_socket_does_not_prove_that_the_agent_is_gone(self):
+        clock = mock.Mock(monotonic=itertools.count().__next__)         # the 30 s pass at once
+        for verb in ("teardown", "stop"):
+            with self.subTest(verb=verb), mock.patch.object(cli, "time", clock):
+                code, out, err = self.ask(verb, "gone", lives=True)
+                self.assertEqual((code, out.partition(":")[0], err), (1, "unproven", ""), out)
+                self.assertIsNone(self.rd.load()["teardown"])
 
 
 class SourceTest(unittest.TestCase):
