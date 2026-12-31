@@ -97,6 +97,20 @@ struct PasteTubeTests {
         }
     }
 
+    /// The circle itself is in the app, which cannot be drawn here, so this reads its source. The four lines with their indents count,
+    /// one after the other: the circle has to be on the band, and not on something else or in a comment.
+    @Test func miniCutsTheWaveAndTheLinesWithTheInnerCircle() throws {
+        let package = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: package.appending(path: "Sources/TrustyVoiceMac/MiniView.swift"), encoding: .utf8)
+        let band = """
+                                Trace(app: app, isRound: true, isVisible: isVisible).at(FaceLayout.trace)
+                                    .frame(width: FacePlace.diameter, height: FacePlace.diameter)
+                                    .clipShape(Circle().inset(by: FacePlace.diameter / 2 - FaceLayout.traceRadius))
+                            }
+        """
+        #expect(source.components(separatedBy: "\n" + band + "\n").count == 2)
+    }
+
     @Test(arguments: [CGFloat(720), 760, 1224]) func inFullTheLinesEndAtTheEdgesOfTheWindow(width: CGFloat) {
         let size = FullLayout.wave(width: width).size
         for line in PasteLines.still + PasteLines.lines(at: 1) {

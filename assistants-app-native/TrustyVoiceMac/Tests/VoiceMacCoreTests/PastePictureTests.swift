@@ -40,33 +40,42 @@ import Testing
     /// The outermost coloured points of a low, a middle and a high line, turning and with Reduce Motion, against the inner circle.
     @Test(arguments: [false, true]) func bothEndsInMiniMeetTheArc(isCalm: Bool) throws {
         let roll = PasteRoll(began: Date(timeIntervalSinceReferenceDate: 0)), radius = FaceLayout.traceRadius
-        let shot = Shot(name: "ends", band: .rolling(roll), word: "Writing", seconds: 1, isCalm: isCalm)
+        let shot: Shot = .init(name: "ends", band: .rolling(roll), word: "Writing", seconds: 1, isCalm: isCalm)
         let image = try render(BandPicture(shot: shot, isRound: true, scheme: .dark), .dark)
         let width = image.width, height = image.height, colors = try colors(of: image)
         // From the middle of the face to the middle of a pixel, in points.
         func place(_ pixel: Int, _ count: Int) -> CGFloat { (CGFloat(pixel) + 0.5 - CGFloat(count) / 2) / 2 }
 
-        let lines = (isCalm ? PasteLines.still : roll.lines(at: roll.began.addingTimeInterval(1)))
-            .filter { $0.opacity > 0.4 }.sorted { $0.height < $1.height }
+        let all: [PasteLines.Line] = isCalm ? PasteLines.still : roll.lines(at: roll.began.addingTimeInterval(1))
+        let lines: [PasteLines.Line] = all.filter { $0.opacity > 0.4 }.sorted { $0.height < $1.height }
         try #require(lines.count >= 7)
         for line in [lines[0], lines[lines.count / 2], lines[lines.count - 1]] {
             let y = FaceLayout.trace.minY + PasteLines.ends(of: line, in: FaceLayout.trace.size, .dome).left.y
             // The line itself, and the glow below it, which is between 1 and 2 points from its middle.
-            for offset in [0, 1.5 * CGFloat(line.width)] {
-                let row = Int(((y + offset) * 2 + CGFloat(height) / 2).rounded(.down)), level = place(row, height)
+            let offsets: [CGFloat] = [0, 1.5 * CGFloat(line.width)]
+            for offset in offsets {
+                let down: CGFloat = (y + offset) * 2 + CGFloat(height) / 2
+                let row = Int(down.rounded(.down)), level = place(row, height)
                 let arc = (radius * radius - level * level).squareRoot()
                 for isRight in [false, true] {
                     // From the middle of the face outwards.
-                    let points = (0..<width / 2).map { colors[row * width + (isRight ? width / 2 + $0 : width / 2 - 1 - $0)] }
+                    let half: Int = width / 2, start: Int = row * width + (isRight ? half : half - 1), step: Int = isRight ? 1 : -1
+                    let points: [Int] = (0..<half).map { (index: Int) -> Int in colors[start + step * index] }
                     let inside = points[Int((arc - 12) * 2)]
                     try #require(inside > 15, "the line is there, more colour than the grey rim has")
                     let last = try #require(points.lastIndex(where: { $0 * 2 > inside }))
-                    #expect(abs(CGFloat(last + 1) / 2 - arc) <= 0.5, "height \(line.height), offset \(offset), right \(isRight)")
+                    let end: CGFloat = CGFloat(last + 1) / 2
+                    #expect(abs(end - arc) <= 0.5, "height \(line.height), offset \(offset), right \(isRight)")
                 }
             }
         }
         // Only the lines have a colour in this picture.
-        let outside = colors.indices.filter { colors[$0] > 12 && hypot(place($0 % width, width), place($0 / width, height)) > radius + 0.5 }
+        let limit: CGFloat = radius + 0.5
+        let outside: [Int] = colors.indices.filter { (index: Int) -> Bool in
+            guard colors[index] > 12 else { return false }
+            let x: CGFloat = place(index % width, width), y: CGFloat = place(index / width, height)
+            return hypot(x, y) > limit
+        }
         #expect(outside.isEmpty, "nothing beyond the arc")
     }
 
