@@ -99,8 +99,15 @@ pub fn authenticator() -> Box<dyn Authenticator> {
 
 /// The integration tests' presence answer (#14843). Debug builds with the
 /// test-only feature only.
+///
+/// Why: `cargo test` leaves this debug binary in a shared target directory,
+/// where a detached worker could run it. So `granted` holds only for a data
+/// dir inside the temp directory, which no real palace uses.
 #[cfg(all(feature = "admin-presence-fake", debug_assertions))]
 mod test_seam {
+    use std::ffi::OsStr;
+    use std::path::Path;
+
     use trusty_common::presence_local::{Authenticator, PresenceOutcome};
 
     /// `granted`, `declined`, or anything else for `Unavailable`.
@@ -115,16 +122,51 @@ mod test_seam {
         }
     }
 
-    /// The scripted answer when the variable is set; unset uses the real
+    /// The scripted answer from the environment, or `None` for the real
     /// prompt.
     pub(super) fn from_env() -> Option<Box<dyn Authenticator>> {
         let value = std::env::var(VAR).ok()?;
-        let outcome = match value.as_str() {
-            "granted" => PresenceOutcome::Granted,
-            "declined" => PresenceOutcome::Declined("test seam: declined".to_owned()),
-            other => PresenceOutcome::Unavailable(format!("test seam: {other}")),
-        };
+        let data_root = std::env::var_os(trusty_common::data_dir::DATA_DIR_OVERRIDE_ENV);
+        let outcome = scripted(&value, data_root.as_deref(), &std::env::temp_dir())?;
         Some(Box::new(Scripted(outcome)))
+    }
+
+    /// The seam's decision.
+    ///
+    /// What: `granted` answers `Granted` only when [`inside_temp`] holds for
+    /// `data_root`, else `None` (the real prompt). `declined` and any other
+    /// value answer a refusal anywhere, since a refusal grants nothing.
+    /// Test: `the_seam_grants_only_for_a_data_dir_inside_temp`,
+    /// `a_symlink_out_of_temp_does_not_grant`.
+    fn scripted(value: &str, data_root: Option<&OsStr>, temp: &Path) -> Option<PresenceOutcome> {
+        match value {
+            // See #14843: never `granted` for a data dir outside temp.
+            "granted" => inside_temp(data_root, temp).then_some(PresenceOutcome::Granted),
+            "declined" => Some(PresenceOutcome::Declined("test seam: declined".to_owned())),
+            other => Some(PresenceOutcome::Unavailable(format!("test seam: {other}"))),
+        }
+    }
+
+    /// Whether `data_root` and the data dir under it lie inside `temp`.
+    ///
+    /// What: both paths canonicalized, so a symlink is followed to where it
+    /// points; the data dir is `<data_root>/trusty-memory`, checked too when
+    /// it exists. Unset, empty, `temp` itself, or a path that cannot be
+    /// canonicalized is `false`.
+    fn inside_temp(data_root: Option<&OsStr>, temp: &Path) -> bool {
+        let Some(root) = data_root.filter(|r| !r.is_empty()) else {
+            return false;
+        };
+        let (Ok(temp), Ok(root)) = (temp.canonicalize(), Path::new(root).canonicalize()) else {
+            return false;
+        };
+        let inside = |path: &Path| path.starts_with(&temp) && path != temp;
+        let data_dir = root.join("trusty-memory");
+        let data_dir_ok = match data_dir.symlink_metadata() {
+            Err(_) => true,
+            Ok(_) => data_dir.canonicalize().is_ok_and(|dir| inside(&dir)),
+        };
+        inside(&root) && data_dir_ok
     }
 }
 

@@ -127,3 +127,93 @@ async fn the_prompt_names_the_verb_and_its_arguments() {
     let doctor = presence_prompt(&parse(&["doctor"]));
     assert_eq!(doctor, "run trusty-memory-admin doctor with Doctor");
 }
+
+/// The test seam's answer to `TRUSTY_MEMORY_ADMIN_TEST_PRESENCE=value` with
+/// the data-dir override `root` (`None` unsets it); `None` is the real prompt.
+#[cfg(all(feature = "admin-presence-fake", debug_assertions))]
+fn seam_answer(value: &str, root: Option<&std::path::Path>) -> Option<PresenceOutcome> {
+    const VAR: &str = "TRUSTY_MEMORY_ADMIN_TEST_PRESENCE";
+    const ROOT: &str = trusty_common::data_dir::DATA_DIR_OVERRIDE_ENV;
+    let _env = crate::env_test_lock::env_test_lock().blocking_lock();
+    let saved = (std::env::var_os(VAR), std::env::var_os(ROOT));
+    // SAFETY: the crate's env lock is held, so no other lib test reads or
+    // writes the environment meanwhile.
+    unsafe {
+        std::env::set_var(VAR, value);
+        match root {
+            Some(root) => std::env::set_var(ROOT, root),
+            None => std::env::remove_var(ROOT),
+        }
+    }
+    let answer = super::test_seam::from_env().map(|auth| auth.authenticate("t"));
+    // SAFETY: as above.
+    unsafe {
+        match saved.0 {
+            Some(v) => std::env::set_var(VAR, v),
+            None => std::env::remove_var(VAR),
+        }
+        match saved.1 {
+            Some(v) => std::env::set_var(ROOT, v),
+            None => std::env::remove_var(ROOT),
+        }
+    }
+    answer
+}
+
+/// Why: #14843 critic HIGH — `cargo test` leaves the debug admin binary in a
+/// shared target directory, where a detached worker could run it against
+/// the real palaces. `granted` must hold only for a data dir inside the temp
+/// directory; anything else falls back to the real prompt (`None`).
+/// `declined` and `unavailable` refuse anywhere.
+/// Test: itself. Red at c909ab1ee8, where `granted` held for any data dir
+/// (the no-override assertion fails first).
+#[cfg(all(feature = "admin-presence-fake", debug_assertions))]
+#[test]
+fn the_seam_grants_only_for_a_data_dir_inside_temp() {
+    let temp = std::env::temp_dir();
+    let inside = tempfile::tempdir().expect("tempdir");
+    let outside = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let missing = inside.path().join("missing");
+    assert_eq!(seam_answer("granted", None), None, "no override");
+    assert_eq!(seam_answer("granted", Some(outside)), None, "outside temp");
+    assert_eq!(
+        seam_answer("granted", Some(&missing)),
+        None,
+        "cannot be canonicalized"
+    );
+    assert_eq!(seam_answer("granted", Some(&temp)), None, "temp itself");
+    assert_eq!(
+        seam_answer("granted", Some(inside.path())),
+        Some(PresenceOutcome::Granted)
+    );
+    assert!(matches!(
+        seam_answer("declined", Some(outside)),
+        Some(PresenceOutcome::Declined(_))
+    ));
+    assert!(matches!(
+        seam_answer("unavailable", None),
+        Some(PresenceOutcome::Unavailable(_))
+    ));
+}
+
+/// Why: #14843 critic HIGH — a symlink inside temp that points outside it
+/// must not grant, whether it is the override itself or the `trusty-memory`
+/// data dir under it.
+/// Test: itself. Red at c909ab1ee8 on the first assertion.
+#[cfg(all(feature = "admin-presence-fake", debug_assertions, unix))]
+#[test]
+fn a_symlink_out_of_temp_does_not_grant() {
+    let outside = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = tempfile::tempdir().expect("tempdir");
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(outside, &link).expect("symlink");
+    assert_eq!(seam_answer("granted", Some(&link)), None, "override link");
+
+    let root = tempfile::tempdir().expect("tempdir");
+    std::os::unix::fs::symlink(outside, root.path().join("trusty-memory")).expect("symlink");
+    assert_eq!(
+        seam_answer("granted", Some(root.path())),
+        None,
+        "data-dir link"
+    );
+}
