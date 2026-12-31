@@ -45,6 +45,7 @@ ASK_KIND_SHORTCUT = "shortcut_result"  # #14459: only this server names it (requ
 ASK_KINDS = (ASK_KIND_DIGEST, ASK_KIND_SHORTCUT)  # the console accepts these two; any other is 400 bad_kind
 ASK_TIMEOUT = 180.0  # uat's own ask timeout is 120 s; the console adds a little
 TURNS_TIMEOUT = 10.0
+STATUS_TIMEOUT = 2.0  # #14811: the assistant list waits on this
 # #14492: the `origin` of an answer of the Architect (trusty-console `architect_answers.rs`)
 ARCHITECT_ORIGIN = "architect"
 PLAN_TIMEOUT = 30.0  # #13112: the console's `ta plan add` runs under a 20 s limit
@@ -275,7 +276,7 @@ class ConsoleBackend:
             thread_key: Optional[str] = None, thread: Optional[str] = None,
             kind: Optional[str] = None, on_activity: Optional[Callable[[Any], None]] = None,
             reply_feedback: Optional[list[tuple[str, bool]]] = None,
-            attachments: Optional[list[str]] = None) -> str:
+            attachments: Optional[list[str]] = None, spoken: bool = False) -> str:
         """One question to ``instance``; the final answer text, or ``BackendError``.
 
         With ``key``, ``cancel(key)`` from another thread stops it: ``Cancelled`` (#12453 I7).
@@ -291,6 +292,7 @@ class ConsoleBackend:
         ``status`` and ``body`` are then read as the plain answer is. Without it the request is unchanged.
         #14330: ``attachments``, upload names of ``thread`` (``ask_attachments.staged``), go in the body as
         ``attachments``; none leaves the body unchanged. A console without them answers 400, a failure.
+        #14811: ``spoken`` goes in the body as ``spoken: true``; a typed ask has no such key.
         Test: ``test_ask_attachments.LiveTurnTests``, ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``, ``test_draft_dialog.AskDraftsTests``,
         ``test_live_steps.BackendStepTests``.
         """
@@ -308,6 +310,8 @@ class ConsoleBackend:
             payload["kind"] = kind
         if attachments:
             payload["attachments"] = attachments
+        if spoken:  # #14811
+            payload["spoken"] = True
         body = self._call("POST", path, payload, ASK_TIMEOUT, key, on_activity)
         answer = body.get("answer")
         files = body.get("files", [])
@@ -321,6 +325,15 @@ class ConsoleBackend:
             sys.stderr.write(f"console ask: drafts is not a list, dropped: {json.dumps(drafts)[:120]}\n")
             drafts = None
         return Answer(answer, files, owner if isinstance(owner, bool) else None, drafts)  # #13193, #13525
+
+    def status(self, instance: str = INSTANCE) -> dict[str, Any]:
+        """The console's daemon status body for ``instance``, unvalidated (#14811).
+
+        ``capability`` reads its ``features``; a non-2xx answer raises ``ConsoleStatus``.
+        Test: ``test_assistants.FeatureTests``.
+        """
+        path = f"/api/console/assistants/{check_instance(instance)}/status"
+        return self._call("GET", path, None, STATUS_TIMEOUT)
 
     def turns(self, limit: int = 50, instance: str = INSTANCE) -> list[dict[str, Any]]:
         """The newest turns of ``instance``, oldest first, as ``{at, question, answer}``.

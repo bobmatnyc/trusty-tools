@@ -201,6 +201,24 @@ class LiveTurnTests(LiveCase):
         self.assertEqual(console_backend.ConsoleBackend().origin, "http://127.0.0.1:17954")
 
 
+class SpokenAskTests(LiveCase):
+    """#14811: the console ask carries ``spoken: true`` for a marked turn only."""
+
+    def asked(self, extra: dict[str, Any]) -> dict[str, Any]:
+        status, body = self.post("/api/chat/turn", json.dumps({"text": "yes", **extra}).encode())
+        self.assertEqual(status, 200, body)
+        with urllib.request.urlopen(self.base + "/api/chat/stream/" + body["turn_id"], timeout=10) as r:
+            r.read()
+        return json.loads([r for r in self.fake.requests if r["method"] == "POST"][-1]["body"])
+
+    def test_a_marked_turn_is_asked_as_spoken(self) -> None:
+        self.assertIs(self.asked({"spoken": True}).get("spoken"), True)
+
+    def test_a_typed_turn_has_no_spoken_key(self) -> None:
+        for extra in ({}, {"spoken": False}):
+            self.assertNotIn("spoken", self.asked(extra))
+
+
 class ConsolePortTests(unittest.TestCase):
     """``--console-port`` reaches the backend; the host stays 127.0.0.1 (#12453)."""
 

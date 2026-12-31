@@ -115,7 +115,8 @@ def check_turn(handler, aid, body):
         raise WorkspaceError(HTTPStatus.FORBIDDEN, "Open Architect on the local Mac or a paired owner device.")
     if not configured(aid):
         raise WorkspaceError(HTTPStatus.CONFLICT, NOT_CONFIGURED)
-    if "device_inference" in body or "kind" in body or body.get("attachments"):
+    # #14811: the relay carries typed words only.
+    if "device_inference" in body or "kind" in body or body.get("attachments") or body.get("spoken", False) is not False:
         raise WorkspaceError(HTTPStatus.BAD_REQUEST, "Architect accepts direct text messages only.")
     text = body.get("text")
     if not isinstance(text, str) or len(text) > 3700:

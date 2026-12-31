@@ -21,8 +21,19 @@ from workspace import WorkspaceError
 MAX_TURN_ATTACHMENTS = 5
 
 
+def check_spoken(body: dict[str, Any]) -> None:
+    """Refuse a ``spoken`` value that is not a JSON boolean; absent passes.
+
+    Why: a marker read loosely would let a spoken turn run as a typed one (#14811).
+    What: ``server.do_POST`` calls it before the device split, so no turn or thread is made.
+    Test: ``test_server.SpokenTurnTests``.
+    """
+    if "spoken" in body and not isinstance(body["spoken"], bool):
+        raise WorkspaceError(HTTPStatus.BAD_REQUEST, "spoken must be true, false or absent")
+
+
 def post_turn(server: Any, assistant: Any, body: dict[str, Any]) -> dict[str, Any]:
-    """Check one turn and start it; ``{"turn_id", "attachments", "thread"}``."""
+    """Check one turn and start it; ``{"turn_id", "attachments", "thread"}``, plus ``spoken: true`` when marked."""
     text = body.get("text", "")
     ids = body.get("attachments", [])
     if not isinstance(ids, list) or len(ids) > MAX_TURN_ATTACHMENTS:
@@ -39,4 +50,7 @@ def post_turn(server: Any, assistant: Any, body: dict[str, Any]) -> dict[str, An
         ask_attachments.check(server, assistant, body, text, atts)  # #14330: refused before a thread is made
     if assistant.id == architect_chat.ARCHITECT:  # #14124: check_turn admitted it; the relay alone answers
         body = dict(body, kind=architect_chat.KIND)
-    return thread_routes.start_turn(server, assistant, body, text, atts)  # #12617: every turn has a thread
+    receipt = thread_routes.start_turn(server, assistant, body, text, atts)  # #12617: every turn has a thread
+    if body.get("spoken") is True:  # #14811: the echo tells the client this server kept the marker
+        receipt["spoken"] = True
+    return receipt
