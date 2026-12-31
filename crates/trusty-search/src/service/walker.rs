@@ -814,8 +814,10 @@ pub fn should_skip_content(path: &Path, content: &str) -> bool {
 /// What: answers [`should_skip_content`]; on `true` logs
 /// `"{op}: skipping minified content in {path}"` at `debug`.
 /// Test: `a_rescan_after_a_full_reindex_indexes_no_minified_file`,
+/// `a_dropped_event_rescan_indexes_no_minified_file`,
 /// `a_watcher_save_of_minified_content_indexes_nothing`,
-/// `boot_reconcile_delta_skips_minified_content`.
+/// `boot_reconcile_delta_skips_minified_content`,
+/// `an_index_file_push_of_minified_content_indexes_nothing_and_says_so`.
 pub(crate) fn skip_minified_content(op: &str, path: &Path, content: &str) -> bool {
     let skip = should_skip_content(path, content);
     if skip {

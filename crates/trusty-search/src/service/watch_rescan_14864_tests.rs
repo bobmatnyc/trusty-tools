@@ -1,11 +1,11 @@
-//! #14864: the start-up rescan and a watcher save skip minified content, as
-//! the full reindex does.
+//! #14864: the start-up and dropped-event rescans and a watcher save skip
+//! minified content, as the full reindex does.
 //!
 //! Why: only the full reindex ran the minified-content check, so a restart
 //! over an unchanged tree let the start-up rescan index minified files the
 //! reindex had left out, and the chunk count grew with no change on disk.
 //! What: a real temp tree with one minified and one normal JS file, driven
-//! through the production reindex, rescan and watcher save.
+//! through the production reindex, both rescan entry points and a watcher save.
 //! Test: `cargo test -p trusty-search --lib -- watch_rescan_14864_tests`.
 
 use super::*;
@@ -16,6 +16,8 @@ use crate::core::registry::IndexHandle;
 use crate::service::reindex::{spawn_reindex_awaitable, ReindexProgress};
 use crate::service::walker::should_skip_content;
 use crate::service::watch_loop::handle_modified;
+use crate::service::watch_rescan::reconcile_registered;
+use crate::service::watch_roots::WatchedRoot;
 
 /// A readable JS file with one function.
 const NORMAL_JS: &str = "function alpha14864(a) {\n  return a + 1;\n}\n";
@@ -114,5 +116,41 @@ async fn a_watcher_save_of_minified_content_indexes_nothing() {
     assert!(
         idx.chunk_ids_for_file("packed.js").await.is_empty(),
         "a minified save must not be indexed"
+    );
+}
+
+/// Why: a queue overflow reconciles through the watch loop's `Rescan` arm,
+/// `reconcile_registered`, not the start-up helper this file's first test
+/// drives. Red before the fix: the pass finds no stored hash for `packed.js`
+/// and indexes it.
+/// What: the overflow event Linux delivers, through the production tagging
+/// and classification, then the pass that arm runs.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_dropped_event_rescan_indexes_no_minified_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
+    let (id, indexer, tracker) = fixture(&root);
+    std::fs::write(root.join("packed.js"), minified_js()).expect("write minified");
+    std::fs::write(root.join("app.js"), NORMAL_JS).expect("write normal");
+
+    let tagged = tag_rescan(overflow_event_inotify());
+    let sentinel = tagged.paths.last().cloned().expect("tag_rescan adds a path");
+    let event = classify_debounced(sentinel);
+    assert_eq!(event, WatchEvent::Rescan, "setup: an overflow is a rescan");
+
+    let roots = [WatchedRoot::from_pair(&root, &root)];
+    let pass = reconcile_registered(&id, &roots, &indexer, &tracker, None)
+        .await
+        .expect("dropped-event rescan");
+    let idx = indexer.read().await;
+    assert!(
+        !idx.chunk_ids_for_file("app.js").await.is_empty(),
+        "setup: the dropped-event rescan must index app.js: {pass:?}"
+    );
+    assert!(
+        idx.chunk_ids_for_file("packed.js").await.is_empty(),
+        "#14864 dropped-event rescan: packed.js must not be indexed: {pass:?}"
     );
 }

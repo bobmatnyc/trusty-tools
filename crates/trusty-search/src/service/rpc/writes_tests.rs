@@ -786,6 +786,55 @@ async fn index_file_reports_chunks_and_never_indexes_an_empty_file() {
     assert_eq!(refused["chunks"], serde_json::json!(0), "{refused}");
 }
 
+/// Why (#14864): the full reindex and the watcher skip minified JavaScript,
+/// but a pushed write indexed it. Red before the fix: the push lands the
+/// bundle's chunks and its reply carries no `reason`.
+/// What: a one-line bundle pushed over HTTP and over the socket (the MCP
+/// `index_file` tool's route) indexes nothing, and each reply names the file
+/// with `indexed: false` and `reason: "minified"`.
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn an_index_file_push_of_minified_content_indexes_nothing_and_says_so() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let registry = planted_registry("wf14864", tmp.path());
+    let (state, rpc) = served(SearchAppState::new(registry)).await;
+    let packed: String = (0..40)
+        .map(|i| format!("function m{i}(a){{return a+{i}}}"))
+        .collect();
+    let body = serde_json::json!({ "path": "src/packed.js", "content": format!("{packed}\n") });
+
+    let over_http = http_body(put_file(&state, "wf14864", body.clone()).await);
+    let over_socket = rpc_ok(
+        &rpc,
+        writes::METHOD_INDEX_FILE_PUT,
+        serde_json::json!({ "index_id": "wf14864", "body": body }),
+    )
+    .await;
+
+    for (transport, reply) in [("http", &over_http), ("socket", &over_socket)] {
+        assert_eq!(
+            reply["reason"],
+            serde_json::json!("minified"),
+            "#14864 index-file {transport}: the reply must name the minified skip: {reply}"
+        );
+        assert_eq!(reply["indexed"], serde_json::json!(false), "{reply}");
+        assert_eq!(reply["chunks"], serde_json::json!(0), "{reply}");
+        assert_eq!(reply["path"], serde_json::json!("src/packed.js"), "{reply}");
+    }
+    let handle = state.registry.get(&IndexId::new("wf14864")).expect("resident");
+    let ids = handle
+        .indexer
+        .read()
+        .await
+        .chunk_ids_for_file("src/packed.js")
+        .await;
+    assert!(
+        ids.is_empty(),
+        "#14864 index-file: a minified push must land no chunk: {ids:?}"
+    );
+}
+
 /// Why (#8976 fail-open check): a write whose chunks did not land is an error,
 /// and the error body must not read as indexed. The chunk cap is the error
 /// source here: the chunker succeeds, the commit refuses.
