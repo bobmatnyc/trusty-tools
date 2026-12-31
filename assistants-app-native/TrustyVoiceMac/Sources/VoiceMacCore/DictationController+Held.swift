@@ -20,9 +20,10 @@ extension DictationController {
     public var heldWords: HeldWords? {
         guard heldPlace == .mini, case .held(_, let reason) = phase else { return nil }
         let missing = missingInsert
-        let lines = isBlockedByHeldText
+        var lines = isBlockedByHeldText
             ? ["This text waits first.", missing == nil ? "Insert, copy or discard it." : "No Insert: copy or discard it."]
             : [reason.faceLine, missing?.faceLine ?? reason.faceStep]
+        if let heldCopy { lines[1] = heldCopy.line }
         return HeldWords(title: reason.faceTitle, lines: lines, text: heldTextShown, missingInsert: missing)
     }
 
@@ -72,6 +73,30 @@ extension DictationController {
         }
     }
 
+    /// The Copy button. The text stays, so that each click copies all of it again. Only a hidden text goes with its copy: it
+    /// may be a password. Returns what VoiceOver says, for each click.
+    /// Test: `HeldCopyTests`
+    @discardableResult public func copyHeldText() -> String? {
+        guard case .held(let text, _) = phase else { return nil }
+        guard ports.clipboard.writeTransient(text) else {
+            heldCopy = .failed
+            return HeldCopy.failed.line
+        }
+        var times = 1
+        if case .done(let before)? = heldCopy { times += before }
+        let copy = HeldCopy.done(times: times)
+        heldCopy = copy
+        isBlockedByHeldText = false
+        if isHeldTextHidden { dismiss() }
+        return copy.line
+    }
+
+    /// The user has the text, so it holds up neither a new recording nor a quit.
+    var isHeldTextCopied: Bool {
+        guard case .held = phase else { return false }
+        return heldCopy != nil && heldCopy != .failed
+    }
+
     /// Nil while it is hidden, in Full too.
     public var heldTextShown: String? {
         guard case .held(let text, _) = phase, !isHeldTextHidden else { return nil }
@@ -110,10 +135,11 @@ extension DictationController {
     }
 
     /// The shortcut. A kept text that is safe in the list makes room for a new recording; any other one waits first, as
-    /// with the buttons and the menu. The new recording gets its own target, and nothing inserts the old text later.
+    /// with the buttons and the menu. A copied one waits for nothing and gets no orange point in the list.
+    /// The new recording gets its own target, and nothing inserts the old text later.
     func pressShortcut() {
         guard !ignoresForQuestion() else { return }
-        guard draft == nil, desk.holder == nil, isHeldTextSaved else { return toggle() }
+        guard draft == nil, desk.holder == nil, isHeldTextSaved, !isHeldTextCopied else { return toggle() }
         history.setWaiting(heldID, true)
         heldID = nil
         isQuitRefused = false
@@ -138,6 +164,20 @@ extension DictationController {
 
 /// The one place that shows a kept text to the user now.
 public enum HeldPlace: Equatable, Sendable { case mini, notice, full }
+
+/// Why: a second copy looks like the first one unless the words change.
+/// What: what Copy did, as the user reads and hears it. The number makes each copy a new line.
+/// Test: `HeldCopyTests`
+public enum HeldCopy: Equatable, Sendable {
+    case done(times: Int), failed
+
+    public var line: String {
+        switch self {
+        case .done(let times): times == 1 ? "Copied." : "Copied \(times) times."
+        case .failed: "Not copied. Try again."
+        }
+    }
+}
 
 /// Why a kept text has no Insert.
 public enum MissingInsert: Equatable, Sendable { case hidden, mayHaveArrived, shortcutIsEdited }

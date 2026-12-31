@@ -300,6 +300,9 @@ import Testing
         let lines = Reason.allCases.flatMap { [$0.faceLine, $0.faceStep] } + missing.map(\.faceLine)
             + ["This text waits first.", "Insert, copy or discard it.", "No Insert: copy or discard it.", HeldWords.earlyLine]
         for line in lines { #expect(width(line, 11, .medium) <= FaceLayout.heldReason.width, "\(line)") }
+        for copy in [HeldCopy.done(times: 1), .done(times: 100), .failed] {
+            #expect(width(copy.line, 11, .medium) <= FaceLayout.heldReason.width, "\(copy.line)")
+        }
         // The sign and its gap have the rest.
         for reason in Reason.allCases { #expect(width(reason.faceTitle, 11, .semibold) <= FaceLayout.words.width - 18, "\(reason.faceTitle)") }
         for name in ["Insert", "Discard"] { #expect(width(name, 12, .semibold) <= FaceLayout.heldButton(0).width - 16) }

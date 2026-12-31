@@ -1,5 +1,5 @@
 /// Why: a quit in the middle of the work would lose words that nobody can say again.
-/// What: what a quit would end now, and the words of the question. A kept text needs no question: it refuses the quit.
+/// What: what a quit would end now, and the words of the question. A kept text needs no question: it refuses the quit until it is copied.
 /// Test: `QuitTests`
 public enum QuitQuestion: Sendable {
     case dictation, meeting
@@ -46,11 +46,12 @@ public struct QuitQuestionKeys: Sendable {
 }
 
 extension DictationController {
-    /// To be asked before `prepareToQuit(confirmed:)`. Nil while a kept text waits.
+    /// To be asked before `prepareToQuit(confirmed:)`. Nil while a kept text waits that is not copied.
     public var quitQuestion: QuitQuestion? {
         guard !isInsertingHeldText, !hasEarlierText else { return nil }
         switch phase {
-        case .held: return nil
+        // A copied text refuses no quit, so a meeting beside it is asked about.
+        case .held: return isHeldTextCopied && desk.holder == .meeting ? .meeting : nil
         // In `.starting` the user may speak already; in `.preparing` the app says that the microphone is off.
         case .starting, .recording, .transcribing, .inserting: return .dictation
         case .idle, .preparing, .notice: return desk.holder == .meeting ? .meeting : nil

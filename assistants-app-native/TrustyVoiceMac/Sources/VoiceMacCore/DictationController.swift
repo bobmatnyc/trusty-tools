@@ -16,7 +16,7 @@ public enum Phase: Equatable, Sendable {
     /// `preparing`: the engine loads its model and the microphone is off.
     case idle, starting, preparing, recording, transcribing, inserting
     case notice(Notice)
-    /// Text that did not go into a field. It stays until the user copies or discards it.
+    /// Text that did not go into a field. It stays until the user inserts or discards it, or dictates again.
     case held(String, Reason)
 }
 
@@ -45,6 +45,8 @@ public enum Phase: Equatable, Sendable {
     public private(set) var heldSignals = 0
     /// A password field was or is there, so no window shows the text. It stays so until a new recording.
     public internal(set) var isHeldTextHidden = false
+    /// What the last click on Copy did for the text that is kept now. Nil before the first one.
+    public internal(set) var heldCopy: HeldCopy?
 
     /// Why no field was found, while text is held for that reason.
     public internal(set) var missingField: MissingField?
@@ -230,6 +232,7 @@ public enum Phase: Equatable, Sendable {
         case .idle, .notice: start()
         case .recording: stop(early: false)
         case .held:
+            if isHeldTextCopied { return start() }
             refuseForHeldText()
             ports.log.note(.ignoredPress(.textKept))
         case .starting: ports.log.note(.ignoredPress(.starting))
@@ -280,12 +283,6 @@ public enum Phase: Equatable, Sendable {
         }
     }
 
-    /// The Copy button. The text goes only when it is on the clipboard.
-    public func copyHeldText() {
-        guard case .held(let text, _) = phase, ports.clipboard.writeTransient(text) else { return }
-        dismiss()
-    }
-
     /// Discard for held text, Close for a notice or an open pane. The list closes only with the pane.
     public func dismiss() {
         isPaneOpen = false
@@ -302,7 +299,7 @@ public enum Phase: Equatable, Sendable {
     /// no other. A second quit while a question is there answers nothing.
     public func prepareToQuit(confirmed: QuitQuestion? = nil) -> Bool {
         guard shownQuitQuestion == nil else { return false }
-        if case .held = phase {
+        if case .held = phase, !isHeldTextCopied {
             refuseForHeldText()
             return false
         }
@@ -570,6 +567,7 @@ public enum Phase: Equatable, Sendable {
     private func hold(_ text: String, _ reason: Reason, _ id: Int?) {
         ports.log.note(reason == .unconfirmed ? .unconfirmed : .held(reason))
         isBlockedByHeldText = false
+        heldCopy = nil
         heldID = id
         // Never back to false here: a failed Insert keeps a hidden text hidden. Not a question of the protected keyboard:
         // the login window has it while the Mac is locked.

@@ -58,7 +58,7 @@ struct MiniView: View {
 
     /// `MiniWindow` lets a click through to them only when it counts.
     private var actions: HeldFace.Actions {
-        .init(insert: { app.insertHeldText() }, copy: { app.copyHeldText() }, discard: { app.dismiss() }, openMenu: { anchor.open(menu) })
+        .init(insert: { app.insertHeldText() }, copy: { app.copyHeldTextAndTell() }, discard: { app.dismiss() }, openMenu: { anchor.open(menu) })
     }
 
     private var words: some View {

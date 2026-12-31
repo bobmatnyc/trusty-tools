@@ -106,8 +106,10 @@ struct SessionNotes: View {
             }
             HStack {
                 if isNotice, app.canInsertHeldText { Button("Insert") { app.insertHeldText() } }
-                Button("Copy") { app.copyHeldText() }
+                Button("Copy") { app.copyHeldTextAndTell() }
                 Button("Discard") { app.dismiss() }
+                // In the row of the buttons, so that nothing moves below the pointer.
+                if let copy = app.heldCopy { line(copy.line) }
             }
             if let blocked = isNotice ? app.blockedLine : app.isBlockedByHeldText ? "Copy or discard this text first." : nil {
                 line(blocked).foregroundStyle(.orange)

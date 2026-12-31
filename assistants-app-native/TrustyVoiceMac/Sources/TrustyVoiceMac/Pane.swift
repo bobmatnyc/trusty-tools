@@ -3,6 +3,13 @@ import Observation
 import SwiftUI
 import VoiceMacCore
 
+extension DictationController {
+    /// The Copy button of a kept text, in Mini, in Full and in the notice. VoiceOver says what each click did.
+    func copyHeldTextAndTell() {
+        if let words = copyHeldText() { AccessibilityNotification.Announcement(words).post() }
+    }
+}
+
 /// Why: the target field must keep the keyboard while the pane is on the screen.
 /// What: the words and lists beside the round face, in a floating panel that never activates the app. It takes the
 /// keyboard only while the shortcut is edited, and gives it back afterwards. For a kept text while Full is
@@ -89,7 +96,7 @@ import VoiceMacCore
         // Read so that a change of the content also changes the size.
         _ = (app.phase, app.draftProblem, app.isBlockedByHeldText, app.isShortcutRefused, app.showsClashNote,
              app.isAccessibilityMissing, app.isHistoryOpen, app.isPaneOpen, app.history.entries.count, app.engine,
-             app.model, app.isPreparing, app.download?.engine, app.engineProblem, app.isHeldTextHidden, app.heldSignals,
+             app.model, app.isPreparing, app.download?.engine, app.engineProblem, app.isHeldTextHidden, app.heldSignals, app.heldCopy,
              app.hasEarlierText, app.quitLine, app.showsUpdateNotice)
         watchForPasswordFields()
         guard app.isDetailVisible || app.needsHeldNotice else {

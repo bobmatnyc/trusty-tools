@@ -45,15 +45,20 @@ in the pane beside it. Full is an ordinary window with a toolbar. A dictation, a
 - The user opens Full in a dictation: it comes without the keyboard. A click on the Dock icon always brings Full back.
 
 A kept text comes into Mini, in the place of the wave and the paste lines: the reason in two short lines, the text,
-and Insert, Copy and Discard (`HeldFace`). Mini moves for it only when a part of the face is off the screen. It stays until one of them or a new recording. Only while Full is open and the user types in
+and Insert, Copy and Discard (`HeldFace`). Mini moves for it only when a part of the face is off the screen. It stays until Insert, Discard or a new recording. Only while Full is open and the user types in
 another app, a separate notice shows the same in the upper middle of the screen that they work on; with the keyboard in Full, Full shows it.
 `heldPlace` says which one place it is. Insert puts the text into the field that has the focus at the click; where it is missing, because the text
 may have arrived or is hidden, a line says so. Neither Mini nor the notice takes the keyboard, and no key belongs to them.
 In the first half second after the text appears, clicks on the buttons do nothing. In Mini the buttons have a broken edge until then, and an early
 click gets an answer. The buttons in Mini have colours of their own on a solid plate, because macOS can dim its glass in a window that is not active.
 When a password field is or may have been near, no window shows the text, also not Full and the list, and it stays hidden; Copy still
-works. While Mini or the notice shows a text, the app looks twice a second for such a field. Lists and panels open beside Mini as ever, but
+works, once: a hidden text goes with its copy. While Mini or the notice shows a text, the app looks twice a second for such a field. Lists and panels open beside Mini as ever, but
 not beside the notice. A refused start or quit brings the text to the user again.
+
+Copy leaves the text where it is, so it can be copied any number of times, also after another app changed the clipboard. Each copy is
+confirmed beside the buttons, in Mini in the second line, and by VoiceOver: "Copied.", then "Copied 2 times." A copy that failed says so. A copied
+text holds up nothing: the shortcut, Start, the menu and a quit work at once. If it is not in Past Transcriptions, it is gone then. After an Insert
+that failed it has to be copied again. While it is shown, the notice of a newer build waits; the menu has its line.
 
 Known limit: a lock or the sleep of the Mac does not hide a text that is kept already. It is there again after the unlock, as before it; only a
 text whose recording ended by the lock is hidden.
@@ -393,7 +398,7 @@ before this app has handled the stop.
 
 The shortcut starts a new recording while a kept text waits, if that text is in this list at that moment. If it is not,
 because a password field was near or the user removed it, nothing starts, and Mini, Full or the notice says so. The Start button and the menu always
-ask for the kept text first. The list marks each text that was not inserted. One that made room for a new recording has an orange point
+ask for the kept text first. A text that was copied with its own Copy button holds up none of them and gets no orange point. The list marks each text that was not inserted. One that made room for a new recording has an orange point
 until it is copied or removed: the limits of the list do not touch it, and a quit asks for it. Nothing inserts it later.
 
 ## Apps with web content

@@ -144,7 +144,10 @@ import Foundation
         defer { afterRead() }
         return isReadable ? clipboard : nil
     }
+    /// macOS does not take the text.
+    var refusesText = false
     func writeTransient(_ text: String) -> Bool {
+        guard !refusesText else { return false }
         transient.append(text)
         put([[("public.utf8-plain-text", Data(text.utf8))]])
         whenWritten()

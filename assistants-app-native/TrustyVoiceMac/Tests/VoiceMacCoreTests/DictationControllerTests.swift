@@ -126,7 +126,7 @@ import Testing
         rig.app.copyHeldText()
         #expect(rig.mac.clipboardText == "secret words")
         #expect(rig.mac.transient == ["secret words"])
-        #expect(rig.app.phase == .idle)
+        #expect(rig.app.phase == .held("secret words", .focusMoved) && !rig.app.isBlockedByHeldText, "it can be copied again")
         #expect(rig.app.prepareToQuit())
     }
 
