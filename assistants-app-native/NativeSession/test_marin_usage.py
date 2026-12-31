@@ -3,6 +3,7 @@
 Run with python3 -m unittest test_marin_usage from this directory.
 """
 import datetime
+import itertools
 import json
 from pathlib import Path
 import socket
@@ -105,6 +106,20 @@ class Relay(unittest.TestCase):
                 sent = [json.loads(frame) for frame in handler.wfile.getvalue().splitlines()]
                 self.assertFalse(any("usage" in frame for frame in sent), sent)
 
+    def test_a_session_the_relay_ends_counts_the_usage_already_sent(self):
+        """The relay stops reading on these ends; the queued usage frames are still counted, once (#14837)."""
+        later = {"output_tokens": 1}
+        ends = {"client_closed": {"client": "gone", "close_worker": False},
+                "revoked": {"deliver": False},
+                "timed_out": {"close_worker": False, "clock": itertools.chain([0, 0], itertools.repeat(46))}}
+        for name, how in ends.items():
+            with self.subTest(end=name):
+                lines, handler = self.serve(self.AUDIO, {"usage": self.USED}, {"usage": later}, **how)
+                record = handler.server.marin_usage.record
+                record.assert_called_once()
+                self.assertEqual(record.call_args.args[1], {"output_tokens": 8, "output_token_details.audio_tokens": 5})
+                self.assertRegex(lines[0], rf"^speech ended: reason={'other' if name == 'revoked' else name} ")
+
     def test_a_failed_count_ends_nothing(self):
         server = MagicMock()
         server.marin_usage.record.side_effect = ValueError("Unreadable usage file")
@@ -113,7 +128,7 @@ class Relay(unittest.TestCase):
         server.marin_usage.record.assert_called_once_with(2.0, {})
         errors.write.assert_called_once_with("speech usage not recorded: ValueError\n")
 
-    def test_worker_sends_usage_before_its_error(self):
+    def test_worker_sends_each_responses_usage_as_it_arrives(self):
         done = {"type": "response.done", "response": {
             "status": "completed", "usage": {"output_tokens": 3, "output_token_details": {"audio_tokens": 2}},
             "output": [{"content": [{"type": "audio", "transcript": "Other words."}]}]}}
@@ -126,8 +141,9 @@ class Relay(unittest.TestCase):
             ours.sendall(marin_speech.line({"text": "Private words."}))
             marin_speech.worker(theirs.detach())
             with ours.makefile("rb") as reader:
-                self.assertEqual(json.loads(reader.readline()),
-                                 {"usage": {"output_tokens": 6, "output_token_details.audio_tokens": 4}})
+                for _ in range(2):  # the first try and the second, each reported once
+                    self.assertEqual(json.loads(reader.readline()),
+                                     {"usage": {"output_tokens": 3, "output_token_details.audio_tokens": 2}})
                 self.assertEqual(json.loads(reader.readline()),
                                  {"error": marin_speech.UNAVAILABLE, "reason": "refused"})
 
@@ -148,6 +164,8 @@ class Route(test_mobile_gateway.GatewayHarness):
             "price_per_minute_usd": 0.024, "spend_limit_usd": None, "limit_reached": False}))
         self.assertEqual(self.request("GET", path, headers=headers), (409, None))
         self.assertEqual(self.request("POST", path, headers=self.headers(session, path, "POST")), (404, None))
+        (self.server.marin_usage.folder / marin_usage.LEDGER).write_text('{"version": 1, "days": {"x": 1}}')
+        self.assertEqual(self.request("GET", path, headers=self.headers(session, path)), (503, None))
 
 
 if __name__ == "__main__":

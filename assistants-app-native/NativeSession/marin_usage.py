@@ -1,13 +1,14 @@
 """Marin speech use per day and month, kept beside the gateway's state (#14837).
 
 Why: every client speaks through a gateway, so one count there covers them all.
-What: the speech worker sums the provider's `usage` numbers (`UsageTally`) and sends them to the relay as one
-{"usage": ...} frame, which the relay never forwards. `count_use` adds each session (seconds spoken, those
+What: the speech worker sends the provider's `usage` numbers of each response to the relay as a
+{"usage": ...} frame (`UsageTally`), which the relay never forwards. `count_use` adds each session (seconds spoken, those
 numbers) to a per-day total in `marin-usage.json` through `Ledger`. Neither holds audio or text. Both gateway
 processes write the same file under an flock; each write replaces the file whole. `serve` answers the signed
 GET /api/speech/usage. marin_speech imports this module, so it imports nothing from there.
 Test: `test_marin_usage.py`.
 """
+from contextlib import contextmanager
 import datetime
 import fcntl
 import json
@@ -47,10 +48,14 @@ def add_usage(total, value):
 
 
 class UsageTally:
-    """The provider socket, summing the `usage` of each `response.done` it passes on unchanged."""
+    """The provider socket. Each `response.done` it passes on unchanged also sends its usage to the relay.
 
-    def __init__(self, ws):
-        self.ws, self.total = ws, {}
+    The frame goes out the moment the provider reports it, before that passage's audio, so a session the relay
+    ends early (client gone, revoked, timed out) has already received the usage of every finished response.
+    """
+
+    def __init__(self, ws, channel):
+        self.ws, self.channel = ws, channel
 
     def send(self, message):
         return self.ws.send(message)
@@ -59,10 +64,11 @@ class UsageTally:
         raw = self.ws.recv(**kwargs)
         try:
             event = json.loads(raw)
-            if event.get("type") == "response.done":
-                add_usage(self.total, event["response"].get("usage"))
+            used = add_usage({}, event["response"].get("usage")) if event.get("type") == "response.done" else {}
         except (AttributeError, KeyError, TypeError, ValueError):
-            pass  # render reads the same event and reports what is wrong with it
+            used = {}  # render reads the same event and reports what is wrong with it
+        if used:
+            self.channel.sendall(frame({"usage": used}))
         return raw
 
 
@@ -70,11 +76,30 @@ def frame(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
 
 
-def send_usage(channel, tally):
-    """One {"usage": ...} frame before the worker's last one, also after a failure; none when nothing was used."""
-    if tally is not None and tally.total:
-        total, tally.total = tally.total, {}
-        channel.sendall(frame({"usage": total}))
+@contextmanager
+def drained(relay, buffer, usage):
+    """On leaving, add the usage frames still queued on `relay` (and unread in `buffer`) to `usage`.
+
+    Why: the relay stops reading when it ends a session itself; frames already sent would be lost.
+    What: reads what is waiting without blocking, at most 1 MiB, and keeps only {"usage": ...} lines. Each
+    frame is read once: the relay's loop deletes a line from `buffer` before it handles it.
+    """
+    try:
+        yield
+    finally:
+        try:
+            relay.setblocking(False)
+            while len(buffer) < 1024 * 1024 and (packet := relay.recv(65536)):
+                buffer.extend(packet)
+        except OSError:
+            pass  # nothing more is waiting, or the worker is gone
+        for raw in bytes(buffer).split(b"\n"):
+            try:
+                event = json.loads(raw)
+            except (RecursionError, ValueError):
+                continue  # an unfinished last line
+            if isinstance(event, dict) and "usage" in event:
+                add_usage(usage, event["usage"])
 
 
 def count_use(handler, audio_bytes, usage):
@@ -87,7 +112,7 @@ def count_use(handler, audio_bytes, usage):
         return
     try:
         ledger.record(audio_bytes / 48000, usage)
-    except (OSError, ValueError) as error:
+    except (OSError, RecursionError, ValueError) as error:  # #14837: a deep JSON file must not skip the reap
         try:
             sys.stderr.write(f"speech usage not recorded: {type(error).__name__}\n")
             sys.stderr.flush()
@@ -178,7 +203,11 @@ class Ledger:
         return value
 
     def report(self):
-        """Today's and this month's totals, each with an estimated cost, and whether the monthly limit is reached."""
+        """Today's and this month's totals, each with an estimated cost, and whether the monthly limit is reached.
+
+        The cost is delivered seconds times the price. Passages the provider spoke but the check refused add
+        no seconds, so it reads low then; the `usage` numbers include them.
+        """
         settings, today = self.settings(), self.today()
         with self.lock():
             days = self.load()
@@ -214,7 +243,7 @@ def serve(handler):
         return handler.send_error(status)
     try:
         body = frame(handler.server.marin_usage.report())
-    except (OSError, ValueError):
+    except (OSError, RecursionError, ValueError):
         return handler.send_error(503)
     handler.send_response(200)
     handler.send_header("Content-Type", "application/json")

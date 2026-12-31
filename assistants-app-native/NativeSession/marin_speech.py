@@ -18,7 +18,7 @@ sys.path.append(str(Path(__file__).resolve().parent))  # the worker runs this fi
 from speech_pauses import ABBREVIATIONS, pause_parts, without_quotes  # noqa: E402, F401
 from spoken_numbers import (AMOUNT, CLOCK, MONEY, ORDINAL, ORDINALS, OUTSIDE, PLAIN, TENS, UNITS,  # noqa: E402, F401
                             cardinals, number_phrases, simple_pieces, spoken_number, with_unit)
-from marin_usage import UsageTally, add_usage, count_use, send_usage  # noqa: E402 - #14837
+from marin_usage import UsageTally, add_usage, count_use, drained  # noqa: E402 - #14837
 
 MODEL = "gpt-realtime-2.1-mini"
 TM = Path.home() / ".cargo/bin/tm"
@@ -321,25 +321,23 @@ def worker(fd):
             finally:
                 os._exit(0)  # dedicated worker; the OS closes the provider socket
 
-        produced, tally = False, None
+        produced = False
         try:
             with provider_connection() as ws:
-                tally = UsageTally(ws)
                 with channel.makefile("rb") as reader:
                     raw = reader.readline(1024 * 1024 + 2)
                 if not raw:
                     return
                 request = json.loads(raw)
                 threading.Thread(target=watch_peer, daemon=True).start()
-                for event in render(tally, request["text"], request.get("controls")):
+                # #14837: the usage of each response goes to the relay as soon as the provider reports it.
+                for event in render(UsageTally(ws, channel), request["text"], request.get("controls")):
                     channel.sendall(line(event))
                     produced = True
-            send_usage(channel, tally)
             channel.sendall(line({"done": True}))
         except Exception as error:
             reason = (error.reason if isinstance(error, SpeechFailure)
                       else "timed_out" if isinstance(error, TimeoutError) else "worker_failed")
-            send_usage(channel, tally)  # #14837: a failed session still counts what it used
             channel.sendall(line({"error": INTERRUPTED if produced else UNAVAILABLE, "reason": reason}))
 
 
@@ -505,12 +503,13 @@ def serve(handler, body):
     try:
         prepared = getattr(handler.server, "prepared_voice", None)
         relay, proc = (prepared.take() if prepared else None) or open_worker()
-        with relay:
+        buffer = bytearray()
+        # #14837: however the session ends, usage frames still queued are counted before the relay closes.
+        with relay, drained(relay, buffer, usage):
             relay.setblocking(False)
             # Sending in the select loop also permits cancellation before the
             # worker is ready to read a large reply from the local socket.
             pending = memoryview(line(request))
-            buffer = bytearray()
             deadline = time.monotonic() + 45
             handler.connection.settimeout(20)
             while True:
