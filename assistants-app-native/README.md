@@ -58,6 +58,27 @@ NativeSession/build-app.sh --install             # build, then install
 - Bundle ID, signing team and both enrollment files must equal the installed ones.
 - Only `Contents` is exchanged, in one step. The bundle folder stays, so a Dock
   tile that points to it stays valid.
+
+### Automatic rebuild on this Mac
+
+`scripts/ta-mac-autobuild.sh` runs every 600 s from the LaunchAgent
+`scripts/launchd/com.trusty.ta-mac-autobuild.plist` (#14911). It builds each new
+`origin/main` revision that changes `assistants-app-native/` once, in a clean
+worktree, when load15 is below 16 and a build lease is free. It installs only
+through `install-ta-mac-app.sh`. While the app runs, the build stays staged and
+installs on the first run after you quit the app. A failed revision is not built
+again; one notice goes to the Architect inbox. The script header lists the state
+files and environment.
+
+Render the template once: replace each `__NAME__` placeholder named in its
+header comment, save it as
+`~/Library/LaunchAgents/com.trusty.ta-mac-autobuild.plist`, and make the state
+directory. Then:
+
+```bash
+launchctl bootout gui/$(id -u)/com.trusty.ta-mac-autobuild                                     # off
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trusty.ta-mac-autobuild.plist      # on
+```
 - The last 3 replaced apps are in `~/.trusty-tools/ta-mac-app-rollback`.
   `--rollback` uses the newest one up and does not keep the app it replaces.
 - The chat server, console and gateway are not updated. A newer app can need
