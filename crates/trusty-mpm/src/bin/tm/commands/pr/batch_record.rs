@@ -1,6 +1,6 @@
 //! The batch record `tm pr merge` requires before a batch merges (#14782).
 //!
-//! Why: owner ruling 2026-12-30 — a batch has one record, complete before the
+//! Why: see #14782 — a batch has one record, complete before the
 //! merge: the base sha, each member with its head, the combined tested head,
 //! the test tier with reused and rerun evidence, load-test results where the
 //! tier requires them, and review proof for the combined head. A record in

@@ -1,6 +1,6 @@
 //! `tm pr merge`'s batch gate (#14782; replaces the #12404 rollup gate).
 //!
-//! Why: owner ruling 2026-12-30 — open PRs reach `main` in tested batches. A
+//! Why: see #14782 — open PRs reach `main` in tested batches. A
 //! single merge while a compatible peer waits, a merge with no batch record,
 //! and a merge whose evidence went stale are each refused by name. #12404
 //! refused only beside reviewed, non-draft peers and let a `rollup/*` head

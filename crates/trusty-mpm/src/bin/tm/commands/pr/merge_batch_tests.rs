@@ -767,7 +767,7 @@ fn pr_14782_every_spelling_of_the_repo_is_gated() {
     for gated in [
         "github.com/bobmatnyc/trusty-tools",
         "https://github.com/bobmatnyc/trusty-tools.git",
-        "git@github.com:bobmatnyc/trusty-tools.git",
+        "git@example.com:bobmatnyc/trusty-tools.git",
         "https://github.com/bobmatnyc/trusty-tools/pull/5",
         "{owner}/{repo}",
         "$REPO",

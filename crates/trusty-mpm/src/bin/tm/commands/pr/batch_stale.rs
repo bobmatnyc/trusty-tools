@@ -1,6 +1,6 @@
 //! `tm pr merge`'s staleness check (#14782).
 //!
-//! Why: owner ruling 2026-12-30 — a merge whose evidence is stale is refused:
+//! Why: see #14782 — a merge whose evidence is stale is refused:
 //! the base or a member head moved after the test. The check must run on
 //! GitHub's state as it is when the merge is called, not when it was grouped.
 //! What: [`refusal`] reads the base tip and its commit time in one GraphQL
