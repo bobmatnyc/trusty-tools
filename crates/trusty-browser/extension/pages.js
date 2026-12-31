@@ -67,7 +67,7 @@ globalThis.TrustyPages = (() => {
     }
   }
 
-  // Why: #12446 (owner decision Duv): when another extension's frame keeps Chrome from lending the debugger,
+  // Why: #12446: when another extension's frame keeps Chrome from lending the debugger,
   //   a click may still land as a page-script click. It is a scoped exception to #11294's trusted-only input,
   //   never the first path: act() runs it only after the trusted click was refused.
   // What: hit-tests the point in this document's CSS pixels, follows it down open shadow roots and into
@@ -1485,7 +1485,7 @@ TrustyPages.commands = deps => {
     return point;
   }
 
-  // Why: #12446 (owner decision Duv, "Allow the fallback only when the normal click is refused"): a page where
+  // Why: #12446: a page where
   //   another extension's frame keeps Chrome from lending the debugger must still take a click, without
   //   weakening #11294 anywhere the trusted click can run.
   // What: true only for the trusted click's own attach refusal: DebuggerBusy at stage attach whose holder is
