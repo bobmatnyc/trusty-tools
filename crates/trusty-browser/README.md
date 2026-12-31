@@ -205,6 +205,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_disconnect` | Closes this agent's session. The profile stays connected until you disconnect it. |
 | `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. A tab an ended session opened and left open carries `orphaned: true`; the broker keeps that list in memory, so a broker restart forgets it. |
 | `browser_select` | Leases a tab by id for this session without focusing it. |
+| `browser_panel_page` | Opens the page the owner attached to an Architect panel message, by its `row_id`. For the Architect's session only; see [The page attached to an Architect message](#the-page-attached-to-an-architect-message). |
 | `browser_switch` | Brings the leased tab to the front and focuses its window. |
 | `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. `attributes: true` adds each element's `class` (at most 512 characters) and `id`, which tell elements without a name apart; a secret field (see `page_select`) gets neither. A class name or id over 80 characters or shaped like a token is left out and the entry carries `attributes_cut:true`; a short secret that the page itself writes into a class or id is returned. An extension older than this option refuses the call with `InvalidRequest` and a `next` step. A background tab draws one frame first; when it cannot, the read refuses `NotPainted`. |
 | `page_find` | Finds elements by `role`, `name` or `text`; each match names its nearest list, row, dialog, form, navigation or main. `attributes: true` adds `class` and `id` as for `page_read`. |
@@ -266,6 +267,26 @@ The `page_capture_network` file's entry schema is in [docs/reference/trusty-brow
 - **Errors.** `SecretRefused` with `reason` `site_not_listed` names the `key` and the `origin` to list, or, if it is listed, means that the project has its own vault or backend setting; `secrets_service_too_old` means the running `trusty-secrets` has no site check, so update it. The audit log records the reason, the origin and the header names, never the key or a value. `HeadersUnsupported` needs Chrome 145 or later. `HeadersFailed` means Chrome refused the change; with a `cause`, an earlier set is not confirmed as removed (see Unconfirmed removal). After `BrowserDisconnected` select the tab again and repeat the call: the headers are gone, or the select is refused.
 
 Read-only observe capabilities are specified in [DOC-97](../../docs/specs/DOC-97-trusty-browser-observe-capabilities.md): the timing observer `page_timing` and the network capture `page_capture_network` (section 4.8.1) ship, and so does the console read `browser_console_read` (section 4.8.2); the click-path explorer and the API crawler are planned.
+
+#### The page attached to an Architect message
+
+The Architect side panel shows the page of the active tab of its own window: the title, the site and a button that takes it off. What it shows is what is sent. When the tab shows another page at the send, nothing goes out: the text stays and the composer shows the new page. The composer says why a page cannot go along. A plain message is always possible.
+
+`browser_panel_page(row_id)` turns the page of one message into a lease, for the session named in the broker's `panel.json` (`~/.trusty/browser/panel.json`, readable by the owner only):
+
+```json
+{"architect_inbox": "/path/to/inbox", "owner_emails": ["owner@example.org"], "architect_session": "example-architect"}
+```
+
+The broker looks for a `claude --name <architect_session>` process above the calling `trusty-browser-mcp` in the process table. Without the setting it refuses with `ArchitectSessionNotSet`, and any other session with `NotArchitect`. This stops mistakes and other sessions, not a hostile program of the same macOS user. It works on macOS only.
+
+- **One page, one session.** The lease is fixed to the tab, the document and the full address, the part after `#` included. The first session that opens the page keeps it. It may open it again until the link ends.
+- **When the link ends.** After 30 minutes, at a change of document or address, when the tab closes, at Cancel, and when the broker or Chrome restarts. The panel says which. The broker never moves to another page; the owner attaches the page to a new message.
+- **Allowed.** `page_read`, `page_find`, `page_click`, `page_hover`, `page_type`, `page_replace_text`, `page_press`, `page_scroll`, `page_select`, `page_upload`, `page_drag`, `page_screenshot`, `page_click_at`, `page_type_at`, `page_timing`, `page_capture_network`, `browser_console_read` and `browser_release`. Each is refused with `DocumentChanged` when the page is not the attached one.
+- **Refused as `NotAllowedOnAttachedPage`.** Navigation, back, forward, reload, a capture with `reload`, `browser_switch`, `page_emulate`, `page_headers`, `page_downloads`, and elements inside a frame of another site. So is every op the broker or the extension does not list. `browser_release` the lease and use `browser_select` for those.
+- **An action that leaves the page.** When a click or a key itself changes the address, the action answers and the next one is refused. When the page changed while an action ran, it answers `OutcomeUnknown` with `reason` `page_moved`: part of it may have run. A read or capture gives no result then.
+- **Limits.** A page that changes its content under the same address is not noticed. Between the last check and Chrome's own delivery of a click, a new document can still get one lone press. The console entries and timings of a document can come from an earlier address of it.
+- **Where the page is kept.** In the memory of the broker and of Chrome. The inbox row, the logs and the audit log get no address, title or content; audit lines on such a lease leave out origin and site. A screenshot or network capture that the Architect saves to a file holds what it shows.
 
 ### Workflow mode (`--workflow NAME` or `--credential FILE`)
 
