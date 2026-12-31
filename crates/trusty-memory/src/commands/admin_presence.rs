@@ -105,7 +105,6 @@ pub fn authenticator() -> Box<dyn Authenticator> {
 /// dir inside the temp directory, which no real palace uses.
 #[cfg(all(feature = "admin-presence-fake", debug_assertions))]
 mod test_seam {
-    use std::ffi::OsStr;
     use std::path::{Path, PathBuf};
 
     use trusty_common::presence_local::{Authenticator, PresenceOutcome};
@@ -126,10 +125,15 @@ mod test_seam {
     /// prompt.
     pub(super) fn from_env() -> Option<Box<dyn Authenticator>> {
         let value = std::env::var(VAR).ok()?;
-        let data_root = std::env::var_os(trusty_common::data_dir::DATA_DIR_OVERRIDE_ENV);
+        // See #14843: the data dir the admin verbs open, from the resolver
+        // they call (`resolve_data_dir`, here without creating it), never a
+        // second parse of the variable. Only an active override counts.
+        let data_dir = crate::is_data_dir_override_active()
+            .then(|| trusty_common::resolve_data_dir_no_create("trusty-memory").ok())
+            .flatten();
         // See #14843: never `std::env::temp_dir()`, which follows `TMPDIR`.
         let temp = temp_root();
-        let outcome = scripted(&value, data_root.as_deref(), temp.as_deref())?;
+        let outcome = scripted(&value, data_dir.as_deref(), temp.as_deref())?;
         Some(Box::new(Scripted(outcome)))
     }
 
@@ -171,44 +175,48 @@ mod test_seam {
     /// The seam's decision.
     ///
     /// What: `granted` answers `Granted` only when [`inside_temp`] holds for
-    /// `data_root`, else `None` (the real prompt). `declined` and any other
+    /// `data_dir`, else `None` (the real prompt). `declined` and any other
     /// value answer a refusal anywhere, since a refusal grants nothing.
     /// Test: `the_seam_grants_only_for_a_data_dir_inside_temp`,
     /// `a_symlink_out_of_temp_does_not_grant`.
     fn scripted(
         value: &str,
-        data_root: Option<&OsStr>,
+        data_dir: Option<&Path>,
         temp: Option<&Path>,
     ) -> Option<PresenceOutcome> {
         match value {
             // See #14843: never `granted` for a data dir outside temp.
-            "granted" => inside_temp(data_root, temp).then_some(PresenceOutcome::Granted),
+            "granted" => inside_temp(data_dir, temp).then_some(PresenceOutcome::Granted),
             "declined" => Some(PresenceOutcome::Declined("test seam: declined".to_owned())),
             other => Some(PresenceOutcome::Unavailable(format!("test seam: {other}"))),
         }
     }
 
-    /// Whether `data_root` and the data dir under it lie inside `temp`.
+    /// Whether the resolved data dir lies strictly inside `temp`.
     ///
-    /// What: `temp` is already canonical ([`temp_root`]); `data_root` is
-    /// canonicalized, so a symlink is followed to where it points; the data
-    /// dir is `<data_root>/trusty-memory`, checked too when it exists. No
-    /// temp root, an unset or empty override, `temp` itself, or a path that
-    /// cannot be canonicalized is `false`.
-    fn inside_temp(data_root: Option<&OsStr>, temp: Option<&Path>) -> bool {
-        let (Some(root), Some(temp)) = (data_root.filter(|r| !r.is_empty()), temp) else {
+    /// What: `temp` is already canonical ([`temp_root`]). The data dir's
+    /// parent must exist and canonicalize strictly inside `temp`; the data
+    /// dir itself must too when it exists. A data dir that does not exist yet
+    /// is created by the verb as one new entry under that checked parent, so
+    /// no symlink can redirect it at check time. A missing parent, a missing
+    /// root, no data dir, or any canonicalize error is `false`.
+    fn inside_temp(data_dir: Option<&Path>, temp: Option<&Path>) -> bool {
+        let (Some(dir), Some(temp)) = (data_dir, temp) else {
             return false;
         };
-        let Ok(root) = Path::new(root).canonicalize() else {
+        let inside = |path: &Path| {
+            path.canonicalize()
+                .is_ok_and(|p| p.starts_with(temp) && p != temp)
+        };
+        let Some(parent) = dir.parent() else {
             return false;
         };
-        let inside = |path: &Path| path.starts_with(&temp) && path != temp;
-        let data_dir = root.join("trusty-memory");
-        let data_dir_ok = match data_dir.symlink_metadata() {
-            Err(_) => true,
-            Ok(_) => data_dir.canonicalize().is_ok_and(|dir| inside(&dir)),
+        let dir_ok = match dir.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(_) => false,
+            Ok(_) => inside(dir),
         };
-        inside(&root) && data_dir_ok
+        inside(parent) && dir_ok
     }
 }
 

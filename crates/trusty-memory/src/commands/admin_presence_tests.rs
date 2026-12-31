@@ -137,21 +137,24 @@ mod support;
 /// the data-dir override `root` (`None` unsets it); `None` is the real prompt.
 #[cfg(all(feature = "admin-presence-fake", debug_assertions))]
 fn seam_answer(value: &str, root: Option<&std::path::Path>) -> Option<PresenceOutcome> {
-    seam_answer_with_tmpdir(value, root, None)
+    seam_answer_with(value, root.map(std::path::Path::as_os_str), None, None)
 }
 
-/// [`seam_answer`] with `TMPDIR` set to `tmpdir` during the call when given.
+/// [`seam_answer`] with any override value, and with `TMPDIR` and the
+/// working directory set to `tmpdir` and `cwd` during the call when given.
 #[cfg(all(feature = "admin-presence-fake", debug_assertions))]
-fn seam_answer_with_tmpdir(
+fn seam_answer_with(
     value: &str,
-    root: Option<&std::path::Path>,
+    root: Option<&std::ffi::OsStr>,
     tmpdir: Option<&std::path::Path>,
+    cwd: Option<&std::path::Path>,
 ) -> Option<PresenceOutcome> {
     const VAR: &str = "TRUSTY_MEMORY_ADMIN_TEST_PRESENCE";
     const ROOT: &str = trusty_common::data_dir::DATA_DIR_OVERRIDE_ENV;
     const TMP: &str = "TMPDIR";
     let _env = crate::env_test_lock::env_test_lock().blocking_lock();
     let saved = [VAR, ROOT, TMP].map(|k| (k, std::env::var_os(k)));
+    let saved_cwd = std::env::current_dir().expect("cwd");
     // SAFETY: the crate's env lock is held, so no other lib test reads or
     // writes the environment meanwhile.
     unsafe {
@@ -164,7 +167,11 @@ fn seam_answer_with_tmpdir(
             std::env::set_var(TMP, tmpdir);
         }
     }
+    if let Some(cwd) = cwd {
+        std::env::set_current_dir(cwd).expect("chdir");
+    }
     let answer = super::test_seam::from_env().map(|auth| auth.authenticate("t"));
+    std::env::set_current_dir(&saved_cwd).expect("restore cwd");
     // SAFETY: as above.
     unsafe {
         for (key, value) in saved {
@@ -191,7 +198,7 @@ fn the_seam_ignores_tmpdir() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let over = src.join("commands");
     assert_eq!(
-        seam_answer_with_tmpdir("granted", Some(&over), Some(&src)),
+        seam_answer_with("granted", Some(over.as_os_str()), Some(&src), None),
         None
     );
 }
@@ -252,4 +259,43 @@ fn a_symlink_out_of_temp_does_not_grant() {
         None,
         "data-dir link"
     );
+}
+
+/// Why: #14843 critic HIGH — the resolver treats a whitespace-only override
+/// as unset and opens the real store, so the seam must not grant for it.
+/// What: the override is `" "`, the working directory is a temp dir under
+/// the seam root, and a `" "` directory exists there.
+/// Test: itself. Red at bd4a4231ff, where the seam canonicalized `" "`
+/// against the working directory and granted.
+#[cfg(all(feature = "admin-presence-fake", debug_assertions))]
+#[test]
+fn a_blank_override_does_not_grant() {
+    let cwd = support::tempdir().expect("tempdir");
+    std::fs::create_dir(cwd.path().join(" ")).expect("blank dir");
+    let answer = seam_answer_with(
+        "granted",
+        Some(std::ffi::OsStr::new(" ")),
+        None,
+        Some(cwd.path()),
+    );
+    assert_eq!(answer, None);
+}
+
+/// Why: #14843 critic HIGH — the resolver reads the override with
+/// `env::var`, so a non-UTF-8 value falls back to the real store; the seam
+/// must not grant for it.
+/// What: an absolute override inside the seam root whose last component is
+/// not UTF-8, and which exists. Linux only: APFS refuses a non-UTF-8 name.
+/// Test: itself. Red at bd4a4231ff, where the seam read `var_os` and
+/// granted.
+#[cfg(all(feature = "admin-presence-fake", debug_assertions, target_os = "linux"))]
+#[test]
+fn a_non_utf8_override_does_not_grant() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = support::tempdir().expect("tempdir");
+    let name = std::ffi::OsStr::from_bytes(b"bad-\xff");
+    let over = dir.path().join(name);
+    std::fs::create_dir(&over).expect("non-UTF-8 dir");
+    let answer = seam_answer_with("granted", Some(over.as_os_str()), None, None);
+    assert_eq!(answer, None);
 }
