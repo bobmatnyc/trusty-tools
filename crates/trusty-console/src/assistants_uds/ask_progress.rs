@@ -160,6 +160,8 @@ pub(crate) struct AskCall {
     /// #14330: the message's upload names.
     pub(crate) attachments: Vec<String>,
     pub(crate) identity: AskIdentity,
+    /// #14811: the caller marked the turn spoken.
+    pub(crate) spoken: bool,
     pub(crate) limits: AskLimits,
 }
 
@@ -176,6 +178,7 @@ impl AskCall {
             self.kind,
             self.attachments.clone(),
             self.identity,
+            self.spoken,
             self.limits,
             activity,
         )

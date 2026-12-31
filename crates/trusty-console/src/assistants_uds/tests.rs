@@ -91,6 +91,30 @@ fn the_mirrored_constants_match_the_source() {
         DAEMON,
         "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub owner_channel: Option<bool>,",
     );
+    // #14811: a spoken ask goes at version 9, the flag omitted when absent.
+    declares(
+        DAEMON,
+        &format!("pub const SPOKEN_PROTOCOL_VERSION: u32 = {SPOKEN_PROTOCOL_VERSION};"),
+    );
+    declares(
+        DAEMON,
+        "skip_serializing_if = \"Option::is_none\"\n    )]\n    pub spoken: Option<bool>,",
+    );
+    // #14811: the feature the status route passes through.
+    declares(
+        "trusty-assistants/src/ask/daemon/status.rs",
+        &format!(
+            "pub const SPOKEN_TURN_FEATURE: &str = \"{}\";",
+            status_route::SPOKEN_TURN_FEATURE
+        ),
+    );
+    declares(
+        "trusty-assistants/src/ask/daemon/status.rs",
+        &format!(
+            "pub const STATUS_PROTOCOL_VERSION: u32 = {};",
+            status_route::STATUS_PROTOCOL_VERSION
+        ),
+    );
     declares(
         SAVE_MARKDOWN,
         "let hex = raw.strip_prefix(\"thr_\").unwrap_or_default();\n        if hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {",
@@ -230,7 +254,9 @@ fn the_wire_structs_match_the_source() {
             // Reply ratings: digests and helpfulness only, omitted when empty.
             "reply_feedback: Vec<(String, bool)>",
             // #14330: upload names, sent at protocol 7, omitted when empty.
-            "attachments: Vec<AttachmentName>"
+            "attachments: Vec<AttachmentName>",
+            // #14811: the spoken marker, sent at protocol 9, omitted when absent.
+            "spoken: Option<bool>"
         ]
     );
     // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.
@@ -460,6 +486,7 @@ fn the_wire_shapes_are_pinned() {
         owner_channel: None,
         progress: None,
         attachments: Vec::new(),
+        spoken: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -499,6 +526,18 @@ fn the_wire_shapes_are_pinned() {
     assert_eq!(
         serde_json::to_value(&chat).expect("ser"),
         json!({"protocol": 1, "question": "q", "origin": "chat"})
+    );
+    // #14811: a spoken ask goes as `"spoken": true` at protocol 9.
+    assert_eq!(SPOKEN_PROTOCOL_VERSION, 9);
+    assert_eq!((spoken_protocol(true), spoken_protocol(false)), (9, 1));
+    let spoken = AskRequest {
+        protocol: SPOKEN_PROTOCOL_VERSION,
+        spoken: Some(true),
+        ..chat
+    };
+    assert_eq!(
+        serde_json::to_string(&spoken).expect("ser"),
+        r#"{"protocol":9,"question":"q","origin":"chat","spoken":true}"#
     );
     // #12975: `cli` stays the daemon's value for `ta ask`; the console has
     // no `Cli` (`the_console_origin_cannot_name_cli`).
@@ -568,6 +607,7 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         owner_channel: None,
         progress: None,
         attachments: Vec::new(),
+        spoken: None,
     };
     let line = serde_json::to_string(&req).expect("ser");
     assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);
@@ -604,6 +644,7 @@ fn a_files_session_goes_at_version_4_and_a_bad_one_is_refused() {
         owner_channel: None,
         progress: None,
         attachments: Vec::new(),
+        spoken: None,
     };
     let wire = json!({"protocol": 4, "question": "q", "files_session": "thr_0123456789abcdef"});
     assert_eq!(serde_json::to_value(&req).expect("ser"), wire);

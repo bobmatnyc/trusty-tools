@@ -26,7 +26,8 @@
 //!   (#14068);
 //! - `contacts_routes`, the contacts of this Mac, handed to `ta okg
 //!   import-contacts` (#14462);
-//! - `routes`, the two `GET /api/console/assistants…` handlers.
+//! - `routes`, the two `GET /api/console/assistants…` handlers;
+//! - `status_route`, one daemon's status and features (#14811).
 //!
 //! Test: `tests.rs` (rules and contract) and `tests/assistants_routes.rs`
 //! (the routes through the real router).
@@ -63,6 +64,8 @@ pub mod project_routes;
 pub mod routes;
 // #13112: finished `ta plan` runs, read from their thread files.
 pub mod scheduled;
+// #14811: `GET /api/console/assistants/{id}/status`, the daemon's features.
+pub mod status_route;
 // #13414: the startup report on the ask-socket directory.
 pub(crate) mod socket_dir_report;
 pub mod turns;
@@ -158,6 +161,22 @@ pub fn attachments_protocol(attachments: &[String]) -> u32 {
         MIN_PROTOCOL_VERSION
     } else {
         ATTACHMENTS_PROTOCOL_VERSION
+    }
+}
+
+/// The version a spoken request is sent at
+/// (`ask/daemon/mod.rs` `SPOKEN_PROTOCOL_VERSION`, #14811). A daemon that
+/// would drop `spoken` and run the turn as the owner's refuses it instead.
+/// Test: `tests::the_mirrored_constants_match_the_source`.
+pub const SPOKEN_PROTOCOL_VERSION: u32 = 9;
+
+/// [`SPOKEN_PROTOCOL_VERSION`] for a spoken ask, else no floor (#14811).
+/// Test: `ask_forwards_spoken_at_protocol_9` (`tests/assistants_ask.rs`).
+pub fn spoken_protocol(spoken: bool) -> u32 {
+    if spoken {
+        SPOKEN_PROTOCOL_VERSION
+    } else {
+        MIN_PROTOCOL_VERSION
     }
 }
 
@@ -407,6 +426,14 @@ pub struct AskRequest {
     /// `tests::a_request_without_a_usage_log_keeps_the_old_wire_shape`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
+    /// #14811: `Some(true)` only for a turn the caller marked spoken, sent at
+    /// [`SPOKEN_PROTOCOL_VERSION`]; the daemon runs it as `chat`, so it never
+    /// approves. `None` is omitted from the wire, so a typed ask keeps its
+    /// bytes.
+    /// Test: `tests::the_wire_shapes_are_pinned`,
+    /// `a_typed_ask_carries_no_spoken_key` (`tests/assistants_ask.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken: Option<bool>,
 }
 
 /// The daemon's one reply on a connection.

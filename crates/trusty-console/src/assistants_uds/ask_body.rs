@@ -40,6 +40,16 @@ pub(super) struct AskBody {
     /// #14330: the message's files, as upload names in the thread's store.
     #[serde(default)]
     pub(super) attachments: Vec<String>,
+    /// #14811: `true` marks a spoken turn; it only removes rights. Any value
+    /// but a JSON boolean, `null` included, is a `400` before any dial.
+    #[serde(default, deserialize_with = "present_bool")]
+    pub(super) spoken: Option<bool>,
+}
+
+/// A field that, when present, must be a JSON boolean (#14811).
+/// Test: `ask_with_a_non_boolean_spoken_is_400_and_never_dials` (`tests/assistants_ask.rs`).
+fn present_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(d).map(Some)
 }
 
 /// Most files one ask names; a mirror of trusty-assistants'
@@ -147,7 +157,7 @@ pub(super) fn parse_question(
             "bad_body",
             format!(
                 "the body must be {{\"question\": \"…\", \"thread_id\"?: \"thr_…\", \
-                 \"kind\"?: \"digest\"}}: {e}"
+                 \"kind\"?: \"digest\", \"spoken\"?: true}}: {e}"
             ),
         )
     })?;
