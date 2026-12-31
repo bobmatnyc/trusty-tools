@@ -6,7 +6,9 @@ applies a plan, and a receipt takes the changes back.
 - `plan(scope, job)` reads the tree and returns a `Plan`. It writes nothing.
 - `apply(scope, plan, receipt_path)` checks the whole plan, then moves the
   files one by one and records each step in the receipt file.
-- `undo(scope, receipt)` moves the files back, last step first.
+- `undo(scope, receipt)` moves the files back, last step first. Then it sets
+  back the modification time of each folder that existed before `apply` and
+  that `apply` changed, unless the time changed after `apply`.
 - `Receipt::load(scope, receipt_path)` reads a receipt, also after a crash.
 
 `Scope` holds the folders the caller grants. A job has one list of source

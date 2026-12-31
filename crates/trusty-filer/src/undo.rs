@@ -13,6 +13,7 @@ use crate::model::{Op, Stamp};
 use crate::names::fold_key;
 use crate::receipt::{RECEIPT_FORMAT, Receipt, Seen, Step, StepState, known_format, seen};
 use crate::scope::Scope;
+use crate::times::{self, KeptTime};
 use crate::view::{View, split};
 
 /// What `undo` did.
@@ -30,6 +31,9 @@ pub struct UndoReport {
     pub kept_folders: Vec<Kept>,
     /// Files that stay where `apply` put them, with the cause.
     pub refused: Vec<Kept>,
+    /// Folders whose mtime is not set back to the one before `apply`, most
+    /// often since it changed after `apply`.
+    pub kept_times: Vec<KeptTime>,
 }
 
 /// Something `undo` left alone.
@@ -44,7 +48,7 @@ pub struct Kept {
 impl UndoReport {
     /// Whether the state before `apply` is back.
     pub fn is_complete(&self) -> bool {
-        self.refused.is_empty() && self.kept_folders.is_empty()
+        self.refused.is_empty() && self.kept_folders.is_empty() && self.kept_times.is_empty()
     }
 }
 
@@ -53,12 +57,15 @@ impl UndoReport {
 /// Why: the user can take back a run, also one that stopped or crashed.
 /// What: judges each file alone. One that changed since, that is gone, or
 /// whose old name is taken stays and is reported; the others go back. Removes
-/// a folder only when `apply` created it and it is empty. A second call finds
-/// the files in place and does nothing. Fails as a whole only for a receipt of
-/// another format version.
+/// a folder only when `apply` created it and it is empty. Last, sets back the
+/// mtime of each folder that existed before `apply`, unless it changed after
+/// `apply`. A second call finds the files in place and does nothing. Fails as
+/// a whole only for a receipt of another format version.
 /// Test: `undo_restores_the_tree`, `undo_refuses_an_edited_file_and_restores_the_rest`,
 /// `undo_does_not_overwrite`, `undo_twice_changes_nothing`,
-/// `a_second_undo_of_a_chain_moves_nothing`.
+/// `a_second_undo_of_a_chain_moves_nothing`,
+/// `undo_restores_the_mtimes_of_pre_existing_folders`,
+/// `undo_keeps_a_folder_mtime_the_user_changed_after_apply`.
 pub fn undo(scope: &Scope, receipt: &Receipt) -> Result<UndoReport, FilerError> {
     undo_on(&Os, scope, receipt)
 }
@@ -73,6 +80,8 @@ pub(crate) fn undo_on(
     let mut view = View::default();
     let mut report = UndoReport::default();
     let chains = Chains::new(&receipt.steps);
+    // #14734: decided before the first step, which sets the mtimes again.
+    let mtimes = times::decide(&facts, &receipt.folder_times, &mut report);
     for (i, step) in receipt.steps.iter().enumerate().rev() {
         if step.state == StepState::NotStarted {
             continue;
@@ -98,6 +107,8 @@ pub(crate) fn undo_on(
             },
         }
     }
+    // #14734: after the last step, so no later step sets an mtime again.
+    times::restore(&facts, mtimes, &mut report);
     Ok(report)
 }
 

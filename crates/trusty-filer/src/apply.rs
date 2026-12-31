@@ -10,6 +10,7 @@ use crate::model::{Op, PLAN_FORMAT, Plan, Stamp};
 use crate::names::{has_hidden_flag, is_dot_name, is_package_name, is_readme, is_skill_file};
 use crate::receipt::{Failure, Journal, Receipt, StepState, known_format};
 use crate::scope::Scope;
+use crate::times;
 use crate::view::{View, split};
 
 /// Does what a plan says and records it in a new file at `receipt`.
@@ -34,8 +35,10 @@ pub(crate) fn apply_on(
     known_format(plan.format, PLAN_FORMAT)?;
     let facts = Facts::new(host, scope);
     check_all(&facts, &plan.ops)?;
-    let mut journal = Journal::create(host, receipt, &plan.folders, &plan.ops)?;
-    let mut receipt = Receipt::new(&plan.ops);
+    // #14734: read before the first step, and synced with the first line.
+    let folder_times = times::record(&facts, &plan.ops)?;
+    let mut journal = Journal::create(host, receipt, &plan.folders, &plan.ops, &folder_times)?;
+    let mut receipt = Receipt::new(&plan.ops, folder_times);
     for (i, op) in plan.ops.iter().enumerate() {
         let (state, error) = match journal.intent(i) {
             Err(e) => (StepState::NotStarted, Some(receipt_error(&e))),
@@ -57,7 +60,10 @@ pub(crate) fn apply_on(
             break;
         }
     }
-    if let Err(e) = journal.end(receipt.failure.clone())
+    // #14734: as the steps left them, so `undo` can tell a later change.
+    let after = times::read_after(&facts, &receipt.folder_times);
+    times::set_after(&mut receipt.folder_times, &after);
+    if let Err(e) = journal.end(receipt.failure.clone(), &after)
         && receipt.failure.is_none()
     {
         receipt.failure = Some(Failure {

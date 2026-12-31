@@ -4,6 +4,7 @@
 mod apply;
 mod cloud;
 mod facts;
+mod folder_times;
 mod plan;
 mod receipt;
 mod rules;

@@ -3,8 +3,9 @@
 //! Why: a crash must not leave the user guessing. The file is appended line by
 //! line, since rewriting it at every step would cost a large plan the square
 //! of its size.
-//! What: line 1 holds the format version and all steps. Then follow `intent`
-//! and `done` per step and one `end`. The first and the last line are synced
+//! What: line 1 holds the format version, all steps and the mtimes of the
+//! folders they change. Then follow `intent` and `done` per step and one
+//! `end`, with the folder mtimes after. The first and the last line are synced
 //! to disk. The others reach the operating system at once, which a crash of
 //! the process survives; after a power loss the files themselves show what
 //! happened, or the step is unclear.
@@ -24,6 +25,7 @@ use crate::facts::{Facts, is_absent};
 use crate::host::{Host, Os};
 use crate::model::{Op, Stamp, within_any};
 use crate::scope::{Scope, resolve_local};
+use crate::times::{FolderTime, Mtime, set_after};
 
 /// The format version of [`Receipt`] and of its file.
 pub const RECEIPT_FORMAT: u32 = 1;
@@ -40,6 +42,10 @@ pub struct Receipt {
     pub steps: Vec<Step>,
     /// Why `apply` stopped early. `None` also when it crashed.
     pub failure: Option<Failure>,
+    /// The folders whose mtime `apply` changes, for `undo` to set back.
+    // #14734: recorded before the first step, so a crash leaves them too.
+    #[serde(default)]
+    pub folder_times: Vec<FolderTime>,
 }
 
 /// One step and what became of it.
@@ -76,7 +82,7 @@ pub struct Failure {
 }
 
 impl Receipt {
-    pub(crate) fn new(ops: &[Op]) -> Self {
+    pub(crate) fn new(ops: &[Op], folder_times: Vec<FolderTime>) -> Self {
         Self {
             format: RECEIPT_FORMAT,
             steps: ops
@@ -87,6 +93,7 @@ impl Receipt {
                 })
                 .collect(),
             failure: None,
+            folder_times,
         }
     }
 
@@ -127,12 +134,13 @@ impl Receipt {
             .next()
             .ok_or_else(|| damaged("it has no complete first line".into()))?;
         check_format(first).map_err(damaged)??;
-        let Line::Start { ops, .. } =
-            serde_json::from_str::<Line<'_>>(first).map_err(|e| damaged(e.to_string()))?
+        let Line::Start {
+            ops, folder_times, ..
+        } = serde_json::from_str::<Line<'_>>(first).map_err(|e| damaged(e.to_string()))?
         else {
             return Err(damaged("the first line is not a start".into()));
         };
-        let mut receipt = Self::new(&ops);
+        let mut receipt = Self::new(&ops, folder_times.into_owned());
         let mut intent = vec![false; ops.len()];
         let mut ended = false;
         for line in lines {
@@ -149,7 +157,10 @@ impl Receipt {
                         .ok_or_else(|| unknown(step))?
                         .state = StepState::Done;
                 }
-                Line::End { failure } => {
+                Line::End { failure, after } => {
+                    if !set_after(&mut receipt.folder_times, &after) {
+                        return Err(damaged("its folder mtimes do not match its folders".into()));
+                    }
                     if let Some(Failure {
                         step: Some(step),
                         state,
@@ -259,10 +270,24 @@ pub(crate) fn seen(facts: &Facts<'_>, path: &Path, stamp: &Stamp) -> Seen {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "line", rename_all = "snake_case")]
 enum Line<'a> {
-    Start { format: u32, ops: Cow<'a, [Op]> },
-    Intent { step: usize },
-    Done { step: usize },
-    End { failure: Option<Failure> },
+    Start {
+        format: u32,
+        ops: Cow<'a, [Op]>,
+        #[serde(default)]
+        folder_times: Cow<'a, [FolderTime]>,
+    },
+    Intent {
+        step: usize,
+    },
+    Done {
+        step: usize,
+    },
+    End {
+        failure: Option<Failure>,
+        /// The folder mtimes after the steps, in the order of `folder_times`.
+        #[serde(default)]
+        after: Cow<'a, [Option<Mtime>]>,
+    },
 }
 
 /// The receipt file while `apply` runs.
@@ -281,6 +306,7 @@ impl<'a> Journal<'a> {
         path: &Path,
         folders: &[PathBuf],
         ops: &[Op],
+        folder_times: &[FolderTime],
     ) -> Result<Self, FilerError> {
         let refuse = |reason: &str| FilerError::ReceiptLocation {
             path: path.to_path_buf(),
@@ -312,6 +338,7 @@ impl<'a> Journal<'a> {
             .write(&Line::Start {
                 format: RECEIPT_FORMAT,
                 ops: Cow::Borrowed(ops),
+                folder_times: Cow::Borrowed(folder_times),
             })
             .and_then(|()| journal.file.sync_all())
             .and_then(|()| File::open(&parent)?.sync_all())
@@ -327,8 +354,15 @@ impl<'a> Journal<'a> {
         self.write(&Line::Done { step })
     }
 
-    pub(crate) fn end(&mut self, failure: Option<Failure>) -> io::Result<()> {
-        self.write(&Line::End { failure })?;
+    pub(crate) fn end(
+        &mut self,
+        failure: Option<Failure>,
+        after: &[Option<Mtime>],
+    ) -> io::Result<()> {
+        self.write(&Line::End {
+            failure,
+            after: Cow::Borrowed(after),
+        })?;
         self.file.sync_all()
     }
 
