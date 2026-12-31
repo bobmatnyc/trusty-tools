@@ -9,7 +9,7 @@ import vm from "node:vm";
 const dir = new URL("../../../extension/", import.meta.url);
 const names = ["worker.js", "indicator.js", "pages.js", "codes.js", "panel_link.js", "pages_read.js", "emulation.js",
   "pages_frames.js", "timing.js", "header_masks.js", "headers.js", "reload_gate.js", "netcapture.js", "pages_text.js",
-  "cancel.js", "secret_text.js", "console_text.js", "console_read.js"];
+  "cancel.js", "secret_text.js", "console_text.js", "console_read.js", "pages_pin.js"];
 const sources = Object.fromEntries(await Promise.all(names.map(async f => [f, await readFile(new URL(f, dir), "utf8")])));
 export const VALUE = "CANARY-14102 one two", NAME = "X-Preview-Id", ORIGIN = "https://app.example.test";
 export const email = "qa@example.org";

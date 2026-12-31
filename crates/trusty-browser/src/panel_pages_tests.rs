@@ -89,11 +89,39 @@ fn a_link_ends_with_age() {
     }
 }
 
-/// An op nobody listed for an attached page is refused.
+/// The table of ops: every one is allowed or refused on purpose, and a new one is refused.
 #[test]
 fn every_op_is_classified_for_an_attached_page() {
+    // Ops that take no lease, so none can be fixed.
+    const NO_LEASE: &[&str] = &[
+        "tabs",
+        "select",
+        "panel_page",
+        "open_tab",
+        "close_tab",
+        "close_orphans",
+    ];
+    // Each leaves the page, changes more than the page, or shows other pages.
+    const REFUSED: &[&str] = &[
+        "page_navigate",
+        "page_back",
+        "page_forward",
+        "page_reload",
+        "switch",
+        "page_emulate",
+        "page_headers",
+        "page_downloads",
+    ];
     let pages = fixed();
-    for (name, _) in OPS {
+    for (name, fields) in OPS {
+        let lists = [PINNED_OPS, REFUSED, NO_LEASE];
+        let found = lists.iter().filter(|l| l.contains(name)).count();
+        assert_eq!(found, 1, "{name} is in {found} lists");
+        assert_eq!(
+            !fields.contains(&"lease"),
+            NO_LEASE.contains(name),
+            "{name}"
+        );
         let got = pages.admit("page.x", 7, &op(name), 1001.0);
         let want = (!PINNED_OPS.contains(name)).then(|| NOT_ALLOWED.to_owned());
         assert_eq!(code(got), want, "{name}");

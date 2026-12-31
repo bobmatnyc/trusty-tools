@@ -326,6 +326,234 @@ async fn a_send_without_a_page_is_as_before_and_a_wrong_page_is_refused() {
     rig.broker.close().await;
 }
 
+/// Every allowed op's request, on `lease`.
+fn allowed(lease: &Value) -> Vec<Value> {
+    let mut ops = vec![
+        json!({"op": "page_read"}),
+        json!({"op": "page_find", "role": "button"}),
+        json!({"op": "page_timing"}),
+        json!({"op": "page_capture_network", "window_ms": 0}),
+        json!({"op": "page_console_read", "window_ms": 0}),
+        json!({"op": "page_screenshot"}),
+        json!({"op": "page_click", "ref": "1.0"}),
+        json!({"op": "page_hover", "ref": "1.0"}),
+        json!({"op": "page_type", "ref": "1.0", "text": "x"}),
+        json!({"op": "page_replace_text", "ref": "1.0", "find": "a", "replace": "b"}),
+        json!({"op": "page_press", "ref": null, "key": "Enter", "modifiers": []}),
+        json!({"op": "page_scroll", "to": "down", "ref": null, "wait_ms": 0}),
+        json!({"op": "page_select", "ref": "1.0", "value": "x"}),
+        json!({"op": "page_drag", "ref": "1.0", "target": "1.1"}),
+        json!({"op": "page_upload", "ref": "1.0",
+               "files": [{"name": "a.txt", "type": "text/plain", "data": "aGk="}]}),
+    ];
+    for (i, op) in ops.iter_mut().enumerate() {
+        op["lease"] = lease.clone();
+        if i > 5 {
+            op["request_id"] = json!(format!("r{i}"));
+        }
+    }
+    ops
+}
+
+/// Each op on the lease reaches the worker with the page it is fixed to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_op_on_the_lease_names_its_page_to_the_worker() {
+    let mut rig = Rig::new().await;
+    let row = rig.attach_page("work on this").await;
+    let mut lead = rig.agent().await;
+    let (got, _) = rig.open(&mut lead, &row).await;
+    for ask in allowed(&got["lease"]) {
+        send(&mut lead, &ask).await;
+        let cmd = rig.refuse("StaleElement").await;
+        assert_eq!(
+            cmd["pin"],
+            json!({"document": DOCUMENT, "url": URL}),
+            "{ask}"
+        );
+        assert_eq!(cmd["document"], json!(DOCUMENT), "{ask}");
+        assert_eq!(
+            recv(&mut lead).await["error"],
+            json!("StaleElement"),
+            "{ask}"
+        );
+    }
+    // An ordinary lease names none.
+    let release = json!({"op": "release", "lease": got["lease"]});
+    assert_eq!(call(&mut lead, &release).await["ok"], json!(true));
+    let plain = rig.select(&mut lead).await;
+    send(
+        &mut lead,
+        &json!({"op": "page_read", "lease": plain["lease"]}),
+    )
+    .await;
+    assert!(rig.refuse("StaleElement").await.get("pin").is_none());
+    assert_eq!(recv(&mut lead).await["error"], json!("StaleElement"));
+    rig.broker.close().await;
+}
+
+/// The page changed: that op and every later one are refused under that name,
+/// and only the first asks the worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_page_ends_the_lease_for_every_op() {
+    let mut rig = Rig::new().await;
+    let mut lead = rig.agent().await;
+    let moved = json!({"reason": "page_moved", "site": "inject"});
+    for (error, fields) in [("DocumentChanged", json!({})), ("OutcomeUnknown", moved)] {
+        let row = rig.attach_page(error).await;
+        let (got, _) = rig.open(&mut lead, &row).await;
+        let type_ = json!({"op": "page_type", "lease": got["lease"], "ref": "1.0", "text": "x",
+                           "request_id": format!("first-{error}")});
+        send(&mut lead, &type_).await;
+        rig.refuse_with(error, fields).await;
+        let first = recv(&mut lead).await;
+        assert_eq!(first["error"], json!(error), "{first}");
+        for (i, mut ask) in allowed(&got["lease"]).into_iter().enumerate() {
+            if ask.get("request_id").is_some() {
+                ask["request_id"] = json!(format!("{error}-{i}"));
+            }
+            let refused = call(&mut lead, &ask).await;
+            assert_eq!(
+                refused["error"],
+                json!("DocumentChanged"),
+                "{ask}: {refused}"
+            );
+            assert!(refused["next"].is_string(), "{refused}");
+        }
+        // Opening the message again does not follow the page either.
+        assert_eq!(
+            rig.ask(&mut lead, &row).await["error"],
+            json!("DocumentChanged")
+        );
+        assert_eq!(
+            rig.state_of(&row).await,
+            json!(["ended", "DocumentChanged"])
+        );
+        let release = json!({"op": "release", "lease": got["lease"]});
+        assert_eq!(call(&mut lead, &release).await["ok"], json!(true));
+    }
+    rig.broker.close().await;
+}
+
+/// A worker that answers for another document is not believed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_of_another_document_is_not_passed_on() {
+    let mut rig = Rig::new().await;
+    let row = rig.attach_page("read this").await;
+    let mut lead = rig.agent().await;
+    let (got, _) = rig.open(&mut lead, &row).await;
+    send(
+        &mut lead,
+        &json!({"op": "page_read", "lease": got["lease"]}),
+    )
+    .await;
+    let other = json!({"document": "OTHER", "origin": ORIGIN, "url": URL, "title": "t",
+                       "text": "zz-other", "elements": [], "truncated": false});
+    rig.answer(&other).await;
+    let refused = recv(&mut lead).await;
+    assert_eq!(refused["error"], json!("DocumentChanged"), "{refused}");
+    assert!(!refused.to_string().contains("zz-other"));
+    rig.broker.close().await;
+}
+
+/// What leaves the page, or changes more than the page, is refused here by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_op_that_leaves_the_page_is_refused_and_keeps_the_lease() {
+    let mut rig = Rig::new().await;
+    let row = rig.attach_page("stay").await;
+    let mut lead = rig.agent().await;
+    let (got, _) = rig.open(&mut lead, &row).await;
+    let asks = [
+        json!({"op": "page_navigate", "url": "https://b.example.test/", "request_id": "n1"}),
+        json!({"op": "page_back", "request_id": "n2"}),
+        json!({"op": "page_forward", "request_id": "n3"}),
+        json!({"op": "page_reload", "request_id": "n4"}),
+        json!({"op": "switch"}),
+        json!({"op": "page_downloads"}),
+        json!({"op": "page_emulate", "javascript": false, "color_scheme": null, "width": 0, "height": 0}),
+    ];
+    for mut ask in asks {
+        ask["lease"] = got["lease"].clone();
+        let refused = call(&mut lead, &ask).await;
+        assert_eq!(
+            refused["error"],
+            json!("NotAllowedOnAttachedPage"),
+            "{ask}: {refused}"
+        );
+        assert!(refused["next"].is_string(), "{refused}");
+    }
+    let mut read = json!({"op": "page_read", "lease": got["lease"]});
+    send(&mut lead, &read).await;
+    let page = json!({"document": DOCUMENT, "origin": ORIGIN, "url": URL, "title": TITLE,
+                      "text": "", "elements": [], "truncated": false});
+    let cmd = rig.answer(&page).await;
+    assert_eq!(
+        cmd["op"],
+        json!("page_read"),
+        "nothing else reached the worker"
+    );
+    let seen = recv(&mut lead).await;
+    assert_eq!(seen["ok"], json!(true), "{seen}");
+    // The audit line of a read on this lease names no site; an ordinary one does.
+    assert!(!rig.audit().contains("a.example.test"));
+    let release = json!({"op": "release", "lease": got["lease"]});
+    assert_eq!(call(&mut lead, &release).await["ok"], json!(true));
+    read["lease"] = rig.select(&mut lead).await["lease"].clone();
+    send(&mut lead, &read).await;
+    rig.answer(&page).await;
+    assert_eq!(recv(&mut lead).await["ok"], json!(true));
+    assert!(rig.audit().contains("a.example.test"));
+    rig.broker.close().await;
+}
+
+/// An argument the worker refuses names its cause and what to do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_op_the_worker_does_not_allow_names_the_next_step() {
+    let mut rig = Rig::new().await;
+    let row = rig.attach_page("frames").await;
+    let mut lead = rig.agent().await;
+    let (got, _) = rig.open(&mut lead, &row).await;
+    let ask = json!({"op": "page_click", "lease": got["lease"], "ref": "3:1.0", "request_id": "f"});
+    send(&mut lead, &ask).await;
+    let cause = json!({"cause": "cross_origin_frame"});
+    rig.refuse_with("NotAllowedOnAttachedPage", cause).await;
+    let refused = recv(&mut lead).await;
+    assert_eq!(refused["error"], json!("NotAllowedOnAttachedPage"));
+    assert_eq!(refused["cause"], json!("cross_origin_frame"));
+    assert!(
+        refused["next"]
+            .as_str()
+            .is_some_and(|n| n.contains("browser_select"))
+    );
+    assert_eq!(rig.state_of(&row).await[0], json!("opened"));
+    rig.broker.close().await;
+}
+
+/// The owner's Cancel ends the work and the link; only a new message opens the page again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_after_the_page_was_opened_ends_the_link() {
+    let mut rig = Rig::new().await;
+    let row = rig.attach_page("stop me").await;
+    let mut lead = rig.agent().await;
+    let (got, _) = rig.open(&mut lead, &row).await;
+    let ask = json!({"op": "page_click", "lease": got["lease"], "ref": "1.0", "request_id": "c"});
+    send(&mut lead, &ask).await;
+    let how = json!({"reason": "user_cancelled", "site": "cancel"});
+    rig.refuse_with("OutcomeUnknown", how).await;
+    let first = recv(&mut lead).await;
+    assert_eq!(first["reason"], json!("user_cancelled"), "{first}");
+    let read = json!({"op": "page_read", "lease": got["lease"]});
+    assert_eq!(
+        call(&mut lead, &read).await["error"],
+        json!("UserCancelled")
+    );
+    assert_eq!(
+        rig.ask(&mut lead, &row).await["error"],
+        json!("UserCancelled")
+    );
+    assert_eq!(rig.state_of(&row).await, json!(["ended", "UserCancelled"]));
+    rig.broker.close().await;
+}
+
 /// The caller check on real processes: the MCP server a process called `claude`
 /// with the configured name started opens the page, and any other one does not.
 #[cfg(target_os = "macos")]

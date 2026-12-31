@@ -24,7 +24,10 @@ if (!globalThis.TrustyConsoleRead && typeof importScripts === "function") import
 if (!globalThis.TrustyPageText && typeof importScripts === "function") importScripts("pages_text.js");
 // #12983: the user's Cancel on a tab, under its own guard.
 if (!globalThis.TrustyCancel && typeof importScripts === "function") importScripts("cancel.js");
+// #14813: commands fixed to the page the owner attached, under its own guard.
+if (!globalThis.TrustyPin && typeof importScripts === "function") importScripts("pages_pin.js");
 globalThis.TrustyPages = (() => {
+  // #14813: a last argument `pin` is the address the owner attached; each function compares it in the task that acts.
   // Returns [origin, title, url, visibilityState] and changes nothing; the InjectionResult supplies the documentId.
   // #12440: visibilityState tells page_read the tab draws no frames (a background tab or a hidden window).
   function pageProbe() {
@@ -43,7 +46,8 @@ globalThis.TrustyPages = (() => {
   // Test: tests/test_pages_dom.py `test_target_refuses_stale_refs_and_covered_points`,
   //   `test_target_reads_the_rect_after_an_instant_scroll_under_smooth_css`,
   //   `test_trusted_click_lands_inside_iframes_and_shadow_roots`.
-  function pageTarget(ref) {
+  function pageTarget(ref, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
     const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
@@ -76,7 +80,8 @@ globalThis.TrustyPages = (() => {
   //   isTrusted false. Nothing at the point answers Obscured; a frame whose document it cannot read answers
   //   FrameUnreachable. Either way nothing was clicked. Self-contained for injection.
   // Test: tests/extension/test_debugger_uat.py `test_another_extensions_frame_refuses_then_the_script_click_lands`.
-  function pageScriptClick({x, y}) {
+  function pageScriptClick({x, y}, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
       const own = globalThis.trustyOverlay;
       return typeof own?.at === "function" ? own.at(root, x, y) : root?.elementFromPoint?.(x, y);
@@ -103,7 +108,8 @@ globalThis.TrustyPages = (() => {
   // Why: a screenshot must record which viewport it shows, and a coordinate action must see the same one (#11211).
   // What: returns the top viewport's CSS size, devicePixelRatio and scroll. Self-contained for injection.
   // Test: live check; the broker's mapping is `image_pixels_map_to_css_at_1x_2x_and_zoomed`.
-  function pageView() {
+  function pageView(pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     return {ok:true, metrics:{css_width:innerWidth, css_height:innerHeight, device_pixel_ratio:devicePixelRatio,
       scroll_x:scrollX, scroll_y:scrollY}};
   }
@@ -125,7 +131,9 @@ globalThis.TrustyPages = (() => {
   //   `page_type_at types after a click on a label's text`,
   //   `page_type_at types after a click in a delegatesFocus host's padding`,
   //   `page_type_at refuses when a wrapper forwards focus by script`.
-  function pageFocus(point) {
+  // #14813: with `pin`, `text` is typed here, in the task that checked the address, not by a later CDP command.
+  function pageFocus(point, text, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     // #12437: the refusal no longer names an origin; it named the site to grant.
     const unknown = {error:"NotTypable"};
     try {
@@ -185,7 +193,9 @@ globalThis.TrustyPages = (() => {
         }
         return false;
       };
-      return holds(hit, node) || forwarded() ? {ok:true} : unknown;
+      if (!holds(hit, node) && !forwarded()) return unknown;
+      if (pin === undefined) return {ok:true};
+      return !text || node.ownerDocument.execCommand("insertText", false, text) ? {ok:true} : unknown;
     } catch {
       return unknown;
     }
@@ -199,7 +209,8 @@ globalThis.TrustyPages = (() => {
   //   cancelled dragstart ends the drag at once. The events are synthetic (isTrusted false); see #11312.
   // Test: tests/test_pages_dom.py `test_drag_fires_the_drag_sequence_and_drops`,
   //   `test_drag_reaches_a_draggable_inside_an_open_shadow_root`.
-  function pageDrag(ref, target) {
+  function pageDrag(ref, target, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     const resolve = globalThis.__trustyBrowserRefs?.resolve;
     const source = resolve?.(ref), sink = resolve?.(target);
     if (!source || !sink) return {error:"StaleElement"};
@@ -223,6 +234,7 @@ globalThis.TrustyPages = (() => {
     fire(sink, "dragenter", to);
     data.dropEffect = "move";
     const accepted = !fire(sink, "dragover", to);
+    if (pin !== undefined && location.href !== pin) return {error:"PageMoved"}; // #14813: a handler left the page.
     if (accepted) fire(sink, "drop", to);
     else {
       data.dropEffect = "none";
@@ -256,7 +268,11 @@ globalThis.TrustyPages = (() => {
   //   owner whose document is unreadable answers NotTypable, for a press and for a typed key that would reach it.
   // Test: tests/extension/test_secret_fields.py `test_typing_into_a_secret_field_needs_no_grant`,
   //   `test_a_tab_into_a_secret_field_keeps_typing`, `test_a_character_press_into_a_secret_field_needs_no_grant`.
-  function pageKeys(ref, action, input) {
+  function pageKeys(ref, action, input, pin) {
+    // #14813: a key's handler can leave the attached page; the next key, and this key's own effect, do not follow it.
+    const LEFT = {}, left = () => pin !== undefined && location.href !== pin;
+    let keyed = false;
+    if (left()) return {error:"DocumentChanged"};
     let el = null;
     if (ref !== null) {
       el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
@@ -478,6 +494,9 @@ globalThis.TrustyPages = (() => {
       const flags = {ctrlKey:false, altKey:false, shiftKey:false, metaKey:false};
       const held = ["Control","Alt","Shift","Meta"].filter(m => modifiers.includes(m));
       let node = start, go, after = null;
+      const stay = () => { if (left()) throw LEFT; };
+      stay();
+      keyed = true;
       for (const m of held) {
         flags[MODS[m][2]] = true;
         [node] = follow(node, () => fire(node, "keydown", {key:m, code:MODS[m][0], keyCode:MODS[m][1]}, flags));
@@ -491,7 +510,9 @@ globalThis.TrustyPages = (() => {
       if (go && (d.text !== undefined || d.key === "Enter") && !flags.ctrlKey && !flags.metaKey) {
         [node, go] = follow(node, () => fire(node, "keypress", d, flags));
       }
+      stay();
       if (go) [node, after] = follow(node, () => defaultAction(node, d, flags));
+      if (left()) return node; // #14813: the key did it; its keyup belongs to no page the owner attached.
       [node] = follow(node, () => fire(node, "keyup", d, flags));
       if (after) [node] = follow(node, after);
       for (const m of held.reverse()) {
@@ -524,6 +545,7 @@ globalThis.TrustyPages = (() => {
       typeInto();
     } catch (error) {
       if (error === BLOCKED) return notTypable();
+      if (error === LEFT) return {error:keyed ? "PageMoved" : "DocumentChanged"};
       throw error;
     }
     return outcome();
@@ -598,6 +620,7 @@ globalThis.TrustyPages = (() => {
         : {ok:true, native:true, value:node.value.slice(0, 8192)};
       if (node.value === next) return report();
       node.focus();
+      if (left()) return {error:"PageMoved"};
       // A focus handler may have removed, retyped, disabled or locked the field.
       if (!node.isConnected || typeOf(node) !== kind || !editable(node)) return {error:"NotEditable"};
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(node, next);
@@ -616,7 +639,8 @@ globalThis.TrustyPages = (() => {
   //   whether the document grew and whether it now sits at the bottom. Refs stay valid: no read runs.
   // Test: tests/test_pages_dom.py `test_scroll_drives_an_infinite_feed_until_it_ends`,
   //   `test_scroll_to_element_and_stale_refs_after_dom_change`.
-  async function pageScroll(to, ref, waitMs) {
+  async function pageScroll(to, ref, waitMs, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     let el = null;
     if (to === "element") {
       el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
@@ -643,6 +667,7 @@ globalThis.TrustyPages = (() => {
     observer.disconnect();
     clearTimeout(limit);
     clearTimeout(quiet);
+    if (pin !== undefined && location.href !== pin) return {error:"PageMoved"}; // #14813
     const y = Math.round(scrollY), height = root.scrollHeight;
     return {ok:true, view:{scroll_y:y, scroll_height:height, viewport_height:innerHeight,
       grew:added && height > before, at_end:y + innerHeight >= height - 2}};
@@ -669,7 +694,8 @@ globalThis.TrustyPages = (() => {
   //   than one file for a single-file input, answers NotEditable and changes nothing.
   // Test: tests/test_pages_dom.py `test_set_files_reaches_the_page_and_the_server`,
   //   `test_set_files_refuses_other_targets`.
-  function pageSetFiles(ref, files) {
+  function pageSetFiles(ref, files, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
     const isFile = el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "file";
@@ -705,7 +731,8 @@ globalThis.TrustyPages = (() => {
   // Test: tests/test_pages_dom.py `test_select_sets_value_and_reports_no_effect`,
   //   `test_select_refuses_non_select_and_unknown_options`, `test_select_fixture_logs_the_change`;
   //   tests/js/protected_fields.test.mjs `page_select answers a protected select like a protected value field`.
-  function pageSelect(ref, value) {
+  function pageSelect(ref, value, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
     if (el.localName !== "select" || el.multiple || el.disabled || el.matches(":disabled")) return {error:"NotSelectable"};
@@ -717,6 +744,7 @@ globalThis.TrustyPages = (() => {
       : {ok:true, changed, value:el.value};
     if (option.selected) return report(false);
     el.focus();
+    if (pin !== undefined && location.href !== pin) return {error:"PageMoved"}; // #14813
     el.selectedIndex = option.index;
     el.dispatchEvent(new Event("input", {bubbles:true, composed:true}));
     el.dispatchEvent(new Event("change", {bubbles:true}));
@@ -733,7 +761,8 @@ globalThis.TrustyPages = (() => {
   // Test: tests/test_pages_dom.py `test_hover_fires_enter_over_and_move_then_leaves_the_old_target`,
   //   `test_hover_fixture_reveals_the_hover_action`,
   //   `test_hover_reaches_an_element_inside_a_same_origin_iframe`.
-  function pageHover(ref) {
+  function pageHover(ref, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
     el.scrollIntoView({block:"center", inline:"center"});
@@ -1002,6 +1031,14 @@ TrustyPages.commands = deps => {
     return {top, frames, denied:[...denied].map(([origin, reason]) => ({origin, reason}))};
   }
   const frameKey = (tab, id) => tab + ":" + id;
+  // #14813: the checks of a command fixed to an attached page; `pinArg` is the last argument of the injected functions.
+  const pins = TrustyPin.worker({refuse, unknown, granted, accessNext:ACCESS_NEXT, stop:req => {
+    if (req.op === "page_timing") return TrustyTiming.cancel(req.tab);
+    if (req.op === "page_console_read") return consoles.cancelRead(req.grant, req.tab);
+    return req.op.startsWith("page_capture_") ? netcap.cancelTab(req.tab) : null;
+  }});
+  const pinArg = req => req.pin ? [req.pin.url] : [];
+  const topOf = req => req.pin ? {tabId:req.tab, documentIds:[req.pin.document]} : {tabId:req.tab, frameIds:[0]};
   // #11808: resolves a frame-scoped action ref to the child document a read recorded.
   const frameActs = TrustyFrameActs.worker({refuse, probe, granted, frameDocs, frameKey, pageProbe,
     accessNext:ACCESS_NEXT});
@@ -1187,7 +1224,7 @@ TrustyPages.commands = deps => {
     stopOf(req).check(); // #12983: a script that was sent cannot be stopped, so none is sent after a Cancel.
     try {
       [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[target]}, func,
-        args:args(frame ? frame.childRef : req.ref)});
+        args:[...args(frame ? frame.childRef : req.ref), ...pinArg(req)]});
     } catch {
       if (frame) throw await frameActs.lost(req, frame);
       const now = await probe(req.tab);
@@ -1196,6 +1233,8 @@ TrustyPages.commands = deps => {
       throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     }
     const result = hit?.result, error = result?.error;
+    if (error === "DocumentChanged") throw pins.changed(req); // #14813
+    if (error === "PageMoved") throw unknown("page_moved", "inject");
     if (["StaleElement","NotEditable","NotSelectable","NoSuchOption","NotDraggable"].includes(error)) {
       throw refuse(error, {tab:req.tab});
     }
@@ -1259,8 +1298,9 @@ TrustyPages.commands = deps => {
     try {
       // #12246: the point lets pageFocus refuse a focus that lags or left the clicked element.
       [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
-        func:pageFocus, args:[{x:point.x, y:point.y}]});
+        func:pageFocus, args:[{x:point.x, y:point.y}, ...(req.pin ? [req.text, req.pin.url] : [])]});
     } catch { throw refuse("NotTypable", {tab:req.tab}); }
+    if (hit?.result?.error === "DocumentChanged") throw pins.changed(req); // #14813
     if (hit?.result?.ok === true && hit.documentId === req.document) return;
     throw refuse("NotTypable", {tab:req.tab});
   }
@@ -1320,7 +1360,7 @@ TrustyPages.commands = deps => {
     let aborted = false;
     const stop = stopOf(req); // #12983: nor may anything be sent once the user pressed Cancel.
     // #12438: the step reached, named on a refusal or a lost outcome. From `dispatch` on, input was sent.
-    let stage = "attach";
+    let stage = "attach", pressed = false;
     const debuggee = {tabId:req.tab}, raw = async (method, params = {}) => {
       if (aborted) throw unknown("after_return", "act.raw");
       stop.check();
@@ -1335,9 +1375,11 @@ TrustyPages.commands = deps => {
         if (!(await answered)) throw unknown("dialog_unanswered", "act.send");
         const now = await probe(req.tab);
         if (!now.access || now.document !== req.document || now.origin !== first.origin) throw changed(now);
+        if (req.pin) await pins.held(req); // #14813: the address too.
       }
       // #12246: `gate` (page_type_at's focus check) runs last, so no other round trip sits before the command.
       if (gate) await gate();
+      if (params.type === "mousePressed") pressed = true;
       return raw(method, params);
     };
     // #11371: an emulated tab keeps its attachment; act() shares it and leaves it attached.
@@ -1411,10 +1453,13 @@ TrustyPages.commands = deps => {
       const mine = cancels.aim(req.tab, at);
       await marks.point?.(req.tab, req.document, at);
       try {
-        await drive(send, at);
-        stage = "settle";
-        await raw("Runtime.evaluate", {expression:"new Promise(done => setTimeout(done, 100))", awaitPromise:true})
-          .catch(() => {});
+        const input = async () => {
+          await drive(send, at);
+          stage = "settle";
+          await raw("Runtime.evaluate", {expression:"new Promise(done => setTimeout(done, 100))", awaitPromise:true})
+            .catch(() => {});
+        };
+        await (req.pin ? pins.guarded(req, at, input, () => pressed) : input()); // #14813
         if (mine.hit) throw refuse("Obscured");
         if (witness) stage = "witness";
         // A dialog Chrome would not close leaves the page blocked: the outcome is not the one reported.
@@ -1436,7 +1481,7 @@ TrustyPages.commands = deps => {
     if (!marks.point || req.document === null || !REF.test(req.ref)) return;
     try {
       const [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
-        func:pageTarget, args:[req.ref]});
+        func:pageTarget, args:[req.ref, ...pinArg(req)]});
       if (hit?.result?.ok === true && hit.documentId === req.document) await marks.point(req.tab, req.document, hit.result);
     } catch { /* The pointer is advisory. */ }
   }
@@ -1448,7 +1493,7 @@ TrustyPages.commands = deps => {
     let hit;
     try {
       [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[target]},
-        func:pageTarget, args:[frame ? frame.childRef : req.ref]});
+        func:pageTarget, args:[frame ? frame.childRef : req.ref, ...pinArg(req)]});
     } catch {
       if (frame) throw await frameActs.lost(req, frame);
       const now = await probe(req.tab);
@@ -1457,6 +1502,7 @@ TrustyPages.commands = deps => {
       throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     }
     const point = hit?.result, error = point?.error;
+    if (error === "DocumentChanged") throw pins.changed(req); // #14813
     if (["StaleElement","Obscured"].includes(error)) throw refuse(error, {tab:req.tab});
     if (point?.ok !== true || hit.documentId !== target || !Number.isFinite(point.x) ||
         !Number.isFinite(point.y)) throw unknown("target_unconfirmed", "act.target.reply");
@@ -1495,12 +1541,14 @@ TrustyPages.commands = deps => {
     const bound = new Promise(done => { timer = setTimeout(() => done(null), SCRIPT_WAIT); });
     try {
       [hit] = await Promise.race([bound.then(() => [null]), chrome.scripting.executeScript({
-        target:{tabId:req.tab, documentIds:[target]}, func:pageScriptClick, args:[{x:point.x, y:point.y}]})]);
+        target:{tabId:req.tab, documentIds:[target]}, func:pageScriptClick,
+        args:[{x:point.x, y:point.y}, ...pinArg(req)]})]);
     } catch {
       throw unknown("script_injection_failed", "act.script", {stage:"script"});
     } finally { clearTimeout(timer); }
     if (hit === null) throw unknown("script_unanswered", "act.script", {stage:"script"});
     const result = hit?.result;
+    if (result?.error === "DocumentChanged") throw pins.changed(req); // #14813
     if (hit?.documentId === target && ["Obscured","FrameUnreachable"].includes(result?.error)) {
       throw unclicked(refused, new Error(result.error));
     }
@@ -1522,13 +1570,14 @@ TrustyPages.commands = deps => {
     stopOf(req).check(); // #12983: settledView (#14448) reads again and again; no read starts after a Cancel.
     try {
       [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
-        func:pageView});
+        func:pageView, ...(req.pin ? {args:pinArg(req)} : {})});
     } catch {
       const now = await probe(req.tab);
       if (now.access && now.document === req.document) throw unknown("view_injection_failed", "view");
       throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     }
     const result = hit?.result, m = result?.metrics;
+    if (result?.error === "DocumentChanged") throw pins.changed(req); // #14813
     if (result?.ok !== true || hit.documentId !== req.document || !m) throw unknown("view_unconfirmed", "view.reply");
     // #14415: named for a screenshot only, whose `unshot` tells a tab that is gone; a click answers as before.
     const zoom = await chrome.tabs.getZoom(req.tab).catch(error => {
@@ -1804,10 +1853,12 @@ TrustyPages.commands = deps => {
       const share = many ? Math.floor(budget / 2 / Math.max(1, plan.frames.length)) : 0;
       let hit;
       try {
-        [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, frameIds:[0]}, func:pageInspect,
-          args:["read", 512, many ? {...options, max_chars:budget - share * plan.frames.length} : options]});
+        [hit] = await chrome.scripting.executeScript({target:topOf(req), func:pageInspect,
+          args:["read", 512, {...options, ...(many ? {max_chars:budget - share * plan.frames.length} : {}),
+            ...(req.pin ? {pin:req.pin.url} : {})}]}); // #14813
       } catch { throw await needed(req.tab); }
       const result = hit?.result;
+      if (result?.error === "DocumentChanged") throw pins.changed(req); // #14813
       if (result?.error === "StaleElement") throw refuse("StaleElement", {tab:req.tab});
       if (!result || typeof hit.documentId !== "string" || typeof result.origin !== "string") throw await needed(req.tab);
       await deps.remember(req.tab, result.origin);
@@ -1826,10 +1877,11 @@ TrustyPages.commands = deps => {
       const plan = req.within_ref === null ? await framesOf(req.tab) : null;
       let hit;
       try {
-        [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, frameIds:[0]}, func:pageInspect,
-          args:["find", 512, terms]});
+        [hit] = await chrome.scripting.executeScript({target:topOf(req), func:pageInspect,
+          args:["find", 512, {...terms, ...(req.pin ? {pin:req.pin.url} : {})}]}); // #14813
       } catch { throw await needed(req.tab); }
       const result = hit?.result;
+      if (result?.error === "DocumentChanged") throw pins.changed(req); // #14813
       if (result?.error === "StaleElement") throw refuse("StaleElement", {tab:req.tab});
       if (!result || typeof hit.documentId !== "string" || typeof result.origin !== "string" ||
           !Array.isArray(result.matches)) throw await needed(req.tab);
@@ -1844,6 +1896,8 @@ TrustyPages.commands = deps => {
     // #11211: a trusted click focuses the point, then CDP Input.insertText types as one trusted input.
     page_type_at:req => act(req, async (send, point) => {
       await trusted.click(send, point);
+      // #14813: the text goes in where the address is checked. The harmless command refuses once act() has returned.
+      if (req.pin) { await send("Page.enable"); return typable(req, point); }
       // #12246: the focus the click left is checked as the last step before the text is sent.
       await send("Input.insertText", {text:req.text}, () => typable(req, point));
     }, atPoint(req)),
@@ -1966,10 +2020,12 @@ TrustyPages.commands = deps => {
     // #12777: the broker names `attributes` only when it is true, so an older extension still reads.
     if (spec.attributes && !Object.hasOwn(req, "attributes")) req = {...req, attributes:false};
     // #12437: a typing op no longer carries `secret_origins`; the key now refuses like any unknown key.
-    const keys = ["id","op","email","grant", ...Object.keys(spec)];
+    const pinned = Object.hasOwn(req, "pin"); // #14813
+    const keys = ["id","op","email","grant", ...(pinned ? ["pin"] : []), ...Object.keys(spec)];
     if (Object.keys(req).length !== keys.length || !keys.every(k => Object.hasOwn(req, k)) ||
         typeof req.email !== "string" || typeof req.grant !== "string" || !req.grant ||
         !Object.entries(spec).every(([k, ok]) => ok(req[k]))) throw refuse("InvalidRequest");
+    if (pinned) pins.admit(req);
     if (!("tab" in spec) || req.op === "tab_mark") return served(req, spec, live);
     if (req.op === "page_console_stop") return consoleStop(req);
     const stop = cancels.start(req.tab);
@@ -2035,6 +2091,14 @@ TrustyPages.commands = deps => {
       if (req.op === "page_tab") await cancels.settled(req.tab);
       await headers?.free(req.tab); // #14102 N1: no op on a tab an earlier set may still reach.
       await TrustyEmulation.guard(req); // #11371: another grant never sees this tab emulated.
+    }
+    // #14813: a pinned command draws no banner, and does nothing, on another page.
+    const result = await (req.pin ? pins.during(req, () => begun(req, row, spec, live)) : begun(req, row, spec, live));
+    return {id:req.id, ok:true, email:req.email, result, ...("tab" in spec ? {tab:req.tab} : {})};
+  }
+  // The tab is checked: marks it and runs the op.
+  async function begun(req, row, spec, live) {
+    if ("tab" in spec) {
       // #12983: the tab the agent acts on shows the banner but keeps its own group (AC3); this never fails the op.
       const extra = ["page_capture_network", "page_console_read"].includes(req.op) ? req.window_ms : 0;
       if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant, {extra});
@@ -2045,8 +2109,7 @@ TrustyPages.commands = deps => {
       cancels.selected(req.tab, stopOf(req));
       marks.forget?.(req.tab); // #12983: the broker names the new holder next, when it knows it.
     }
-    const result = await run[req.op](req, row);
-    return {id:req.id, ok:true, email:req.email, result, ...("tab" in spec ? {tab:req.tab} : {})};
+    return run[req.op](req, row);
   }
   // Why: the steps before and around a capture (header release, banner, debugger turn, attach) can add up to more
   //   than the broker's 8 s PAGE_WAIT, which answers BrowserDisconnected `reply_timeout` (#14415).

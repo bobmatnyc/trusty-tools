@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Synthetic list</title>
+<style>body{margin:0;height:3000px} button,input,select,#editor,#drag,#drop,#spare{position:absolute;left:300px;width:160px;height:28px}</style></head>
+<body>
+  <!-- #14813: a single-page site. `go(path)` changes the route without a new document; `log` holds every event an
+       element of the page got, with the route it got it on. -->
+  <h1 id="route">one</h1>
+  <button id="save" style="top:120px">Save</button>
+  <input id="field" style="top:160px" aria-label="Name" value="before">
+  <select id="pick" style="top:200px" aria-label="Pick"><option value="a">A</option><option value="b">B</option></select>
+  <input id="file" type="file" style="top:240px" aria-label="File">
+  <div id="editor" contenteditable="true" role="textbox" aria-label="Editor" style="top:280px">old words</div>
+  <button id="drag" draggable="true" style="top:320px">Drag</button>
+  <button id="drop" style="top:360px">Drop</button>
+  <button id="next" style="top:400px">Next route</button>
+  <button id="slide" style="top:440px">Leaves on press</button>
+  <script>
+    const log = [];
+    const $ = id => document.getElementById(id);
+    function go(path) {
+      history.pushState({}, "", path);
+      $("route").textContent = path;
+    }
+    for (const type of ["mousedown", "mouseup", "click", "keydown", "input", "change", "mouseover", "dragstart", "drop"]) {
+      for (const id of ["save", "field", "pick", "file", "editor", "drag", "drop", "next", "slide"]) {
+        $(id).addEventListener(type, () => log.push(type + " " + id + " " + location.pathname));
+      }
+    }
+    $("drop").addEventListener("dragover", event => event.preventDefault());
+    $("next").addEventListener("click", () => go("/after-click"));
+    $("slide").addEventListener("mousedown", () => go("/after-press"));
+    // Leaves the page at the second key, when armed.
+    let keys = 0;
+    $("field").addEventListener("keydown", () => { if (window.armed && ++keys === 2) go("/after-key"); });
+  </script>
+</body>
+</html>

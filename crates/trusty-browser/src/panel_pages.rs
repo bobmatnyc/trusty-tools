@@ -49,12 +49,50 @@ pub(crate) const ENDED_NEXT: &str = "The link to the page the owner attached has
 /// The `next` step of [`NOT_ALLOWED`].
 const ALLOWED_NEXT: &str = "This lease is fixed to the page the owner attached. To leave that page or change the tab, browser_release it and work on a lease from browser_select";
 
+/// Add the step after [`NOT_ALLOWED`]; any other refusal is unchanged.
+///
+/// Test: `an_op_the_worker_does_not_allow_names_the_next_step` in `tests/panel_page.rs`.
+pub(crate) fn not_allowed(refusal: Refusal) -> Refusal {
+    if refusal.code == NOT_ALLOWED {
+        refusal.with("next", ALLOWED_NEXT)
+    } else {
+        refusal
+    }
+}
+
+/// Is `request` on a lease fixed to an attached page? Its audit lines then name no site.
+///
+/// Test: `a_page_leaves_no_trace_in_the_row_the_state_or_the_logs` in `tests/panel_page.rs`.
+pub(crate) fn on_attached(request: &Json) -> bool {
+    let lease = request.get("lease").and_then(Json::as_str);
+    lease.is_some_and(|l| l.starts_with(TOKEN_PREFIX))
+}
+
 /// The ops a lease on an attached page allows; any other one is refused until it is listed here.
 ///
 /// Why: a new op must not reach the page before someone checked that it runs in
 /// the pinned document, on the pinned address, or not at all.
 /// Test: `every_op_is_classified_for_an_attached_page`.
-pub(crate) const PINNED_OPS: &[&str] = &["release"];
+pub(crate) const PINNED_OPS: &[&str] = &[
+    "release",
+    "page_read",
+    "page_find",
+    "page_click",
+    "page_hover",
+    "page_type",
+    "page_replace_text",
+    "page_press",
+    "page_scroll",
+    "page_select",
+    "page_upload",
+    "page_drag",
+    "page_screenshot",
+    "page_click_at",
+    "page_type_at",
+    "page_timing",
+    "page_capture_network",
+    "page_console_read",
+];
 
 /// The page of one message, as the extension read it.
 #[derive(Clone, PartialEq)]
@@ -240,8 +278,7 @@ impl Pages {
         let pin = self.pins().get(token).cloned().ok_or_else(stale)?;
         let op = request.get("op").and_then(Json::as_str).unwrap_or("");
         if !PINNED_OPS.contains(&op) {
-            let refused = Refusal::new(NOT_ALLOWED).with("tab", tab);
-            return Err(refused.with("next", ALLOWED_NEXT));
+            return Err(not_allowed(Refusal::new(NOT_ALLOWED).with("tab", tab)));
         }
         if op != "release" {
             let entries = self.entries(now);

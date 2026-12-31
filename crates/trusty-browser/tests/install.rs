@@ -78,8 +78,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// wires in, and which cancel.js and worker.js end as they end a capture; reload_gate.js holds the checked
 /// reload of netcapture.js, moved, which the console read uses too;
 /// #13300: the Architect panel's page is redesigned: a compact header, a history in place of the thread tabs, and a
-/// lost answer no longer reads as a message that was not sent.
-const EMBEDDED_SIGNATURE: &str = "53f0ca974741c01014f045eb015807fb6e3342e904f007c6eca7bb4091d278ee";
+/// lost answer no longer reads as a message that was not sent;
+/// #14813: pages_pin.js holds the checks of a lease on an attached page, which pages.js wires in.
+const EMBEDDED_SIGNATURE: &str = "bd6e5e8397adaf7f5b74e5b7a98968fdb5f32db23f4fe837cb52c9554f7ccce9";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

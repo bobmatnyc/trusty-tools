@@ -90,6 +90,8 @@ const KEEP_LEASE: &[&str] = &[
     crate::pages_frames::NOT_PAINTED,
     // #12983: the tab the user cancelled stays leased, so each op names that until a new select.
     crate::refusal::TAB_CANCELLED,
+    // #14813: nothing ran.
+    crate::panel_pages::NOT_ALLOWED,
     // #14546: a refused reload keeps the page.
     "ReloadRefused",
     // #11213: refused before anything ran.
@@ -187,9 +189,12 @@ pub(crate) async fn send(
     let Err(mut exc) = result else {
         return result;
     };
-    if let Some(pin) = &pin
-        && core.pages.saw(&pin.row_id, &exc, core.wall_clock.now())
-    {
+    let mut ended = false;
+    if let Some(pin) = &pin {
+        ended = core.pages.saw(&pin.row_id, &exc, core.wall_clock.now());
+        exc = crate::panel_pages::not_allowed(exc);
+    }
+    if ended {
         exc = crate::panel_open::with_next(exc);
     }
     if KEEP_LEASE.contains(&exc.code.as_str()) {
@@ -200,7 +205,8 @@ pub(crate) async fn send(
     // #12660: a click the worker answered OutcomeUnknown itself (it names a `reason`) ended
     // before the reply, and a read the broker stopped waiting for changed nothing, so the
     // lease stays usable. Any other op, or a lost reply (no `reason`), still drops it.
-    let answered = crate::refusal::unfinished_keeps_lease(op, &exc);
+    // #14813: a lease whose attached page is gone stays, so each later op names what ended it.
+    let answered = ended || crate::refusal::unfinished_keeps_lease(op, &exc);
     if let Some((generation, tab)) = claim.as_ref().filter(|_| !answered) {
         inner
             .claims
@@ -473,6 +479,12 @@ async fn query(
     let document = opt_str(result.get("document"));
     let origin = opt_str(result.get("origin"));
     let changed = document != claim.document;
+    // #14813: a fixed lease never moves to another document, whatever a worker answers.
+    if changed && let Some(pin) = &claim.pin {
+        let moved = Refusal::new(crate::panel_pages::CHANGED).with("tab", claim.tab);
+        core.pages.saw(&pin.row_id, &moved, core.wall_clock.now());
+        return Err(crate::panel_open::with_next(moved).into());
+    }
     let deadline = core.lease_clock.now() + TTL;
     core.lock().with_claim(&claim.token, |c| {
         c.document.clone_from(&document);

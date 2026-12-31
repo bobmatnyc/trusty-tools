@@ -248,6 +248,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
     if !grant.active {
         return Err(gone(&grant).into());
     }
+    let attached = crate::panel_pages::on_attached(request); // #14813: its lines name no site.
     let op = request.get("op").and_then(Json::as_str);
     let name = op
         .filter(|o| pages::op_entry(o).is_some())
@@ -339,11 +340,12 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
         ("op", Some(name.into())),
         ("outcome", Some(outcome)),
         ("tab", tab.map(Json::Int)),
-        ("origin", origin.map(Json::from)),
+        ("origin", origin.filter(|_| !attached).map(Json::from)),
         // #11301: the child origins a cross-origin frame read returned.
         (
             "frames",
-            crate::pages_frames::child_hosts(crate::pages_console::audited(&reply)),
+            crate::pages_frames::child_hosts(crate::pages_console::audited(&reply))
+                .filter(|_| !attached),
         ),
         // #12446: which click ran, and on a script click the refused attach's holder.
         ("path", click_path(&reply)),
