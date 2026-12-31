@@ -53,13 +53,15 @@ public struct Shortcut: Codable, Equatable, Sendable {
 }
 
 /// Why: the choice survives a relaunch.
-/// Test: `aChosenShortcutIsUsedAfterARelaunch`, `savedSettingsAreReadBack`, `theEngineIsReadBack`, `theClearnessIsReadBack`
+/// Test: `aChosenShortcutIsUsedAfterARelaunch`, `savedSettingsAreReadBack`, `theEngineIsReadBack`, `theClearnessIsReadBack`, `theModeIsReadBack`
 @MainActor public protocol SettingsStore: AnyObject {
     var shortcut: Shortcut { get set }
     /// The user has answered the note about Superwhisper.
     var clashNoteAnswered: Bool { get set }
     var engine: EngineID { get set }
     var viewMode: ViewMode { get set }
+    /// The mode that Full shows.
+    var section: FullSection { get set }
     /// How clear Mini is; nil until the user chooses.
     var clearness: Double? { get set }
     /// The highest build that the user was told about; 0 at first.
@@ -98,6 +100,11 @@ public struct Shortcut: Codable, Equatable, Sendable {
     public var viewMode: ViewMode {
         get { defaults.string(forKey: "viewMode").flatMap(ViewMode.init) ?? .mini }
         set { defaults.set(newValue.rawValue, forKey: "viewMode") }
+    }
+
+    public var section: FullSection {
+        get { FullSection.saved(defaults.string(forKey: "fullSection")) }
+        set { defaults.set(newValue.rawValue, forKey: "fullSection") }
     }
 
     public var noticedBuild: Int {

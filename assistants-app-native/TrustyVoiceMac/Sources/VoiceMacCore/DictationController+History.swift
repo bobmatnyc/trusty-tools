@@ -7,7 +7,7 @@ extension DictationController {
     public func openHistory() {
         openPane()
         isHistoryOpen = true
-        section = .history
+        choose(.history)
     }
 
     /// The newest entry, for "Copy Last Text" in the menu.

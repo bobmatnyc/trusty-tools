@@ -5,10 +5,9 @@ import SwiftUI
 import VoiceMacCore
 
 /// Why: both testers live as long as the app, and the shown one stays when the user looks at another part of Full.
-/// What: the state of the conversation, the model of the meeting, and which of them is shown.
+/// What: the state of the conversation and the model of the meeting. `FullSection` says which of them is shown.
 /// Test: by hand on a Mac.
 @MainActor @Observable final class BetaTesters {
-    var shown = BetaTester.conversation
     private(set) var conversation = ConversationState()
     let meeting: MeetingTesterModel
     /// The remembered voices, for the text of a meeting only.
@@ -27,23 +26,14 @@ import VoiceMacCore
     }
 }
 
-/// The Beta section of Full: things to try. Mini and the menu bar do not have it.
+/// The page of a mode under "Beta" in Full: things to try. Mini does not have them.
 struct BetaView: View {
-    @Bindable var testers: BetaTesters
+    let testers: BetaTesters
+    let shown: BetaTester
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Picker("Tester", selection: $testers.shown) {
-                    ForEach(BetaTester.allCases, id: \.self) { Text($0.name).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                Text("Beta: to try, not finished.").font(.callout).foregroundStyle(.secondary)
-            }
-            Divider()
-            switch testers.shown {
+            switch shown {
             case .conversation: ConversationView(state: testers.conversation) { testers.act($0) }
             case .meeting: MeetingTesterView(model: testers.meeting, voices: testers.voices)
             }

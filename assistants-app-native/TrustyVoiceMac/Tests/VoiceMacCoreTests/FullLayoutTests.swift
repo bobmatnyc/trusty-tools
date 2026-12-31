@@ -5,7 +5,7 @@ import Testing
 
 struct FullLayoutTests {
     /// The smallest window, the usual one and a very wide one.
-    private let widths: [CGFloat] = [720, 760, 2560]
+    private let widths: [CGFloat] = [FullLayout.windowWidth, 760, 1200, 2560]
 
     /// The frame and the line in it: a margin at either of them would leave a gap at the edge of the window.
     @Test func theWaveOfFullReachesBothEdgesOfTheWindow() {
@@ -31,8 +31,8 @@ struct FullLayoutTests {
         let room = FullLayout.partHeight(window: window), gap: CGFloat = 12, padding: CGFloat = 32
         let button: CGFloat = 28, twoLines: CGFloat = 32
         #expect(FileTranscriptView.minHeight + padding <= room, "a sound file")
-        let chooser = button + gap + 1 + gap, back = button + gap, message = twoLines + gap
-        #expect(FileTranscriptView.minHeight + padding + chooser + back + message <= room, "the text of a meeting")
+        let back = button + gap, message = twoLines + gap
+        #expect(FileTranscriptView.minHeight + padding + back + message <= room, "the text of a meeting")
     }
 
     /// The engine, Appearance open with its title, and the headline of the last text, between their gaps and two lines.
@@ -49,14 +49,14 @@ struct FullLayoutTests {
         #expect(rows.reduce(0) { $0 + 10 + $1 } <= FullLayout.messagesHeight)
     }
 
-    /// The rows of the longest notice, for a browser: the title, the notice, the other tabs, the two tracks, where the sound is and
-    /// what ends it, and the buttons. Above and below them is what Beta always has.
+    /// The rows of the longest notice, for a browser, on a page 511 points wide: the title, the notice, the other tabs, the two tracks,
+    /// where the sound is and what ends it, and the buttons. Above and below them is the edge of the page.
     private var notice: CGFloat {
-        let rows: [CGFloat] = [16, 32, 16, 32, 48, 28], beta: CGFloat = 16 + 28 + 12 + 1 + 12 + 16
+        let rows: [CGFloat] = [16, 32, 16, 48, 64, 28], beta: CGFloat = 32
         return rows.reduce(0, +) + CGFloat(rows.count - 1) * 12 + beta
     }
     /// A kept text with a reason of one line, and its buttons.
-    private func kept(_ limit: CGFloat) -> CGFloat { 10 + 15 + 10 + FullLayout.keptTextHeight(limit: limit) + 10 + 28 }
+    private func kept(_ limit: CGFloat) -> CGFloat { 10 + 15 + 10 + FullLayout.keptTextHeight(limit: limit) + 10 + 28 + 10 }
 
     @Test func theNoticeIsWholeInTheSmallestWindowAndTheKeptTextGivesWay() {
         let window = FullLayout.windowHeight
@@ -77,6 +77,26 @@ struct FullLayoutTests {
         #expect(FullLayout.height + limit + 1 + notice <= 620)
         #expect(FullLayout.keptTextHeight(limit: limit) == 64 && kept(limit) <= limit)
         #expect(FullLayout.messagesLimit(window: 900, isMeetingFirst: true, hasMeetingMessage: true) == FullLayout.messagesHeight)
+    }
+
+    /// 448 is the smallest width of a sound file, and 32 its edges. The letters of the list are 13 points in the usual size, 22 in the
+    /// largest one.
+    @Test func eachPageHasItsWidthBesideTheList() {
+        let pages = [720, 760, 1200].map { FullLayout.pageWidth(window: $0, text: 13) }
+        #expect(pages == [543, 583, 1023])
+        #expect(FullLayout.windowWidth == 720 && FullLayout.pageWidth(window: 720, text: 22) == 498)
+        for text in stride(from: FullLayout.listText.lowerBound, through: FullLayout.listText.upperBound, by: 1) {
+            #expect(FullLayout.pageWidth(window: FullLayout.windowWidth, text: text) >= 448 + 32)
+        }
+    }
+
+    /// So it never scrolls, and no mode is out of sight.
+    @Test func theWholeListFitsIntoTheSmallestWindow() {
+        let room = FullLayout.windowHeight - FullLayout.height - 1
+        #expect(FullLayout.listHeight(text: 13) == 226 && room == 415)
+        for text in stride(from: FullLayout.listText.lowerBound, through: FullLayout.listText.upperBound, by: 1) {
+            #expect(FullLayout.listHeight(text: text) <= room)
+        }
     }
 
     /// In Mini the circle cuts the wave; its line keeps its place.

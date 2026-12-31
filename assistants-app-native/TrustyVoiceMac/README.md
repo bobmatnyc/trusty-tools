@@ -37,7 +37,7 @@ tester uses that package as a package.
 
 Two views of one `DictationController`, never both at once; `DictationController+Views.swift` says which one is on the
 screen, and a change touches nothing else. Mini is a round panel that is never the key window; what a circle cannot say is
-in the pane beside it. Full is an ordinary window with a toolbar. A dictation, a kept text and a message are always seen:
+in the pane beside it. Full is an ordinary window with a list of its modes. A dictation, a kept text and a message are always seen:
 
 - Full is open: it stays until the user closes it, puts it into the Dock or changes to Mini. No dictation and no other app in front
   changes that or its place among the windows. It can be covered, so the robot in the menu bar gets a red point while it
@@ -101,23 +101,57 @@ again before they say where it is. A failed look shows no notice.
 for the user. The sum is that of the program after signing. It replaces nothing and does not touch the running app; a build is taken back by
 removing its folder.
 
-With Full the app is an ordinary one: the name menu, File with Quit, a Dock icon and a place in the app switcher. With Mini
+With Full the app is an ordinary one: the name menu, File with Quit, View with the modes, a Dock icon and a place in the app switcher. With Mini
 it is an accessory without them. `isOrdinaryApp` decides, and `Presence` tells macOS. The change can move the keyboard, so it
 waits until a dictation has ended: Full opened meanwhile gets its menu bar after the insertion, and after a
 change to Mini the Dock icon goes away then. With Full open all the time nothing changes in a dictation. An open file panel counts as Full. Command-W, X, C, V and A are hidden items in File
 (`MainMenu`); without them these keys, also the Command-V of dictation, do nothing in the text fields of this app.
 
 The whole face of Mini is one piece of Liquid Glass. The user chooses how much of the desktop comes through its film: in Full,
-Dictation, Appearance. The slider goes from 20 to 88 percent, because above that the wave is too weak on white; Reset gives 80
+Voice Typing, Appearance. The slider goes from 20 to 88 percent, because above that the wave is too weak on white; Reset gives 80
 (`FaceGlass.clearness`). Two small faces beside it show the result, folded and while recording. Reduce Transparency and Increase
 Contrast count more than the slider. `FacePictureTests` draws the face at four values, as `PastePictureTests` does. Words, symbols and the wave have a soft shadow of their own instead of a dark plate;
 `FaceGlassTests` says when that gets too weak on white. The wave runs from edge to edge, cut by the circle. In Full it lies on
 the window itself, from its left to its right edge, without a ground or a frame, in darker colours in light mode. The buttons, the
 time and the status are in a row of their own below it; `FullLayout` has these places. Messages and
-a kept text come below that row and scroll above 180 points, so a sound file and the text of a meeting fit below them in the smallest window. The notice before
+a kept text come below that row, above the page, and scroll above 180 points, so a sound file and the text of a meeting fit below them in the smallest window. The notice before
 a meeting and Stop in it are always whole: until the end of the meeting a kept text is lower and scrolls. Buttons on the face are light discs, because glass on glass is
 hard to read; in Full they are glass. `FaceLayout` has the places: words and wave in the upper half, controls in the lower.
 Texts and lists have a plain ground.
+
+### The modes of Full
+
+`FullSection` is the one list of the modes: Voice Typing, Sound File, History, Words, and under the heading "Beta" Conversation and
+Meeting. `ModeList` shows it at the left, below the wave, because the wave has the whole width of the window. The list cannot be hidden
+and never scrolls. View in the menu bar has the same lines on Command-1 to Command-6 with a check mark. A
+dictation shortcut with one of these keys goes first, and View then shows no key at that mode. The arrow keys go through the list. The
+mode is saved (`fullSection`) and shown after a restart. A change of the mode stops no dictation, meeting or conversation; it takes away
+only the questions before a meeting.
+
+| Window | List | Page |
+| --- | --- | --- |
+| 720, the smallest | 176 | 543 |
+| 760, the first size | 176 | 583 |
+| 1200 | 176 | 1023 |
+| 720 with the largest letters | 221 | 498 |
+
+A page needs 480 points at most, for a sound file. The list needs 226 points of height, 289 with the largest letters, and the smallest window
+leaves 415. The letters follow "Sidebar icon size" in the settings of macOS. The list has colours of its own (`ModeColors`), at least 4.5:1 also in a
+window that is not active, and no glass. The only item of the toolbar is the button to Mini, drawn with the outline of Mini (`MiniOutline`).
+`FullPictureTests` draws the window with sample pages.
+
+To look at in the real window, at 720, at 760 and wide, in light and dark:
+
+1. The Mini button stands beside the window buttons, there is no "»", and one click changes to Mini, also from behind another app.
+2. Six names with symbols are seen, one is marked, and "Beta" stands above the last two.
+3. A click, Command-1 to Command-6 and the arrow keys each change the mode; View has the check mark at the same one.
+4. Start a dictation, go through all modes and stop: the wave reaches both edges, the list does not move, and the text arrives.
+5. Record a meeting and go to another mode and back: it goes on. The notice before it is whole at 720 by 560, also with a kept text above it.
+6. Click into another app: the names stay easy to read. Then try Increase Contrast, Reduce Transparency and the largest sidebar icon size.
+7. With VoiceOver, "Navigation" has six buttons, and the shown mode is called selected.
+8. Quit and start again: the mode is the same.
+
+### The cue "Ready to dictate"
 
 While the folded Mini is idle and the focus is in a field that takes text, it has a teal rim and a small caret, "Ready to
 dictate". `FocusWatcher` hears from macOS when the focus or the app in front changes; no click, key or text is seen for it. The

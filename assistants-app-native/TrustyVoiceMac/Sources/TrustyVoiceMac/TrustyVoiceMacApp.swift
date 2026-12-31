@@ -44,7 +44,12 @@ import VoiceMacCore
             pause: { try? await Task.sleep(for: $0) }))
         self.app = app
         // Before Full, which can open at once and then shows it.
-        let mainMenu = MainMenu(canQuit: { app.needsMenuBar && NSApplication.shared.isActive }) { NSApplication.shared.terminate(nil) }
+        // A question over the page takes its keys first.
+        let modes = ModeLink(current: { NSApplication.shared.keyWindow?.sheetParent == nil ? app.menuSection : nil },
+                             choose: { app.choose($0) }, shortcut: { app.shortcut })
+        let mainMenu = MainMenu(canQuit: { app.needsMenuBar && NSApplication.shared.isActive }, modes: modes) {
+            NSApplication.shared.terminate(nil)
+        }
         self.mainMenu = mainMenu
         NSApplication.shared.mainMenu = mainMenu.menu
         // Without a Help menu macOS puts its search field into another one, unless there is one outside the menu bar.

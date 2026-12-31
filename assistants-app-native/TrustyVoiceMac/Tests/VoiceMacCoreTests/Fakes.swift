@@ -302,6 +302,7 @@ struct FakeError: Error {}
     var clashNoteAnswered = true
     var engine = EngineID.apple
     var viewMode = ViewMode.mini
+    var section = FullSection.dictation
     var clearness: Double?
     var noticedBuild = 0
 }

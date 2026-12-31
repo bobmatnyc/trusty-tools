@@ -1,9 +1,10 @@
 import Foundation
 
 /// Why: in Full the wave has the whole width of the window, so buttons and words cannot stand beside it.
-/// What: the head of Full, above its parts: a row for the wave from edge to edge, and below it one row for the buttons and
+/// What: the head of Full, above its modes: a row for the wave from edge to edge, and below it one row for the buttons and
 /// the words. Both rows are always there and have a fixed height, so nothing jumps when a recording starts.
-/// A message or a kept text comes below them; what is higher than its room scrolls, so the part below keeps its own.
+/// Below the head stand the list of the modes at the left and the page of the chosen one at the right. A message or a kept text
+/// comes above the page, so the list does not move; what is higher than its room scrolls, so the page keeps its own.
 /// A meeting goes first, from the choice of the app to its end: a kept text gets only the room that the longest notice leaves.
 /// Test: `FullLayoutTests`
 public enum FullLayout {
@@ -30,12 +31,13 @@ public enum FullLayout {
     /// The height of the head without a message.
     public static let height = controls(width: 0).maxY + bottom
 
-    /// The smallest window, without its toolbar.
+    /// The smallest window, without its toolbar. The page has room for the widest of its views, a sound file.
+    public static let windowWidth: CGFloat = 720
     public static let windowHeight: CGFloat = 560
     /// The most that messages take. A kept text with its reason and its buttons fits.
     public static let messagesHeight: CGFloat = 180
 
-    /// What is left for the part below the line when the messages take the most.
+    /// What is left for the page below the line when the messages take the most.
     public static func partHeight(window: CGFloat) -> CGFloat { window - height - messagesHeight - 1 }
 
     /// The slider for the glass of Mini beside two small faces.
@@ -43,9 +45,9 @@ public enum FullLayout {
     /// The width of such a face.
     public static let sampleFace: CGFloat = 60
 
-    /// The Beta section with the longest notice before a meeting and its buttons: an estimate, on the high side.
+    /// The page with the longest notice before a meeting and its buttons, in the smallest window: an estimate, on the high side.
     /// A running recording with its warnings and Stop needs less.
-    public static let noticeHeight: CGFloat = 317
+    public static let noticeHeight: CGFloat = 296
     /// A message of the meeting below its buttons, two lines.
     public static let noticeMessageHeight: CGFloat = 44
 
@@ -56,7 +58,28 @@ public enum FullLayout {
         return min(messagesHeight, max(window - height - 1 - notice, 0))
     }
 
-    /// The kept text itself, which scrolls. It gets lower before its buttons leave the view: 73 is for its reason, its
+    /// The kept text itself, which scrolls. It gets lower before its buttons leave the view: 83 is for its reason, its
     /// buttons and the gaps.
-    public static func keptTextHeight(limit: CGFloat) -> CGFloat { min(64, max(24, limit - 73)) }
+    public static func keptTextHeight(limit: CGFloat) -> CGFloat { min(64, max(24, limit - 83)) }
+
+    // MARK: The list of the modes
+
+    /// The letters of the list. The largest is for the largest text size.
+    public static let listText: ClosedRange<CGFloat> = 11...22
+    public static let listEdge: CGFloat = 8
+    public static let listGap: CGFloat = 2
+
+    /// Wide enough for the longest name with its symbol. It gets wider with larger letters.
+    public static func listWidth(text: CGFloat) -> CGFloat { 176 + max(text - 13, 0) * 5 }
+    public static func rowHeight(text: CGFloat) -> CGFloat { text + 15 }
+    public static func headingHeight(text: CGFloat) -> CGFloat { text + 17 }
+
+    /// All rows with the heading. It is lower than the smallest window leaves, so the list never scrolls.
+    public static func listHeight(text: CGFloat) -> CGFloat {
+        let rows = CGFloat(FullSection.allCases.count)
+        return 2 * listEdge + rows * rowHeight(text: text) + headingHeight(text: text) + rows * listGap
+    }
+
+    /// The page beside the list and the line between them.
+    public static func pageWidth(window: CGFloat, text: CGFloat) -> CGFloat { window - listWidth(text: text) - 1 }
 }
