@@ -650,6 +650,23 @@ fn an_unconnected_browser_keeps_the_step_ok_14847() {
     assert!(!out.ok, "{out:?}");
 }
 
+/// Why (#14847): tm reports a malformed config beside a skipped build; the skip
+/// markers must not hide that failure.
+/// What: a `registration FAILED` row with each skip marker fails the step.
+/// Test: This is the test.
+#[test]
+fn a_failed_registration_is_never_read_as_a_skipped_build_14847() {
+    for why in ["cargo install not run (it is opt-in)", "no `cargo` on PATH"] {
+        let row =
+            format!("  trusty-browser-mcp: skipped: {why}; registration FAILED: bad config\n");
+        let out = ok(&row).expect("ran");
+        assert_eq!(
+            browser_part(&out),
+            Browser::Failed(row.trim().to_owned(), RETRY_BROWSER_BUILD)
+        );
+    }
+}
+
 /// `tm install` with no flag: tm's opt-in skip row (`auto_setup::ensure_binary`).
 fn install_opt_in_skip() -> std::io::Result<RunOutput> {
     ok(

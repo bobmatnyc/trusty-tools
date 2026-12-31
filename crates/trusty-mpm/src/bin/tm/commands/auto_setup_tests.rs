@@ -294,6 +294,56 @@ fn an_unreadable_config_is_failed_never_not_connected_14847() {
     }
 }
 
+/// #14847 Fail-Open Check: a malformed config is `Failed` with the browser
+/// binary present or absent, with or without the opt-in, and stays
+/// byte-identical. Valid configs with no binary stay `Skipped`.
+#[test]
+fn a_malformed_config_is_failed_with_or_without_the_binary_14847() {
+    let run = |text: &str, present: bool, opt_in: bool| {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = env_in(tmp.path(), None);
+        env.register_opt_in = opt_in;
+        env.cargo_install = CargoInstall::for_install(opt_in);
+        if present {
+            std::fs::write(env.cargo_bin.join("trusty-browser-mcp"), "#!/bin/sh\n").unwrap();
+        }
+        std::fs::create_dir_all(&env.config_dir).unwrap();
+        let file = env.config_dir.join(".claude.json");
+        std::fs::write(&file, text).unwrap();
+        let out = ensure(&env);
+        assert_eq!(std::fs::read(&file).unwrap(), text.as_bytes(), "{text}");
+        let line = report_lines(&out)[0].clone();
+        (out[0].register.clone(), line)
+    };
+    let bad = [
+        "{ not json",
+        r#"{"mcpServers":"x"}"#,
+        r#"{"mcpServers":[]}"#,
+        r#"{"mcpServers":1}"#,
+        r#"{"mcpServers":null}"#,
+    ];
+    let mut wrong = Vec::new();
+    for text in bad {
+        for (present, opt_in) in [(false, false), (false, true), (true, false), (true, true)] {
+            // `catch_unwind`: list every wrong case, a changed file included.
+            let got = std::panic::catch_unwind(|| run(text, present, opt_in));
+            let ok =
+                matches!(&got, Ok((Register::Failed(_), l)) if l.contains("registration FAILED"));
+            if !ok {
+                wrong.push(format!("{text} present={present} opt_in={opt_in}: {got:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    for text in ["{}", r#"{"mcpServers":{}}"#] {
+        for opt_in in [false, true] {
+            let (register, line) = run(text, false, opt_in);
+            assert_eq!(register, Register::Skipped);
+            assert!(line.ends_with("not registered (binary missing)"), "{line}");
+        }
+    }
+}
+
 #[test]
 fn an_unwritable_config_is_failed_not_added() {
     let tmp = tempfile::tempdir().unwrap();

@@ -462,13 +462,14 @@ enum Browser {
 /// [`BROWSER_ROW`] on stdout naming a failed build or registration is `Failed`
 /// with [`RETRY_BROWSER_BUILD`], unless it names [`BROWSER_ROW_NO_CARGO`],
 /// which is `NoCargo` (#12894), or [`BROWSER_ROW_OPT_IN`], which is `OptIn`
-/// (#13504); a row saying [`BROWSER_ROW_REBUILT`] is
-/// `Rebuilt`; other rows are `Present`; no row is `Silent`.
+/// (#13504); a failed registration is `Failed` beside either (#14847); a row
+/// saying [`BROWSER_ROW_REBUILT`] is `Rebuilt`; other rows are `Present`; no row is `Silent`.
 /// Test: `a_browser_build_failure_fails_the_step_and_the_architect_is_still_set_up`,
 /// `a_browser_sign_failure_still_sets_up_the_architect`,
 /// `no_browser_warn_when_the_browser_ended_up_set_up`,
 /// `an_unsigned_browser_that_fleet_init_found_present_fails_the_install`,
-/// `an_opt_in_browser_skip_keeps_the_step_ok_and_names_the_flag_13504`.
+/// `an_opt_in_browser_skip_keeps_the_step_ok_and_names_the_flag_13504`,
+/// `a_failed_registration_is_never_read_as_a_skipped_build_14847`.
 fn browser_part(out: &RunOutput) -> Browser {
     if let Some(l) = out
         .stderr
@@ -488,6 +489,10 @@ fn browser_part(out: &RunOutput) -> Browser {
         .iter()
         .find(|l| BROWSER_ROW_FAILED.iter().any(|m| l.contains(m)))
     {
+        // #14847: a malformed config fails the step also when the build was skipped.
+        Some(l) if l.contains(BROWSER_ROW_FAILED[1]) => {
+            Browser::Failed((*l).to_owned(), RETRY_BROWSER_BUILD)
+        }
         // #12894: no cargo is an optional skip, like trusty-summarizer's.
         Some(l) if BROWSER_ROW_NO_CARGO.iter().any(|m| l.contains(m)) => {
             Browser::NoCargo((*l).to_owned())

@@ -214,14 +214,22 @@ pub(crate) struct Outcome {
 ///
 /// Why: G0b — one call from `tm install` and `tm fleet init`.
 /// What: per server, [`ensure_binary`] then [`register`]; a failure on one
-/// server never stops the other, and nothing here returns an error.
-/// Test: `a_second_run_changes_nothing`, `missing_cargo_is_reported_and_registration_skipped`.
+/// server never stops the other, and nothing here returns an error. #14847: a
+/// malformed config is `Failed` for trusty-browser also without its binary.
+/// Test: `a_second_run_changes_nothing`, `missing_cargo_is_reported_and_registration_skipped`,
+/// `a_malformed_config_is_failed_with_or_without_the_binary_14847`.
 pub(crate) fn ensure(env: &Env) -> Vec<Outcome> {
     SERVERS
         .iter()
         .map(|s| {
             let install = ensure_binary(env, s);
             let register = match install {
+                Install::Missing(_) if s.needs_opt_in => {
+                    match read_entry_strict(&env.config_dir, s.bin) {
+                        Err(e) => Register::Failed(e),
+                        Ok(_) => Register::Skipped,
+                    }
+                }
                 Install::Missing(_) => Register::Skipped,
                 _ => register(env, s),
             };
@@ -354,7 +362,7 @@ fn entry(env: &Env, s: &Server) -> Value {
 /// What: an equal entry is `Unchanged`, a different one `KeptExisting`;
 /// otherwise `mcp_config::add_server` writes it. Every error is `Failed`.
 /// #14847: a [`Server::needs_opt_in`] server is read first with
-/// [`read_entry_readonly`], because `get_server` moves a malformed config aside
+/// [`read_entry_strict`], because `get_server` moves a malformed config aside
 /// and then reports no entry; without the opt-in, no entry is `NotConnected`.
 /// Test: `a_user_edited_entry_is_kept_and_reported`,
 /// `an_unwritable_config_is_failed_not_added`,
@@ -362,7 +370,7 @@ fn entry(env: &Env, s: &Server) -> Value {
 /// `an_unreadable_config_is_failed_never_not_connected_14847`.
 fn register(env: &Env, s: &Server) -> Register {
     if s.needs_opt_in {
-        match read_entry_readonly(&env.config_dir, s.bin) {
+        match read_entry_strict(&env.config_dir, s.bin) {
             Err(e) => return Register::Failed(e),
             Ok(None) if !env.register_opt_in => return Register::NotConnected,
             Ok(_) => {}
@@ -599,10 +607,35 @@ fn run_tctl_sign(env: &Env, tctl: &Path) -> Result<(), NotSigned> {
 /// non-object root is `Err`.
 /// Test: `doctor_rows_leave_a_malformed_config_untouched`.
 fn read_entry_readonly(config_dir: &Path, name: &str) -> Result<Option<Value>, String> {
+    let root = read_root_readonly(config_dir)?;
+    Ok(root.get("mcpServers").and_then(|m| m.get(name)).cloned())
+}
+
+/// [`read_entry_readonly`], but an `mcpServers` that is no object is `Err`.
+///
+/// Why (#14847): read as "no entry" it would be overwritten on the opt-in. Only
+/// the trusty-browser registration uses this; the doctor rows keep their reading.
+/// Test: `a_malformed_config_is_failed_with_or_without_the_binary_14847`.
+fn read_entry_strict(config_dir: &Path, name: &str) -> Result<Option<Value>, String> {
+    let root = read_root_readonly(config_dir)?;
+    match root.get("mcpServers") {
+        None => Ok(None),
+        Some(Value::Object(servers)) => Ok(servers.get(name).cloned()),
+        Some(_) => Err(format!(
+            "`mcpServers` in {} is not a JSON object",
+            config_dir.join(".claude.json").display()
+        )),
+    }
+}
+
+/// The config's root object, `{}` for a missing file; never writes.
+fn read_root_readonly(config_dir: &Path) -> Result<Value, String> {
     let path = config_dir.join(".claude.json");
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Value::Object(Map::new()));
+        }
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
     let root: Value = serde_json::from_str(&text)
@@ -610,7 +643,7 @@ fn read_entry_readonly(config_dir: &Path, name: &str) -> Result<Option<Value>, S
     if !root.is_object() {
         return Err(format!("{} is not a JSON object", path.display()));
     }
-    Ok(root.get("mcpServers").and_then(|m| m.get(name)).cloned())
+    Ok(root)
 }
 
 /// The doctor rows: per server, installed, registered, command path exists.

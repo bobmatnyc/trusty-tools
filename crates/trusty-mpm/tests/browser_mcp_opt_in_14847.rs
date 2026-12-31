@@ -148,19 +148,48 @@ fn an_existing_browser_entry_is_never_changed() {
     }
 }
 
+/// `config` is reported as a failure and stays byte-identical under `args`.
+fn assert_failed_and_untouched(host: &Host, config: &str, args: &[&str]) {
+    std::fs::write(host.config(), config).expect("seed config");
+    let lines = host.tm(args);
+    let line = row(&lines, BROWSER);
+    assert!(
+        line.contains("registration FAILED"),
+        "{args:?} {config}: {line}"
+    );
+    assert!(!line.contains("not connected"), "{args:?}: {line}");
+    let after = std::fs::read(host.config()).expect("config still there");
+    assert_eq!(after, config.as_bytes(), "{args:?} {config}");
+}
+
+const NOT_JSON: &str = "{ not json, oauth: secret";
+
 /// A config that cannot be parsed is a failure and stays where it is.
 #[test]
 fn a_malformed_config_is_a_failure_and_is_left_in_place() {
     for args in [INSTALL, INSTALL_OPT_IN, FLEET_INIT] {
-        let host = Host::new(&[BROWSER]);
-        let bad = "{ not json, oauth: secret";
-        std::fs::write(host.config(), bad).expect("seed config");
-        let lines = host.tm(args);
-        let line = row(&lines, BROWSER);
-        assert!(line.contains("registration FAILED"), "{args:?}: {line}");
-        assert!(!line.contains("not connected"), "{args:?}: {line}");
-        let after = std::fs::read_to_string(host.config()).expect("config still there");
-        assert_eq!(after, bad, "{args:?}");
+        assert_failed_and_untouched(&Host::new(&[BROWSER]), NOT_JSON, args);
+    }
+}
+
+/// The same without a browser binary. `--install-mcp-servers` would build it
+/// here, so `auto_setup_tests.rs` covers that case with a fake cargo.
+#[test]
+fn a_malformed_config_is_a_failure_without_the_binary_too() {
+    for args in [INSTALL, FLEET_INIT] {
+        assert_failed_and_untouched(&Host::new(&[]), NOT_JSON, args);
+    }
+}
+
+/// An `mcpServers` that is no object is a malformed config, never "no entry".
+#[test]
+fn a_non_object_mcp_servers_is_a_failure_and_is_left_in_place() {
+    let host = Host::new(&[BROWSER]);
+    for value in [r#""x""#, "[]", "1", "null"] {
+        let config = format!(r#"{{"oauth":"keep","mcpServers":{value}}}"#);
+        for args in [INSTALL, INSTALL_OPT_IN, FLEET_INIT] {
+            assert_failed_and_untouched(&host, &config, args);
+        }
     }
 }
 
