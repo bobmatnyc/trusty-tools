@@ -4,7 +4,7 @@ import LocalAuthentication
 import Observation
 import TrustyVoiceKit
 
-/// What holds back a spoken "yes" (#14811). In both cases the app does not send a short one.
+/// What holds back a spoken "yes" or a decline (#14811). In both cases the app does not send one.
 enum ApprovalGuard: Sendable {
     /// Each turn is marked as spoken, and a turn without the echo of the mark is cancelled.
     case server
@@ -141,6 +141,7 @@ enum ApprovalGuard: Sendable {
     }
 
     /// `AssistantLink.ask` has the rules: one post at most, one turn at a time, a cancel also at the assistant, no short "yes".
+    /// A decline is held here, because the iPhone app sends it.
     /// #14811: this is the only call of `ask` in this app.
     func reply(to text: String, guardedBy approvalGuard: ApprovalGuard) -> AsyncThrowingStream<String, any Error> {
         let (stream, output) = AsyncThrowingStream.makeStream(of: String.self, throwing: (any Error).self)
@@ -149,6 +150,7 @@ enum ApprovalGuard: Sendable {
         let work = Task {
             defer { turns[id] = nil }
             do {
+                guard !SpokenDecline.matches(text) else { throw LinkError.approval }
                 _ = try await link.ask(text, marked: approvalGuard == .server, growing: output)
                 output.finish()
             } catch {

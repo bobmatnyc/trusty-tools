@@ -364,6 +364,20 @@ private let spaces = (UInt32(0)...0x3000).compactMap { Unicode.Scalar($0) }.filt
 /// The first five are the ones in the server's own test.
 private let serverForms = ["yes", " Yes. ", "YES!", "yes wa-0123456789", "Yes  WA-0123456789.", "yEs .", "\n yes\t!\n",
                            "yes\u{A0}wa-0123456789 !", "\u{3000}YES\u{2009}\u{2009}Wa-0123456789"]
+/// The server's `reply_key` (crates/trusty-assistants/src/handoff/decline.rs), written after it line by line.
+private func serverDeclines(_ text: String) -> String? {
+    var words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if words.hasSuffix(".") || words.hasSuffix("!") { words.removeLast() }
+    let parts = words.split(whereSeparator: \.isWhitespace).map(String.init)
+    guard parts.count == 2, ["decline", "cancel", "no"].contains(parts[0].lowercased()) else { return nil }
+    return parts[1]
+}
+
+/// The two kinds that the server makes, the ones of its tests, and some that an assistant could choose.
+private let keys = ["pa-3f9c0a12be", "pa-0123456789", "7b1c2a60-9f4e-4d0a-8c55-0e6f1d2a3b4c", "k-1", "k-pending", "fix-login", "PR_42", "17", "task:login"]
+private let ordinaryNos = ["no", "No.", "no thanks", "No thanks!", "no, thanks", "No, thank you.", "cancel that", "Cancel it.", "cancel", "decline",
+                           "no problem", "no that's", "no that’s", "no thanks…", "no way?", "no no", "Decline politely.", "cancel the fix-login task", "no \u{FC}berhaupt"]
+
 /// Neither the server nor the app takes them as an approval.
 private let otherAnswers = ["yes, do it", "yes, send it", "yep", "ok", "okay.", "yeah", "y", "ok yes", "sure", "ja", "s\u{ED}", "da",
                             "\u{434}\u{430}", "\u{306F}\u{3044}", "\u{FF59}\u{FF45}\u{FF53}", "\"yes\"", "yes?", "yes\u{3002}", "yes but change the subject", "yesterday"]
@@ -498,11 +512,12 @@ struct SpokenTurnTests {
     }
 
     @Test(arguments: [list(mark), list("")])
-    func aShortYesIsHeldWithBothGuards(body: String) async throws {
+    func aYesAndADeclineAreHeldWithBothGuards(body: String) async throws {
         let rig = try await Rig.ready()
         rig.mac["/api/assistants"] = .json(200, body)
         let conversation = try #require(await rig.open().conversation)
-        for text in serverForms + ["yes please", "yes!!"] {
+        let declines: [String] = keys.flatMap { ["no \($0)", "Cancel \($0).", " DECLINE  \($0) !"] }
+        for text in serverForms + ["yes please", "yes!!"] + declines {
             let turn = await rig.turn(text, in: conversation)
             #expect(turn.grown.isEmpty && turn.problem == LinkProblem(LinkError.approval), "\(text)")
         }
@@ -510,6 +525,30 @@ struct SpokenTurnTests {
         #expect(rig.mac.count(FakeMac.turnPath) == 0)
         for text in otherAnswers { #expect(await rig.turn(text, in: conversation).problem == nil, "\(text)") }
         #expect(rig.mac.count(FakeMac.turnPath) == otherAnswers.count)
+    }
+
+    @Test func theAppHoldsEveryDeclineOfTheServer() {
+        for verb in ["decline", "Decline", "CANCEL", "cancel", "no", "No"] {
+            for key in keys {
+                for (start, space, end) in [("", " ", ""), (" ", "  ", "."), ("\n", "\t", "!"), ("", "\u{A0}", " ."), ("", " ", "! ")] {
+                    let text = start + verb + space + key + end
+                    #expect(serverDeclines(text) == key, "\(text)")
+                    #expect(SpokenDecline.matches(text), "\(text)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [list(mark), list("")])
+    func anOrdinaryNoIsSent(body: String) async throws {
+        let rig = try await Rig.ready()
+        rig.mac["/api/assistants"] = .json(200, body)
+        let conversation = try #require(await rig.open().conversation)
+        for text in ordinaryNos {
+            if let key = serverDeclines(text) { #expect(!keys.contains(key), "\(text)") }
+            #expect(await rig.turn(text, in: conversation).problem == nil, "\(text)")
+        }
+        #expect(rig.mac.count(FakeMac.turnPath) == ordinaryNos.count)
     }
 
     @Test(arguments: failedLists)
@@ -639,7 +678,7 @@ struct SpokenTurnTests {
             #expect(problem.turn == .notSent && !problem.message.hasPrefix("Not sent"), "\(error)")
         }
         #expect(LinkProblem(LinkError.notSent("x")).message == "x")
-        #expect(LinkProblem(LinkError.approval).message.contains("Approve them in Trusty Assistants."))
+        #expect(LinkProblem(LinkError.approval).message.hasPrefix("Trusty Voice does not approve or decline actions. Do that in Trusty Assistants."))
     }
 }
 

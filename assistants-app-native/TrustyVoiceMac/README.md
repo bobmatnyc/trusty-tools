@@ -203,7 +203,9 @@ protocol `ConversationLink`; `PairedGateway` is the real one.
   with a password. The Keychain item is `io.trusty.voice.mac.mobile-pairing`; Trusty Assistants and the iPhone app have others.
 - A turn is posted once at most. If the connection fails during the post, the app says "Not confirmed" and never sends it again.
 - Build 20 relies on the check in the app against a spoken "yes" until the server has its own (#14811). `SpokenApproval` holds back
-  each text that the server takes as an approval, before anything is sent; the page says to approve in Trusty Assistants.
+  each text that the server takes as an approval, before anything is sent. `SpokenDecline` does the same for "decline", "cancel" or
+  "no" with the key of a proposal; "no thanks" is sent. The page says to do that in Trusty Assistants. A key of letters only that an assistant
+  chose itself is not recognised; the server then declines, which runs nothing.
 - `openConversation` asks before each conversation whether the assistant can tell spoken turns from typed ones. If it can, each turn
   is marked as spoken, and a turn whose receipt does not repeat the mark or the chat is cancelled and gets no stream. If it cannot, the turns go out without a mark,
   as from the iPhone app. The way holds for the whole conversation. An unclear answer starts nothing.

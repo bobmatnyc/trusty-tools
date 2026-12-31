@@ -9,7 +9,7 @@ import TrustyVoiceKit
 /// Why: the rules of a conversation are tried without a gateway.
 /// What: one turn of the assistant for the words of one finished turn of the user. The stream gives the whole answer
 /// so far each time it grows, as Markdown, and finishes, or throws a `LinkProblem`. Ending the reading (a cancelled
-/// task) cancels the turn. The text is posted at most once. A short "yes" is never posted (#14811).
+/// task) cancels the turn. The text is posted at most once. A short "yes" and a decline are never posted (#14811).
 /// Test: `GatewayTurnTests`
 @MainActor public protocol AssistantTurn: AnyObject, Sendable {
     func reply(to text: String) -> AsyncThrowingStream<String, any Error>

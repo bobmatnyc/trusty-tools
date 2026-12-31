@@ -34,7 +34,7 @@ extension LinkProblem {
         case .expired: "The session with your assistant has ended. Unlock to start a new one."
         case .connecting: "Trusty Voice is not connected yet. Finish that first."
         case .unpaired: "Trusty Voice is not paired with Trusty Assistants."
-        case .approval: "Trusty Voice does not approve actions. Approve them in Trusty Assistants. To answer a question, say a full sentence."
+        case .approval: "Trusty Voice does not approve or decline actions. Do that in Trusty Assistants. To answer a question, say a full sentence."
         case .notSent(let reason): reason
         default: nil
         }
