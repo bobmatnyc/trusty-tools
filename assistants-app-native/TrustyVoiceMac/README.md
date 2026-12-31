@@ -166,7 +166,20 @@ A field that is unknown, read-only or secure gets no cue, and a dictation works 
 
 Beta is a part of Full only. "Conversation" is the page for a spoken conversation with the assistant in the voice Marin (#14807).
 `ConversationView` draws one plain value, `ConversationState`, and hands each button to a closure. It knows no network, no
-Keychain and no microphone. The connection is not in the app yet: `BetaTesters.act` answers each button with a sentence.
+Keychain and no microphone. `LiveConversation` makes the value and takes the buttons:
+
+- Start works only with a session. The assistant and the gateway are asked first; the microphone opens after both agreed.
+- The next turn waits until the one before it has ended at the gateway. Words said meanwhile are joined to it, and so are the words of
+  a turn that was cancelled before it was posted. A held "yes", a decline and the app's own voice are shown and never joined.
+- Speaking over an answer stops the voice, and the assistant if it still writes.
+- Only Marin speaks. If she cannot, the answer is written and its line says why.
+- After ten minutes without speech (the gateway's own number) the next turn asks the gateway for a new conversation with Marin.
+- Every end closes the microphone, gives it back at `MicrophoneDesk`, and ends the conversation at the gateway. A closed window, sleep, a locked
+  screen and Quit also end the session; Stop keeps it. Quit waits at most four seconds for this.
+- The price of a turn is not shown: the gateway gives only the sum of the day of all devices.
+
+The page itself:
+
 
 - Start stands below the lines on where the sound and the texts go and what a turn costs. The state, the microphone and Stop
   are above the part that scrolls.

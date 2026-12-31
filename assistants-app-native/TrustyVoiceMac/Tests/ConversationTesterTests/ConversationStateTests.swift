@@ -11,13 +11,13 @@ struct ConversationStateTests {
     }
 
     static let running: [ConversationState.Phase] = [.opening, .listening, .waiting, .speaking, .pausedByOtherApp, .closing]
-    static let all: [ConversationState.Phase] = [.needsPairing, .off, .error("No network")] + running
+    static let all: [ConversationState.Phase] = [.needsPairing, .off, .error("No network"), .locked, .connecting, .revoked] + running
 
     // MARK: Words and form
 
     @Test func eachPhaseHasItsWords() {
         #expect(Self.all.map { make($0).title } == [
-            "Not paired", "Off", "Not running", "Opening the microphone…", "Listening", "Thinking", "Speaking",
+            "Not paired", "Off", "Not running", "Locked", "Connecting…", "No longer accepted", "Opening the microphone…", "Listening", "Thinking", "Speaking",
             "Paused: another app is recording", "Closing the microphone…"
         ])
         #expect(make(.error(" No network ")).detail == "No network.")
@@ -53,6 +53,25 @@ struct ConversationStateTests {
     @Test(arguments: ConversationStateTests.all) func anOpenMicrophoneAlwaysHasStop(phase: ConversationState.Phase) {
         #expect(make(phase, isOpen: true).buttons == [.stop])
         #expect(make(phase, isOpen: true).page == .running)
+    }
+
+    @Test func theSessionHasItsButtons() {
+        var state = make(.locked)
+        #expect(state.page == .link && state.buttons == [.unlock, .removePairing])
+        state.canUseTouchID = false
+        #expect(state.buttons == [.removePairing] && state.detail == ConversationTexts.noTouchID)
+        #expect(make(.connecting).buttons == [.cancelPairing] && make(.revoked).buttons == [.removePairing])
+        state = make(.off)
+        state.isPaired = true
+        #expect(state.buttons == [.start, .removePairing])
+        state.offersEchoChoice = true
+        #expect(state.buttons == [.tryAgain, .headphones, .noInterruption, .removePairing])
+    }
+
+    @Test func withoutInterruptionThePageDoesNotPromiseIt() {
+        var state = make(.speaking)
+        state.canInterrupt = false
+        #expect(state.detail == "Wait for its end, then speak. Speaking over it does nothing now.")
     }
 
     /// The page with Start is the page with the lines, and they name every place that a text goes to.
@@ -179,6 +198,7 @@ struct ConversationStateTests {
         #expect(line(.ownVoice) == "Not sent: this may be my own voice.")
         #expect(line(.notSent(reason: "The Mac is away")) == "Not sent. The Mac is away.")
         #expect(line(.notConfirmed)?.hasPrefix("Not confirmed: ") == true)
+        #expect(line(.noAnswer(reason: "The Mac is away")) == "Sent, but no whole answer came. The Mac is away.")
         #expect(line(.stopped) == "Stopped before its end.")
         #expect(line(.marinUnavailable(reason: "No sound came in time")) == "Marin is unavailable: No sound came in time. The answer is written here.")
         #expect(line(.notSpokenToEnd) == "Not spoken to its end. The answer is written here.")

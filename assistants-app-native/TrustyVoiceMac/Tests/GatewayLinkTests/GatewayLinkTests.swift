@@ -296,6 +296,20 @@ struct GatewayTurnTests {
         #expect(rig.gateway.problem == nil)
     }
 
+    /// They never left, so they belong to the next turn.
+    @Test func wordsCancelledBeforeThePostAreGivenBackOnce() async throws {
+        let rig = try await Rig.ready()
+        rig.mac["/api/assistants"] = .late(200, list(mark))
+        let one = Task { await rig.turn("one") }
+        try await until { rig.mac.count("/api/assistants") == 1 }
+        one.cancel()
+        _ = await one.value
+        await rig.gateway.waitUntilIdle()
+        #expect(rig.mac.count(FakeMac.turnPath) == 0)
+        #expect(rig.gateway.takeUnsent() == "one")
+        #expect(rig.gateway.takeUnsent() == nil, "once only")
+    }
+
     @Test func aCancelWithoutAnAnswerIsShown() async throws {
         let rig = try await Rig.ready()
         rig.mac[FakeMac.streamPath] = .silence

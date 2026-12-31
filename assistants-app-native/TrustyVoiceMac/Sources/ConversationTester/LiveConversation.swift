@@ -9,7 +9,7 @@ import VoiceMacCore
 /// meanwhile are joined to it. Speaking over an answer stops the voice, and the assistant if it still writes. A short "yes", a decline
 /// and the app's own voice are shown and not sent. When Marin cannot speak, the answer is written and says so; no other voice speaks.
 /// A sleep, a lock and a closed window also end the session. It writes no log.
-/// Test: `LiveConversationTests`, `LivePathTests`; the sound: by hand on a Mac.
+/// Test: `LiveConversationTests`; the sound: by hand on a Mac.
 @MainActor @Observable public final class LiveConversation {
     typealias MakeTalk = @MainActor (any SpeechSource, EchoHandling, @escaping @Sendable (String) -> Bool) -> any LiveTalk
 
@@ -131,7 +131,7 @@ import VoiceMacCore
         case .opening: return .connecting
         case .locked: return .locked
         case .revoked: return .revoked
-        case .ready: return failure.map { .error($0) } ?? .off
+        case .ready: return failure.map(ConversationState.Phase.error) ?? .off
         }
     }
 
