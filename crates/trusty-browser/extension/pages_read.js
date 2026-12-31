@@ -444,7 +444,7 @@ globalThis.TrustyPageRead = (() => {
       if (node.checkVisibility?.() === false) return false;
       if (!inside && !child) return true;
       const css = styleOf(node);
-      return !(css.contentVisibility === "hidden" && (/^i?frame$/.test(node.localName) || !/^(inline|ruby|ruby-text|(inline-)?table|table-(row|(row|header|footer)-group))$/.test(css.display))) && !shut();
+      return !(css.contentVisibility === "hidden" && (/^(i?frame|fieldset|button)$/.test(node.localName) || !/^(inline|ruby|ruby-text|(inline-)?table|table-(row|(row|header|footer)-group))$/.test(css.display))) && !shut();
     }
     // #14810: false when a same-origin frame that holds `el` is not shown; the document inside cannot tell.
     function onPage(el) {
@@ -469,26 +469,33 @@ globalThis.TrustyPageRead = (() => {
     const shownText = (node, whole = false) => !whole && secret(node) ? "" :
       node.innerText === undefined || node.querySelector?.(undrawn) ? drawnText(node, whole) : node.innerText;
     // #14810: the text drawn under `parent`, read node by node, since a shadow root has no innerText. The caller
-    // removes what repeats a secret of any root, from the whole text of this one.
-    function drawnText(parent, whole = false) {
-      const css = styleOf(parent.host ?? parent), draws = node => whole || rendered(node.assignedSlot ?? parent.host ?? parent, true, node);
-      let out = "";
-      const spaced = () => /\s/.test(out.at(-1) ?? "");
+    // removes what repeats a secret of any root, from the whole text of this one. `box` is the element that draws
+    // `parent`: a shadow root's host, else `parent` itself.
+    function drawnText(parent, whole = false, box = parent) {
+      const css = styleOf(box), draws = node => whole || rendered(node.assignedSlot ?? box, true, node);
+      // #14812: `last` is the end of `out`, since looking into a growing string costs its whole length each time. `gap`:
+      // white space without a box followed, as where a line wraps; it still parts the words beside it.
+      let out = "", last = "", gap = false;
+      const put = text => { if (text) { out += text; last = text.at(-1); } gap = false; };
+      const inline = text => put(/\s/.test(last) ? text.trimStart() : gap && !/^\s/.test(text) ? " " + text : text);
       for (const node of parent.childNodes) {
         if (node.nodeType === 3) {
           const range = node.ownerDocument.createRange();
           range.selectNodeContents(node);
-          if ((node.assignedSlot ? styleOf(node.assignedSlot) : css).visibility !== "visible" || !range.getClientRects().length || !draws(node)) continue;
-          const line = node.data.replace(/\s+/g, " ");
-          out += /^(pre|break)/.test(css.whiteSpace) ? node.data : spaced() ? line.trimStart() : line;
+          if ((node.assignedSlot ? styleOf(node.assignedSlot) : css).visibility !== "visible") continue;
+          if (!range.getClientRects().length) {
+            if (/\S/.test(last) && !/\S/.test(node.data) && (node.assignedSlot || !parent.shadowRoot) && draws(node)) gap = true;
+            continue;
+          }
+          if (!draws(node)) continue;
+          if (/^(pre|break)/.test(css.whiteSpace)) put(node.data); else inline(node.data.replace(/\s+/g, " "));
           continue;
         }
         if (node.nodeType !== 1 || ["style","script","template","noscript",...UNDRAWN].includes(node.localName)) continue;
-        if (node.localName === "br") { out += "\n"; continue; }
+        if (node.localName === "br") { put("\n"); continue; }
         const text = rendered(node) ? shownText(node, whole) : "";
         if (!text) continue;
-        out += !styleOf(node).display.startsWith("inline") ? (out && !out.endsWith("\n") ? "\n" : "") + text + "\n" :
-          spaced() ? text.trimStart() : text;
+        if (styleOf(node).display.startsWith("inline")) inline(text); else put((last && last !== "\n" ? "\n" : "") + text + "\n");
       }
       return out;
     }
@@ -519,8 +526,9 @@ globalThis.TrustyPageRead = (() => {
           if (!root.host && !rendered(el, true)) { counts.hidden_frame++; return; } // Such as in a closed <details>.
           if (text.length > max || guarded(el)) return;
           const path = hops(el), at = (path ? path + "/" : "") + (root.host ? "shadow" : "iframe");
-          if (!root.host) add(at, root.body && rendered(root.body) ? withheld(shownText(root.body)) : "");
-          else if (rendered(el)) add(at, withheld(drawnText(root)));
+          const own = root.body ?? root.documentElement; // #14812: an SVG document has no body.
+          if (!root.host) add(at, own && rendered(own) ? withheld(shownText(own)) : "");
+          else if (rendered(el)) add(at, withheld(drawnText(root, false, el)));
         },
         unentered(el) {
           if (el.localName === "object") { if (el.contentWindow && shown(el)) counts.unreadable_frame++; return; }

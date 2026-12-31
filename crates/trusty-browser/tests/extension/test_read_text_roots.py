@@ -502,3 +502,54 @@ def test_a_read_returns_a_text_exactly_when_the_page_paints_it(browser):
     finally:
         tab.close()
     assert 0 < seen < len(pages) and not wrong, (seen, len(pages), wrong)
+
+
+# #14812: white space where a line wraps has no box, but it still parts the words beside it.
+NARROW = 'style="width:70px;font:16px Arial"'
+
+
+@pytest.mark.parametrize("between, joined", [
+    (" ", "Total 12 34 items"), ("<!-- --> <i style='display:none'>x</i>\n", "Total 12 34 items"), ("", "Total 1234 items"),
+    ('<i style="visibility:hidden"> </i>', "Total 1234 items"), ("<i style='display:none'> </i>", "Total 1234 items"),
+    ('<i style="display:inline-block;content-visibility:hidden"> </i>', "Total 1234 items"),
+], ids=["space", "around-hidden", "none", "invisible", "undisplayed", "skipped"])
+@pytest.mark.parametrize("wrap", [lambda s: shadow(s, attrs=NARROW), lambda s: f"<div {NARROW}>{s}{UNDRAWN}</div>"],
+                         ids=["shadow", "undrawn-svg"])
+def test_words_stay_apart_where_a_line_wraps(show, wrap, between, joined):
+    assert joined in read(show(wrap(f"<a>Total 12</a>{between}<a>34 items</a>")))["text"]
+
+
+def test_a_secret_is_withheld_where_its_copy_wraps_between_elements(show):
+    text = read(show(one_time("8841 2210") + shadow("<b>MIR</b> <b>8841</b> <b>2210</b>", attrs='style="width:30px"')))["text"]
+    assert "MIR" in text and not re.search("8841|2210", text), text
+
+
+def test_the_time_of_a_read_grows_with_the_children_of_a_root_not_with_their_square(show):
+    best = {}
+    for count in [5000, 20000]:
+        tab = show(shadow(("<div>" + "row text " * 12 + "</div>") * count))
+        best[count] = min(tab.evaluate("""() => { const start = performance.now();
+          TrustyPageRead.pageRead(512, {include_text:true}); return performance.now() - start; }""") for _ in range(3))
+    assert best[20000] < 8 * best[5000], best  # Four times the children: about 4 times when linear, 14 when squared.
+
+
+def test_a_frame_whose_document_has_no_body_is_read(show):
+    tab = show("<p>TOP</p>" + framed("") + framed("<frameset cols='50%,50%'><frame><frame></frameset>", "width=400 height=200"))
+    tab.evaluate("""() => { const [svg, set] = [...document.querySelectorAll("iframe")].map(f => f.contentDocument);
+      const drawing = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60"><title>LEAK</title>
+        <defs><text>LEAK</text></defs><text y="20">DRAWING</text></svg>`;
+      svg.replaceChild(svg.adoptNode(new DOMParser().parseFromString(drawing, "image/svg+xml").documentElement), svg.documentElement);
+      set.querySelectorAll("frame").forEach((f, i) => { f.contentDocument.body.textContent = "PANE" + i; }); }""")
+    result = read(tab)
+    assert all(word in result["text"] for word in ["TOP", "DRAWING", "PANE0", "PANE1"]) and "LEAK" not in result["text"], result
+    assert "text_omitted" not in result
+
+
+@pytest.mark.parametrize("tag, display", [("fieldset", "inline"), ("fieldset", "table"), ("button", "inline"), ("button", "ruby")])
+def test_a_control_that_skips_its_content_gives_no_text(show, tag, display):
+    text = read(show(f'<p>TOP</p><{tag} style="display:{display};content-visibility:hidden">LEAK{UNDRAWN}</{tag}>'))["text"]
+    assert "TOP" in text and "LEAK" not in text, text
+
+
+def test_a_form_with_a_field_named_host_keeps_its_text(show):
+    assert "DIRECT" in read(show(f'<form>DIRECT{UNDRAWN}<input type="hidden" name="host"></form>'))["text"]
