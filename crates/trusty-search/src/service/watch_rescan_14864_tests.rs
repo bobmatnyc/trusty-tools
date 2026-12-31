@@ -136,7 +136,11 @@ async fn a_dropped_event_rescan_indexes_no_minified_file() {
     std::fs::write(root.join("app.js"), NORMAL_JS).expect("write normal");
 
     let tagged = tag_rescan(overflow_event_inotify());
-    let sentinel = tagged.paths.last().cloned().expect("tag_rescan adds a path");
+    let sentinel = tagged
+        .paths
+        .last()
+        .cloned()
+        .expect("tag_rescan adds a path");
     let event = classify_debounced(sentinel);
     assert_eq!(event, WatchEvent::Rescan, "setup: an overflow is a rescan");
 
@@ -172,13 +176,15 @@ async fn a_compact_sops_save_over_plaintext_leaves_no_plaintext_chunk() {
     std::fs::write(&app, NORMAL_JS).expect("write plaintext");
     handle_modified(&app, &id, &root, &root, &indexer, &tracker).await;
     let first = indexer.read().await.chunk_ids_for_file("app.js").await;
-    assert!(!first.is_empty(), "setup: the plaintext save must be indexed");
+    assert!(
+        !first.is_empty(),
+        "setup: the plaintext save must be indexed"
+    );
 
     let data = crate::core::sops::enc(&"QUJD".repeat(150));
     let mac = crate::core::sops::enc("bWFj");
-    let sops = format!(
-        "{{\"data\":\"{data}\",\"sops\":{{\"mac\":\"{mac}\",\"version\":\"3.8.1\"}}}}\n"
-    );
+    let sops =
+        format!("{{\"data\":\"{data}\",\"sops\":{{\"mac\":\"{mac}\",\"version\":\"3.8.1\"}}}}\n");
     assert!(
         crate::core::sops::is_sops_encrypted(&sops) && should_skip_content(&app, &sops),
         "setup: the content must read as both sops and minified"

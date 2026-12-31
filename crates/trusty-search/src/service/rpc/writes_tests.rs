@@ -822,7 +822,10 @@ async fn an_index_file_push_of_minified_content_indexes_nothing_and_says_so() {
         assert_eq!(reply["chunks"], serde_json::json!(0), "{reply}");
         assert_eq!(reply["path"], serde_json::json!("src/packed.js"), "{reply}");
     }
-    let handle = state.registry.get(&IndexId::new("wf14864")).expect("resident");
+    let handle = state
+        .registry
+        .get(&IndexId::new("wf14864"))
+        .expect("resident");
     let ids = handle
         .indexer
         .read()
