@@ -259,27 +259,61 @@ pub async fn read_content_with_cap(path: &Path, cap: u64) -> Result<String, Stri
 /// `non_utf8_save_does_not_arm_a_rescan`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadFailure {
-    /// The read or extraction timed out, or its slot wait was cancelled.
+    /// The read or extraction timed out, its slot wait was cancelled, or the
+    /// filesystem answered an error that can pass (#14513: busy, network, I/O).
     Transient(String),
     /// Any other failure; retrying the same bytes fails the same way.
     Permanent(String),
+    /// #14513: the file was read, but the index did not take it.
+    NotIndexed(String),
+}
+
+impl ReadFailure {
+    /// The error, for a log line.
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Transient(err) | Self::Permanent(err) | Self::NotIndexed(err) => err,
+        }
+    }
+
+    /// Classify a filesystem error; `message` is what the caller logs.
+    ///
+    /// Why (#14513): a permanent failure owes no rescan, so an error that can
+    /// pass must not be called permanent.
+    /// What: the kinds that name the file's own state are `Permanent`, and so
+    /// is `Other`, which this module makes itself (cloud-only, a panic). The
+    /// rest is `Transient`.
+    /// Test: `an_io_error_that_can_pass_is_transient`.
+    fn from_io(kind: std::io::ErrorKind, message: String) -> Self {
+        use std::io::ErrorKind as Kind;
+        match kind {
+            Kind::NotFound
+            | Kind::PermissionDenied
+            | Kind::InvalidData
+            | Kind::InvalidInput
+            | Kind::IsADirectory
+            | Kind::NotADirectory
+            | Kind::Unsupported
+            | Kind::Other => Self::Permanent(message),
+            _ => Self::Transient(message),
+        }
+    }
 }
 
 impl std::fmt::Display for ReadFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ReadFailure::Transient(msg) | ReadFailure::Permanent(msg) => f.write_str(msg),
-        }
+        f.write_str(self.message())
     }
 }
 
 /// [`read_content_with_cap`] with a typed [`ReadFailure`] (#13137).
 ///
-/// What: a plain-text read fails `Transient` on `ErrorKind::TimedOut` or
-/// `ErrorKind::Interrupted` (the slot wait was cancelled); an extraction fails
+/// What: an I/O error is typed by its kind, where `TimedOut` and `Interrupted`
+/// (the slot wait was cancelled) are `Transient`; an extraction also fails
 /// `Transient` when it timed out or was cancelled. Everything else is
 /// `Permanent`.
-/// Test: `non_utf8_save_does_not_arm_a_rescan`.
+/// Test: `non_utf8_save_does_not_arm_a_rescan`,
+/// `an_io_error_that_can_pass_is_transient`.
 pub async fn read_content_classified(path: &Path, cap: u64) -> Result<String, ReadFailure> {
     let ext = path
         .extension()
@@ -287,12 +321,8 @@ pub async fn read_content_classified(path: &Path, cap: u64) -> Result<String, Re
         .unwrap_or("")
         .to_ascii_lowercase();
     if !is_extractable_ext(&ext) {
-        return read_text(path).await.map_err(|e| match e.kind() {
-            std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted => {
-                ReadFailure::Transient(e.to_string())
-            }
-            _ => ReadFailure::Permanent(e.to_string()),
-        });
+        let read = read_text(path).await;
+        return read.map_err(|e| ReadFailure::from_io(e.kind(), e.to_string()));
     }
 
     let owned = path.to_path_buf();
@@ -386,7 +416,8 @@ pub async fn read_text_within(path: &Path, limit: std::time::Duration) -> std::i
 /// against the same cap.
 /// What: [`crate::core::bounded_io::run_with_slot`] around `f`. A timeout or
 /// a cancelled slot wait is [`ReadFailure::Transient`]; a panic or an
-/// extraction error is [`ReadFailure::Permanent`]. See [`EXTRACT_TIMEOUT`]'s
+/// extraction error is [`ReadFailure::Permanent`]. #14513: an I/O error is
+/// typed by its kind. See [`EXTRACT_TIMEOUT`]'s
 /// docs for the cannot-cancel-blocking-thread caveat.
 /// Test: `test_run_extract_with_timeout_times_out`,
 /// `test_run_extract_with_timeout_passes_through_success`,
@@ -401,7 +432,10 @@ where
 {
     use crate::core::bounded_io::{run_with_slot, BoundedError};
     match run_with_slot(slots, f, limit).await {
-        Ok(result) => result.map_err(|e| ReadFailure::Permanent(e.to_string())),
+        Ok(result) => result.map_err(|e| match &e {
+            ExtractError::Io { source, .. } => ReadFailure::from_io(source.kind(), e.to_string()),
+            _ => ReadFailure::Permanent(e.to_string()),
+        }),
         Err(BoundedError::TimedOut(_)) => Err(ReadFailure::Transient(format!(
             "extraction timed out after {limit:?}"
         ))),
@@ -442,6 +476,29 @@ mod tests {
             .expect("the read must end at its deadline")
             .expect_err("a stalled read is an error");
         assert_eq!(err.kind(), std::io::ErrorKind::TimedOut, "{err}");
+    }
+
+    /// #14513: a busy file or a network fault can pass; a missing permission or
+    /// bytes that are not text cannot.
+    #[cfg(unix)]
+    #[test]
+    fn an_io_error_that_can_pass_is_transient() {
+        let transient = |e: std::io::Error| {
+            matches!(
+                ReadFailure::from_io(e.kind(), e.to_string()),
+                ReadFailure::Transient(_)
+            )
+        };
+        for code in [libc::EIO, libc::EBUSY, libc::ESTALE, libc::ETIMEDOUT] {
+            let err = std::io::Error::from_raw_os_error(code);
+            assert!(transient(err), "errno {code}");
+        }
+        for code in [libc::EACCES, libc::EPERM, libc::ENOENT] {
+            let err = std::io::Error::from_raw_os_error(code);
+            assert!(!transient(err), "errno {code}");
+        }
+        assert!(!transient(std::io::ErrorKind::InvalidData.into()));
+        assert!(!transient(std::io::Error::other("cloud-only")));
     }
 
     #[test]
@@ -646,6 +703,18 @@ mod tests {
             .expect_err("a stalled extraction must time out")
             .to_string();
         assert!(err.contains("timed out"), "{err}");
+    }
+
+    /// #14513: a file whose extraction panics is one that can never be read,
+    /// which owes no rescan, and the panic gives the read slot back.
+    #[tokio::test]
+    async fn an_extraction_that_panics_is_permanent_and_frees_its_slot() {
+        let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let panics = || -> Result<Extracted, ExtractError> { panic!("bad font table") };
+        let limit = std::time::Duration::from_secs(5);
+        let result = run_extract_in_slots(&slots, panics, limit).await;
+        assert!(matches!(result, Err(ReadFailure::Permanent(_))));
+        assert_eq!(slots.available_permits(), 1);
     }
 
     #[tokio::test]

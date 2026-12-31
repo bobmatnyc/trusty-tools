@@ -833,7 +833,8 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
                         // indexer). The in-memory map is the AUTHORITY for that
                         // shape, not a fallback from a failure — no eviction
                         // can make it lie, because there is nothing else.
-                        None => Some(indexer.chunk_count()),
+                        // #14545: a corpus an unload took out is not counted.
+                        None => super::vector_health::corpus_chunk_count(&indexer),
                     };
                     if let Some(chunks) = counted {
                         total_chunks = total_chunks.saturating_add(chunks as u64);

@@ -524,28 +524,29 @@ pub(crate) fn defer_to_rescan(
 /// slot held) can succeed later, so dropping it loses the edit; a read that
 /// can never succeed (bad encoding, a corrupt document, no permission) must
 /// not arm a rescan on every save.
-/// What: `Transient` defers to a rescan; `Permanent` warns and skips the edit.
-/// Test: `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
+/// What: `NotIndexed` defers to a rescan. The other two skip the edit and list
+/// the file as unreadable, which logs it once per change of state (#14513);
+/// `Transient` also defers, for as long as the file's retries last.
+/// Test: `repeated_saves_of_a_busy_file_cause_a_bounded_number_of_rescans`,
+/// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
 /// `non_utf8_save_does_not_arm_a_rescan`.
 pub(crate) fn settle_read_failure(
     index_id: &crate::core::registry::IndexId,
     path: &Path,
+    watched: &crate::service::watch_roots::WatchedRoot,
+    indexed_files: &crate::service::IndexedFiles,
     failure: crate::core::extract::ReadFailure,
     rescan: Option<&RescanGate>,
 ) {
     use crate::core::extract::ReadFailure;
-    match failure {
-        ReadFailure::Transient(err) => {
-            defer_to_rescan(
-                index_id,
-                path,
-                &format!("edit could not be applied: {err}"),
-                rescan,
-            );
-        }
-        ReadFailure::Permanent(err) => {
-            tracing::warn!(index_id = %index_id, %err, ?path, "skip unreadable file");
-        }
+    let owed = matches!(failure, ReadFailure::NotIndexed(_)) || {
+        let key = watched.corpus_path(path);
+        let unreadable = indexed_files.unreadable();
+        unreadable.failed_save(index_id, Path::new(&key), path, &failure)
+    };
+    if owed {
+        let reason = format!("edit could not be applied: {}", failure.message());
+        defer_to_rescan(index_id, path, &reason, rescan);
     }
 }
 
@@ -586,13 +587,15 @@ pub(crate) async fn apply_modified(
             )
             .await
             {
-                settle_read_failure(index_id, path, err, rescan);
+                settle_read_failure(index_id, path, watched, indexed_files, err, rescan);
             }
         }
         Admission::Excluded => {
             // #14284: `admits` answers `Excluded` for a missing path too, and
             // an unmounted root's files are missing.
-            if let Presence::Unproven(reason) = for_event(watched, path) {
+            if let Presence::Unproven(reason) | Presence::Denied { reason, .. } =
+                for_event(watched, path)
+            {
                 defer_to_rescan(index_id, path, &reason, rescan);
                 return;
             }
@@ -666,7 +669,9 @@ pub(crate) async fn apply_removed(
             )
             .await;
         }
-        Presence::Unproven(reason) => defer_to_rescan(index_id, path, &reason, Some(rescan)),
+        Presence::Unproven(reason) | Presence::Denied { reason, .. } => {
+            defer_to_rescan(index_id, path, &reason, Some(rescan))
+        }
         Presence::OnDisk | Presence::Outside => {}
     }
 }

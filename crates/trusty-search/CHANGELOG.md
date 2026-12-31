@@ -273,11 +273,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   nodes. A delete seen while the daemon runs also removes a file this process
   had not tracked yet, and a delete that fails is tried again by a rescan
   (Refs #14284).
-- The rescan and the watcher no longer remove files when an index root is
-  absent or empty, when a folder cannot be read, or when a stat fails for any
-  reason that does not prove the file gone. The files are kept and the rescan
-  is retried, with one retry timer per index and at most 5 minutes between
-  tries (Refs #14284).
 - Behaviour change: content pushed through `index_file` for a path with no file
   on disk is removed at the next rescan, and the index generation is raised. A
   rescan runs after a restart, after an idle index wakes, after the system
@@ -310,11 +305,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   while writes go on (Refs #14411).
 - A save that could not be written to the index is now retried by a rescan,
   except when the chunk cap refused it. Known limits (Refs #14411):
-  - If only the write of the new entries to the on-disk store fails, the failure
-    is logged and no rescan follows. A search then no longer returns the file,
-    until the file changes again or the index is rebuilt with a forced reindex.
-    The reply has no warning; its JSON only counts the missing entries, in
-    `meta.dropped.unresolved_corpus`. Not new in 1.2.4.
   - A file that can never be embedded is retried without end: after 5 seconds,
     then at growing intervals of up to 5 minutes. Each retry walks the whole
     tree.
@@ -324,6 +314,49 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The text output of `search`, `query`, `lexical`, `semantic` and `kg` now ends
   with a warning line when files are being re-indexed and the results may be
   incomplete. Before, only the JSON output said so (Refs #14411).
+- A rescan that could not write a batch of files to the index's on-disk store now reports the failure and is retried. Before, the failure was only logged as a warning and the rescan ended as complete, so the files' chunks were held in memory only and were lost at the next restart. The file hash of a single file whose write failed is no longer recorded, so a later rescan indexes it again (Refs #13896)
+- A write that the index's on-disk store refused is now reported as an error, and no file hash is kept for it.
+  - A single-file index request answers an error instead of `indexed: true`. The boot reconcile does not record the new HEAD. A watched save is sent again by a rescan.
+  - Until a later write lands or the file is removed, every search of that index carries `meta.dropped.index_changing`, or the top-level `index_changing` for the all-index search. Before, a changed file whose write failed was missing from searches without a warning, and rescans skipped it until its next edit. `grep`, `search_similar`, typeahead and the UI chat do not report this.
+  - The same mark is set when the vector store refuses a write after the file's old rows were deleted.
+  - A file whose last write was refused is now removed by `remove_files`, a live delete, an exclude change, a rescan and a reindex. Before, these looked only at the on-disk store, so the removed text stayed in memory and the next shutdown wrote it back.
+  - Migrations M001 and M005 stop with the error and run again at the next start. M005 keeps its resume plan, so the next start re-chunks every file (Refs #13905)
+- The rescan and the watcher no longer remove files when an index root is
+  absent or empty, when a folder cannot be read, or when a stat fails for any
+  reason that does not prove the file gone. The files are kept and the rescan
+  is retried, with one retry timer per index and at most 5 minutes between
+  tries. A folder without permission causes no such retries (#14513)
+  (Refs #14284).
+- A file that can never be read (no permission, a PDF that does not parse, text that is not UTF-8) no longer makes the watcher read the whole tree again every 5 minutes for good ([#14513](https://github.com/bobmatnyc/trusty-tools/issues/14513))
+  - Such a file causes no further rescan. A failure that may pass, such as a timeout or a busy file, causes at most 8, also when the file is saved again and again. A read that never returns holds one read slot, not one per retry.
+  - The file comes back by itself: every 5 minutes the watcher looks at the files it gave up, in every root of the index, and indexes those it can read again. It does not read the tree for that.
+  - A stored file in a folder without permission is kept, and no longer repeats the rescan. One rescan runs when the folder opens.
+  - The log names the file or folder once when its state changes, and the index status counts them in `watcher.files_unreadable`. What the index held for the file stays.
+  - Known limit: a PDF that makes the PDF reader panic is still not indexed. The panic is caught and the file is counted as unreadable.
+- A read that overlaps the unload of an idle index no longer answers `200` with
+  no rows. It gives the full answer or a retryable `503 index_corpus_unavailable`.
+  This covers every search stage, typeahead, similar code, grep, call chain,
+  chunk pages, file status and chat. A search during an unload that was rolled
+  back no longer leaves the index looking empty until a restart
+  ([#14545](https://github.com/bobmatnyc/trusty-tools/issues/14545))
+  - typeahead, similar code, call chain and chat on an unloaded index start its
+    load. They answer from it, or a retryable `503` ("try again") while it
+    loads, so the same call succeeds later without a search. Before, the answer
+    was `404 unknown index`, or a chat reply without sources
+  - the same four and file status refuse with a `503` when the stored index did
+    not open or is being migrated, as search does
+  - similar code answers a retryable `503`, not `404 no seed chunk`, while an
+    idle index is read back into memory
+  - typeahead and chat replies carry `bm25_lane_degraded: true` when the keyword
+    part of the search was not ready, so that an empty reply is not final
+  - file status during an unload is a retryable `503`, not `present: false`
+  - a file deleted on disk during an unload that was rolled back leaves the
+    search results
+  - a search over all indexes counts an index that unloads during the search in
+    `cold_indexes_skipped`, and a grep over all indexes now reports that count
+  - an index deleted while its unload waits stays deleted
+  - a forced reindex that starts during an unload is refused, to be sent again. It
+    no longer empties or shortens the index when the unload is rolled back
 
 ### Changed
 

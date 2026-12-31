@@ -151,8 +151,9 @@ pub(crate) use ingest::supersede::TEST_FAIL_CHUNK_DELETE;
 #[cfg(test)]
 pub(crate) use ingest::batch_write::TEST_FAIL_BATCH_COMMIT;
 // #9230: a real redb chunk-write failure for `service::reindex::hash_withhold_tests`.
+// #13896: and one a test can undo.
 #[cfg(test)]
-pub(crate) use tests::incremental_stamp_9230::break_chunk_writes;
+pub(crate) use tests::incremental_stamp_9230::{break_chunk_writes, set_batch_writes_fail};
 // #8167: the delete-vs-rehydrate tests in `service::server::tests_8167`.
 #[cfg(test)]
 pub(crate) use idle_evict::TEST_REHYDRATE_DELAY_MS;

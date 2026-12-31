@@ -684,8 +684,27 @@ pub(crate) async fn cold_park_index_inner(
             // #13216: rollback — the store is back in the indexer; put the
             // handle back unless a concurrent registration took the id, then
             // reap our own cold entry (identity-guarded).
+            // #14545: a delete holds this lock's write side while it removes
+            // the id, so the check below sees all of a delete or none of it.
+            let _teardown = crate::service::reindex::acquire_index_teardown_read(id).await;
+            // A delete purges our cold entry; a load that failed also drops
+            // it, but marks the id failed.
+            let ours = match (cold_store.entry_token(id), &own_token) {
+                (Some(now), Some(own)) => Arc::ptr_eq(&now, own),
+                _ => false,
+            };
             if registry.get(id).is_none() {
-                registry.restore(h);
+                if ours || cold_store.is_failed(id) {
+                    registry.restore(h);
+                } else {
+                    tracing::info!(
+                        "residency-park: '{}' was deleted while its park waited; \
+                         not restored (#14545)",
+                        id.0
+                    );
+                    // A surviving handle must refuse its writes.
+                    drop(h.indexer.write().await.take_corpus_store());
+                }
             }
             cold_store.mark_loaded_if(id, own_token);
             false

@@ -27,6 +27,8 @@ pub struct IndexedFiles {
     inner: Arc<RwLock<HashMap<PathBuf, Vec<String>>>>,
     /// #14284: the index's one rescan retry; its watch loops share it here.
     rescan_retry: Arc<crate::service::rescan_retry::RescanRetry>,
+    /// #14513: the index's files that could not be read, shared the same way.
+    unreadable: Arc<crate::service::unreadable_files::UnreadableFiles>,
 }
 
 impl IndexedFiles {
@@ -41,16 +43,49 @@ impl IndexedFiles {
         self.inner.write().await.insert(path, chunk_ids);
     }
 
+    /// Record the chunks a failed batch of `files` left in the index (#13896).
+    ///
+    /// Why: a batch redb refused stays in memory. A live delete before the retry
+    /// acts on a tracked file or on redb rows, so an untracked file kept its
+    /// chunks and the shutdown flush would write them to redb.
+    /// What: records each file's current chunk ids, as `handle_modified` does
+    /// for a failed write. A file with none, or whose ids cannot be read, keeps
+    /// the entry it had.
+    /// Test: `a_live_delete_after_a_failed_batch_write_leaves_no_chunk`,
+    /// `a_file_deleted_after_a_failed_batch_write_leaves_no_chunk`.
+    pub(crate) async fn record_landed(
+        &self,
+        idx: &crate::core::CodeIndexer,
+        files: Vec<(PathBuf, String)>,
+    ) {
+        for (key, rel) in files {
+            match idx.file_chunk_ids(&rel).await {
+                Ok(ids) if !ids.is_empty() => self.record(key, ids).await,
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!(file = %rel, "could not read the chunks a failed batch left (#13896): {err:#}");
+                }
+            }
+        }
+    }
+
     /// Remove the mapping for `path`, returning the chunk IDs that were
     /// associated with it (if any). The returned Vec can be used to drive
-    /// per-chunk removal from the indexer.
+    /// per-chunk removal from the indexer. #14513: the callers replace a file
+    /// they have read or remove it, so it also leaves the unreadable files.
     pub async fn take(&self, path: &Path) -> Option<Vec<String>> {
+        self.unreadable.forget(path);
         self.inner.write().await.remove(path)
     }
 
     /// The rescan retry every watch loop of this index shares (#14284).
     pub(crate) fn rescan_retry(&self) -> &Arc<crate::service::rescan_retry::RescanRetry> {
         &self.rescan_retry
+    }
+
+    /// The files of this index that could not be read (#14513).
+    pub(crate) fn unreadable(&self) -> &Arc<crate::service::unreadable_files::UnreadableFiles> {
+        &self.unreadable
     }
 
     /// Snapshot of every file path currently tracked.

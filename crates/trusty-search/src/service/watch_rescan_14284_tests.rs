@@ -349,14 +349,15 @@ async fn a_live_delete_of_an_unproven_file_defers_to_a_rescan() {
 
 /// Why: a folder the daemon may not read says nothing about its files. Mode
 /// `000` refuses the stat; `300` answers `NotFound` but refuses the listing,
-/// which is how a macOS privacy denial shows. Red before the fix.
+/// which is how a macOS privacy denial shows. Red before the fix. #14513:
+/// the pass owes no retry; the folder is listed until it opens.
 /// What: skipped for a user who bypasses permissions (root), whose reads
 /// succeed; the link-loop test below covers an unproven answer there.
 /// Test: this test.
 #[cfg(unix)]
 #[tokio::test]
 #[serial_test::parallel]
-async fn an_unreadable_parent_folder_removes_nothing_and_is_retried() {
+async fn an_unreadable_parent_folder_removes_nothing_and_ends_the_retries() {
     use std::os::unix::fs::PermissionsExt;
     let set = |dir: &Path, mode: u32| {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).expect("chmod");
@@ -378,10 +379,16 @@ async fn an_unreadable_parent_folder_removes_nothing_and_is_retried() {
         set(&dir, 0o755);
         assert_eq!(stored(&fx), before, "mode {mode:o}: rows left: {pass:?}");
         assert_eq!(pass.files_removed, 0, "mode {mode:o}: {pass:?}");
-        assert!(!pass.is_complete(), "mode {mode:o}: no retry: {pass:?}");
+        assert!(
+            pass.is_complete(),
+            "assertion: mode {mode:o}: a retry: {pass:?}"
+        );
+        assert_eq!(pass.files_unreadable, 1, "mode {mode:o}: {pass:?}");
+        assert_eq!(fx.tracker.unreadable().count(), 1, "mode {mode:o}");
 
         let readable = fx.rescan().await.expect("pass over the readable folder");
         assert_eq!(readable.files_removed, 1, "mode {mode:o}: {readable:?}");
+        assert_eq!(fx.tracker.unreadable().count(), 0, "mode {mode:o}");
     }
 }
 

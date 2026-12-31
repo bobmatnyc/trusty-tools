@@ -32,6 +32,22 @@ tokio::task_local! {
     static TEST_READ_BOUNDS: (Arc<Semaphore>, Duration);
 }
 
+tokio::task_local! {
+    /// #14513: held by every [`run_with_slot`] closure started in [`marked`].
+    static MARK: Arc<()>;
+}
+
+/// Run `fut`; each closure it starts through [`run_with_slot`] holds `mark`.
+///
+/// Why (#14513): a caller whose read timed out must be able to tell whether
+/// the abandoned closure still runs, and so still holds a slot.
+/// What: when `fut` is done, a [`std::sync::Weak`] of `mark` is alive exactly
+/// as long as such a closure is.
+/// Test: `a_stuck_read_takes_one_slot_however_often_it_is_retried`.
+pub(crate) async fn marked<F: std::future::Future>(mark: Arc<()>, fut: F) -> F::Output {
+    MARK.scope(mark, fut).await
+}
+
 /// The semaphore that caps bounded file reads (the shared one outside tests).
 pub fn read_slots() -> Arc<Semaphore> {
     #[cfg(test)]
@@ -110,6 +126,7 @@ where
     T: Send + 'static,
 {
     let slots = Arc::clone(slots);
+    let mark = MARK.try_with(Arc::clone).ok();
     let run = async move {
         let permit = slots
             .acquire_owned()
@@ -117,6 +134,7 @@ where
             .map_err(|_| BoundedError::Cancelled)?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
+            let _mark = mark;
             f()
         })
         .await

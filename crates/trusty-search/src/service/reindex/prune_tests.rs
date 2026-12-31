@@ -1252,3 +1252,63 @@ async fn a_prune_fault_inside_the_delete_txn_keeps_rows_and_hash_11087() {
     );
     assert_eq!(durable_hash_for(&handle, "b.rs").await, None);
 }
+
+/// #13905: a reindex drops a deleted file whose last write redb refused.
+///
+/// Why: the prune lists its files from redb, which has no row for a refused
+/// write. The incremental run left the chunks in memory, for the shutdown
+/// flush to write back; the forced run dropped them by id and left the mark.
+/// What: both runs over a refused file that is not on disk. No chunk, vector,
+/// mark or flushed row may stay. Red before the fix for each run.
+async fn reindex_after_a_refused_write(tag: &str, force: bool) {
+    let (root, handle, vectors) = colocated_fixture(tag);
+    std::fs::write(root.path().join("a.rs"), "pub fn alpha_stays() {}\n").unwrap();
+    spawn_reindex_awaitable(handle.clone(), Arc::new(ReindexProgress::new()), false)
+        .await
+        .unwrap();
+    let ids = {
+        let idx = handle.indexer.read().await;
+        let corpus = idx.corpus_store().unwrap();
+        crate::core::indexer::set_batch_writes_fail(&corpus, true);
+        let outcome = idx.index_file("b.rs", "pub fn beta_refused() {}\n").await;
+        crate::core::indexer::set_batch_writes_fail(&corpus, false);
+        assert!(outcome.is_err(), "precondition: {outcome:?}");
+        idx.chunk_ids_for_file("b.rs").await
+    };
+    assert!(!ids.is_empty(), "precondition: no chunk in memory");
+
+    let run = Arc::new(ReindexProgress::new());
+    spawn_reindex_awaitable(handle.clone(), run.clone(), force)
+        .await
+        .unwrap();
+    assert_eq!(run.status.load(), ReindexStatus::Complete);
+    {
+        let idx = handle.indexer.read().await;
+        let left = idx.chunk_ids_for_file("b.rs").await;
+        assert!(left.is_empty(), "the reindex kept {left:?}");
+        assert!(!idx.has_unsaved_files(), "a pruned file kept the mark");
+    }
+    for id in &ids {
+        assert!(!vectors.contains(id).await, "the vector {id} stays");
+    }
+    let reopened = flush_and_reopen(&handle).await;
+    let rows = reopened.load_all_chunks().unwrap();
+    assert!(rows.iter().all(|c| c.file != "b.rs"), "flushed back");
+    assert!(rows.iter().any(|c| c.file == "a.rs"), "control");
+}
+
+/// Why, What: see [`reindex_after_a_refused_write`].
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_reindex_drops_a_deleted_file_whose_write_was_refused() {
+    reindex_after_a_refused_write("refused-prune", false).await;
+}
+
+/// Why, What: see [`reindex_after_a_refused_write`].
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_forced_reindex_drops_a_deleted_file_whose_write_was_refused() {
+    reindex_after_a_refused_write("refused-force", true).await;
+}

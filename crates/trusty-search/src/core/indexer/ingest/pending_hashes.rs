@@ -142,8 +142,8 @@ impl CodeIndexer {
     ///
     /// Why: a hash that is not stored costs one more embed; a hash over rows
     /// redb does not hold hides the file. So every doubt withholds it.
-    /// What: redb stores a hash only over the claimed rows (#13896: a refused
-    /// batch write answers `Ok`). A failed save is logged and stores none. The
+    /// What: redb stores a hash only over the claimed rows. A failed save is
+    /// logged and stores none. The
     /// in-process cache is written only when there is no corpus: a reindex
     /// that resumes from staging owns the cache, and a live hash in it would
     /// make the reindex skip a file its staging lacks.

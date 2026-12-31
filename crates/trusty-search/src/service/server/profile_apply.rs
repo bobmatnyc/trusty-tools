@@ -113,7 +113,8 @@ pub(crate) fn purge_body(result: &Result<(usize, usize), String>) -> serde_json:
 /// #10739: `Some(roots)` also selects every file under none of `roots`, the
 /// new `include_paths` subtrees plus the additional roots.
 /// Test: `a_profile_patch_removes_newly_excluded_files_and_does_not_rebuild`,
-/// `setting_include_paths_purges_newly_refused_files`.
+/// `setting_include_paths_purges_newly_refused_files`,
+/// `an_exclude_change_removes_a_file_whose_write_was_refused`.
 pub(crate) async fn purge_newly_excluded(
     handle: &IndexHandle,
     index_id: &IndexId,
@@ -121,10 +122,12 @@ pub(crate) async fn purge_newly_excluded(
     roots: Option<&[std::path::PathBuf]>,
 ) -> Result<(usize, usize), String> {
     let indexer = handle.indexer.read().await;
-    let files = indexer
+    let mut files = indexer
         .indexed_file_set()
         .await
         .map_err(|e| format!("could not list indexed files: {e:#}"))?;
+    // #13905: an evicted index lists redb's files, which lack a refused write's.
+    files.extend(indexer.unsaved_files());
     // Stored keys are root-relative (`@root<n>/…` for an additional root; a
     // pre-#9510 key may be absolute). Match like the walker: relative to the root.
     let (primary, additional) = (&handle.root_path, &handle.additional_roots);

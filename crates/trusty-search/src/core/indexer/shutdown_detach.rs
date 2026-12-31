@@ -10,14 +10,15 @@
 //! corpus under the caller's write lock; [`CodeIndexer::refuse_if_closed_for_shutdown`]
 //! is the refusal `index_file` and `purge_file_committed` run first.
 //! [`CodeIndexer::refuse_if_corpus_detached`] is the same refusal for a
-//! staged reindex swap's detach window (#10738).
+//! staged reindex swap's detach window (#10738), and
+//! [`CodeIndexer::refuse_if_corpus_unloaded`] the one for reads (#14545).
 //! Test: `a_reconcile_delta_after_the_close_fails_and_does_not_stamp` in
 //! `service::shutdown_close::tests`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use super::CodeIndexer;
+use super::{CodeIndexer, CorpusReadUnavailable};
 use crate::core::corpus::CorpusStore;
 
 impl CodeIndexer {
@@ -79,13 +80,61 @@ impl CodeIndexer {
             );
         }
         // #10738: the #7920 snapshot-writer predicate, applied to puts.
-        if self.corpus_ever_wired && self.corpus.is_none() && !self.corpus_open_failed {
+        if self.corpus_is_detached() {
             anyhow::bail!(
                 "index '{}' has its durable corpus detached by a staged reindex swap: \
                  this write would persist nothing, so it was refused; retry once the \
                  swap settles (#10738)",
                 self.index_id
             );
+        }
+        Ok(())
+    }
+
+    /// `true` while a corpus this index was given is taken out (#14545).
+    ///
+    /// What: a corpus was wired once, none is wired now, and the index is not
+    /// quarantined. A residency park, a staged swap and the shutdown close
+    /// leave this state. An index that never had a corpus is not in it.
+    /// Test: `every_search_stage_refuses_an_unloaded_handle`,
+    /// `an_index_that_is_really_empty_still_answers_empty`.
+    pub(crate) fn corpus_is_detached(&self) -> bool {
+        self.corpus_ever_wired && self.corpus.is_none() && !self.corpus_open_failed
+    }
+
+    /// `Err` when neither the maps nor a corpus can answer a read (#14545).
+    ///
+    /// Why: a park takes the corpus out of an index whose maps can be evicted
+    /// already. A reader that still held the handle read the empty maps as the
+    /// whole corpus and answered no rows.
+    /// What: [`CorpusReadUnavailable`], the retryable `503`, while the corpus
+    /// is detached and a map is evicted. Resident maps still answer in full.
+    /// Hold the indexer read guard over this call and the read: the take needs
+    /// the write guard, and nothing evicts a map without a corpus.
+    /// Test: `every_search_stage_refuses_an_unloaded_handle`,
+    /// `a_search_that_overlaps_an_unload_never_answers_empty`.
+    pub(crate) fn refuse_if_corpus_unloaded(&self) -> anyhow::Result<()> {
+        if self.corpus_evicted() {
+            return self.refuse_read_if_detached();
+        }
+        Ok(())
+    }
+
+    /// `Err` when a read needs the corpus itself and it is taken out (#14545).
+    ///
+    /// Why: some facts are only in the corpus, such as a stored content hash
+    /// and a row the maps lack. Full maps do not answer for them.
+    /// What: [`CorpusReadUnavailable`] while the corpus is detached.
+    /// Test: `file_status_with_full_maps_and_no_corpus_is_refused`,
+    /// `a_corpus_taken_out_after_the_plan_fails_the_wave_14545`.
+    pub(crate) fn refuse_read_if_detached(&self) -> anyhow::Result<()> {
+        if self.corpus_is_detached() {
+            return Err(anyhow::Error::new(CorpusReadUnavailable {
+                index_id: self.index_id.clone(),
+                detail: "the index is being unloaded or its corpus is being replaced; \
+                         a retry loads it again (#14545)"
+                    .to_string(),
+            }));
         }
         Ok(())
     }

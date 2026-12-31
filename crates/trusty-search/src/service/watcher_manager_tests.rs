@@ -43,6 +43,28 @@ fn disable_env_gate_only_matches_one() {
     assert!(!watcher_disabled_for_value(Some("11")));
 }
 
+/// Why: status reports this count, the one place left that names a file no
+/// longer retried (#14513).
+/// What: one listed file, then the index's watches stop.
+/// Test: this test.
+#[tokio::test]
+async fn unreadable_files_counts_the_list_of_a_watched_index() {
+    let (mgr, id) = (WatcherManager::new(), IndexId::new("unread-14513"));
+    assert_eq!(mgr.unreadable_files(&id).await, 0, "no watch");
+    let tracker = {
+        let mut guard = mgr.inner.lock().await;
+        guard.entry(id.clone()).or_default().tracker.clone()
+    };
+    let path = std::path::Path::new("bad.rs");
+    let failure = crate::core::extract::ReadFailure::Permanent("not text".to_string());
+    let list = tracker.unreadable();
+    list.failed(&id, path, path, &failure, None);
+    list.failed(&id, path, path, &failure, None);
+    assert_eq!(mgr.unreadable_files(&id).await, 1);
+    mgr.stop_for_index(&id).await;
+    assert_eq!(mgr.unreadable_files(&id).await, 0, "after the stop");
+}
+
 /// Why: spawning twice for the same index must keep exactly one watcher so
 /// re-registration (e.g. a reindex that re-registers the handle) never
 /// leaks watchers.

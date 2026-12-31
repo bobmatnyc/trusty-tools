@@ -131,7 +131,12 @@ impl CodeIndexer {
         }
 
         let vec_start = std::time::Instant::now();
-        self.commit_vectors_batch(&all_chunks, &embeddings).await?;
+        if let Err(e) = self.commit_vectors_batch(&all_chunks, &embeddings).await {
+            // #13905: the caller deleted the files' old rows before this call,
+            // so a search misses them until a later write lands.
+            self.mark_unsaved(&all_chunks);
+            return Err(e);
+        }
         let vector_upsert_ms = vec_start.elapsed().as_millis() as u64;
 
         // #10209: BM25, redb, the chunk map and entities land wholly before a
@@ -148,6 +153,12 @@ impl CodeIndexer {
             && !self
                 .commit_corpus_to_redb(&all_chunks, &entities_by_file)
                 .await;
+        // #13905: searches carry a mark until these files are saved.
+        if corpus_write_failed {
+            self.mark_unsaved(&all_chunks);
+        } else {
+            self.clear_unsaved(all_chunks.iter().map(|c| c.file.as_str()));
+        }
         // The pre-filter above read the corpus under a READ lock and released
         // it; `commit_corpus` re-checks under the write lock. A concurrent
         // commit that filled the remaining headroom in that window makes the
@@ -482,6 +493,8 @@ impl CodeIndexer {
         use crate::core::bm25::{Bm25Truncation, CodeBm25Index};
         let cap = CodeBm25Index::corpus_cap();
         let Some(corpus) = self.corpus.as_ref() else {
+            // #14545: evicted maps with the corpus taken out hold no count.
+            self.refuse_if_corpus_unloaded().ok()?;
             // Nothing evicts without a durable corpus: the maps are the index.
             let (chunk_count, bm25_len) = self.resident_counts().await;
             return Some(Bm25Truncation::from_counts(chunk_count, bm25_len, cap));

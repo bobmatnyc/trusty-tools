@@ -184,11 +184,32 @@ pub fn absolute_for_key(table: &[WatchedRoot], key: &Path) -> PathBuf {
 /// Test: `rescan_covers_every_root`,
 /// `a_rescan_from_a_watch_with_a_stale_root_table_keeps_the_new_roots_keys`.
 pub fn key_for(table: &[WatchedRoot], abs: &Path) -> Option<String> {
+    owner(table, abs).map(|root| root.corpus_path(abs))
+}
+
+/// The deepest root of `table` that holds `abs`.
+pub(crate) fn owner<'a>(table: &'a [WatchedRoot], abs: &Path) -> Option<&'a WatchedRoot> {
     table
         .iter()
         .filter(|r| abs.starts_with(&r.canonical) || abs.starts_with(&r.raw))
         .max_by_key(|r| r.canonical.components().count())
-        .map(|root| root.corpus_path(abs))
+}
+
+/// [`key_for`] without touching the filesystem (#14513).
+///
+/// Why: a rescan names a file before it has read it, and resolving a path on a
+/// stalled volume blocks.
+/// What: strips the root as spelled; `abs` itself when no root owns it.
+/// Test: `a_walked_file_has_the_key_its_watcher_uses`.
+pub(crate) fn walked_key(table: &[WatchedRoot], abs: &Path) -> PathBuf {
+    let key = owner(table, abs).and_then(|root| {
+        let rel = abs
+            .strip_prefix(&root.canonical)
+            .or_else(|_| abs.strip_prefix(&root.raw))
+            .ok()?;
+        Some(stored_path_for_slot(root.slot, &rel.to_string_lossy()))
+    });
+    key.map_or_else(|| abs.to_path_buf(), PathBuf::from)
 }
 
 /// What one root's file watch is currently doing.
@@ -329,6 +350,24 @@ mod tests {
             "an out-of-root path must stay absolute, got {key:?}"
         );
         assert!(!key.starts_with("@root"), "and must not gain a slot prefix");
+    }
+
+    /// #14513: a rescan and a save must list one file under one key.
+    #[test]
+    fn a_walked_file_has_the_key_its_watcher_uses() {
+        let (a, b) = (
+            tempfile::tempdir().expect("a"),
+            tempfile::tempdir().expect("b"),
+        );
+        let table = WatchedRoot::table(a.path(), &[b.path().to_path_buf()]);
+        for root in &table {
+            let file = root.canonical().join("lib.rs");
+            std::fs::write(&file, "").expect("write");
+            let key = PathBuf::from(root.corpus_path(&file));
+            assert_eq!(walked_key(&table, &file), key);
+        }
+        let stray = Path::new("/nowhere/x.rs");
+        assert_eq!(walked_key(&table, stray), stray);
     }
 
     /// Why: the table's numbering IS the corpus encoding's numbering; an
