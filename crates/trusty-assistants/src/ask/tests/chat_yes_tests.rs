@@ -280,24 +280,28 @@ fn a_chat_yes_grant_line_says_session() {
 
 /// The list is exactly the PR-1 kinds and a memory change; a kind outside
 /// it, a near miss included, still goes to the prompt, which refuses here.
+/// Each near miss carries facts its prompt line can read, so it reaches the
+/// prompt; the bare `workspace_edit` prefix gets a write its parser accepts.
 #[test]
 fn only_the_listed_kinds_skip_presence() {
     let mut listed: Vec<&str> = kinds().into_iter().map(|(kind, _)| kind).collect();
     listed.push(CHANGE_KIND);
     assert_eq!(CHAT_YES_KINDS, listed.as_slice());
-    for kind in [
-        "send_mail ",
-        "Send_Mail",
-        "workspace_edit",
-        "invite.private_copy.x",
+    let facts = json!({"facts": "one"});
+    let write = json!({"action": "append_doc", "file": "1AbCdEfGhIjKlMnOp", "text": "New line"});
+    for (kind, payload) in [
+        ("send_mail ", &facts),
+        ("Send_Mail", &facts),
+        ("workspace_edit", &write),
+        ("workspace_edit.doc_append.x", &facts),
+        ("invite.private_copy.x", &facts),
     ] {
         let tmp = tempfile::tempdir().expect("tempdir");
         let home = instance(&tmp);
         let fake = declining();
         let _installed = install(home.path(), &fake);
-        let payload = json!({"facts": "one"});
-        let id = asked(&home, None, kind, &payload);
-        let result = permission(&chat(&home, "yes"), kind, &id, &payload);
+        let id = asked(&home, None, kind, payload);
+        let result = permission(&chat(&home, "yes"), kind, &id, payload);
         assert!(
             matches!(result, Err(Refused::Presence { .. })),
             "{kind}: {result:?}"
@@ -305,6 +309,24 @@ fn only_the_listed_kinds_skip_presence() {
         assert_eq!(fake.asked().len(), 1, "{kind}");
         assert!(consumed(&home).is_empty(), "{kind}");
     }
+    unlisted_facts_the_parser_refuses_are_refused_before_the_prompt(&facts);
+}
+
+/// The bare `workspace_edit` prefix with facts its request parser refuses:
+/// still not a chat yes, refused before the prompt, nothing used up.
+fn unlisted_facts_the_parser_refuses_are_refused_before_the_prompt(facts: &Value) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let fake = declining();
+    let _installed = install(home.path(), &fake);
+    let id = asked(&home, None, "workspace_edit", facts);
+    let result = permission(&chat(&home, "yes"), "workspace_edit", &id, facts);
+    assert!(
+        matches!(result, Err(Refused::Presence { .. })),
+        "{result:?}"
+    );
+    assert!(fake.asked().is_empty(), "{:?}", fake.asked());
+    assert!(consumed(&home).is_empty());
 }
 
 /// Assert a refusal, no prompt and nothing used up.
