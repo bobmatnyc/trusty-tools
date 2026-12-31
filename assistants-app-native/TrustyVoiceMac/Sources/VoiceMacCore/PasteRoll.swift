@@ -33,8 +33,8 @@ public enum Band: Equatable, Sendable {
 /// Why: writing and pasting must look like something else than a recording.
 /// What: level lines on a tube that lies on its side and turns, so that they go up at the front, into the field. They sit at
 /// even angles; seen from the front they are closer together, thinner and fainter near both edges of the band, but still well
-/// seen there, so that the band looks as high as the wave. The far side is not drawn. The whole tube is there at full strength
-/// from the first moment, so no picture is empty.
+/// seen there, so that in Full the band looks as high as the wave; in Mini it is lower (`miniHeight`). The far side is not
+/// drawn. The whole tube is there at full strength from the first moment, so no picture is empty.
 /// Test: `PasteBandTests`, `PasteTubeTests`
 public enum PasteLines {
     public struct Line: Equatable, Sendable {
@@ -87,9 +87,14 @@ public enum PasteLines {
         form == .dome ? FaceLayout.traceRadius - FaceLayout.trace.width / 2 : 0
     }
 
+    /// The height of the lines in Mini as a part of the height of the wave, around the same middle. The owner wants them about 30
+    /// percent lower there than the wave; in Full they are as high as the wave.
+    static let miniHeight = 0.7
+
     /// The left and the right end of a line in a band of this size, before the circle of Mini cuts it.
     public static func ends(of line: Line, in size: CGSize, _ form: StandingWave.Form) -> (left: CGPoint, right: CGPoint) {
-        let y = StandingWave.point(at: 0.5, height: 2 * line.height - 1, in: size, form).y, overrun = overrun(form)
+        let height = (2 * line.height - 1) * (form == .dome ? miniHeight : 1)
+        let y = StandingWave.point(at: 0.5, height: height, in: size, form).y, overrun = overrun(form)
         return (CGPoint(x: -overrun, y: y), CGPoint(x: size.width + overrun, y: y))
     }
 
