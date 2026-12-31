@@ -33,6 +33,11 @@ async fn call(router: &RpcRouter, method: &str, params: Value) -> Value {
     serde_json::to_value(response).unwrap()
 }
 
+/// `pid`'s start in Unix microseconds, the unit the wire carries (#14699).
+fn unix_micros(pid: u32) -> u64 {
+    OsProcessTable.start_unix_micros(pid).expect("unix start")
+}
+
 /// The raw start time of `pid`. `StartTime` is opaque outside trusty-secrets;
 /// its `Debug` form is `StartTime(<raw>)`.
 fn raw_start(pid: u32) -> u64 {
@@ -261,7 +266,7 @@ async fn a_pm_round_trips_a_grant_over_the_real_socket() {
 
     let frame = send(
         "scope.binding_lookup",
-        json!({"chain": [{"pid": me, "start_time_us": raw_start(me)}]}),
+        json!({"chain": [{"pid": me, "start_time_us": unix_micros(me)}]}),
     )
     .await;
     assert_eq!(
@@ -273,7 +278,7 @@ async fn a_pm_round_trips_a_grant_over_the_real_socket() {
     assert_eq!(frame["result"]["session_kind"], json!("pm"), "{frame}");
     let frame = send(
         "scope.binding_lookup",
-        json!({"chain": [{"pid": parent, "start_time_us": raw_start(parent)}]}),
+        json!({"chain": [{"pid": parent, "start_time_us": unix_micros(parent)}]}),
     )
     .await;
     assert_eq!(frame["result"]["session_kind"], json!("worker"), "{frame}");
