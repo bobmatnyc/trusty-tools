@@ -428,15 +428,21 @@ globalThis.TrustyPageRead = (() => {
     const styleOf = el => el.ownerDocument.defaultView.getComputedStyle(el);
     // #14810: false when `el` is not rendered, where innerText answers the raw text of everything under it. An element
     // with display:contents has no box of its own, so its flat-tree parent answers; an unslotted one is never drawn.
-    function rendered(el) {
-      let node = el;
+    // `inside` asks for what stands directly in `el`: an element that skips its content is itself rendered (#14812).
+    function rendered(el, inside = false) {
+      let node = el, child = null;
       while (node.ownerDocument?.defaultView && styleOf(node).display === "contents") {
         const parent = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host;
         if (!parent) return true;
         if (parent.shadowRoot && parent === node.parentElement && !node.assignedSlot) return false;
+        child = node;
         node = parent;
       }
-      return node.checkVisibility?.() !== false;
+      if (node.checkVisibility?.() === false) return false;
+      if (!inside && !child) return true;
+      const css = styleOf(node); // content-visibility has no effect on an inline box, a table row or a row group.
+      return !(css.contentVisibility === "hidden" && !/^(inline|table-(row|(row|header|footer)-group))$/.test(css.display)) &&
+        !(child && node.localName === "details" && !node.open && child !== node.querySelector(":scope > summary"));
     }
     // #14810: false when a same-origin frame that holds `el` is not shown; the document inside cannot tell.
     function onPage(el) {
@@ -463,14 +469,14 @@ globalThis.TrustyPageRead = (() => {
     // #14810: the text drawn under `parent`, read node by node, since a shadow root has no innerText. The caller
     // removes what repeats a secret of any root, from the whole text of this one.
     function drawnText(parent, whole = false) {
-      const css = styleOf(parent.host ?? parent);
+      const css = styleOf(parent.host ?? parent), draws = whole || rendered(parent.host ?? parent, true);
       let out = "";
       const spaced = () => /\s/.test(out.at(-1) ?? "");
       for (const node of parent.childNodes) {
         if (node.nodeType === 3) {
           const range = node.ownerDocument.createRange();
           range.selectNodeContents(node);
-          if (css.visibility !== "visible" || !range.getClientRects().length) continue;
+          if (!draws || css.visibility !== "visible" || !range.getClientRects().length) continue;
           const line = node.data.replace(/\s+/g, " ");
           out += /^(pre|break)/.test(css.whiteSpace) ? node.data : spaced() ? line.trimStart() : line;
           continue;

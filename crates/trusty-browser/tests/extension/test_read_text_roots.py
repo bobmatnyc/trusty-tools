@@ -377,3 +377,50 @@ def test_a_long_repetitive_secret_does_not_slow_a_read(show):
     started = time.monotonic()
     assert read(tab)["text"].strip() == ""
     assert time.monotonic() - started < 3
+
+
+# #14812: getClientRects can answer boxes for text that its element skips: always in a newer Chromium, in an older one
+# only once that text was laid out. Asking for the boxes first makes both answer them.
+SKIPS = 'style="content-visibility:hidden"'
+CONTENTS = 'style="display:contents"'
+UNDRAWN = "<svg width=9 height=9><defs><text>x</text></defs></svg>"
+
+
+@pytest.mark.parametrize("body", [
+    shadow("LEAK", attrs=SKIPS), f"<div {SKIPS}>LEAK{UNDRAWN}</div>",
+    f"<div {SKIPS}>" + shadow("LEAK", attrs=CONTENTS) + "</div>",
+    "<details><summary>SUM</summary>" + shadow("LEAK", attrs=CONTENTS) + "</details>", framed(shadow("LEAK", attrs=SKIPS)),
+], ids=["root", "undrawn-svg", "contents-host", "closed-details", "root-in-frame"])
+def test_text_directly_in_an_element_that_skips_its_content_is_withheld(show, body):
+    tab = show("<p>TOP</p>" + body)
+    boxes = tab.evaluate("""() => { let boxes = 0;
+      const go = root => { for (const el of [root, ...root.querySelectorAll("*")]) {
+        for (const node of el.childNodes) if (node.data === "LEAK") {
+          const range = node.ownerDocument.createRange();
+          range.selectNodeContents(node);
+          boxes += range.getClientRects().length;
+        }
+        if (el.shadowRoot) go(el.shadowRoot);
+        if (el.contentDocument) go(el.contentDocument);
+      } };
+      go(document);
+      return boxes; }""")
+    assert boxes > 0, "the text has no box, so this page proves nothing"
+    text = read(tab)["text"]
+    assert "TOP" in text and "LEAK" not in text, text
+
+
+@pytest.mark.parametrize("body", [
+    "<p>" + shadow("SEEN", attrs='style="display:inline;content-visibility:hidden"') + "</p>",
+    '<div style="display:table">' + shadow("SEEN", attrs='style="display:table-row;content-visibility:hidden"') + "</div>",
+    '<p style="height:9000px"></p>' + shadow("SEEN", attrs='style="content-visibility:auto"'),
+    "<details open><summary>SUM</summary>" + shadow("SEEN", attrs=CONTENTS) + "</details>",
+    f"<details><summary {CONTENTS}>" + shadow("SEEN", attrs=CONTENTS) + "</summary>x</details>",
+], ids=["inline", "table-row", "auto", "open-details", "summary"])
+def test_text_that_its_element_does_not_skip_stays(show, body):
+    assert "SEEN" in read(show(body))["text"]
+
+
+def test_a_skipped_secret_is_withheld_where_the_page_repeats_it(show):
+    text = read(show(f"<div {S} {SKIPS}>12{UNDRAWN}34</div><p>MIR 1234</p>"))["text"]
+    assert "MIR" in text and "1234" not in text, text
