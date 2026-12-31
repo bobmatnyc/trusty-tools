@@ -26,8 +26,8 @@ pub const METHOD_GRANT_LIST: &str = "scope.grant_list";
 pub struct ChainEntry {
     /// The pid.
     pub pid: u32,
-    /// Its start time, the process table's raw value (macOS: microseconds
-    /// since the Unix epoch, from `proc_pidinfo`).
+    /// Its start time in microseconds since the Unix epoch, on every target
+    /// (`ProcessTable::start_unix_micros`); never Linux clock ticks. See #14699.
     pub start_time_us: u64,
 }
 

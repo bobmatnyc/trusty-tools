@@ -17,7 +17,8 @@ use crate::session_manager::{
     ManagedSessionId, ManagedSessionState, SessionManager, SessionRecord,
 };
 
-/// A process table that knows one pid and its raw start time.
+/// A process table that knows one pid and its start time, raw and in Unix
+/// microseconds alike (the macOS shape).
 struct OneProc(u32, u64);
 
 impl ProcessTable for OneProc {
@@ -31,17 +32,25 @@ impl ProcessTable for OneProc {
             Err(ProcessError::Unreadable { pid })
         }
     }
+    fn start_unix_micros(&self, pid: u32) -> Result<u64, ProcessError> {
+        if pid == self.0 {
+            Ok(self.1)
+        } else {
+            Err(ProcessError::StartTimeUnreadable { pid })
+        }
+    }
 }
 
-/// A [`ScopeEnv`] over a real manager: its registry and its store.
-struct MgrEnv(Arc<SessionManager>);
+/// A [`ScopeEnv`] over a real manager (its registry and its store) and the
+/// process table the lookup reads (#14699).
+struct MgrEnv(Arc<SessionManager>, OneProc);
 
 impl ScopeEnv for MgrEnv {
     fn registry(&self) -> &ScopeRegistry {
         self.0.scope()
     }
     fn table(&self) -> &dyn ProcessTable {
-        &OsProcessTable
+        &self.1
     }
     fn now(&self) -> SystemTime {
         SystemTime::now()
@@ -166,7 +175,7 @@ async fn spawn_registers_the_pane_root_and_the_spawn_time_palace() {
     moved.cwd = std::env::temp_dir();
     mgr.store.write().await.upsert(moved).await.unwrap();
 
-    let env = MgrEnv(Arc::clone(&mgr));
+    let env = MgrEnv(Arc::clone(&mgr), OneProc(4100, 77));
     let got = ops::binding_lookup(
         &env,
         LookupParams {
@@ -364,7 +373,7 @@ async fn a_worker_reservation_makes_the_binding_a_worker() {
     let from_record = ScopeSessionKind::of(record.kind, record.runtime);
     assert_eq!(from_record, ScopeSessionKind::Pm);
     let mgr = Arc::new(mgr);
-    let env = MgrEnv(Arc::clone(&mgr));
+    let env = MgrEnv(Arc::clone(&mgr), OneProc(4600, 9));
     let got = ops::binding_lookup(
         &env,
         LookupParams {

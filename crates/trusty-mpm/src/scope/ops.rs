@@ -18,14 +18,14 @@ use std::future::Future;
 use std::time::SystemTime;
 
 use tracing::{info, warn};
-use trusty_secrets::ancestry::{ProcessTable, StartTime};
+use trusty_secrets::ancestry::ProcessTable;
 
 use super::caller::{Peer, caller_binding};
 use super::grant::{Refusal, Verb};
-use super::registry::{IssueRequest, Root, ScopeRegistry, parse_session_id, require_pm};
+use super::registry::{IssueRequest, MAX_CHAIN, Root, ScopeRegistry, parse_session_id, require_pm};
 use super::wire::{
-    CheckParams, CheckResult, GrantView, IssueParams, IssueResult, ListResult, LookupParams,
-    LookupResult, RevokeParams, RevokeResult, rfc3339,
+    ChainEntry, CheckParams, CheckResult, GrantView, IssueParams, IssueResult, ListResult,
+    LookupParams, LookupResult, RevokeParams, RevokeResult, rfc3339,
 };
 use crate::session_manager::ManagedSessionId;
 
@@ -58,29 +58,37 @@ pub trait ScopeEnv: Send + Sync {
 
 /// `scope.binding_lookup`: the first chain entry that is a live session root.
 ///
+/// Why: the wire names each process by its start in Unix microseconds
+/// (`ProcessTable::start_unix_micros`, the read trusty-memory sends), while
+/// a binding holds the table's raw start: clock ticks since boot on Linux.
+/// What: an entry counts only when this host's table reads the same
+/// microsecond start for its pid; it is then matched by that pid's raw
+/// start, read before and after the microsecond read, so a pid reused
+/// between the reads never matches. The matched entry is echoed as sent.
 /// Test: `ops_lookup_returns_the_registered_session_and_its_palace`,
+/// `ops_lookup_binds_a_linux_tick_root_named_in_microseconds`,
+/// `ops_lookup_of_a_pid_whose_start_cannot_be_read_is_unbound`,
 /// `ops_lookup_with_a_start_time_mismatch_is_unbound`,
 /// `ops_lookup_of_an_unregistered_chain_is_unbound`,
 /// `ops_lookup_of_an_ended_session_is_unbound`.
 pub async fn binding_lookup(env: &impl ScopeEnv, params: LookupParams) -> LookupResult {
-    let chain: Vec<Root> = params
+    if params.chain.len() > MAX_CHAIN {
+        return LookupResult::unbound();
+    }
+    // See #14699: one unit on both sides; never compare ticks with micros.
+    let roots: Vec<(Root, ChainEntry)> = params
         .chain
         .iter()
-        .map(|e| Root {
-            pid: e.pid,
-            start: StartTime::from_raw(e.start_time_us),
-        })
+        .filter_map(|e| wire_root(env.table(), e).map(|root| (root, *e)))
         .collect();
+    let chain: Vec<Root> = roots.iter().map(|(root, _)| *root).collect();
     let Some(binding) = env.registry().match_chain(&chain) else {
         return LookupResult::unbound();
     };
     if live(env, &binding.session_id).await != Liveness::Live {
         return LookupResult::unbound();
     }
-    // The matched entry's own start time, echoed back as sent.
-    let Some(entry) = params.chain.iter().find(|e| {
-        e.pid == binding.root.pid && StartTime::from_raw(e.start_time_us) == binding.root.start
-    }) else {
+    let Some((_, entry)) = roots.iter().find(|(root, _)| *root == binding.root) else {
         return LookupResult::unbound();
     };
     LookupResult {
@@ -91,6 +99,21 @@ pub async fn binding_lookup(env: &impl ScopeEnv, params: LookupParams) -> Lookup
         session_kind: Some(binding.kind.as_str().to_owned()),
         palace_id: Some(binding.palace_id),
     }
+}
+
+/// The table's own [`Root`] for a wire entry, when the live process at that
+/// pid started at the entry's microsecond time; `None` on any read failure.
+///
+/// Test: `ops_lookup_binds_a_linux_tick_root_named_in_microseconds`,
+/// `ops_lookup_of_a_pid_whose_start_cannot_be_read_is_unbound`.
+fn wire_root(table: &dyn ProcessTable, entry: &ChainEntry) -> Option<Root> {
+    let start = table.start_time(entry.pid).ok()?;
+    let micros = table.start_unix_micros(entry.pid).ok()?;
+    let again = table.start_time(entry.pid).ok()?;
+    (micros == entry.start_time_us && again == start).then_some(Root {
+        pid: entry.pid,
+        start,
+    })
 }
 
 /// `scope.grant_issue`: a grant from the caller's own PM session.
