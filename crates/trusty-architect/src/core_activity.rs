@@ -1,0 +1,245 @@
+//! The core activity signal: one byte per scheduler tick to the Studio's
+//! activity collector.
+//!
+//! Why: the Studio's core activity collector shows which processes keep which
+//! logical CPUs busy, and it hears nothing from trusty-architect. The
+//! scheduler is the one long-lived Architect process that does work on a
+//! steady beat, so it reports; the MCP server does not (the collector caps its
+//! peers, and one MCP server runs per session).
+//! What: the wire contract, all of it.
+//! - Discovery: the file `~/.local/share/bridge-console/observer.socket-path`
+//!   ([`DISCOVERY_FILE`] under the home directory) holds the socket path. The
+//!   path is accepted only when it is absolute and its file name is
+//!   `placement` ([`SOCKET_NAME`]); surrounding whitespace is trimmed.
+//! - Connection: one long-lived Unix stream socket per process, set
+//!   non-blocking.
+//! - Sample: one byte per unit of work, the index of the logical CPU the
+//!   calling thread runs on now ([`cpu_index`]). No handshake, framing, reply
+//!   or heartbeat; the collector takes the sender's PID from the socket.
+//! - Collector limits: it drops a peer that sends a byte at or above its CPU
+//!   count, or more than about 32 KiB in a 5 s window. One byte per 5 s tick
+//!   stays far below that.
+//! - Failures: a write that would block drops that sample. Any other write
+//!   error drops the connection, and the next sample reconnects. An absent
+//!   or rejected discovery file, or a failed connect, skips the sample and
+//!   arms a [`RETRY_AFTER`] (5 s) wait in which no sample probes or connects,
+//!   so an absent file costs one read attempt per 5 s and nothing else.
+//! - A sample never fails, never sleeps and never returns an error to the
+//!   caller. A CPU index that cannot be read, is negative or is above 255
+//!   sends nothing.
+//!
+//! The clock ([`Clock`](crate::Clock)), the discovery-file read ([`Probe`]) and the CPU
+//! index source are injected through [`CoreActivity::with_seams`], so a test
+//! counts probes under a fake clock and reaches no real collector.
+//! Test: `a_sample_sends_one_byte_below_the_cpu_count`,
+//! `an_absent_file_is_probed_once_per_five_seconds_and_never_connects`,
+//! `a_dead_socket_is_skipped_then_retried_after_five_seconds`,
+//! `a_dropped_listener_is_reconnected_by_a_later_sample`,
+//! `a_relative_path_or_a_wrong_name_is_rejected`,
+//! `cpu_values_outside_a_byte_send_nothing`.
+
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::time::Duration;
+
+/// The discovery file, relative to the home directory.
+pub const DISCOVERY_FILE: &str = ".local/share/bridge-console/observer.socket-path";
+/// The only socket file name the discovery file may name.
+pub const SOCKET_NAME: &str = "placement";
+/// After a skip, no probe or connect happens for this long.
+#[cfg(unix)]
+pub const RETRY_AFTER: Duration = Duration::from_secs(5);
+
+/// The discovery file under `home`.
+pub fn discovery_path(home: &Path) -> PathBuf {
+    home.join(DISCOVERY_FILE)
+}
+
+/// The socket path in the discovery file's `text`: `None` unless it is
+/// absolute and named [`SOCKET_NAME`].
+pub fn socket_from(text: &str) -> Option<PathBuf> {
+    let path = Path::new(text.trim());
+    let named = path.file_name().is_some_and(|n| n == SOCKET_NAME);
+    (path.is_absolute() && named).then(|| path.to_path_buf())
+}
+
+/// The logical CPU the calling thread runs on now, as one wire byte.
+///
+/// What: `pthread_cpu_number_np` on macOS, `sched_getcpu` on Linux, `None`
+/// on any other OS, on an error, and on a value outside `0..=255`.
+pub fn cpu_index() -> Option<u8> {
+    raw_cpu().and_then(to_index)
+}
+
+/// A raw CPU number as a wire byte; `None` when negative or above 255.
+fn to_index(raw: i64) -> Option<u8> {
+    u8::try_from(raw).ok()
+}
+
+#[cfg(target_os = "macos")]
+fn raw_cpu() -> Option<i64> {
+    let mut n: libc::size_t = 0;
+    // SAFETY: the out-pointer is a live, aligned local for the whole call.
+    let rc = unsafe { libc::pthread_cpu_number_np(&mut n) };
+    if rc == 0 { i64::try_from(n).ok() } else { None }
+}
+
+#[cfg(target_os = "linux")]
+fn raw_cpu() -> Option<i64> {
+    // SAFETY: no arguments; returns -1 on error, which `to_index` rejects.
+    let n = unsafe { libc::sched_getcpu() };
+    Some(i64::from(n))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn raw_cpu() -> Option<i64> {
+    None
+}
+
+/// Reads the discovery file: the seam a test counts.
+pub trait Probe {
+    /// The file's text; `None` when it is absent or unreadable.
+    fn read(&self, path: &Path) -> Option<String>;
+}
+
+/// The real probe: one `read_to_string` (an absent file fails at `open`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FsProbe;
+
+impl Probe for FsProbe {
+    fn read(&self, path: &Path) -> Option<String> {
+        std::fs::read_to_string(path).ok()
+    }
+}
+
+/// What one [`CoreActivity::sample`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sample {
+    /// The byte was written.
+    Sent,
+    /// No CPU index could be read; nothing was touched.
+    NoCpu,
+    /// Inside the retry wait; no probe and no connect.
+    Waiting,
+    /// The discovery file was absent or rejected, or the connect failed; the
+    /// retry wait is armed.
+    Unavailable,
+    /// The write would block; that sample is dropped, the connection kept.
+    Dropped,
+    /// The write failed; the connection is dropped and the next sample
+    /// reconnects.
+    Lost,
+}
+
+#[cfg(unix)]
+pub use sender::CoreActivity;
+
+#[cfg(unix)]
+mod sender {
+    use std::io::{ErrorKind, Write};
+    use std::os::unix::net::UnixStream;
+    use std::path::{Path, PathBuf};
+
+    use super::{FsProbe, Probe, RETRY_AFTER, Sample, cpu_index, socket_from};
+    use crate::clock::Clock;
+
+    /// The per-process sender; see the module doc for the contract.
+    pub struct CoreActivity<'a> {
+        discovery: PathBuf,
+        clock: &'a dyn Clock,
+        probe: &'a dyn Probe,
+        cpu: fn() -> Option<u8>,
+        stream: Option<UnixStream>,
+        // Unix seconds before which no probe or connect happens.
+        retry_at: f64,
+    }
+
+    impl std::fmt::Debug for CoreActivity<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("CoreActivity")
+                .field("discovery", &self.discovery)
+                .field("connected", &self.stream.is_some())
+                .field("retry_at", &self.retry_at)
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl<'a> CoreActivity<'a> {
+        /// A sender reading `discovery` with the real probe and CPU index.
+        pub fn new(discovery: PathBuf, clock: &'a dyn Clock) -> Self {
+            Self::with_seams(discovery, clock, &FsProbe, cpu_index)
+        }
+
+        /// A sender with every seam given (tests count probes, fix the CPU).
+        pub fn with_seams(
+            discovery: PathBuf,
+            clock: &'a dyn Clock,
+            probe: &'a dyn Probe,
+            cpu: fn() -> Option<u8>,
+        ) -> Self {
+            Self {
+                discovery,
+                clock,
+                probe,
+                cpu,
+                stream: None,
+                retry_at: f64::NEG_INFINITY,
+            }
+        }
+
+        /// True while a connection is held.
+        pub fn is_connected(&self) -> bool {
+            self.stream.is_some()
+        }
+
+        /// Sends one sample, or skips it; never blocks, sleeps or fails.
+        pub fn sample(&mut self) -> Sample {
+            let Some(cpu) = (self.cpu)() else {
+                return Sample::NoCpu;
+            };
+            let mut stream = match self.stream.take() {
+                Some(s) => s,
+                None => {
+                    let now = self.clock.now_unix();
+                    if now < self.retry_at {
+                        return Sample::Waiting;
+                    }
+                    match self.connect() {
+                        Some(s) => s,
+                        None => {
+                            self.retry_at = now + RETRY_AFTER.as_secs_f64();
+                            return Sample::Unavailable;
+                        }
+                    }
+                }
+            };
+            match stream.write(&[cpu]) {
+                Ok(1) => {
+                    self.stream = Some(stream);
+                    Sample::Sent
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    self.stream = Some(stream);
+                    Sample::Dropped
+                }
+                // A zero-byte write or any other error: the stream drops here.
+                Ok(_) | Err(_) => Sample::Lost,
+            }
+        }
+
+        fn connect(&self) -> Option<UnixStream> {
+            let path = socket_from(&self.probe.read(&self.discovery)?)?;
+            open(&path)
+        }
+    }
+
+    fn open(path: &Path) -> Option<UnixStream> {
+        let stream = UnixStream::connect(path).ok()?;
+        stream.set_nonblocking(true).ok()?;
+        Some(stream)
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "core_activity_tests.rs"]
+mod tests;
