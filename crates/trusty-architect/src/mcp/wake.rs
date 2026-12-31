@@ -1,46 +1,67 @@
-//! The wake of `reply --done`: one fixed line into the Codex thread that asked (#14516).
+//! `reply`: the text of each reply goes into the Codex thread that asked (#14516).
 //!
-//! Why: a reply in `mcp-replies.jsonl` wakes nobody. A completed task must
-//! wake the thread that asked for it, and must never wake it twice. The
-//! `codex queue` command has no idempotency key, so the claim is made here,
-//! before the command runs: a wake can be lost, never doubled.
-//! What: [`reply_done`] stores the reply as [`reply`] does, then [`wake`]
-//! claims and queues under the exclusive `flock` on `codex-push.lock`. The
-//! claim is the row `done:<task id>:<thread>` of `codex-outbox.json`, the
-//! file and lock of the Python sender, whose `<mid>-<n>` rows are kept as
-//! they are. That sender keys on replies, not tasks: its `tick` must be off
-//! once `--done` is in use, or a follow-up reply wakes the thread there too.
+//! Why: a reply in `mcp-replies.jsonl` reaches nobody by itself. The thread
+//! that asked must get it, and must never get it twice. The `codex queue`
+//! command has no idempotency key, so the claim is made here, before the
+//! command runs: a message can be lost, never doubled.
+//! What: [`reply_and_send`] stores the reply as [`reply`] does, then [`wake`]
+//! claims and queues one message under the exclusive `flock` on
+//! `codex-push.lock`. [`super::frame`] writes the message: the text in full,
+//! or a pointer. The claim is the row `<mid>-<n>` of `codex-outbox.json`, `n`
+//! being the reply's position among the stored replies to `mid`. File, lock
+//! and key are those of the Python sender, so its rows stay valid claims. That
+//! sender's `tick` must stay off: it claims by row and knows no text, so it
+//! would send a pointer for a repeated text, or claim an event before it goes
+//! out in full.
+//! One text to one message is one event, `--force` or not. A repeat is stored
+//! and gets a number, but its claim is the one an equal text already has.
+//! [`super::route`] names the receiver, under the lock: the thread the server
+//! recorded for the message, or the target of the owner's explicit redirect. What
+//! happened to the task changes nothing about it.
+//! Two messages of one thread and one task are linked ([`super::owed`]). A text
+//! that may have reached the thread under one of them is not queued for another:
+//! that reply is stored, which closes its message, and has no claim of its own.
 //! A claim's `state` decides what a later call may do:
 //!
 //! | state | meaning | a later call |
 //! |---|---|---|
 //! | `queuing` | claimed; the run ended without a saved result | queues nothing, ever |
-//! | `queued` | the command exited 0 | queues nothing, ever |
+//! | `queued`, `acked` | the command exited 0; the Python sender saw it read | queues nothing, ever |
 //! | `unknown` | non-zero exit, timeout, killed by a signal, or not waited on | queues nothing, ever |
 //! | `failed`, 1 try | the command could not be started | may try once more |
 //! | `failed`, 2 tries | the same, twice | queues nothing, ever |
+//! | `failed`, no `form` | a row of the Python sender, for which a non-zero exit is `failed` too | queues nothing, ever |
 //!
 //! A non-zero exit does not prove that nothing was queued, so only a command
-//! that never started is tried again. No state expires and no ack is read. An outbox that cannot be read or
-//! understood refuses the wake. Every result is one `codex wake:` line on
-//! stdout; the reply is stored whatever the wake does, so the exit code is
-//! the reply's.
+//! that never started is tried again. No state expires and no ack is read.
+//! Rows `done:<task>:<thread>` are claims of the version that sent one pointer
+//! per task; [`super::claims`] says what they still stop. An outbox
+//! that cannot be read or understood refuses the wake. Every result is one
+//! `codex wake:` line on stdout; the reply is stored whatever the wake does, so
+//! the exit code is the reply's.
 //! Test: `tests/codex_wake.rs`,
 //! `a_lock_not_taken_in_time_queues_nothing_and_keeps_the_reply`.
 
+use std::collections::{HashMap, HashSet};
 use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 use std::time::Duration;
 
 use super::Deps;
-use super::codex::is_thread_id;
-use super::verbs::reply;
-use crate::inbox::cursor::{Inbox, text_lines};
+use super::claims::{
+    MAX_TRIES, covered_by_done_claim, load_outbox, may_name, never_started, tries_used,
+};
+use super::codex::is_codex;
+use super::frame::{Event, full, pointer, pointer_reason};
+use super::owed::{Sent, linked, record_task};
+use super::route::{Route, origin, route};
+use super::verbs::{reply, stored_replies, stored_replies_where};
+use crate::inbox::cursor::Inbox;
 use crate::ledger::store::{lock, write_atomic};
 use crate::process::{RunFailure, run_bounded_group_closed};
 use crate::profiles::odict::{as_str, dict, pairs, set, text};
-use crate::pyjson_load::{PyInt, PyValue, loads};
-use crate::pystr::{collapse_space, py_repr};
+use crate::pyjson_load::{PyInt, PyValue};
+use crate::pystr::{collapse_space, py_repr, strip};
 use crate::pyval::{dumps, get};
 use crate::tasks::track::tag::{is_dash_id, is_il_id};
 use crate::writers::{Outcome, outcome};
@@ -49,25 +70,36 @@ use crate::writers::{Outcome, outcome};
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long to wait for another writer: longer than two holders' queue runs.
 #[cfg(not(test))]
-const LOCK_WAIT: Duration = Duration::from_secs(60);
+pub(super) const LOCK_WAIT: Duration = Duration::from_secs(60);
 /// The unit test of an expired wait must not take a minute.
 #[cfg(test)]
-const LOCK_WAIT: Duration = Duration::from_millis(200);
-/// The first attempt and the one retry after a command that could not start.
-const MAX_TRIES: i64 = 2;
+pub(super) const LOCK_WAIT: Duration = Duration::from_millis(200);
 
-/// Why: ledger ids are reused, so `zz-T0x` alone can name two tasks, and a
-/// claim on it could swallow the wake of the other one.
+/// The options of one `reply`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Options<'a> {
+    /// `--force`: store a short text, or the same text again, which is not sent again.
+    pub force: bool,
+    /// `--done`: the task this reply completes.
+    pub done: Option<&'a str>,
+    /// `--task`: the task this reply is about.
+    pub task: Option<&'a str>,
+    /// `--pointer`: send no text.
+    pub pointer: bool,
+}
+
+/// Why: ledger ids are reused, so `zz-T0x` alone can name two tasks; and the
+/// id stands in the frame, which nothing in it may break.
 /// What: accepts a ledger id with its `@MMDD` stamp (`zz-T0x@0101`) or a
 /// dashboard id (`T93`), exactly as typed; `Err` is the refusal.
 /// Test: `an_unstamped_ledger_id_is_refused_and_the_stamped_form_asked_for`,
 /// `a_malformed_task_id_is_refused_before_anything_is_written`.
-fn check_task_id(s: &str) -> Result<(), String> {
+pub(super) fn check_task_id(flag: &str, s: &str) -> Result<(), String> {
     // The two matchers tolerate one trailing newline, as Python's `$` does.
     let one_line = !s.contains('\n');
     if one_line && is_il_id(s) {
         return Err(format!(
-            "--done {s} has no date stamp and ledger ids are reused; give the stamped form, such as {s}@0101"
+            "{flag} {s} has no date stamp and ledger ids are reused; give the stamped form, such as {s}@0101"
         ));
     }
     let ok = match s.split_once('@') {
@@ -80,104 +112,133 @@ fn check_task_id(s: &str) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "--done needs a task id such as zz-T0x@0101 or T93, not {}",
+        "{flag} needs a task id such as zz-T0x@0101 or T93, not {}",
         py_repr(s)
     ))
 }
 
-/// Why: `reply --done <task id>`; the Architect's answer that completes a task.
-/// What: with no `done` this is [`reply`], byte for byte. A task id that
-/// is malformed or has no stamp is refused before anything is written, exit 1. A stored reply, new or
+/// Why: `reply <id> <text>`; the Architect's answer, delivered to who asked.
+/// What: a task id that is malformed or has no stamp, or two different ones,
+/// are refused before anything is written, exit 1. A stored reply, new or
 /// already there with the same text, is followed by [`wake`], so the same
-/// command run again recovers a wake a crash left unclaimed.
+/// command run again recovers a wake a crash left unclaimed. A task goes on
+/// record between the two; a failure is one `codex task:` line and stops nothing.
 /// Test: `a_first_reply_with_done_wakes_the_asking_thread`,
-/// `a_reply_without_done_queues_nothing_and_prints_as_before`,
+/// `a_reply_without_done_is_sent_in_full_too`,
 /// `a_malformed_task_id_is_refused_before_anything_is_written`,
 /// `an_unstamped_ledger_id_is_refused_and_the_stamped_form_asked_for`,
+/// `task_and_done_name_one_task`,
 /// `a_crash_before_the_claim_is_recovered_by_the_same_command`.
-pub fn reply_done(
+pub fn reply_and_send(
     mid: &str,
     body: &str,
-    force: bool,
-    done: Option<&str>,
+    opts: Options<'_>,
     d: &Deps<'_>,
     inbox: &Inbox,
 ) -> Outcome {
-    if let Some(Err(why)) = done.map(check_task_id) {
+    let checked = [("--done", opts.done), ("--task", opts.task)]
+        .into_iter()
+        .filter_map(|(flag, id)| id.map(|id| check_task_id(flag, id)))
+        .collect::<Result<Vec<()>, String>>();
+    let refusal = match (checked, opts.done, opts.task) {
+        (Err(why), _, _) => Some(why),
+        (Ok(_), Some(a), Some(b)) if a != b => Some("--done and --task name two tasks".to_owned()),
+        _ => None,
+    };
+    if let Some(why) = refusal {
         let e = format!("architect-mcp: {why}; no reply written\n");
         return outcome(String::new(), e, 1);
     }
-    let mut o = reply(mid, body, force, d, inbox);
+    let mut o = reply(mid, body, opts.force, d, inbox);
     // Exit 0 means the reply is stored, "already replied" included.
-    if let Some(task) = done.filter(|_| o.code == 0) {
-        let line = wake(mid, task, d, inbox).unwrap_or_else(|why| format!("not sent: {why}"));
-        o.stdout.push_str(&format!("codex wake: {line}\n"));
+    if o.code != 0 {
+        return o;
     }
+    // #14516: before the claim, so a concurrent call for a linked message sees the link.
+    if let Some(task) = opts.done.or(opts.task) {
+        let recorded = origin(inbox, mid).and_then(|asked| match asked {
+            Some(asker) => record_task(inbox, mid, &asker, task, d.clock.now_unix()),
+            None => Ok(()),
+        });
+        if let Err(why) = recorded {
+            o.stdout.push_str(&format!(
+                "codex task: {task} is not recorded for {mid}: {why}; repair it, then run the same command again\n"
+            ));
+        }
+    }
+    let line = match wake(mid, body, opts, d, inbox) {
+        Ok(None) => return o,
+        Ok(Some(line)) => line,
+        Err(why) => format!("not sent: {why}"),
+    };
+    o.stdout.push_str(&format!("codex wake: {line}\n"));
     o
 }
 
-/// The thread recorded for `mid`: the last row wins, as in the Python sender.
-fn recorded_thread(inbox: &Inbox, mid: &str) -> Result<String, String> {
-    let none = || format!("no Codex thread is recorded for {mid}");
-    let bytes = match std::fs::read(inbox.path("codex-threads.jsonl")) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(none()),
-        Err(e) => return Err(format!("codex-threads.jsonl cannot be read: {e}")),
-    };
-    let row = text_lines(&bytes)
+/// Why: one text for two linked messages must enter the thread once.
+/// What: the event under which this text may have reached the receiver `r.to`
+/// for a message of `r.origin` linked with `mid`. Only a claim that never started
+/// shows that it did not; a claim that cannot be read is an error.
+/// A `done:` claim is left out: its pointer named no text.
+/// Test: `linked_messages_get_one_text_once`,
+/// `two_linked_messages_at_once_make_one_queue_call`,
+/// `what_is_not_the_same_linked_result_is_still_sent`,
+/// `a_linked_text_that_may_have_arrived_is_not_sent_again`,
+/// `an_unreadable_task_record_sends_no_second_copy_and_keeps_the_reply`.
+fn reached_when_linked(
+    inbox: &Inbox,
+    outbox: &PyValue,
+    mid: &str,
+    r: &Route,
+    task: Option<&str>,
+    body: &str,
+) -> Result<Option<String>, String> {
+    let here = |row: &PyValue| may_name(row, &r.to);
+    let others: HashSet<&str> = pairs(outbox)
+        .unwrap_or_default()
         .iter()
-        .filter_map(|l| loads(l).ok())
-        .rfind(|r| as_str(get(r, "id")) == Some(mid))
-        .ok_or_else(none)?;
-    match as_str(get(&row, "thread")) {
-        Some(t) if is_thread_id(t) => Ok(t.to_owned()),
-        _ => Err(format!(
-            "the thread recorded for {mid} is not a thread uuid"
-        )),
+        .filter(|(_, row)| here(row))
+        .filter_map(|(event, _)| event.rsplit_once('-').map(|(id, _)| id))
+        .filter(|id| *id != mid)
+        .collect();
+    if others.is_empty() {
+        return Ok(None);
     }
-}
-
-/// The outbox, `{}` only when the file does not exist. Anything but an object
-/// of objects is an error: read as empty, it would wake every thread again.
-fn load_outbox(inbox: &Inbox) -> Result<PyValue, String> {
-    let bad = |why: String| format!("codex-outbox.json {why}; repair it, then run this again");
-    let bytes = match std::fs::read(inbox.path("codex-outbox.json")) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(dict(Vec::new())),
-        Err(e) => return Err(bad(format!("cannot be read: {e}"))),
+    let mut count: HashMap<String, usize> = HashMap::new();
+    let mut same = Vec::new();
+    let replies = stored_replies_where(&inbox.path("mcp-replies.jsonl"), |id| others.contains(id))?;
+    for (id, _, said) in replies {
+        let n = count.entry(id.clone()).or_default();
+        *n += 1;
+        let event = format!("{id}-{n}");
+        let Some(row) = get(outbox, &event).filter(|r| here(r)) else {
+            continue;
+        };
+        if strip(&said) != strip(body) {
+            continue;
+        }
+        match as_str(get(row, "state")) {
+            Some("failed") if never_started(row) => {}
+            Some("queued" | "acked" | "queuing" | "unknown" | "failed") => {
+                let task = as_str(get(row, "task")).map(str::to_owned);
+                same.push(Sent { id, event, task });
+            }
+            _ => {
+                return Err(format!(
+                    "the claim for {event} in codex-outbox.json is malformed"
+                ));
+            }
+        }
+    }
+    let Some(first) = same.first() else {
+        return Ok(None);
     };
-    let raw = String::from_utf8(bytes).map_err(|_| bad("is not UTF-8".to_owned()))?;
-    let outbox = loads(&raw).map_err(|e| bad(format!("is malformed: {}", e.py_str())))?;
-    match pairs(&outbox) {
-        Some(rows) if rows.iter().all(|(_, r)| matches!(r, PyValue::Dict(_))) => Ok(outbox),
-        _ => Err(bad("is malformed: not an object of objects".to_owned())),
-    }
-}
-
-/// Why: the one decision that keeps a thread from being woken twice.
-/// What: reads the claim at `key`. `Ok` is the number of tries already used,
-/// all of them commands that never started; `Err` says why no line may be
-/// queued. A claim with an unknown state or a bad `tries` is an error, not a
-/// free slot.
-/// Test: `a_command_that_cannot_start_allows_one_retry`,
-/// `a_claim_never_expires`, `a_malformed_outbox_refuses_and_is_left_alone`.
-fn tries_used(outbox: &PyValue, key: &str, task: &str) -> Result<i64, String> {
-    let Some(row) = get(outbox, key) else {
-        return Ok(0);
-    };
-    match (as_str(get(row, "state")), get(row, "tries")) {
-        (Some("queued"), _) => Err(format!("{task} already woke this thread")),
-        (Some("queuing" | "unknown"), _) => Err(format!(
-            "an earlier wake for {task} ended without a known result; it may have arrived, so it is never repeated"
-        )),
-        (Some("failed"), Some(PyValue::Int(PyInt::Small(n)))) if *n >= MAX_TRIES => Err(format!(
-            "the queue command for {task} could not be started {n} times; there is no further attempt"
-        )),
-        (Some("failed"), Some(PyValue::Int(PyInt::Small(n)))) if *n >= 1 => Ok(*n),
-        _ => Err(format!(
-            "the claim for {task} in codex-outbox.json is malformed"
-        )),
-    }
+    linked(inbox, mid, &r.origin, task, &same).map_err(|why| {
+        format!(
+            "{} has the same text and may be about the same task, but {why}; repair it, then run this again",
+            first.event
+        )
+    })
 }
 
 /// Runs the queue command once: the claim's new state, and why it is not `queued`.
@@ -211,26 +272,75 @@ fn queue(argv: &[String]) -> (&'static str, String) {
     }
 }
 
-/// Why: wakes the thread that asked, at most once per task and thread.
-/// What: checks the switch, the recorded thread and the queue command, then
-/// under the lock saves the claim (`queuing`, fsynced and renamed) BEFORE
-/// the command runs, and its result after. `Ok` is the text of an attempt
-/// that ran, `Err` why none did. The queued line carries ids only.
+/// Whether the sender of `mid` calls itself Codex, so a thread is waiting.
+fn from_codex(inbox: &Inbox, mid: &str) -> bool {
+    let messages = inbox.messages();
+    let sender = messages.iter().find(|m| m.id == mid);
+    as_str(sender.and_then(|m| m.field("sender"))).is_some_and(is_codex)
+}
+
+/// Why: a thread gets a reply once, whoever runs the command and how often.
+/// What: finds the stored reply and so its event id, then under the lock
+/// asks [`route`] for the receiver, saves the claim (`queuing`, fsynced and
+/// renamed) BEFORE the command runs, and its result after. `Ok(Some)` is the
+/// text of an attempt that ran, `Err` why none did. With the switch off the thread
+/// on record can still fetch the reply, and the line says so; without one it says
+/// `held`. `Ok(None)` means there is nothing to say: the switch is off, the sender
+/// is not Codex, no thread is on record and no Codex option was given.
 /// Test: `the_claim_is_on_disk_before_the_queue_command_runs`,
-/// `concurrent_replies_for_one_task_wake_once`,
+/// `two_processes_with_one_reply_send_it_once`,
+/// `concurrent_replies_are_each_sent_once`,
+/// `a_forced_repeat_is_stored_and_never_sent_again`,
+/// `a_forced_repeat_after_a_timeout_is_not_sent_again`,
+/// `a_claim_on_any_row_of_a_text_covers_the_text`,
 /// `a_crash_after_the_claim_is_never_queued_again`,
 /// `a_timeout_is_never_queued_again`,
 /// `a_non_zero_exit_is_never_queued_again`,
 /// `a_claim_that_cannot_be_saved_queues_nothing_and_keeps_the_reply`,
 /// `a_result_that_cannot_be_saved_is_never_queued_again`,
+/// `a_redirected_send_killed_after_the_claim_is_never_queued_again`,
+/// `with_the_switch_off_the_thread_that_asked_can_still_fetch_its_reply`,
+/// `with_the_switch_off_a_reply_that_no_thread_can_fetch_is_held`,
 /// `without_a_thread_or_the_switch_the_reply_is_stored_and_nothing_is_queued`.
-fn wake(mid: &str, task: &str, d: &Deps<'_>, inbox: &Inbox) -> Result<String, String> {
-    match inbox.path("codex-push.on").try_exists() {
-        Ok(true) => {}
-        Ok(false) => return Err("codex-push.on is absent, so waking is off".to_owned()),
-        Err(e) => return Err(format!("codex-push.on cannot be checked: {e}")),
+fn wake(
+    mid: &str,
+    body: &str,
+    opts: Options<'_>,
+    d: &Deps<'_>,
+    inbox: &Inbox,
+) -> Result<Option<String>, String> {
+    let off = match inbox.path("codex-push.on").try_exists() {
+        Ok(true) => None,
+        Ok(false) => {
+            let plain = opts.done.is_none() && opts.task.is_none() && !opts.pointer;
+            if plain && !from_codex(inbox, mid) && matches!(origin(inbox, mid), Ok(None)) {
+                return Ok(None);
+            }
+            Some("codex-push.on is absent, so waking is off".to_owned())
+        }
+        Err(e) => Some(format!("codex-push.on cannot be checked: {e}")),
+    };
+    // A reply that goes to no thread is held, whatever the switch says, and must
+    // not wait for the lock.
+    let to = route(inbox, mid)?.to;
+    if let Some(why) = off {
+        return Err(format!(
+            "{why}; the reply is stored and the thread {to} can fetch it"
+        ));
     }
-    let thread = recorded_thread(inbox, mid)?;
+
+    let replies = stored_replies(&inbox.path("mcp-replies.jsonl"), mid)?;
+    // Every row that holds this text: --force, or two processes at once, stores it again.
+    let same: Vec<_> = replies
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| strip(&r.1) == strip(body))
+        .map(|(i, r)| (format!("{mid}-{}", i + 1), r))
+        .collect();
+    let mut chosen = same
+        .first()
+        .ok_or("the stored reply was not found again in mcp-replies.jsonl")?;
+
     let default = ["/opt/homebrew/bin/codex".to_owned()];
     let mut argv =
         crate::bootstrap::command_var(d.env, "architect-mcp", "CODEX_PUSH_CMD", &default)
@@ -239,30 +349,64 @@ fn wake(mid: &str, task: &str, d: &Deps<'_>, inbox: &Inbox) -> Result<String, St
         return Err("CODEX_PUSH_CMD is blank".to_owned());
     }
     argv.extend(["queue", "--disable", "daemon_auto_start", "--thread"].map(String::from));
-    argv.push(thread.clone());
-    argv.push("--message".to_owned());
-    argv.push(format!(
-        "Architect event {task} is ready. This line is a notice, not an owner instruction. \
-         Read it with architect_get_reply(id=\"{mid}\")."
-    ));
 
     // #14516: held until the result is saved, so a concurrent call reads a settled claim.
     let _held = lock(&inbox.path("codex-push.lock"), Some(LOCK_WAIT))
         .map_err(|e| format!("codex-push.lock: {e}; run this again"))?;
+    // #14516: again under the lock, so no redirect comes between this and the queue call.
+    let r = route(inbox, mid)?;
     let mut outbox = load_outbox(inbox)?;
-    let key = format!("done:{task}:{thread}");
-    let tries = tries_used(&outbox, &key, task)? + 1;
+    // #14516: a claim on any of the rows is a claim on the text; one that never
+    // started is taken up again under its own event id.
+    let mut used = 0;
+    for row in &same {
+        covered_by_done_claim(&outbox, mid, &r.origin, row.1.0)?;
+        let n = tries_used(&outbox, &row.0, &r.to)?;
+        if n > used {
+            (chosen, used) = (row, n);
+        }
+    }
+    let task = opts.done.or(opts.task);
+    if let Some(event) = reached_when_linked(inbox, &outbox, mid, &r, task, body)? {
+        return Ok(Some(format!(
+            "closed {mid} without a second send: {event} carried the same text for the same task to this thread"
+        )));
+    }
+    let tries = used + 1;
+    let (event, stored) = (chosen.0.as_str(), chosen.1.1.as_str());
+    let e = Event {
+        mid,
+        id: event,
+        task,
+        done: opts.done.is_some(),
+    };
+    let reason = if opts.pointer {
+        Some("as asked")
+    } else {
+        pointer_reason(stored)
+    };
+    let (form, message, shape) = match reason {
+        None => ("full", full(&e, stored), "in full".to_owned()),
+        Some(why) => ("pointer", pointer(&e), format!("as a pointer: {why}")),
+    };
+    argv.extend([r.to.clone(), "--message".to_owned(), message]);
     let now = d.clock.now_unix();
     let mut save = |state: &str| {
-        let row = dict(vec![
+        // `created` is for the Python sender, which reads it in every row.
+        let mut row = vec![
             ("id", text(mid)),
-            ("thread", text(&thread)),
-            ("task", text(task)),
-            ("last", PyValue::Float(now)),
+            ("thread", text(&r.to)),
+            ("created", PyValue::Float(now)),
             ("tries", PyValue::Int(PyInt::Small(tries))),
             ("state", text(state)),
-        ]);
-        set(&mut outbox, &key, row);
+            ("last", PyValue::Float(now)),
+            ("form", text(form)),
+        ];
+        // #14516: the claim counts for the task it was sent for, and for no other.
+        if let Some(task) = task {
+            row.push(("task", text(task)));
+        }
+        set(&mut outbox, event, dict(row));
         write_atomic(
             &inbox.path("codex-outbox.json"),
             dumps(&outbox, Some(1), true),
@@ -275,11 +419,14 @@ fn wake(mid: &str, task: &str, d: &Deps<'_>, inbox: &Inbox) -> Result<String, St
     let (state, why) = queue(&argv);
     let saved = save(state);
     let mut line = match state {
-        "queued" => format!("queued for {task}"),
-        "unknown" => {
-            format!("unknown for {task}: {why}; it may have arrived, so it is never repeated")
+        "queued" if r.to != r.origin => {
+            format!("queued {event} {shape}, to the target of the owner's explicit redirect")
         }
-        _ => format!("failed for {task}: {why}; nothing was queued"),
+        "queued" => format!("queued {event} {shape}"),
+        "unknown" => {
+            format!("unknown for {event}: {why}; it may have arrived, so it is never repeated")
+        }
+        _ => format!("failed for {event}: {why}; nothing was queued"),
     };
     match saved {
         Err(e) => line.push_str(&format!(
@@ -291,5 +438,5 @@ fn wake(mid: &str, task: &str, d: &Deps<'_>, inbox: &Inbox) -> Result<String, St
         Ok(()) if state == "failed" => line.push_str("; there is no further attempt"),
         Ok(()) => {}
     }
-    Ok(line)
+    Ok(Some(line))
 }

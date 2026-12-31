@@ -214,6 +214,16 @@ function mappedMediaUrls(): Set<string> {
 const GOOGLE_TAG_SRC = 'https://www.googletagmanager.com/gtag/js?id=G-58NTDG8CNK';
 
 describe('production build', () => {
+	it('puts the decorative backdrop on every page', () => {
+		for (const page of ['index.html', INSTALL_PAGE, MIGRATION_PAGE, ...toolPages()]) {
+			const html = readFileSync(path.join(STATIC, page), 'utf8');
+			expect(html, page).toMatch(/class="site-backdrop[^"]*" aria-hidden="true"/);
+		}
+		for (const [, file] of landingPage.matchAll(/(\/backdrop\/[\w-]+\.\w+)/g)) {
+			expect(existsSync(path.join(STATIC, file)), file).toBe(true);
+		}
+	});
+
 	it('emits the Vercel Build Output API layout', () => {
 		expect(existsSync(path.join(OUTPUT, 'config.json'))).toBe(true);
 		expect(existsSync(STATIC)).toBe(true);

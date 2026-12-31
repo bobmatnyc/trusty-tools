@@ -9,7 +9,8 @@
 //! What: finds the Architect checkout at or above the working directory and
 //! runs `trusty_architect::tasks::track::cli::run` on the system clock with
 //! this process's environment and stdin. Every verb writes only under
-//! `<checkout>/local/cache/shadow/` until the poller flip; it is wired into
+//! `<checkout>/local/cache/shadow/` until the poller flip, except the two feed
+//! verbs in their live mode (`TRUSTY_ARCHITECT_FEEDS_LIVE=1`, #14224); it is wired into
 //! no poller, hook or schedule. `task-progress` computes the dashboard sync
 //! it would start, but starts no process for it in the shadow phase
 //! (#12292 item 3).

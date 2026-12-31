@@ -31,7 +31,7 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t", "GIT_COMMITTER_NAME"
            "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
 GATE_SOURCES = ("test_gate.py", "lib/gate_common.py", "lib/gate_plan.py", "lib/gate_verify.py")
 SELECTOR_FILES = ("select-test-crates.sh", "ci-crate-relevance.sh", "detect-docs-only.sh", "lib/source_class.sh")
-GATE_FILES = (*GATE_SOURCES, *SELECTOR_FILES)
+GATE_FILES = (*GATE_SOURCES, *SELECTOR_FILES, "lib/require_full.sh")
 CRATES = {"alpha": "", "trusty-okf": "", "beta": 'alpha = { path = "../alpha" }', "lonely": "", "trusty-common": "",
           "trusty-mpm": "", "trusty-code": "", "trusty-search": "", "trusty-sld-lint": "",
           "trusty-code-gui": 'trusty-code = { path = "../trusty-code" }'}
@@ -395,6 +395,9 @@ def case_plan_hidden_changes(env):
         git(repo, "update-index", f"--{flag}", "crates/beta/src/lib.rs")
         held(env, "hides files", repo, base, head)
         git(repo, "update-index", f"--no-{flag}", "crates/beta/src/lib.rs")
+    git(repo, "update-index", "--skip-worktree", "crates/beta/src/lib.rs")
+    (repo / "crates/beta/src/lib.rs").unlink()
+    held(env, "git sparse-checkout disable", repo, base, head)
 
 
 def case_plan_ignores_git_config(env):

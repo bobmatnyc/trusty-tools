@@ -23,6 +23,7 @@ import { renderArticleBody } from './render';
  * writer delivered them in. A slug not listed sorts after these, by name.
  */
 export const DELIVERY_ORDER: readonly string[] = [
+	'trusty-cloud',
 	'the-architect',
 	'factory-mode',
 	'intent-ledger',

@@ -23,6 +23,7 @@ use crate::core::{
     corpus::{open_serialized, CorpusOpenFailure, CorpusStore},
     embed::Embedder,
     indexer::{
+        lap_ms,
         migrations::{legacy_snapshot_source, retire_snapshot, JsonCorpusToRedbMigration},
         CodeIndexer,
     },
@@ -197,8 +198,10 @@ pub async fn build_indexer_from_entry(
     let index_id = &entry.id;
     let root_path = entry.root_path.clone();
     let dim = embedder.dimension();
+    let mut lap = std::time::Instant::now();
     let (store, hnsw_load_failed): (Arc<dyn VectorStore>, bool) =
         build_store_for_entry(entry, dim).await?;
+    let hnsw_open_ms = lap_ms(&mut lap);
     // #8438: the layout is decided here, once, from the registry entry.
     let heal_target = Arc::clone(&store);
     let mut indexer = CodeIndexer::new(index_id, root_path)
@@ -304,6 +307,8 @@ pub async fn build_indexer_from_entry(
         }
     }
 
+    let corpus_open_ms = lap_ms(&mut lap);
+
     // #9450: a pre-#9450 or churn-due snapshot is compacted once, in the
     // background. Not for a quarantined index, which writes nothing (#4226).
     if !indexer.corpus_open_failed {
@@ -316,7 +321,16 @@ pub async fn build_indexer_from_entry(
             ));
         }
     }
+    lap_ms(&mut lap); // the identity check above is not the corpus load
     restore_corpus_for_entry(&mut indexer, entry).await;
+    // #14256: `corpus_load_ms` is split in the "corpus load stages" line.
+    tracing::info!(
+        index_id = %index_id,
+        hnsw_open_ms,
+        corpus_open_ms,
+        corpus_load_ms = lap_ms(&mut lap),
+        "index load stages"
+    );
     Ok(indexer)
 }
 

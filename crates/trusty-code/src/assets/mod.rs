@@ -364,6 +364,8 @@ pub const DEFAULT_SKILL_NAMES: &[&str] = &[
 /// Test: `assets::parity_tests::every_skill_a_shared_body_invokes_resolves`,
 /// `assets::parity_tests::skill_catalog_carries_the_mpm_workflow_skills`.
 pub const MPM_SKILL_NAMES: &[&str] = &[
+    // #14830: the `code-reviewer` card loads it for a Rust review.
+    "rust-review",
     "tm-capabilities",
     "tm-circuit-breaker",
     "tm-cli-operations",
@@ -391,3 +393,7 @@ mod tests;
 
 #[cfg(test)]
 mod parity_tests;
+
+// #14830: the shared rust-review skill reaches tcode by use_skill and pointer.
+#[cfg(test)]
+mod rust_review_tests;

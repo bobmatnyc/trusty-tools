@@ -124,7 +124,7 @@ new_repo() {
   for f in check_content.py content_probe_lint.py package_content.sh check_changelog_fragment.sh assemble-changelog.sh architect_leak_patterns.txt; do
     [[ -f "$SRC/$f" ]] && cp "$SRC/$f" "$REPO/scripts/"
   done
-  cp "$SRC/lib/source_class.sh" "$REPO/scripts/lib/"
+  cp "$SRC/lib/source_class.sh" "$SRC/lib/require_full.sh" "$REPO/scripts/lib/"
   w content/agents/engineer.md '---' 'name: engineer' 'metadata:' '  version: "1.0.0"' '---' 'body'
   w content/agents/BASE-AGENT.md '---' 'name: base-agent' 'metadata: {version: "1.1.0"}' '---' 'base'
   w content/skills/tdd.md '---' 'name: tdd' 'metadata:' '  author: x' '  version: "0.5.0"' '---' 'skill'

@@ -271,6 +271,8 @@ class FieldTest(GatewayCase):
             ("GET", "/api/assistants/uat/chat/stream/turn_0123456789abcdef"): ("/api/assistants/uat/chat/stream/{stream}", "read"),
             ("POST", "/api/assistants/uat/threads/thr_0123456789abcdef/name"): ("/api/assistants/uat/threads/{thread}/name", "thread_write"),
             ("POST", "/api/assistants/uat/threads/thr_0123456789abcdef/feedback"): ("/api/assistants/uat/threads/{thread}/feedback", "thread_write"),
+            ("POST", "/api/assistants/uat/threads/thr_0123456789abcdef/project/accept"):  # #14797
+                ("/api/assistants/uat/threads/{thread}/project/accept", "thread_write"),
             ("POST", "/mobile/renew"): ("/mobile/renew", "renew"),
             ("GET", "/mobile/renew"): ("other", None),
             ("POST", "/api/assistants/uat/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/dismiss"):
@@ -282,6 +284,8 @@ class FieldTest(GatewayCase):
             ("GET", "/api/threads?token=abc"): ("other", None),
             ("PUT", "/api/assistants"): ("other", None),
             ("POST", "/api/speech"): ("/api/speech", "speech"),
+            ("GET", "/api/speech/controls"): ("/api/speech/controls", "read"),
+            ("POST", "/api/speech/controls"): ("other", None),
         }
         for (method, path), expected in cases.items():
             self.assertEqual(access_log.route(method, path), expected, path)

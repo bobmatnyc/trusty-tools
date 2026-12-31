@@ -131,6 +131,10 @@ class RunDir:
         return self.path / "patch.diff"
 
     @property
+    def recovered(self) -> Path:
+        return self.path / "recovered.diff"  # #14479: the last whole copy of the change while the run lived
+
+    @property
     def test_log(self) -> Path:
         return self.path / "test.log"
 

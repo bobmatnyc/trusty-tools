@@ -174,6 +174,7 @@ if [ -n "$REPO_ARG" ]; then
 else
   REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
 fi
+bash "$SCRIPT_DIR/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 cd "$REPO_ROOT"
 
 # #14506: name or directory -> crate directory, shared by every release check.

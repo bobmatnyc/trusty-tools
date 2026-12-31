@@ -1,7 +1,7 @@
 importScripts("indicator.js", "pages.js", "codes.js", "panel_link.js");
 // #14662: the hash of the extension files this code came from; `status` returns it. The manifest cannot prove it.
 // Test: tests/js/assets_status.test.mjs `CODE_ID in worker.js and setup.js is the hash of the extension files`.
-const CODE_ID = "183d0b0027cc1d2d";
+const CODE_ID = "d3d7fce5fdba479f";
 // #14102: header rules outlive the worker that set them, so each start removes them first; connect waits for it.
 void TrustyHeaders.ready().catch(() => {});
 chrome.tabs?.onRemoved?.addListener(tab => { TrustyCancel.closed(tab); TrustyControlIndicator.forget(tab); void TrustyHeaders.closed(tab); });
@@ -153,7 +153,7 @@ async function connect() {
       // #12982: Chrome fires no onDisconnect for a port the worker closes; only a refusal keeps its stamp.
       if (phase !== "refused") keepAssets(null);
       void TrustyControlIndicator.clearAll();
-      void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void TrustyHeaders.lost(); TrustyCancel.reset(); // #11371, #13486, #13580, #14102, #12983: nor any emulation, observation, capture, header or cancelled tab.
+      void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void globalThis.TrustyConsoleRead?.cancelAll(); void TrustyHeaders.lost(); TrustyCancel.reset(); // #11371, #13486, #13580, #11213, #14102, #12983: nor any emulation, observation, capture, console read, header or cancelled tab.
       lost();
       clearTimeout(timeout);
       port.disconnect();
@@ -165,7 +165,7 @@ async function connect() {
         connection = null;
         keepAssets(null); // #12982: a closed link expects nothing.
         void TrustyControlIndicator.clearAll();
-        void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void TrustyHeaders.lost(); TrustyCancel.reset(); // #11371, #13486, #13580, #14102, #12983: nor any emulation, observation, capture, header or cancelled tab.
+        void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void globalThis.TrustyConsoleRead?.cancelAll(); void TrustyHeaders.lost(); TrustyCancel.reset(); // #11371, #13486, #13580, #11213, #14102, #12983: nor any emulation, observation, capture, console read, header or cancelled tab.
         lost();
         clearTimeout(timeout);
         // #11529: before the acknowledgement the failure is the pairing's, not an idle port.
@@ -245,7 +245,7 @@ function reconnect() {
   settleReady(false);
   keepAssets(null); // #12982: the dropped link's stamp goes with it.
   void TrustyControlIndicator.clearAll();
-  void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void TrustyHeaders.lost(); TrustyCancel.reset(); // #11371, #13486, #13580, #14102, #12983: nor any emulation, observation, capture, header or cancelled tab.
+  void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void globalThis.TrustyConsoleRead?.cancelAll(); void TrustyHeaders.lost(); TrustyCancel.reset(); // #11371, #13486, #13580, #11213, #14102, #12983: nor any emulation, observation, capture, console read, header or cancelled tab.
   const port = connection;
   connection = null;
   port?.disconnect();

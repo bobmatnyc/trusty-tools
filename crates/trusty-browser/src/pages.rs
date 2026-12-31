@@ -86,6 +86,8 @@ pub const OPS: &[(&str, &[&str])] = &[
     ("page_timing", &["op", "lease"]),
     // #13580: a leased tab's network traffic to a private JSONL file; settings are data only.
     ("page_capture_network", &["op", "lease"]),
+    // #11213: a leased tab's console, script errors and failed requests; settings are data only.
+    (crate::pages_console::OP, &["op", "lease"]),
     (
         "page_click_at",
         &["op", "lease", "request_id", "capture_id", "x", "y"],
@@ -145,6 +147,7 @@ fn defaults(op: &str) -> Vec<(&'static str, Json)> {
         "close_orphans" => vec![("tabs", Json::Null)],
         "page_timing" => crate::pages_timing::defaults(), // #13486
         "page_capture_network" => crate::pages_netcap::defaults(), // #13580
+        crate::pages_console::OP => crate::pages_console::defaults(), // #11213
         _ => Vec::new(),
     }
 }
@@ -413,6 +416,7 @@ pub fn validate(request: &Json) -> Result<&'static str, Refusal> {
     crate::pages_orphans::validate(request)?; // #12977
     crate::pages_timing::validate(op, request)?; // #13486: settings as data only.
     crate::pages_netcap::validate(op, request)?; // #13580
+    crate::pages_console::validate(op, request)?; // #11213
     if let Some(tab) = request.get("tab")
         && !matches!(tab, Json::Int(t) if *t >= 0)
     {

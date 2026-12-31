@@ -1,0 +1,442 @@
+{
+ "files": [
+  {
+   "file": "proj/s1.jsonl",
+   "lines": [
+    "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+    "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+    "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:02.5Z\",\"message\":{\"id\":\"m2\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}}",
+    "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:03.123456Z\",\"message\":{\"id\":\"m3\",\"usage\":{\"input_tokens\":5,\"output_tokens\":6}}}",
+    "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:10:00.75Z\",\"message\":{\"id\":\"m4\",\"usage\":{\"input_tokens\":7,\"output_tokens\":8}}}"
+   ]
+  },
+  {
+   "file": "proj/s2.jsonl",
+   "lines": [
+    "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T22:00:00Z\",\"message\":{\"id\":\"o1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}"
+   ]
+  },
+  {
+   "file": "proj/s1/subagents/agent-x.jsonl",
+   "lines": [
+    "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:20:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0c@1120 sub\"}}",
+    "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:21:00.5Z\",\"message\":{\"id\":\"x1\",\"usage\":{\"input_tokens\":2,\"output_tokens\":3}}}"
+   ]
+  }
+ ],
+ "import_snapshot": "{\"files\":{\"B/proj/gone.jsonl\":{\"ino\":7,\"kind\":\"main\",\"last\":[\"g1\"],\"off\":10},\"B/proj/old.jsonl\":{\"ino\":null,\"kind\":\"main\",\"last\":[],\"mtime\":1.0,\"off\":10},\"B/proj/s1.jsonl\":{\"cur\":[1795215600,\"demo-T0b\"],\"hi\":1795215602.5,\"ino\":null,\"kind\":\"main\",\"last\":[\"m2\"],\"mtime\":1795219000.0,\"off\":366,\"skip\":0,\"tl\":[[1795215600,\"demo-T0b\"]]},\"B/proj/s2.jsonl\":{\"ino\":null,\"kind\":\"main\",\"last\":[],\"off\":0}},\"rows\":{\"2026-10-01T00|s1|demo-T0b|unknown\":[9,9,0,0,0,1,0],\"2026-11-20T21|s3|t\\u00e9|unknown\":[4,0,0,0,100,1,0],\"2026-11-20T22|s2|unattributed\":[1,1,0,0,0,1],\"2026-11-20T23|s1|demo-T0b|unknown\":[13,24,0,0,0,2,0]},\"v\":1}",
+ "legacy": {
+  "files": {
+   "B/proj/gone.jsonl": {
+    "ino": 7,
+    "kind": "main",
+    "last": [
+     "g1"
+    ],
+    "off": 10
+   },
+   "B/proj/nokind.jsonl": {
+    "ino": null,
+    "last": [],
+    "off": 1
+   },
+   "B/proj/old.jsonl": {
+    "ino": null,
+    "kind": "main",
+    "last": [],
+    "mtime": 1.0,
+    "off": 10
+   },
+   "B/proj/s1.jsonl": {
+    "cur": [
+     1795215600,
+     "demo-T0b"
+    ],
+    "hi": 1795215602.5,
+    "ino": null,
+    "kind": "main",
+    "last": [
+     "m2"
+    ],
+    "mtime": 1795219000.0,
+    "off": 366,
+    "path": "dropped",
+    "skip": 0,
+    "tl": [
+     [
+      1795215600,
+      "demo-T0b"
+     ]
+    ]
+   },
+   "B/proj/s2.jsonl": {
+    "ino": null,
+    "kind": "main",
+    "last": [],
+    "off": 0
+   }
+  },
+  "rows": {
+   "2026-10-01T00|s1|demo-T0b|unknown": [
+    9,
+    9,
+    0,
+    0,
+    0,
+    1,
+    0
+   ],
+   "2026-11-20T21|s3|t\u00e9|unknown": [
+    4,
+    0,
+    0,
+    0,
+    100,
+    1,
+    0
+   ],
+   "2026-11-20T22|s2|unattributed": [
+    1,
+    1,
+    0,
+    0,
+    0,
+    1
+   ],
+   "2026-11-20T23|s1|demo-T0b|unknown": [
+    13,
+    24,
+    0,
+    0,
+    0,
+    2,
+    0
+   ]
+  },
+  "v": 1
+ },
+ "mtime": 1795219000,
+ "now": 1795219200.0,
+ "readback": {
+  "session_share": {
+   "s1": [
+    232.0,
+    0.0,
+    5
+   ],
+   "s2": [
+    12.0,
+    12.0,
+    2
+   ],
+   "s3": [
+    14.0,
+    0.0,
+    1
+   ]
+  },
+  "task_rows": {
+   "demo-T0b": [
+    [
+     "2026-11-20T23",
+     "s1",
+     [
+      25,
+      38,
+      0,
+      0,
+      0,
+      4,
+      0
+     ]
+    ]
+   ],
+   "demo-T0c": [
+    [
+     "2026-11-20T23",
+     "s1",
+     [
+      2,
+      3,
+      0,
+      0,
+      0,
+      1,
+      0
+     ]
+    ]
+   ],
+   "t\u00e9": [
+    [
+     "2026-11-20T21",
+     "s3",
+     [
+      4,
+      0,
+      0,
+      0,
+      100,
+      1,
+      0
+     ]
+    ]
+   ],
+   "unattributed": [
+    [
+     "2026-11-20T22",
+     "s2",
+     [
+      1,
+      1,
+      0,
+      0,
+      0,
+      1
+     ]
+    ],
+    [
+     "2026-11-20T22",
+     "s2",
+     [
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0
+     ]
+    ]
+   ]
+  }
+ },
+ "refresh": {
+  "changed": true,
+  "snapshot": {
+   "files": {
+    "B/proj/gone.jsonl": {
+     "ino": null,
+     "kind": "main",
+     "last": [
+      "g1"
+     ],
+     "mtime": 1795219200.0,
+     "off": 10
+    },
+    "B/proj/s1.jsonl": {
+     "cur": [
+      1795215600,
+      "demo-T0b"
+     ],
+     "hi": 1795216200.75,
+     "ino": 0,
+     "kind": "main",
+     "last": [
+      "m4"
+     ],
+     "mtime": 1795219000.0,
+     "off": 622,
+     "skip": 1795215602.5,
+     "tl": [
+      [
+       1795215600,
+       "demo-T0b"
+      ],
+      [
+       1795215600,
+       "demo-T0b"
+      ]
+     ]
+    },
+    "B/proj/s1/subagents/agent-x.jsonl": {
+     "bind": "demo-T0c",
+     "bound": true,
+     "hi": 1795216860.5,
+     "ino": 0,
+     "kind": "sub",
+     "last": [
+      "x1"
+     ],
+     "mtime": 1795219000.0,
+     "off": 238
+    },
+    "B/proj/s2.jsonl": {
+     "hi": 1795212000.0,
+     "ino": 0,
+     "kind": "main",
+     "last": [
+      "o1"
+     ],
+     "mtime": 1795219000.0,
+     "off": 123
+    }
+   },
+   "rows": {
+    "2026-11-20T21|s3|t\u00e9|unknown": [
+     4,
+     0,
+     0,
+     0,
+     100,
+     1,
+     0
+    ],
+    "2026-11-20T22|s2|unattributed": [
+     1,
+     1,
+     0,
+     0,
+     0,
+     1
+    ],
+    "2026-11-20T22|s2|unattributed|unknown": [
+     1,
+     1,
+     0,
+     0,
+     0,
+     1,
+     0
+    ],
+    "2026-11-20T23|s1|demo-T0b|unknown": [
+     25,
+     38,
+     0,
+     0,
+     0,
+     4,
+     0
+    ],
+    "2026-11-20T23|s1|demo-T0c|unknown": [
+     2,
+     3,
+     0,
+     0,
+     0,
+     1,
+     0
+    ]
+   },
+   "v": 1
+  }
+ },
+ "restart": {
+  "changed": false,
+  "snapshot": {
+   "files": {
+    "B/proj/gone.jsonl": {
+     "ino": null,
+     "kind": "main",
+     "last": [
+      "g1"
+     ],
+     "mtime": 1795219200.0,
+     "off": 10
+    },
+    "B/proj/s1.jsonl": {
+     "cur": [
+      1795215600,
+      "demo-T0b"
+     ],
+     "hi": 1795216200.75,
+     "ino": 0,
+     "kind": "main",
+     "last": [
+      "m4"
+     ],
+     "mtime": 1795219000.0,
+     "off": 622,
+     "skip": 1795215602.5,
+     "tl": [
+      [
+       1795215600,
+       "demo-T0b"
+      ],
+      [
+       1795215600,
+       "demo-T0b"
+      ]
+     ]
+    },
+    "B/proj/s1/subagents/agent-x.jsonl": {
+     "bind": "demo-T0c",
+     "bound": true,
+     "hi": 1795216860.5,
+     "ino": 0,
+     "kind": "sub",
+     "last": [
+      "x1"
+     ],
+     "mtime": 1795219000.0,
+     "off": 238
+    },
+    "B/proj/s2.jsonl": {
+     "hi": 1795212000.0,
+     "ino": 0,
+     "kind": "main",
+     "last": [
+      "o1"
+     ],
+     "mtime": 1795219000.0,
+     "off": 123
+    }
+   },
+   "rows": {
+    "2026-11-20T21|s3|t\u00e9|unknown": [
+     4,
+     0,
+     0,
+     0,
+     100,
+     1,
+     0
+    ],
+    "2026-11-20T22|s2|unattributed": [
+     1,
+     1,
+     0,
+     0,
+     0,
+     1
+    ],
+    "2026-11-20T22|s2|unattributed|unknown": [
+     1,
+     1,
+     0,
+     0,
+     0,
+     1,
+     0
+    ],
+    "2026-11-20T23|s1|demo-T0b|unknown": [
+     25,
+     38,
+     0,
+     0,
+     0,
+     4,
+     0
+    ],
+    "2026-11-20T23|s1|demo-T0c|unknown": [
+     2,
+     3,
+     0,
+     0,
+     0,
+     1,
+     0
+    ]
+   },
+   "v": 1
+  }
+ },
+ "source": {
+  "commit": "9222f6e13b576b3de4fe981c8964eabe4b02fa7c",
+  "repo": "architect",
+  "scripts": {
+   "task_tag.py": "da42b0ba607c8ffc464f3b7d0db93119f16bf6f4",
+   "task_tokens.py": "bdfb384393032bd939a70c4e0032004c93ed915b"
+  },
+  "scripts_tree": "1559f8a3af1223fcd2489e56f5cc7112be8719bf"
+ }
+}

@@ -6,6 +6,7 @@
 //! Only names that exist before the fix are used, so this file also compiles
 //! against the commit it must fail on.
 
+use std::fmt::Debug;
 use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +15,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::task::JoinHandle;
 use usearch::ScalarKind;
 
 use super::super::store_config::VectorQuant;
@@ -31,10 +33,12 @@ const DEADLINE: Duration = Duration::from_secs(120);
 enum Event {
     /// A thread is inside usearch and holds a search slot.
     Inside,
-    /// A query returned `Pending` on its first poll.
+    /// A poll of a query returned `Pending`; one event for each such poll.
     Waiting,
     /// A query finished.
     Done(Result<(), String>),
+    /// The repair ended, with this result.
+    Repaired(String),
 }
 
 struct Gate {
@@ -51,14 +55,17 @@ impl Gate {
         if !self.shut.load(Ordering::Acquire) {
             return;
         }
-        let mut guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
-        if !self.shut.load(Ordering::Acquire) {
-            return;
-        }
-        let _ = self.events.send(Event::Inside);
-        while self.shut.load(Ordering::Acquire) {
-            guard = self.opened.wait(guard).unwrap_or_else(|p| p.into_inner());
-        }
+        // #14095: free the runtime worker; its next task may own the tombstones mutex.
+        tokio::task::block_in_place(|| {
+            let mut guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+            if !self.shut.load(Ordering::Acquire) {
+                return;
+            }
+            let _ = self.events.send(Event::Inside);
+            while self.shut.load(Ordering::Acquire) {
+                guard = self.opened.wait(guard).unwrap_or_else(|p| p.into_inner());
+            }
+        });
     }
 }
 
@@ -97,30 +104,60 @@ impl Latch {
             .ok_or_else(|| "event channel closed".to_string())
     }
 
-    /// Wait until `n` more threads hold a slot; a finished query is an error,
-    /// because none can finish while the gate is shut.
-    async fn inside(&mut self, n: usize) -> Result<(), String> {
-        let mut seen = 0;
-        while seen < n {
-            match self.event().await? {
-                Event::Inside => seen += 1,
-                Event::Waiting => {}
-                Event::Done(result) => return Err(format!("{seen} of {n} inside: {result:?}")),
-            }
+    /// Wait until `n` more threads hold a slot and each of the `started` ones
+    /// is inside or waits. A finished query or repair is an error, because
+    /// none can finish while the gate is shut.
+    async fn inside(&mut self, phase: &str, n: usize, started: usize) -> Result<(), String> {
+        let (mut seen, mut waiting) = (0, 0);
+        while seen < n || seen + waiting < started {
+            let why = match self.event().await {
+                Ok(Event::Inside) => {
+                    seen += 1;
+                    continue;
+                }
+                Ok(Event::Waiting) => {
+                    waiting += 1;
+                    continue;
+                }
+                Ok(Event::Done(result)) => format!("a query ended: {result:?}"),
+                Ok(Event::Repaired(end)) => format!("the repair ended: {end}"),
+                Err(e) => e,
+            };
+            return Err(format!(
+                "{phase}: {seen} of {n} inside, {waiting} waited, {started} started: {why}"
+            ));
         }
         Ok(())
     }
 
     /// Wait until `n` queries have finished; the first failed one is the error.
-    async fn finished(&mut self, n: usize) -> Result<(), String> {
+    async fn finished(&mut self, phase: &str, n: usize) -> Result<(), String> {
         let mut seen = 0;
         while seen < n {
-            if let Event::Done(result) = self.event().await? {
-                result?;
-                seen += 1;
-            }
+            let why = match self.event().await {
+                Ok(Event::Done(Ok(()))) => {
+                    seen += 1;
+                    continue;
+                }
+                Ok(Event::Done(Err(e))) | Err(e) => e,
+                Ok(_) => continue,
+            };
+            return Err(format!("{phase}: {seen} of {n} finished: {why}"));
         }
         Ok(())
+    }
+
+    /// Run `work`, a repair, and report its end, a panic included.
+    fn repair<T: Debug + Send + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> JoinHandle<T> {
+        let events = self.gate.events.clone();
+        tokio::spawn(async move {
+            let end = tokio::spawn(work).await;
+            let _ = events.send(Event::Repaired(format!("{end:?}")));
+            end.expect("the repair panicked")
+        })
     }
 
     /// Make every distance computation of the live graph pass the gate.
@@ -224,6 +261,21 @@ async fn poll_once<F: Future + Unpin>(future: &mut F) -> Poll<F::Output> {
     std::future::poll_fn(|cx| Poll::Ready(std::pin::Pin::new(&mut *future).poll(cx))).await
 }
 
+/// Run `future` and report each of its polls that has to wait.
+async fn report_waits<F: Future + Unpin>(
+    mut future: F,
+    events: &UnboundedSender<Event>,
+) -> F::Output {
+    std::future::poll_fn(|cx| {
+        let polled = std::pin::Pin::new(&mut future).poll(cx);
+        if polled.is_pending() {
+            let _ = events.send(Event::Waiting);
+        }
+        polled
+    })
+    .await
+}
+
 /// Repair the open build of `store`, then mark it due again. The graph does
 /// not change in between, so the first sweep of the next repair finds every
 /// key and is its last one.
@@ -236,6 +288,9 @@ async fn leave_one_clean_sweep(store: &UsearchStore) {
 /// #14095: the sweep of a build end and a query load far above the CPU count
 /// (a raised `TRUSTY_MAX_CONCURRENT_REQUESTS`) use usearch at the same time.
 /// Red without the fix: a query fails with "No available threads to lock".
+/// Red too without the admission limit: the gate opens only when every query
+/// is inside usearch or waits for admission, so none can come late and miss
+/// the full pool.
 #[test]
 fn a_sweep_and_a_raised_query_load_fit_the_search_slots() {
     let queries = 3 * most_queries();
@@ -254,30 +309,28 @@ fn a_sweep_and_a_raised_query_load_fit_the_search_slots() {
         latch.shut();
         let repair = {
             let store = Arc::clone(&store);
-            tokio::spawn(async move { store.finish_build(no_fault()).await })
+            latch.repair(async move { store.finish_build(no_fault()).await })
         };
-        latch.inside(sweep_threads()).await?;
+        latch.inside("sweep", sweep_threads(), 0).await?;
+        // Every query first queues here, so after the release each one makes
+        // exactly one more event while the gate is shut.
+        let queued = store.tombstones.lock().await;
         for query in points.into_iter().take(queries) {
             let (store, events) = (Arc::clone(&store), latch.gate.events.clone());
             tokio::spawn(async move {
-                let mut search = store.search(&query, 10);
-                let result = match poll_once(&mut search).await {
-                    Poll::Ready(result) => result,
-                    Poll::Pending => {
-                        let _ = events.send(Event::Waiting);
-                        search.await
-                    }
-                };
+                let result = report_waits(store.search(&query, 10), &events).await;
                 let result = result.map(drop).map_err(|e| format!("{e:#}"));
                 let _ = events.send(Event::Done(result));
             });
         }
-        latch.inside(most_queries()).await?;
+        latch.inside("tombstones", 0, queries).await?;
+        drop(queued);
+        latch.inside("queries", most_queries(), queries).await?;
         latch.open();
-        latch.finished(queries).await?;
+        latch.finished("gate open", queries).await?;
         let report = tokio::time::timeout(DEADLINE, repair)
             .await
-            .map_err(|_| "the repair did not end".to_string())?
+            .map_err(|_| "repair end: 0 of 1 ended before the deadline".to_string())?
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("{e:#}"))?;
         report.map(drop).ok_or_else(|| "no repair ran".to_string())
@@ -304,10 +357,14 @@ async fn check_slots(store: &UsearchStore, after: &str) {
             let _ = gate.events.send(Event::Done(result));
         });
     }
-    let held = latch.inside(threads).await;
+    let held = latch.inside("slots", threads, 0).await;
     assert_eq!(held, Ok(()), "after {after}");
     latch.open();
-    assert_eq!(latch.finished(threads).await, Ok(()), "after {after}");
+    assert_eq!(
+        latch.finished("gate open", threads).await,
+        Ok(()),
+        "after {after}"
+    );
 }
 
 /// #14095: each path that reserves, loads, maps, rebuilds or swaps the graph
@@ -389,10 +446,10 @@ async fn a_write_during_the_last_sweep_keeps_the_repair_due() {
         latch.shut();
         let repair = {
             let store = Arc::clone(&store);
-            tokio::spawn(async move { store.repair_in_place(no_fault()).await })
+            latch.repair(async move { store.repair_in_place(no_fault()).await })
         };
         // The sweep has copied its keys and holds the graph for one slice.
-        latch.inside(1).await.expect("the sweep runs");
+        latch.inside("sweep", 1, 0).await.expect("the sweep runs");
         let late = items(&points, n);
         let mut write = store.upsert_batch(&late);
         assert!(
@@ -441,9 +498,12 @@ async fn a_resumed_pass_that_overlaps_the_load_repair_is_repaired_at_its_end() {
     latch.shut();
     let heal = {
         let store = Arc::clone(&store);
-        tokio::spawn(async move { store.heal_on_load(&|| false).await })
+        latch.repair(async move { store.heal_on_load(&|| false).await })
     };
-    latch.inside(1).await.expect("the load repair runs");
+    latch
+        .inside("load repair", 1, 0)
+        .await
+        .expect("the load repair runs");
     let last_wave = items(&points, N);
     let mut write = store.upsert_batch(&last_wave);
     assert!(

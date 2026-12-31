@@ -38,6 +38,7 @@ WRITES = [
     ("POST", BASE + "/threads"),
     ("POST", THREAD + "/name"),
     ("POST", THREAD + "/project"),
+    *(("POST", f"{THREAD}/project/{action}") for action in ("accept", "dismiss", "unlink")),  # #14797
     ("POST", THREAD + "/delete"),
     ("POST", THREAD + "/feedback"),
     ("POST", f"{THREAD}/turns/{TURN}/request/answer"),  # #14331: owner decision, a phone may answer

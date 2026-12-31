@@ -1546,3 +1546,41 @@ async fn boot_reconcile_delta_indexes_a_windows_1252_pascal_source() {
         "a non-UTF-8 .rs is still skipped"
     );
 }
+
+/// #14864: a minified JS file in the boot-reconcile delta is skipped, as the
+/// full reindex skips it, and the SHA is still stamped. A readable JS file in
+/// the same delta is indexed. Fails with `apply_delta` indexing minified content.
+#[tokio::test]
+#[serial_test::parallel]
+async fn boot_reconcile_delta_skips_minified_content() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonical root");
+    std::fs::create_dir_all(root.join("src")).expect("mkdir");
+    let minified: String = (0..40)
+        .map(|i| format!("function m{i}(a){{return a+{i}}}"))
+        .collect();
+    std::fs::write(root.join("src/packed.js"), minified).expect("write minified");
+    let app = "function app(a) {\n  return a;\n}\n";
+    std::fs::write(root.join("src/app.js"), app).expect("write js");
+    let indexer = Arc::new(RwLock::new(crate::core::CodeIndexer::new(
+        "min-14864",
+        &root,
+    )));
+    let handle = Arc::new(crate::core::registry::IndexHandle::bare(
+        crate::core::registry::IndexId::new("min-14864"),
+        Arc::clone(&indexer),
+        root.clone(),
+    ));
+
+    let delta = vec!["src/packed.js".to_string(), "src/app.js".to_string()];
+    assert!(apply_delta(&handle, "min-14864", &delta, "sha-14864").await);
+    let idx = indexer.read().await;
+    assert!(
+        !idx.chunk_ids_for_file("src/app.js").await.is_empty(),
+        "a readable .js must be indexed"
+    );
+    assert!(
+        idx.chunk_ids_for_file("src/packed.js").await.is_empty(),
+        "a minified .js must be skipped"
+    );
+}

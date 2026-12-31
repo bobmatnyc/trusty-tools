@@ -36,8 +36,8 @@ private final class SettingsPreviewTransport: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(AssetTab.allCases.map(\.rawValue), ["Assistants", "Projects", "Threads", "Media"])
         XCTAssertEqual(AssistantSection.available.map(\.rawValue),
                        ["Instructions", "Channels", "Connectors", "Hooks", "Skills", "Memory"])
-        XCTAssertEqual(AssistantSection.available.filter { $0.subtitle == "Not available" },
-                       [.instructions, .channels, .connectors, .skills, .memory])
+        XCTAssertEqual(AssistantSection.available.filter { $0.source == .notServed },
+                       [.instructions, .channels, .connectors, .skills])
         if let path = ProcessInfo.processInfo.environment["TA_SETTINGS_PREVIEW"] {
             let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: image)

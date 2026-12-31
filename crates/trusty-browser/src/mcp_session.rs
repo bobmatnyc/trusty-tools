@@ -92,7 +92,8 @@ fn slow_reply(op: &str) -> Option<Duration> {
     match op {
         "page_timing" => Some(TIMING_TIMEOUT), // #13486: answers after its observation window.
         "page_capture_network" => Some(CAPTURE_TIMEOUT), // #13580
-        crate::headers::OP => Some(HEADERS_TIMEOUT), // #14102
+        crate::pages_console::OP => Some(TIMING_TIMEOUT), // #11213: also after a window of at most 30 s.
+        crate::headers::OP => Some(HEADERS_TIMEOUT),      // #14102
         "select" | "close_tab" | "close_orphans" => Some(TAKEOVER_TIMEOUT), // #14102
         _ => None,
     }

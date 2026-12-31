@@ -98,10 +98,10 @@ fn a_typed_yes_as_the_window_sends_it_grants() {
     assert_eq!(answer.map(|ok| ok.id), Ok(id), "the logged yes");
 }
 
-/// REGRESSION (#14560): the same yes on the console's owner channel grants
-/// after exactly one presence answer, never without it.
+/// REGRESSION (#14560): the same yes on the console's owner channel grants.
+/// #13321: a mail now needs no presence answer, so no prompt is shown.
 #[test]
-fn a_chat_owner_yes_as_the_window_sends_it_asks_for_presence_once() {
+fn a_chat_owner_yes_as_the_window_sends_it_grants_with_no_prompt() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
     let fake = FakeTouchId::granted();
@@ -110,7 +110,7 @@ fn a_chat_owner_yes_as_the_window_sends_it_asks_for_presence_once() {
     let yes = ctx(&home, AskOrigin::ChatOwner, Some(&as_window_sends("yes")));
     let answer = permission(&yes, MAIL, &id, &mail());
     assert_eq!(answer.map(|ok| ok.id), Ok(id));
-    assert_eq!(fake.asked().len(), 1);
+    assert!(fake.asked().is_empty(), "{:?}", fake.asked());
 }
 
 /// Another reply with the window's notes is refused, and nothing is used up:

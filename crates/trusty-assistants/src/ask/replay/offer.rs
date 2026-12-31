@@ -8,7 +8,8 @@
 //! the schemas and drops every tool. An MCP tool's schema comes from the
 //! server's own definition compiled into this binary ([`definitions`]), so no
 //! server starts; the tools of a server without one are named in `missing`.
-//! It reads files only: no credential store, no process, no connection.
+//! It reads files only: no credential store and no process; its one connection
+//! asks trusty-memory which folder it serves, for the palace check (#13892).
 //! Test: `super::super::tests::replay_tools_tests` — the whole module.
 
 use std::collections::BTreeMap;

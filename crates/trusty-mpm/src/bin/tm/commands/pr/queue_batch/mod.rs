@@ -14,6 +14,8 @@ mod facts;
 mod input;
 mod replay;
 pub(crate) mod rollup;
+// #14782: the merge gate checks record shas with the selector's rule.
+pub(crate) use self::input::is_full_sha;
 mod select;
 mod trial;
 

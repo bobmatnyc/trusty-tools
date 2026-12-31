@@ -43,7 +43,9 @@ pub(super) struct Entry {
 }
 
 /// Is `s` a full, lowercase hex sha?
-pub(super) fn is_full_sha(s: &str) -> bool {
+///
+/// #14782: the merge gate reads batch records with the same rule.
+pub(crate) fn is_full_sha(s: &str) -> bool {
     s.len() == 40
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))

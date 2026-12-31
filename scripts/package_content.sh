@@ -44,7 +44,8 @@
 #   A relative --out-dir or --source-root resolves against the caller's cwd.
 #
 # Exit: 0 bundle written; 1 a source directory is missing, empty, or holds a
-#   non-regular file, or two sources collide; 2 bad arguments.
+#   non-regular file, or two sources collide; 2 bad arguments, or sparse
+#   checkout left files out of the tree to package (nothing is written).
 #
 # Test: scripts/package_content_selftest.sh
 #
@@ -123,6 +124,11 @@ abs_path() {
 }
 OUT_DIR="$(abs_path "$OUT_DIR")"
 [ -z "$SOURCE_ROOT_ARG" ] || SOURCE_ROOT="$(abs_path "$SOURCE_ROOT_ARG")"
+
+# #14249: the checkout that the bundle is read from must be full.
+READ_ROOT="$REPO_ROOT"
+[ ! -d "$SOURCE_ROOT" ] || READ_ROOT="$SOURCE_ROOT"
+bash "$REPO_ROOT/scripts/lib/require_full.sh" "$READ_ROOT" || exit 2
 
 # Build the source list as <destination>=<path> lines. A relative table path
 # (and DEFAULT_SOURCE_ROOT) resolves against the repo root, not the caller's

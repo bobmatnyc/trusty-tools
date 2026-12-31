@@ -4,7 +4,7 @@ const badge = $("badge");
 // #14662: Chrome loads this file fresh, but after an upgrade it can still run the worker code it kept. The same id
 //   stands in worker.js; a `status` answer with another id, or none (0.2.3), comes from older code.
 // Test: tests/js/assets_status.test.mjs `CODE_ID in worker.js and setup.js is the hash of the extension files`.
-const CODE_ID = "183d0b0027cc1d2d";
+const CODE_ID = "d3d7fce5fdba479f";
 let olderCode = false;
 // #11239 owner ruling 03:37Z: one Connect click, no code. The worker pairs the profile when needed and asks
 // the broker for a standing profile grant; Disconnect revokes it at once. Contract "Popup states".

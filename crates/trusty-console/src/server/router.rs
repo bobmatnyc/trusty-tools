@@ -272,6 +272,11 @@ fn build_router_inner(
             "/api/console/disk/worktrees/{id}",
             get(crate::routes::disk::worktree_handler),
         )
+        // #11038: the Savings view's READ-ONLY trend, through the same bridge.
+        .route(
+            "/api/console/savings",
+            get(crate::routes::savings::trend_handler),
+        )
         // #1220 Config tab: read/write the `~/.trusty-tools/trusty-mpm/config.yaml`
         // convention via the trusty-mpm `config_read` / `config_write` MCP tools.
         // The POST is a state-changing write; the router-wide origin guard

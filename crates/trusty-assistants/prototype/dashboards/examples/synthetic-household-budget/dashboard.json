@@ -1,0 +1,105 @@
+{
+  "title": "Household budget (synthetic example)",
+  "notice": "SYNTHETIC - not real data",
+  "sections": [
+    {
+      "title": "This month",
+      "fields": [
+        {
+          "name": "Income",
+          "source": "data/month.json",
+          "path": "income.total",
+          "unit": "USD",
+          "max_age_days": 45,
+          "date_path": "as_of"
+        },
+        {
+          "name": "Rent",
+          "source": "data/month.json",
+          "path": "spending.rent",
+          "unit": "USD",
+          "max_age_days": 45,
+          "date_path": "as_of"
+        },
+        {
+          "name": "Groceries",
+          "source": "data/month.json",
+          "path": "spending.groceries",
+          "unit": "USD",
+          "max_age_days": 45,
+          "date_path": "as_of"
+        },
+        {
+          "name": "Transport",
+          "source": "data/month.json",
+          "path": "spending.transport",
+          "unit": "USD",
+          "max_age_days": 45,
+          "date_path": "as_of"
+        },
+        {
+          "name": "Saved",
+          "source": "data/month.json",
+          "path": "saved",
+          "unit": "USD",
+          "max_age_days": 45,
+          "date_path": "as_of"
+        }
+      ]
+    },
+    {
+      "title": "Bills",
+      "fields": [
+        {
+          "name": "Electricity",
+          "source": "data/utilities.json",
+          "path": "electricity",
+          "unit": "USD",
+          "max_age_days": 60,
+          "date_path": "as_of"
+        },
+        {
+          "name": "Water",
+          "source": "data/water.json",
+          "path": "amount",
+          "unit": "USD",
+          "max_age_days": 100
+        }
+      ]
+    },
+    {
+      "title": "Spending by month",
+      "table": {
+        "source": "data/envelopes.csv",
+        "max_age_days": 45,
+        "date_path": "-1.month",
+        "columns": [
+          {
+            "name": "Month to",
+            "key": "month"
+          },
+          {
+            "name": "Groceries",
+            "key": "groceries"
+          },
+          {
+            "name": "Dining",
+            "key": "dining"
+          },
+          {
+            "name": "Transport",
+            "key": "transport"
+          },
+          {
+            "name": "Gifts",
+            "key": "gifts"
+          },
+          {
+            "name": "Note",
+            "key": "note"
+          }
+        ]
+      }
+    }
+  ]
+}

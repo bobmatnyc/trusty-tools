@@ -16,7 +16,8 @@
 //! - `run` — [`run_daemon`], the `ta ask-daemon` body;
 //! - `status` — [`query_status`]: the build a running daemon reports (#13064);
 //! - `turn_timing` — the one `ask turn timing:` line per ask (#13441);
-//! - `activity` — the opt-in model and tool step lines of a turn (#14098).
+//! - `activity` — the opt-in model and tool step lines of a turn (#14098);
+//! - `log_rotation` — the daemon rotates its own stderr log (#12745).
 //!
 //! Wire protocol: one connection carries one ask. The client writes one
 //! newline-terminated [`AskRequest`] and keeps its write half OPEN; the daemon
@@ -34,6 +35,7 @@
 pub mod activity;
 mod backlog;
 mod client;
+mod log_rotation;
 mod run;
 mod server;
 mod status;
@@ -387,6 +389,11 @@ pub enum AskDaemonError {
     /// The trusty-agents data directory could not be resolved.
     #[error("cannot resolve the trusty-agents data directory: {0}")]
     DataDir(String),
+
+    /// #14745: the instance's engine cannot be built (an undefined declared
+    /// AWS profile, an agent config that does not load); nothing is bound.
+    #[error("the ask engine for `{id}` cannot start, so nothing is served: {reason}")]
+    EngineStart { id: String, reason: String },
 
     /// The daemon could not bind its socket. Never retried unhardened.
     #[error("cannot bind the ask socket {}: {source}", socket.display())]

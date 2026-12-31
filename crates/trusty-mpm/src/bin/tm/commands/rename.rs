@@ -96,7 +96,9 @@ async fn resolve_in_session_rename_target(
     session_id: &str,
     current_pane_id: Option<&str>,
 ) -> Result<trusty_mpm::client::ManagedSessionSummary, String> {
-    let record = crate::commands::managed_route::resolve_managed_summary(daemon, session_id).await;
+    let record = crate::commands::managed_route::resolve_managed_summary(daemon, session_id)
+        .await
+        .map_err(|e| e.to_string())?;
     let record_pane_id = record.as_ref().and_then(|r| r.pane_id.as_deref());
     confirm_rename_target_pane(session_id, current_pane_id, record_pane_id)?;
     // `confirm_rename_target_pane` only returns `Ok` when `record_pane_id` was
@@ -135,7 +137,7 @@ pub(crate) async fn session_rename(
             // Explicit target: no ambiguity from the env var, resolve normally.
             let target = arg1;
             let Some(id) =
-                crate::commands::managed_route::resolve_managed_match(daemon, &target).await
+                crate::commands::managed_route::resolve_managed_match(daemon, &target).await?
             else {
                 // #11090: a `tm launch` session is a legacy record, not managed.
                 let msg = legacy_rename_request(daemon, &target, new_name).await?;

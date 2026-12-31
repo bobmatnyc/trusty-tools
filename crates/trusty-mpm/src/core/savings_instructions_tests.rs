@@ -126,16 +126,17 @@ fn instruction_compression_row_names_its_model_source() {
     );
 }
 
-/// Why (#6958): a model the shared price table does not know must decline the
-/// row, never substitute a guessed rate. A fabricated price is worse than no
-/// figure — it is a figure the operator would act on.
+/// Why (#6958): a model the shared price table does not know never takes a
+/// guessed rate. #11034: its row keeps the tokens and says the cost is unknown.
 /// Test: itself.
 #[test]
-fn no_row_when_the_model_cannot_be_priced() {
-    assert!(
-        instruction_compression_row("sess-a", 60_000, 20_000, || None).is_none(),
-        "an unpriceable model must write no row"
-    );
+fn a_model_without_a_certain_price_marks_the_cost_unknown() {
+    // #11034 AC4: 40,000 B folded is 10,000 tokens, kept with no money claimed.
+    let row = instruction_compression_row("sess-a", 60_000, 20_000, || None).expect("a row");
+    assert_eq!((row.tokens_saved, row.tokens_before), (10_000, 15_000));
+    assert_eq!(row.cost_saved_usd, 0.0);
+    let json = serde_json::to_value(&row).expect("json");
+    assert_eq!(json["cost_unknown"], true, "{json}");
     assert!(
         instruction_compression_row("sess-a", 60_000, 20_000, || Some(("m".into(), 0.0))).is_none(),
         "a zero rate must write no row"

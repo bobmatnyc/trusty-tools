@@ -32,9 +32,9 @@ below.
 trusty-mpm runs your coding sessions and keeps them going. Three releases
 come before 2.0.0: one that makes the base lean and dependable, one for
 secrets, and one that records every event on one event bus. 2.0.0 then adds
-an architect that looks after all of your projects for you. Three releases
-follow it: correct savings figures, bug fixes, and then the remaining
-features.
+an architect that looks after all of your projects for you. Four releases
+follow it: correct savings figures, bug fixes, the remaining features, and
+then architect clustering.
 
 The standing rule for trusty-mpm minor numbers: even releases carry features,
 odd releases carry bug fixes. It governs the minor number only; patch numbers
@@ -50,6 +50,7 @@ follow `TICKETING.md`. trusty-mpm 1.8.0 shipped on 2026-10-10 and 2.0.0 on
 | 5 | trusty-mpm 2.2.0 | Correct savings figures: compression counts, one savings ledger, a savings trend and Claude prices; every live session on the dashboard; the work already merged for 2.1.0 |
 | 6 | trusty-mpm 2.3.0 | Bug fixes |
 | 7 | trusty-mpm 2.4.0 | Features: more runtimes, the rest of the dashboard, typed secrets, Architect chat, Claude Code mods, more compression, subagent response budgets, Claude Code hooks in trusty-code and Kani proofs |
+| 8 | trusty-mpm 2.6.0 | Planned: architect clustering, so Architects on more than one machine work together as a group on the same projects |
 
 **There is no 2.1.0 release.** The number is skipped: trusty-mpm goes from
 2.0.0 to 2.2.0. Work already merged for 2.1.0 ships in 2.2.0. Open bug fixes
@@ -124,6 +125,10 @@ the change of the `task_ref_mode` default to refuse
 ([#13308](https://github.com/bobmatnyc/trusty-tools/issues/13308)) and the
 trusty-code micro mode
 ([#13775](https://github.com/bobmatnyc/trusty-tools/issues/13775)).
+
+**8. trusty-mpm 2.6.0 — architect clustering.** This release is planned.
+Architects on more than one machine work together as a group on the same
+projects. The requirements follow after the design.
 
 ## What 2.0.0 brings
 
@@ -424,7 +429,7 @@ run on the Linux build host, on demand, and not in CI.
 
 ### Claude Code mods (release 7, trusty-mpm 2.4.0)
 
-Part of the last release in the plan, after the architect (2.0.0) and
+Part of release 7 in the plan, after the architect (2.0.0) and
 releases 2.2.0 and 2.3.0. Tracked in
 [#13824](https://github.com/bobmatnyc/trusty-tools/issues/13824). Claude Code 2.1.287 adds mods: plugin code that runs inside the
 session, sees each tool call and turn as it happens, and can draw a band or

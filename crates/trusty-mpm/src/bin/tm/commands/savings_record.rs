@@ -89,7 +89,11 @@ pub(crate) fn record(
                 None => {
                     let model =
                         price(session_id.as_str()).context("could not price the read row")?;
-                    (model.input_per_million, model.source)
+                    // #11034: a model can have no rate; a read without one is refused.
+                    let rate = model
+                        .input_per_million
+                        .with_context(|| format!("no input price for model {:?}", model.id))?;
+                    (rate, model.source)
                 }
             };
             read_row(&ReadMeasure {

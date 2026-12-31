@@ -133,6 +133,7 @@ pub(crate) fn record_to_summary(r: &SessionRecord) -> SessionSummary {
         conversation_lost: r.conversation.lost.clone(), // #14511
         deliverable_id: r.deliverable_id.map(|id| id.to_string()),
         pane_id: r.pane_id.clone(),
+        tmux_socket: r.tmux_socket.clone(), // #14104
         injection_status: injection_status_wire(r.injection_status),
         unresumable: false,
         stale_assets: false,
@@ -394,6 +395,7 @@ pub(super) fn tombstone_summary(slot: u32) -> SessionSummary {
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,
+        tmux_socket: None,
         injection_status: None,
         unresumable: false,
         stale_assets: false,

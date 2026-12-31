@@ -283,6 +283,17 @@ class ResultTests(DeviceCase):
         self.assertEqual((turn["state"], turn["reply"]), ("done", "You have two meetings."))
         self.assertEqual(self.call(f"/api/assistants/izzie/threads/{tid}")[1]["name"], "Afternoon plans")
 
+    # See #13169 criterion 2
+    def test_a_device_turn_makes_no_console_call_and_adds_only_the_turn_log(self) -> None:
+        # Memory is written only inside a console ask; a device turn makes no console call at all.
+        before = set(self.home.rglob("*"))
+        with mock.patch.object(console_backend.ConsoleBackend, "_call",
+                               side_effect=console_backend.BackendError("no console in this test")) as call:
+            _, d = self.begin()
+            self.assertEqual(self.result(d["turn_id"], converse("Two meetings."))[0], 200)
+        self.assertEqual(call.call_count, 0, call.call_args_list)
+        self.assertEqual(set(self.home.rglob("*")) - before, {self.home / device_prompt.TURN_LOG})
+
     def test_the_reply_is_the_stored_display_text_without_a_request_fence(self) -> None:
         _, d = self.begin()
         fence = '```ta-request\n{"id": "r1", "question": "Which day?", "fields": [{"name": "day", "label": "Day", "kind": "text", "required": true}]}\n```'

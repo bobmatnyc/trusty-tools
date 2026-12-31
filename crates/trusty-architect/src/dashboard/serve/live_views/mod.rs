@@ -59,7 +59,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use super::annotated::{AnnotatingViews, Refresher, load_ledger};
+use super::annotated::{AnnotatingViews, Refresher, load_ledger_at};
 use super::seam::{Attachment, Exchange, OwnRoute, PaneOutcome, ViewError, Views};
 use super::{Dashboard, DiskSwr, ProjectsFn, ServeError, ServeOptions};
 use crate::architect_config::ConfigError;
@@ -435,8 +435,9 @@ impl Views for LiveViews {
 /// the production views read (#12717 step 4).
 /// What: [`AnnotatingViews::open`] over `live`, with the ledgers from
 /// `dashboard_il.discover` (`task_movement.ledger_dirs`), `tasks.db` and tm's
-/// root from `src`, and the token ledger [`load_ledger`] opens over
-/// `src.env`, refreshed by a [`Refresher`] the views own (stopped and
+/// root from `src`, and the token ledger [`load_ledger_at`] opens over
+/// `src.env`, its state kept in `src.architect_root`'s own dashboard store,
+/// refreshed by a [`Refresher`] the views own (stopped and
 /// joined when they drop). `names` is the session registry under
 /// `src.env`, `shares` its 60 s cached fold of the ledger's 7-day
 /// session share (`shares.rs`); `on_adjust` stays empty.
@@ -470,7 +471,12 @@ pub fn production_views(
     });
     // #13508: `movement.tokens` from the transcript ledger the Python server
     // builds; only an unresolvable transcript base leaves `tokens: null`.
-    let tokens = load_ledger(&*src.env, Arc::clone(&src.clock));
+    // The state survives a restart, in the Rust-owned store.
+    let tokens = load_ledger_at(
+        &*src.env,
+        Arc::clone(&src.clock),
+        Some(src.architect_root.as_path()),
+    );
     // #13676: `token_shares` and `token_watch.session_names`, from the registry.
     let cache = Arc::new(shares::ShareCache::new(shares::registry_dir(&*src.env)));
     let (for_shares, for_names) = (Arc::clone(&cache), Arc::clone(&cache));
