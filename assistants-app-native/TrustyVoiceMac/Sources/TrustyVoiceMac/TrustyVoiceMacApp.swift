@@ -12,6 +12,7 @@ import VoiceMacCore
     private var focusWatcher: FocusWatcher?
     private var pane: Pane?
     private var full: FullWindow?
+    private var beta: BetaTesters?
     private var draftKeys: DraftKeys?
     private var recording: RecordingFile?
     private var status: NSStatusItem?
@@ -65,7 +66,9 @@ import VoiceMacCore
         focusWatcher = FocusWatcher(app: app)
         draftKeys = DraftKeys(app: app)
         pane = Pane(app: app, face: mini, openRecording: { recording.choose() }) { [permissions] in permissions.openSettings($0) }
-        full = FullWindow(app: app, file: recording.model, beta: BetaTesters(app: app, live: engines.live), presence: presence, menu: menu,
+        let beta = BetaTesters(app: app, live: engines.live)
+        self.beta = beta
+        full = FullWindow(app: app, file: recording.model, beta: beta, presence: presence, menu: menu,
                           openRecording: { recording.choose() }) { [permissions] in
             permissions.openSettings($0)
         }
@@ -183,7 +186,13 @@ import VoiceMacCore
             return .terminateCancel
         }
         recording?.model.quit()
-        return .terminateNow
+        // The controller has asked the conversation to end. The gateway should still hear of it.
+        guard let conversation = beta?.conversation, conversation.isRunning else { return .terminateNow }
+        Task {
+            await conversation.waitUntilFinished()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     /// The recording goes on meanwhile.

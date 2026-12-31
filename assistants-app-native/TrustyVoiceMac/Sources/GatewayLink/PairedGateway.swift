@@ -27,6 +27,7 @@ enum ApprovalGuard: Sendable {
     let cancelsRunningTurn = true
     func reply(to text: String) -> AsyncThrowingStream<String, any Error> { gateway.reply(to: text, guardedBy: approvalGuard) }
     func waitUntilIdle() async { await gateway.waitUntilIdle() }
+    func takeUnsent() -> String? { gateway.takeUnsent() }
 }
 
 /// Why: the conversation needs the assistant and Marin, and this app must hold no OpenAI key and no owner token.
@@ -41,6 +42,8 @@ enum ApprovalGuard: Sendable {
     /// Nobody reads the stream of a cancelled turn any more, so its uncertain end stays here.
     private var cancelProblem: LinkProblem?
     @ObservationIgnored private var turns: [UUID: Task<Void, Never>] = [:]
+    /// The words of the last turn, if it was cancelled before it was posted.
+    @ObservationIgnored private var unsent: String?
 
     public convenience init() {
         #if TEST_KEYS
@@ -147,6 +150,7 @@ enum ApprovalGuard: Sendable {
     func reply(to text: String, guardedBy approvalGuard: ApprovalGuard) -> AsyncThrowingStream<String, any Error> {
         let (stream, output) = AsyncThrowingStream.makeStream(of: String.self, throwing: (any Error).self)
         cancelProblem = nil
+        unsent = nil
         let id = UUID()
         let work = Task {
             defer { turns[id] = nil }
@@ -157,6 +161,7 @@ enum ApprovalGuard: Sendable {
                 let cause = error as? LinkError ?? .noAnswer
                 let problem = LinkProblem(cause)
                 if Task.isCancelled, cause.wasSent, cause != .stopped { cancelProblem = problem }
+                if Task.isCancelled, cause == .cancelledBeforeSending { unsent = text }
                 output.finish(throwing: problem)
             }
         }
@@ -168,6 +173,11 @@ enum ApprovalGuard: Sendable {
     func waitUntilIdle() async {
         // Each turn takes itself out before it ends. One that starts meanwhile is waited for too.
         while let work = turns.values.first { await work.value }
+    }
+
+    func takeUnsent() -> String? {
+        defer { unsent = nil }
+        return unsent
     }
 
     public func warmVoice() async { await link.warmVoice() }

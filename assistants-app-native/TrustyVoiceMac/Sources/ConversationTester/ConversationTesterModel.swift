@@ -178,12 +178,7 @@ struct ConversationLine: Identifiable, Equatable {
     private func end(_ why: TesterEnd) {
         guard isRunning, phase != .stopping else { return }
         stop()
-        note = switch why {
-        case .shortcut: "The dictation shortcut ended the conversation. Press it again to dictate."
-        case .fullClosed, .fullAway: "The conversation ended because this window was closed or out of sight."
-        case .asleep: "The conversation ended because the Mac slept or was locked."
-        case .quit: nil
-        }
+        note = why.sentence
     }
 
     private func take(_ event: ConversationEvent) {
@@ -342,22 +337,7 @@ struct ConversationLine: Identifiable, Equatable {
     }
 
     private func explain(_ error: ConversationError) {
-        // A Mac whose microphone and speaker do not fit together can also stay silent in place of an error.
-        if echo == .systemRemoval {
-            switch error {
-            case .voiceProcessingUnavailable, .listening(.noAudio), .listening(.microphoneDidNotStart):
-                needsEchoChoice = true
-                note = "The echo removal of macOS did not start, so the app could hear itself."
-                return
-            default: break
-            }
-        }
-        note = switch error {
-        case .listening(.microphonePermissionDenied): "Trusty Voice may not use the microphone. Allow it in System Settings, Privacy & Security."
-        case .listening(.speechPermissionDenied): "Trusty Voice may not use speech recognition. Allow it in System Settings, Privacy & Security."
-        case .listening(.onDeviceRecognitionUnavailable), .listening(.recognizerUnavailable):
-            "This Mac cannot recognize the language by itself now. Switch on Dictation in System Settings, Keyboard, and try again."
-        default: "The conversation ended. \(error.localizedDescription)"
-        }
+        needsEchoChoice = echo == .systemRemoval && error.canMeanNoEchoRemoval
+        note = needsEchoChoice ? ConversationTexts.echoChoice : error.sentence
     }
 }

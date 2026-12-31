@@ -4,6 +4,12 @@
 /// Test: `ConversationStateTests`
 public struct ConversationState: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
+        /// Paired, without a session. Touch ID opens one.
+        case locked
+        /// Touch ID, or the way to the gateway.
+        case connecting
+        /// The gateway no longer accepts this app.
+        case revoked
         case needsPairing, off, opening, listening, waiting, speaking, pausedByOtherApp, closing
         /// The conversation is over. One plain sentence says why.
         case error(String)
@@ -25,6 +31,8 @@ public struct ConversationState: Equatable, Sendable {
             /// The microphone probably heard the app.
             case ownVoice
             case notSent(reason: String)
+            /// Sent, and no whole answer came.
+            case noAnswer(reason: String)
             /// The connection failed during the sending.
             case notConfirmed
             /// An answer that the user stopped.
@@ -80,16 +88,28 @@ public struct ConversationState: Equatable, Sendable {
     /// False: no fingerprint is set up, the sensor cannot be reached, or it is locked.
     public var canUseTouchID = true
 
+    /// The page offers to remove the pairing.
+    public var isPaired = false
+    /// The echo removal of macOS did not start. The user decides how to go on.
+    public var offersEchoChoice = false
+    /// False: speaking over an answer does not stop it.
+    public var canInterrupt = true
+
     public init(phase: Phase = .off) { self.phase = phase }
 }
 
 /// What the user asks for in the view.
 public enum ConversationAction: Equatable, Sendable {
     case start, stop
+    /// Start again, after the echo removal of macOS did not start.
+    case startWithHeadphones, startWithoutInterruption
+    /// Touch ID, for a new session.
+    case unlock
+    case removePairing
     /// The pairing code or link, without spaces at its ends.
     case useCode(String)
     /// The user saw the address. Touch ID comes next.
     case pair
-    /// Back to the field for the code.
+    /// Back to the field for the code, or the end of a step that is under way.
     case cancelPairing
 }

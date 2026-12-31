@@ -11,6 +11,7 @@ public struct ConversationView: View {
     private let isPicture: Bool
     private let act: @MainActor (ConversationAction) -> Void
     @Environment(\.colorScheme) private var scheme
+    @State private var asksToRemove = false
 
     public init(state: ConversationState, act: @escaping @MainActor (ConversationAction) -> Void) {
         self.init(state: state, isPicture: false, act: act)
@@ -36,6 +37,12 @@ public struct ConversationView: View {
             case .pairing:
                 ConversationPage(isPicture: isPicture) {
                     ConversationPairing(state: state, isPicture: isPicture, colors: colors, act: act)
+                }
+            case .link:
+                ConversationPage(isPicture: isPicture) {
+                    keys(of: state.buttons)
+                    lastTurns
+                    revoke
                 }
             case .beforeStart: ConversationPage(isPicture: isPicture) { beforeStart }
             case .running: ConversationPage(isPicture: isPicture, followsEnd: true) { running }
@@ -92,13 +99,42 @@ public struct ConversationView: View {
         ForEach(state.linesBeforeStart, id: \.self) { line in
             ConversationPoint(text: Text(line))
         }
-        ConversationKey(button: .start, fill: colors.start, colors: colors) { act(.start) }
+        keys(of: state.buttons.filter { $0 != .removePairing })
+        lastTurns
+        keys(of: state.buttons.filter { $0 == .removePairing })
+        revoke
+    }
+
+    /// One below the other: beside each other they are too wide for the smallest page.
+    private func keys(of buttons: [ConversationButton]) -> some View {
+        ForEach(buttons, id: \.self) { button in
+            switch button {
+            case .start, .tryAgain: ConversationKey(button: button, fill: colors.start, colors: colors) { act(.start) }
+            case .unlock: ConversationKey(button: button, fill: colors.start, colors: colors) { act(.unlock) }
+            case .headphones:
+                ConversationKey(button: button, colors: colors) { act(.startWithHeadphones) }.help(ConversationTexts.headphonesHelp)
+            case .noInterruption: ConversationKey(button: button, colors: colors) { act(.startWithoutInterruption) }
+            case .cancelPairing: ConversationKey(button: button, colors: colors) { act(.cancelPairing) }
+            case .removePairing:
+                ConversationKey(button: button, colors: colors) { asksToRemove = true }
+                    .confirmationDialog(ConversationTexts.removeTitle, isPresented: $asksToRemove) {
+                        Button("Remove Pairing", role: .destructive) { act(.removePairing) }
+                    } message: { Text(PairingText.revoke) }
+            case .stop, .useCode, .pair: EmptyView()
+            }
+        }
+    }
+
+    @ViewBuilder private var lastTurns: some View {
         if !state.turns.isEmpty {
             Text(ConversationTexts.lastTitle).font(.headline).accessibilityAddTraits(.isHeader)
             Text(ConversationTexts.lastNote).font(.callout).foregroundStyle(colors.quiet.color)
                 .fixedSize(horizontal: false, vertical: true)
             turns
         }
+    }
+
+    private var revoke: some View {
         Text(ConversationTexts.revoke).font(.callout).foregroundStyle(colors.quiet.color)
             .fixedSize(horizontal: false, vertical: true)
     }

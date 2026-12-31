@@ -2,7 +2,7 @@ import Foundation
 
 /// The buttons of the conversation. There is one Start and one Stop.
 enum ConversationButton: Equatable, Sendable {
-    case start, stop, useCode, pair, cancelPairing
+    case start, stop, useCode, pair, cancelPairing, unlock, removePairing, tryAgain, headphones, noInterruption
 
     var title: String {
         switch self {
@@ -11,6 +11,11 @@ enum ConversationButton: Equatable, Sendable {
         case .useCode: "Continue"
         case .pair: "Pair with Touch ID"
         case .cancelPairing: "Cancel"
+        case .unlock: "Unlock with Touch ID"
+        case .removePairing: "Remove Pairing"
+        case .tryAgain: "Try Again"
+        case .headphones: "I Use Headphones"
+        case .noInterruption: "Go On Without Interruption"
         }
     }
 
@@ -18,8 +23,10 @@ enum ConversationButton: Equatable, Sendable {
         switch self {
         case .start: "mic.fill"
         case .stop: "stop.fill"
-        case .pair: "touchid"
-        case .useCode, .cancelPairing: nil
+        case .pair, .unlock: "touchid"
+        case .tryAgain: "arrow.clockwise"
+        case .headphones: "headphones"
+        case .useCode, .cancelPairing, .removePairing, .noInterruption: nil
         }
     }
 }
@@ -28,12 +35,13 @@ enum ConversationButton: Equatable, Sendable {
 /// What: the words, the buttons and the form of each state, apart from the drawing.
 /// Test: `ConversationStateTests`
 extension ConversationState {
-    enum Page: Equatable, Sendable { case pairing, beforeStart, running }
+    enum Page: Equatable, Sendable { case pairing, link, beforeStart, running }
 
     /// An open microphone always gets the page with Stop.
     var page: Page {
         switch phase {
         case .needsPairing: isMicrophoneOpen ? .running : .pairing
+        case .locked, .connecting, .revoked: isMicrophoneOpen ? .running : .link
         case .off, .error: isMicrophoneOpen ? .running : .beforeStart
         case .opening, .listening, .waiting, .speaking, .pausedByOtherApp, .closing: .running
         }
@@ -41,7 +49,13 @@ extension ConversationState {
 
     var buttons: [ConversationButton] {
         switch page {
-        case .beforeStart: [.start]
+        case .beforeStart: isPaired ? startButtons + [.removePairing] : startButtons
+        case .link:
+            switch phase {
+            case .connecting: [.cancelPairing]
+            case .locked where canUseTouchID: [.unlock, .removePairing]
+            default: [.removePairing]
+            }
         case .running: [.stop]
         case .pairing:
             switch pairing {
@@ -52,6 +66,8 @@ extension ConversationState {
         }
     }
 
+    private var startButtons: [ConversationButton] { offersEchoChoice ? [.tryAgain, .headphones, .noInterruption] : [.start] }
+
     /// As long as the microphone is open, Stop can be pressed again.
     var isStopEnabled: Bool { phase != .closing || isMicrophoneOpen }
 
@@ -60,6 +76,9 @@ extension ConversationState {
     var title: String {
         switch phase {
         case .needsPairing: "Not paired"
+        case .locked: "Locked"
+        case .connecting: "Connecting…"
+        case .revoked: "No longer accepted"
         case .off: "Off"
         case .opening: "Opening the microphone…"
         case .listening: "Listening"
@@ -75,11 +94,14 @@ extension ConversationState {
     var detail: String? {
         switch phase {
         case .needsPairing: page == .pairing ? pairingDetail : nil
+        case .locked: canUseTouchID ? "Unlock with Touch ID, then press Start." : ConversationTexts.noTouchID
+        case .connecting: "Touch ID comes first, then the way to your assistant."
+        case .revoked: "Trusty Assistants no longer accepts Trusty Voice. Remove the pairing, then pair again with a new link."
         case .off, .closing: nil
-        case .opening: "Speak when it says “Listening”. Touch ID may be asked for first."
+        case .opening: "Speak when it says “Listening”."
         case .listening: "Speak, then pause. The pause sends your words."
         case .waiting: "The assistant is working on its answer."
-        case .speaking: "Speak over it to stop the answer."
+        case .speaking: canInterrupt ? "Speak over it to stop the answer." : "Wait for its end, then speak. Speaking over it does nothing now."
         case .pausedByOtherApp: "What you say now is not sent."
         case .error(let sentence): Self.sentence(sentence)
         }
@@ -102,6 +124,9 @@ extension ConversationState {
     var symbol: String {
         switch phase {
         case .needsPairing: "link"
+        case .locked: "lock.fill"
+        case .connecting: "touchid"
+        case .revoked: "xmark.shield.fill"
         case .off: "power"
         case .opening, .closing: "hourglass"
         case .listening: "waveform"
@@ -163,6 +188,7 @@ extension ConversationState.Turn {
         case nil: nil
         case .ownVoice: "Not sent: this may be my own voice."
         case .notSent(let reason): ConversationState.sentence("Not sent. \(reason)")
+        case .noAnswer(let reason): ConversationState.sentence("Sent, but no whole answer came. \(reason)")
         case .notConfirmed:
             "Not confirmed: the connection failed while this was sent. The assistant may have it. It is not sent again. Look in Trusty Assistants before you repeat it."
         case .stopped: "Stopped before its end."
@@ -175,7 +201,7 @@ extension ConversationState.Turn {
     var markSymbol: String {
         switch mark {
         case .ownVoice, .notSent: "xmark.circle"
-        case .notConfirmed: "questionmark.circle"
+        case .notConfirmed, .noAnswer: "questionmark.circle"
         case .stopped: "stop.circle"
         case .marinUnavailable, .notSpokenToEnd, nil: "speaker.slash"
         }
@@ -211,6 +237,9 @@ enum ConversationTexts {
         }
         return "New conversations stop after \(amount), on all your devices together. A running conversation may finish."
     }
+    static let echoChoice = "The echo removal of macOS did not start, so the app could hear itself."
+    static let headphonesHelp = "The app does not remove its own voice. Without headphones it would hear itself."
+    static let removeTitle = "Remove the pairing from this Mac?"
     static let noTurns = "Your words and the answers are shown here."
     static let lastTitle = "Last conversation"
     static let lastNote = "Gone from here at the next Start or when you quit. The chat stays in Trusty Assistants."

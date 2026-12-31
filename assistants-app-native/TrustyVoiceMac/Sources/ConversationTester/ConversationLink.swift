@@ -17,6 +17,9 @@ import TrustyVoiceKit
     var cancelsRunningTurn: Bool { get }
     /// Returns when no turn is under way at the gateway, also none of another conversation: each one is finished, failed or its cancel is answered.
     func waitUntilIdle() async
+    /// The words of a turn that was cancelled before it was posted, once. Ask after `waitUntilIdle`: they are not lost, so they
+    /// belong to the next turn.
+    func takeUnsent() -> String?
 }
 
 /// Why: the view shows the pairing and the session, and tests play them.
