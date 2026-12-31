@@ -34,7 +34,7 @@ final class AssistantReplies: ReplySource {
 
     func reply(to text: String) async throws -> Reply {
         guard await link.phase != .unpaired else { throw LinkError.unpaired }
-        return Reply(text: try await link.ask(text))
+        return Reply(text: try await link.ask(text, marked: false))
     }
 
     @MainActor private func follow() {

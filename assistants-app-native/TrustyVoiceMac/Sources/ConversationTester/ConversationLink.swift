@@ -9,13 +9,13 @@ import TrustyVoiceKit
 /// Why: the rules of a conversation are tried without a gateway.
 /// What: one turn of the assistant for the words of one finished turn of the user. The stream gives the whole answer
 /// so far each time it grows, as Markdown, and finishes, or throws a `LinkProblem`. Ending the reading (a cancelled
-/// task) cancels the turn. The text is posted at most once, and marked as spoken (#14811).
+/// task) cancels the turn. The text is posted at most once. A short "yes" is never posted (#14811).
 /// Test: `GatewayTurnTests`
 @MainActor public protocol AssistantTurn: AnyObject, Sendable {
     func reply(to text: String) -> AsyncThrowingStream<String, any Error>
     /// True when a running turn can be cancelled, so speech over it ends the stale answer.
     var cancelsRunningTurn: Bool { get }
-    /// Returns when no turn is under way at the gateway: each one is finished, failed or its cancel is answered.
+    /// Returns when no turn is under way at the gateway, also none of another conversation: each one is finished, failed or its cancel is answered.
     func waitUntilIdle() async
 }
 
@@ -23,7 +23,7 @@ import TrustyVoiceKit
 /// What: this app as a paired device. All properties but `canUseTouchID` are observable. Only `pair` and `unlock` ask for Touch ID.
 /// Each step clears `problem` or sets it.
 /// Test: `GatewayPairingTests`
-@MainActor public protocol ConversationLink: AssistantTurn, Observable {
+@MainActor public protocol ConversationLink: AnyObject, Sendable, Observable {
     var state: LinkState { get }
     /// Why the last step failed, or what is not certain after a cancelled turn.
     var problem: LinkProblem? { get }
@@ -48,10 +48,11 @@ import TrustyVoiceKit
     /// Removes the key and the address of this app only. The gateway keeps the device until it is revoked there.
     func unpair()
 
-    /// #14811: call it before each start of a conversation, in the state `ready`, and start only when it returns. It asks
-    /// anew each time, for the assistant that gets the next turn. Throws a `SpokenTurnRefusal`, or `CancellationError`
-    /// after a cancel or a lock.
-    func requireSpokenTurns() async throws
+    /// #14811: call it once for each conversation, in the state `ready`, before the microphone opens. All turns of the
+    /// conversation go through the object that it returns. It asks anew whether the assistant can tell spoken turns from
+    /// typed ones, and the answer holds for this object to its end: the turns are marked as spoken, or only the check in
+    /// this app holds back a "yes". It sends no turn. Throws a `SpokenTurnRefusal`, or `CancellationError` after a cancel or a lock.
+    func openConversation() async throws -> any AssistantTurn
 
     /// Marin. One request for each part; a cancelled reading ends it. A failure is a `LinkProblem` with the reason, or
     /// `SpeechSourceError.timedOut`. There is no other voice behind it.
@@ -86,6 +87,7 @@ public struct LinkProblem: LocalizedError, Equatable, Sendable {
         case sent
     }
 
+    /// Without "Not sent.": that is `turn`, and the page writes it before this text.
     public let message: String
     public let turn: Turn
     /// The next turn would fail in the same way.
@@ -100,14 +102,10 @@ public struct LinkProblem: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? { message }
 }
 
-/// Why: #14811: a spoken "yes" must never approve an action, so the assistant must know which turns are spoken.
-/// What: why no conversation can start, with one sentence for each case. Only a clear yes of Trusty Assistants is none of these.
-/// Test: `onlyAClearYesAllowsAConversation`, `aFailedCheckIsNamed`, `eachSpokenRefusalHasOneSentence`
+/// Why: #14811: without a clear answer nobody knows how a spoken "yes" is held back.
+/// What: why no conversation can start, with one sentence for each case. An assistant that does not know the mark is no such case.
+/// Test: `anUnclearListStartsNothing`, `aFailedCheckIsNamed`, `eachSpokenRefusalHasOneSentence`
 public enum SpokenTurnRefusal: LocalizedError, Equatable, Sendable, CaseIterable {
-    /// The assistant answered and does not name the mark.
-    case needsUpdate
-    /// Nothing was said about the mark: the assistant does not run or did not answer, or Trusty Assistants is older than the question.
-    case noAnswer
     case unusableAnswer
     case unreachable
     case notPaired
@@ -117,8 +115,6 @@ public enum SpokenTurnRefusal: LocalizedError, Equatable, Sendable, CaseIterable
 
     public var errorDescription: String? {
         switch self {
-        case .needsUpdate: "Trusty Assistants must be updated first, because your assistant does not report that it can tell spoken turns from typed ones."
-        case .noAnswer: "Trusty Assistants did not say whether your assistant can tell spoken turns from typed ones, so check that the assistant is running and that Trusty Assistants is up to date."
         case .unusableAnswer: "Trusty Assistants did not say clearly whether it can tell spoken turns from typed ones, so no conversation can start now."
         case .unreachable: "The gateway of Trusty Assistants cannot be reached, so check the network and Tailscale."
         case .notPaired: "Trusty Voice is not paired with Trusty Assistants, so pair it before you start a conversation."

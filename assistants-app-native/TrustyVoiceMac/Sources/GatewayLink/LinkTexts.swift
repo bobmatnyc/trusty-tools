@@ -18,7 +18,7 @@ extension SpokenTurnRefusal {
 }
 
 extension LinkProblem {
-    /// Test: `eachProblemSaysWhatBecameOfTheTurn`
+    /// Test: `eachProblemSaysWhatBecameOfTheTurn`, `noTextRepeatsNotSent`
     init(_ error: LinkError) {
         let text: String? = switch error {
         case .notAPairingCode: "This is not a pairing link. Open Paired Devices in Trusty Assistants, make a new link and paste all of it. It starts with trustypair://."
@@ -30,11 +30,12 @@ extension LinkProblem {
         case .noBiometrics: PairingText.noTouchID
         case .keyUnusable: "The key of Trusty Voice cannot be used. If the fingerprints of this Mac were changed, remove the pairing and pair again."
         case .storage: "The pairing cannot be read, saved or removed in the Keychain now. Try again."
-        case .locked: "Not sent. Trusty Voice is not connected to your assistant. Unlock first."
+        case .locked: "Trusty Voice is not connected to your assistant. Unlock first."
         case .expired: "The session with your assistant has ended. Unlock to start a new one."
         case .connecting: "Trusty Voice is not connected yet. Finish that first."
-        case .unpaired: "Not sent. Trusty Voice is not paired with Trusty Assistants."
-        case .approval: "Not sent. Trusty Voice does not approve actions. Approve them in Trusty Assistants. To answer a question, say a full sentence."
+        case .unpaired: "Trusty Voice is not paired with Trusty Assistants."
+        case .approval: "Trusty Voice does not approve actions. Approve them in Trusty Assistants. To answer a question, say a full sentence."
+        case .notSent(let reason): reason
         default: nil
         }
         self.init(text ?? error.localizedDescription,

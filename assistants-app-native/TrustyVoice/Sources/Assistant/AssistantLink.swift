@@ -269,9 +269,10 @@ final class AssistantLink {
     /// Sends the text and returns the assistant's answer. Cancelling the calling task, or `cancelTurn`, also stops
     /// the assistant on the Mac. One turn at a time: the next one waits, also while the one before it is cancelled.
     /// `growing` gets the answer so far each time it grows.
-    /// #14811: `spoken` marks the turn, so the assistant takes no approval from it. A Mac that does not confirm the mark
-    /// gets a cancel and no stream. The iPhone app does not set it yet.
-    func ask(_ text: String, spoken: Bool = false, growing: AsyncThrowingStream<String, any Error>.Continuation? = nil) async throws -> String {
+    /// #14811: `marked` marks the turn as spoken, so the assistant takes no approval from it. A Mac that does not confirm the
+    /// mark gets a cancel and no stream. Without it only `SpokenApproval` stands between a spoken "yes" and an action, so it
+    /// has no default value. The iPhone app does not mark its turns yet.
+    func ask(_ text: String, marked: Bool, growing: AsyncThrowingStream<String, any Error>.Continuation? = nil) async throws -> String {
         guard !SpokenApproval.matches(text) else { throw LinkError.approval }
         guard let session else { throw notConnected }
         let id = UUID()
@@ -283,7 +284,7 @@ final class AssistantLink {
             } catch { throw LinkError.cancelledBeforeSending }
             // Never to another session than the one it was meant for.
             guard self.session === session else { throw notConnected }
-            return try await turn(text, spoken: spoken, session, growing)
+            return try await turn(text, spoken: marked, session, growing)
         }
         asks.append(Ask(id: id, task: task))
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
@@ -324,9 +325,9 @@ final class AssistantLink {
         }
     }
 
-    /// Why: #14811: no conversation may start with an assistant that does not know the mark of a spoken turn.
+    /// Why: #14811: a conversation marks its turns only for an assistant that knows the mark.
     /// What: asks the Mac anew, for the assistant that gets the next turn. The session ends as in `speak`.
-    /// Test: `onlyAClearYesAllowsAConversation`, `aFailedCheckIsNamed` of Trusty Voice for the Mac
+    /// Test: `aClearYesGivesTheGuardOfTheServer`, `aFailedCheckIsNamed` of Trusty Voice for the Mac
     func spokenMark() async throws -> SpokenMark {
         guard let session else { throw notConnected }
         do {
