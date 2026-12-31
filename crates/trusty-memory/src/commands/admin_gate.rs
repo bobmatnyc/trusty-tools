@@ -22,7 +22,7 @@
 //! headless recovery may need it is an owner decision. Its seam is
 //! `commands::admin_cli::run_admin`, after this check and before dispatch.
 //!
-//! Known limits (tm-trusty-tools signal report, ar-Tpk 2026-12-30):
+//! Known limits (signal report, refs #14699):
 //! - a process that detaches from its parent (re-parents to pid 1, or is run
 //!   through a tmux server, `launchctl` or `osascript`) leaves the agent's
 //!   tree, so the ancestry walk no longer sees Claude Code above it

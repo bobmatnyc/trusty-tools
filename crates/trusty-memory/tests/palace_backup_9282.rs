@@ -508,7 +508,7 @@ async fn palace_backup_refuses_dotdot_after_a_missing_component() {
 
 /// mm-T0q: the offline backup and restore moved to the operator-only admin
 /// binary, which refuses to run under an agent (a Claude Code ancestor or
-/// marker), so these CLI tests run in CI or on EVO, not from an agent shell.
+/// marker), so these CLI tests run in CI or on the Linux build host, not from an agent shell.
 fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_trusty-memory-admin"))
 }
@@ -993,7 +993,7 @@ fn stamped_tree(dir: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
 /// Catches: the check removed from `run_admin`, or moved after the dispatch:
 /// on this seeded palace the backup would then succeed and write a directory.
 /// Under an agent shell the ancestry check refuses first, so the marker path
-/// itself is proved only in CI or on EVO.
+/// itself is proved only in CI or on the Linux build host.
 /// Test: itself.
 #[test]
 fn admin_binary_refuses_an_agent_marker_before_any_verb_runs() {
