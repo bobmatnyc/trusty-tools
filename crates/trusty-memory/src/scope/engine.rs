@@ -151,12 +151,41 @@ impl ScopeEngine {
                 Ok(binding) => CallerClass::Bound(binding),
                 Err(reason) => CallerClass::Unknown(reason),
             },
+            // See #14699, #14843: an unbound answer is what tm gives after a
+            // restart or a failed registration, so External also needs a
+            // chain with no Claude Code on it.
             Ok(_) => match self.external_root(&chain) {
-                Ok(Some(root_pid)) => CallerClass::External { root_pid },
+                Ok(Some(root_pid)) => match self.agent_on(&chain) {
+                    Ok(()) => CallerClass::External { root_pid },
+                    Err(reason) => CallerClass::Unknown(reason),
+                },
                 Ok(None) => CallerClass::Unknown(UnknownReason::NoRoot),
                 Err(reason) => CallerClass::Unknown(reason),
             },
         }
+    }
+
+    /// Refuses a chain that has a Claude Code process on it.
+    ///
+    /// Why: #14843 — tm answers unbound for a session it lost on restart, and
+    /// an agent that starts an allowlisted executable must not gain External
+    /// access that way. What: asks [`ProcessTable::is_agent`] for every link;
+    /// `true` is [`UnknownReason::AgentOnChain`], an unreadable answer is
+    /// [`UnknownReason::AgentUnreadable`]. A detached caller (launchd above
+    /// the executable) has no agent on its chain and stays External.
+    /// Test: `unbound_chain_with_claude_above_an_external_exe_is_unknown`,
+    /// `unreadable_agent_check_is_unknown`,
+    /// `known_gap_detached_caller_is_external`.
+    fn agent_on(&self, chain: &[ChainLink]) -> Result<(), UnknownReason> {
+        for link in chain {
+            let pid = link.pid;
+            match self.procs.is_agent(pid) {
+                Ok(false) => {}
+                Ok(true) => return Err(UnknownReason::AgentOnChain { pid }),
+                Err(_) => return Err(UnknownReason::AgentUnreadable { pid }),
+            }
+        }
+        Ok(())
     }
 
     /// tm's answer for `chain`, reused within its TTL.

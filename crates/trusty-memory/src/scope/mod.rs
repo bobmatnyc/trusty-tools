@@ -127,6 +127,19 @@ pub enum UnknownReason {
         /// The hop.
         pid: u32,
     },
+    /// An unbound chain with an allowlisted executable also has Claude Code
+    /// on it, so it is not External (#14843).
+    #[error("claude code on the chain at pid {pid}")]
+    AgentOnChain {
+        /// The agent hop.
+        pid: u32,
+    },
+    /// Whether a hop is Claude Code could not be read (#14843).
+    #[error("agent check unreadable for pid {pid}")]
+    AgentUnreadable {
+        /// The hop.
+        pid: u32,
+    },
     /// The tm lookup failed.
     #[error("{0}")]
     Tm(BindingError),

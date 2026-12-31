@@ -30,6 +30,8 @@ pub(crate) struct FakeProcs {
     reads: AtomicUsize,
     /// Calls to cwd, argv or comm, which scope must never make.
     pub(crate) forbidden: AtomicUsize,
+    /// Pids whose agent check reads as unreadable (#14843).
+    pub(crate) agent_unreadable: HashSet<u32>,
 }
 
 impl FakeProcs {
@@ -77,6 +79,15 @@ impl ProcessTable for FakeProcs {
 
     fn executable(&self, pid: u32) -> Result<PathBuf, ProcessError> {
         Ok(self.get(pid)?.exe.clone())
+    }
+
+    /// Claude Code is an executable named `claude` (#14843).
+    fn is_agent(&self, pid: u32) -> Result<bool, ProcessError> {
+        let proc = self.get(pid)?;
+        if self.agent_unreadable.contains(&pid) {
+            return Err(ProcessError::Unreadable { pid });
+        }
+        Ok(proc.exe.file_name().is_some_and(|name| name == "claude"))
     }
 
     fn cwd(&self, pid: u32) -> Result<PathBuf, ProcessError> {

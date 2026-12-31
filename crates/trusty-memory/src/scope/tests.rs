@@ -669,6 +669,81 @@ async fn external_root_without_tm_root_gets_full_access_audited() {
     assert_eq!(scope.class.as_str(), "bound");
 }
 
+/// Why: #14843 — after a tm restart tm answers unbound, and an agent that
+/// runs an allowlisted executable must not get External access that way.
+/// What: shim (codex) -> claude -> pane -> tmux, tm unbound, enforce mode.
+/// Test: itself. Red before #14843: the chain was External and allowed.
+#[tokio::test]
+async fn unbound_chain_with_claude_above_an_external_exe_is_unknown() {
+    let mut rows = bound_rows();
+    rows[0].3 = "/opt/codex/codex";
+    let rig = rig_with(
+        ScopeMode::Enforce,
+        FakeProcs::with(&rows),
+        FakeSource::default(),
+        Vec::new(),
+    );
+    assert_unknown(&rig, Some(SHIM), "claude code on the chain at pid 200").await;
+}
+
+/// Why: D73 still holds — an unbound chain with an allowlisted executable
+/// and no agent on it is External.
+/// Test: itself.
+#[tokio::test]
+async fn unbound_agent_free_chain_with_an_external_exe_is_external() {
+    let mut rows = bound_rows();
+    rows[1].3 = "/opt/codex/codex";
+    let rig = rig_with(
+        ScopeMode::Enforce,
+        FakeProcs::with(&rows),
+        FakeSource::default(),
+        Vec::new(),
+    );
+    let scope = rig.engine.resolve(Some(SHIM), None).await;
+    assert_eq!(scope.class, CallerClass::External { root_pid: CLAUDE });
+}
+
+/// Why: #14843 — an agent check that cannot be read never vouches for a
+/// chain.
+/// Test: itself.
+#[tokio::test]
+async fn unreadable_agent_check_is_unknown() {
+    let mut rows = bound_rows();
+    rows[1].3 = "/opt/codex/codex";
+    let mut procs = FakeProcs::with(&rows);
+    procs.agent_unreadable.insert(PANE);
+    let rig = rig_with(ScopeMode::Enforce, procs, FakeSource::default(), Vec::new());
+    assert_unknown(&rig, Some(SHIM), "agent check unreadable for pid 100").await;
+}
+
+/// Why: known gap: detached caller (#14843). An agent can start an
+/// allowlisted executable detached, so launchd is its parent. No agent is
+/// on that chain, and it stays External; this test records the gap.
+/// Test: itself.
+#[tokio::test]
+async fn known_gap_detached_caller_is_external() {
+    const CODEX: u32 = 250;
+    let rows = vec![
+        (SHIM, CODEX, 4_000 * S, "/bin/shim"),
+        (CODEX, 1, 3_000 * S, "/opt/codex/codex"),
+    ];
+    let rig = rig_with(
+        ScopeMode::Enforce,
+        FakeProcs::with(&rows),
+        FakeSource::default(),
+        Vec::new(),
+    );
+    let mut params = json!({ "palace": "b", "q": "x" });
+    assert_eq!(
+        admit(&rig, Some(SHIM), "memory_recall", &mut params).await,
+        Ok(())
+    );
+    let audit = rig.audit.take();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].class, "external");
+    assert_eq!(audit[0].root_pid, Some(CODEX));
+}
+
 /// Why: F3 — a refusal must not reveal whether the palace exists: a foreign
 /// palace, a missing one, and the ungated read path's missing palace answer
 /// the same code and message.
