@@ -144,18 +144,26 @@ STOP_WAIT_SECS="${TA_CHAT_STOP_WAIT_SECS:-20}"
 START_WAIT_SECS=10
 case "$STOP_WAIT_SECS" in ''|*[!0-9]*) die "TA_CHAT_STOP_WAIT_SECS must be whole seconds, got: $STOP_WAIT_SECS" 2 ;; esac
 
-# job_pid: the job's pid from `launchctl print`; empty when it is not running.
-job_pid() {
-  { launchctl print "$JOB" 2>/dev/null || true; } | awk '$1 == "pid" && $2 == "=" { print $3; exit }'
+# read_pid: sets PID to the job's pid from `launchctl print`, empty when not
+# running. #14797: only exit 113 (launchd's "Could not find service") means
+# not running; any other failure exits 1 before a signal or kickstart.
+read_pid() {
+  local out rc=0
+  out="$(launchctl print "$JOB" 2>&1)" || rc=$?
+  case "$rc" in
+    0) PID="$(printf '%s\n' "$out" | awk '$1 == "pid" && $2 == "=" { print $3; exit }')" ;;
+    113) PID="" ;;
+    *) die "launchctl print $JOB failed (exit $rc): $(printf '%s\n' "$out" | tail -n 1); stopping" ;;
+  esac
 }
 
 # restart: stop the running pid with TERM, wait, start; exits 1 on a hung pid.
 restart() {
   local old new waited=0
-  old="$(job_pid)"
+  read_pid; old="$PID"
   if [ -n "$old" ]; then
     "${STOP[@]}" || die "copied, but ${STOP[*]} failed"
-    while new="$(job_pid)"; [ "$new" = "$old" ]; do
+    while read_pid; new="$PID"; [ "$new" = "$old" ]; do
       if [ "$waited" -ge "$STOP_WAIT_SECS" ]; then
         echo "HUNG pid=$old"
         die "pid $old still running ${STOP_WAIT_SECS}s after TERM; not restarted"
@@ -170,7 +178,7 @@ restart() {
   fi
   "${KICK[@]}" || die "copied, but ${KICK[*]} failed"
   waited=0
-  while new="$(job_pid)"; [ -z "$new" ] || [ "$new" = "$old" ]; do
+  while read_pid; new="$PID"; [ -z "$new" ] || [ "$new" = "$old" ]; do
     [ "$waited" -lt "$START_WAIT_SECS" ] || die "${KICK[*]} gave no new pid within ${START_WAIT_SECS}s"
     sleep 1
     waited=$((waited + 1))

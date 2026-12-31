@@ -123,12 +123,17 @@ mkdir -p "$STUB"
 CALLS="$T/launchctl.calls"
 PIDF="$T/launchctl.pid"     # the job's pid; empty when not running
 SCENF="$T/launchctl.scen"   # what `kill TERM` does: stop, hung or keepalive
+PRINTN="$T/launchctl.printn" # print calls so far
+FAILF="$T/launchctl.fail"   # PRINT_FAIL as N:CODE, or empty
 # #14797: a stub launchd: print reports the pid; kill and kickstart change it.
 cat > "$STUB/launchctl" <<EOF
 #!/bin/sh
 echo "\$*" >> "$CALLS"
 case "\$1" in
-  print) p="\$(cat "$PIDF" 2>/dev/null)"
+  print) n=\$(( \$(cat "$PRINTN" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$PRINTN"
+         # PRINT_FAIL N:CODE: the Nth print exits CODE (113 is launchd's not-found).
+         if [ "\$n" = "\$(cut -d: -f1 "$FAILF")" ]; then echo "stub print failure" >&2; exit "\$(cut -d: -f2 "$FAILF")"; fi
+         p="\$(cat "$PIDF" 2>/dev/null)"
          if [ -n "\$p" ]; then printf '\tpid = %s\n\tstate = running\n' "\$p"; else printf '\tstate = not running\n'; fi ;;
   kill) case "\$(cat "$SCENF")" in
           stop) : > "$PIDF" ;;
@@ -145,12 +150,15 @@ mkdir -p "$T/tmp"
 # The stub job starts as OLD_PID (empty: not running) and acts as SCENARIO.
 OLD_PID=1001
 SCENARIO=stop
+PRINT_FAIL=""
 run() {
   local name="$1"
   shift
   rm -f "$CALLS"
   printf '%s\n' "$OLD_PID" > "$PIDF"
   printf '%s\n' "$SCENARIO" > "$SCENF"
+  printf '%s\n' "$PRINT_FAIL" > "$FAILF"
+  rm -f "$PRINTN"
   (PATH="$STUB:$PATH" TMPDIR="$T/tmp" bash "$DEPLOY" "$@") > "$T/$name.out" 2>&1 && RC=0 || RC=$?
 }
 calls() { if [ -f "$CALLS" ]; then wc -l < "$CALLS" | tr -d ' '; else echo 0; fi; }
@@ -260,6 +268,30 @@ run notrunning --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
 expect_eq "restart: a job not running exits 0" "$RC" 0
 expect_eq "restart: a job not running gets kickstart only" "$(actions)" "kickstart $J;"
 OLD_PID=1001
+# A failed print is an error, never "not running"; only exit 113 (not found) is.
+seed_dest
+PRINT_FAIL=1:1
+run pfail1 --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
+expect_eq "restart: a print failing before TERM exits 1" "$RC" 1
+expect_eq "restart: a print failing before TERM sends nothing" "$(actions)" ""
+expect_eq "restart: a print failing before TERM names it" "$(grep -c 'launchctl print' "$T/pfail1.out")" 1
+seed_dest
+PRINT_FAIL=2:1
+run pfail2 --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
+expect_eq "restart: a print failing in the wait exits 1" "$RC" 1
+expect_eq "restart: a print failing in the wait sends no kickstart" "$(actions)" "kill TERM $J;"
+seed_dest
+PRINT_FAIL=3:1
+run pfail3 --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
+expect_eq "restart: a print failing after kickstart exits 1" "$RC" 1
+expect_eq "restart: a print failing after kickstart reports no restart" "$(grep -c '^restarted' "$T/pfail3.out")" 0
+expect_eq "restart: a print failing after kickstart sends nothing more" "$(actions)" "kill TERM $J;kickstart $J;"
+seed_dest
+PRINT_FAIL=1:113
+run notfound --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
+expect_eq "restart: a job not found (exit 113) exits 0" "$RC" 0
+expect_eq "restart: a job not found gets kickstart only" "$(actions)" "kickstart $J;"
+PRINT_FAIL=""
 HITS="$(grep -nE -e 'kickstart[[:space:]]+-k' -e 'kill[[:space:]]+-9' -e 'bootout' -e '(^|[^A-Za-z])KILL([^A-Za-z]|$)' "$DEPLOY" || true)"
 expect_eq "restart: the script holds no kickstart -k, kill -9, KILL or bootout" "$HITS" ""
 
