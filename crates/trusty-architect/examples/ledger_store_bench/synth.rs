@@ -294,12 +294,11 @@ pub fn unpack(b: &[u8], at: &Path) -> Result<Counts, TokenStoreError> {
             detail: format!("a row of {} bytes", b.len()),
         });
     }
-    let word = |c: &[u8]| {
-        let mut a = [0u8; 8];
-        a.copy_from_slice(c);
-        i64::from_le_bytes(a)
-    };
-    Ok(b.chunks_exact(8).map(word).collect())
+    Ok(b.as_chunks::<8>()
+        .0
+        .iter()
+        .map(|c| i64::from_le_bytes(*c))
+        .collect())
 }
 
 fn fingerprint(b: &[u8]) -> u64 {
