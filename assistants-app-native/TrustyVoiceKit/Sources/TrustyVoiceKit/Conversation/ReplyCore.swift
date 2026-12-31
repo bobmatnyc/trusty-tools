@@ -9,6 +9,10 @@ struct ReplyCore {
     static let readAhead = 60.0
     /// The longest wait for audio from the source.
     static let patience = Duration.seconds(30)
+    /// How much longer than its sound a player may take to report the end. It covers the delay of a wireless speaker.
+    static let playMargin = Duration.seconds(5)
+    /// A sample that is not silence, -80 dB.
+    static let audible: Float = 0.0001
     static let failureLimit = 3
     static let timeoutLimit = 2
 
@@ -17,7 +21,7 @@ struct ReplyCore {
         let text: String
         /// When it began or last delivered audio.
         var progress: Duration
-        var hasAudio = false
+        var hasSound = false
     }
 
     let id = UUID()
@@ -25,10 +29,16 @@ struct ReplyCore {
     /// The parts requested so far, to compare heard words with.
     private(set) var text = ""
     private(set) var failedParts = 0
+    /// The name of the output on which the reply began to play. The system forgets it when the device is gone.
+    var outputName: String?
     private var waiting: [String] = []
     private var isClosed = false
     private var fetch: Fetch?
     private var unplayed = 0
+    /// When the player last had something to report or began anew.
+    private var playedAt = Duration.zero
+    private var hasSound = false
+    private var hasUnspeakable = false
     private var failuresInRow = 0
     private var timeoutsInRow = 0
 
@@ -43,9 +53,15 @@ struct ReplyCore {
         return isClosed && waiting.isEmpty ? .finished : nil
     }
 
+    /// Set for a reply without any sound, although it had text.
+    func unheard(on name: String?) -> UnheardReply? {
+        if hasSound { return nil }
+        return failedParts > 0 ? .noSound(name) : hasUnspeakable ? .nothingToSay : nil
+    }
+
     /// Text without a letter or a digit, such as "---", has nothing to speak.
     mutating func offer(_ part: String) {
-        guard part.contains(where: { $0.isLetter || $0.isNumber }) else { return }
+        guard part.contains(where: { $0.isLetter || $0.isNumber }) else { hasUnspeakable = true; return }
         waiting.append(part)
     }
 
@@ -62,15 +78,30 @@ struct ReplyCore {
     }
 
     /// Returns false for audio that nobody waits for any more.
-    mutating func received(_ count: Int, for id: UUID, at now: Duration) -> Bool {
-        guard fetch?.id == id, count > 0 else { return false }
+    mutating func received(_ samples: [Float], for id: UUID, at now: Duration) -> Bool {
+        guard fetch?.id == id, !samples.isEmpty else { return false }
         fetch?.progress = now
-        fetch?.hasAudio = true
-        unplayed += count
+        if samples.contains(where: { abs($0) > Self.audible }) {
+            fetch?.hasSound = true
+            hasSound = true
+        }
+        if unplayed == 0 { playedAt = now }
+        unplayed += samples.count
         return true
     }
 
-    mutating func played(_ count: Int) { unplayed -= count }
+    mutating func played(_ count: Int, at now: Duration) {
+        unplayed -= count
+        playedAt = now
+    }
+
+    /// The player begins, or goes on after a pause.
+    mutating func plays(from now: Duration) { playedAt = now }
+
+    /// The player had time for everything that it has and reported nothing. Ask only while it plays.
+    func isLost(at now: Duration) -> Bool {
+        unplayed > 0 && now - playedAt >= .seconds(Double(unplayed) / sampleRate) + Self.playMargin
+    }
 
     /// The source finished part `id`. Returns the failure, if it was one.
     mutating func fetched(_ id: UUID, error: (any Error)?) -> SpeechPartFailure? {
@@ -79,7 +110,7 @@ struct ReplyCore {
         let reason: SpeechPartFailure.Reason
         if let error {
             reason = error as? SpeechSourceError == .timedOut ? .timedOut : .failed(.init(error))
-        } else if !done.hasAudio {
+        } else if !done.hasSound {
             reason = .noAudio
         } else {
             failuresInRow = 0

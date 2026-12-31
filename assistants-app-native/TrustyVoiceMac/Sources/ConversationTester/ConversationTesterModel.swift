@@ -16,16 +16,18 @@ struct ConversationLine: Identifiable, Equatable {
 /// What: one conversation at a time. Each turn, which a pause ends, and each typed text is read back in order. It takes the
 /// microphone at `desk` before it opens it, and gives it back after it is closed; every end that the desk asks for ends it,
 /// also the dictation shortcut. The texts are in memory only, until the next start or the end of the app.
+/// A reading that nobody could hear says why, and `tryAgain` reads it once more without a new text. The app never changes a volume.
 /// Test: `ConversationTesterModelTests`; the sound: by hand on a Mac.
 @MainActor @Observable public final class ConversationTesterModel {
     enum Phase: Equatable {
-        case idle, starting, listening, reading, stopping
+        case idle, starting, listening, reading, paused, stopping
         var name: String {
             switch self {
             case .idle: "Off"
             case .starting: "Opening the microphone…"
             case .listening: "Listening…"
             case .reading: "Reading back…"
+            case .paused: "Paused, listening to you…"
             case .stopping: "Closing the microphone…"
             }
         }
@@ -41,6 +43,8 @@ struct ConversationLine: Identifiable, Equatable {
     private(set) var needsEchoChoice = false
     /// From the order to read until the end of the reading, also while it waits or is paused.
     private(set) var isReading = false
+    /// The last reading, if it failed.
+    private var failed: [SpokenPiece]?
     private(set) var voice: AppleVoice?
     private(set) var hasLookedForVoice = false
     private(set) var copiedID: Int?
@@ -55,8 +59,12 @@ struct ConversationLine: Identifiable, Equatable {
     @ObservationIgnored private var plan: ReadingPlan
     @ObservationIgnored private var talk: (any Talk)?
     @ObservationIgnored private var waiting: [String] = []
+    /// What waited behind `failed`.
+    @ObservationIgnored private var held: [String] = []
+    /// The note about the speaker from before the first reading.
+    @ObservationIgnored private var outputNote: String?
     /// What the voice says now, or said last, with the small sounds.
-    @ObservationIgnored private var reading = ""
+    @ObservationIgnored private var reading: [SpokenPiece] = []
     /// The calls to `talk` run in the order of the clicks.
     @ObservationIgnored private var calls: Task<Void, Never>?
     @ObservationIgnored private var nextID = 0
@@ -83,7 +91,8 @@ struct ConversationLine: Identifiable, Equatable {
 
     var isRunning: Bool { phase != .idle }
     /// While it stops, nothing more is read.
-    var canSend: Bool { phase == .listening || phase == .reading }
+    var canSend: Bool { phase == .listening || phase == .reading || phase == .paused }
+    var canTryAgain: Bool { failed != nil && canSend && !isReading }
     var hasSoundsForLanguage: Bool { plan.isEnglish }
 
     // MARK: Buttons
@@ -99,9 +108,11 @@ struct ConversationLine: Identifiable, Equatable {
         self.echo = echo
         lines = []
         waiting = []
+        forgetFailed()
         heard = ""
-        reading = ""
+        reading = []
         note = nil
+        outputNote = nil
         copiedID = nil
         needsEchoChoice = false
         let talk = makeTalk(locale, echo)
@@ -123,16 +134,25 @@ struct ConversationLine: Identifiable, Equatable {
     func stop() {
         guard let talk, phase != .stopping else { return }
         phase = .stopping
-        waiting = []
+        dropWaiting()
         // Not behind the calls that wait: Stop ends the voice at once.
         Task { await talk.stop() }
     }
 
     /// Ends the reading only. What waits is dropped too, as when the user speaks.
     func interrupt() {
-        waiting = []
+        dropWaiting()
         guard isReading, let talk else { return }
         inOrder { await talk.stopReading() }
+    }
+
+    /// The same reading once more, then what waited behind it. No text is added to the conversation.
+    func tryAgain() {
+        guard canTryAgain, let pieces = failed else { return }
+        waiting = held + waiting
+        forgetFailed()
+        note = nil
+        read(pieces)
     }
 
     /// A typed text goes before everything that is being read.
@@ -168,19 +188,26 @@ struct ConversationLine: Identifiable, Equatable {
 
     private func take(_ event: ConversationEvent) {
         switch event {
-        case .microphone, .waiting: break
-        case .listening, .replyPaused: show(.listening)
-        case .speaking, .replyResumed: show(.reading)
+        case .microphone(let isOpen): if isOpen { lookAtOutput() }
+        case .waiting: break
+        case .listening: show(.listening)
+        case .replyPaused: show(.paused)
+        case .speaking:
+            // The kit has just found that the speaker can be heard.
+            if note == outputNote { note = nil }
+            show(.reading)
+        case .replyResumed: show(.reading)
         case .text(let text): heard = text
         case .turn(let turn): take(turn)
         case .replyPartFailed(let failure):
             if ReadingPlan.isSound(failure.text) { break }
             note = hasLookedForVoice && voice == nil ? "A part was not read aloud. This Mac may have no Apple voice for the language." : "A part was not read aloud."
-        case .replyEnded(let outcome): readingEnded(outcome.end)
+        case .replyEnded(let outcome): readingEnded(outcome)
         case .recognitionFailed: note = "Some words were not recognized."
         case .ended(let outcome):
             isReading = false
             waiting = []
+            forgetFailed()
             if let error = outcome.error { explain(error) }
             isClosingLate = outcome.releaseError != nil
         }
@@ -191,7 +218,7 @@ struct ConversationLine: Identifiable, Equatable {
 
     private func take(_ turn: VoiceTurn) {
         heard = ""
-        let isOwn = OwnVoice.isLikely(turn, reading: reading)
+        let isOwn = OwnVoice.isLikely(turn, reading: reading.map(\.text).joined(separator: " "))
         add(turn.text, isTyped: false, isOwnVoice: isOwn)
         if !isOwn, canSend { readBack(turn.text) }
     }
@@ -201,13 +228,20 @@ struct ConversationLine: Identifiable, Equatable {
         nextID += 1
     }
 
-    private func readingEnded(_ end: ReplyOutcome.End) {
+    /// Before the first reading the user learns that it could not be heard.
+    private func lookAtOutput() {
+        guard phase != .stopping, note == nil, let problem = talk?.output.problem else { return }
+        note = "\(problem.localizedDescription) You could not hear the app now."
+        outputNote = note
+    }
+
+    private func readingEnded(_ outcome: ReplyOutcome) {
         isReading = false
-        switch end {
-        case .interruptedByUser, .conversationEnded: waiting = []
-        case .gaveUp, .playbackFailed:
-            waiting = []
-            note = "The text was not read to its end."
+        switch outcome.end {
+        case .interruptedByUser: dropWaiting()
+        case .conversationEnded: waiting = []
+        case .gaveUp: notRead("The text was not read to its end: too many parts failed.", because: outcome.unheard)
+        case .playbackFailed(let cause): notRead("The text was not read to its end: \(cause.message)", because: outcome.unheard)
         case .finished, .stopped, .replaced: break
         }
         readNext()
@@ -216,20 +250,68 @@ struct ConversationLine: Identifiable, Equatable {
     // MARK: Reading
 
     private func readBack(_ text: String) {
+        // The newer text goes on; the failed one stays on the screen.
+        if failed != nil {
+            waiting = held
+            forgetFailed()
+            dropWaiting()
+        }
         waiting.append(text)
         readNext()
     }
 
     private func readNext() {
         guard canSend, !isReading, !waiting.isEmpty, let talk else { return }
-        let pieces = plan.pieces(of: waiting.removeFirst(), withSounds: hasSounds)
-        reading = pieces.map(\.text).joined(separator: " ")
+        read(plan.pieces(of: waiting.removeFirst(), withSounds: hasSounds))
+    }
+
+    private func read(_ pieces: [SpokenPiece]) {
+        guard let talk else { return }
+        reading = pieces
         isReading = true
         inOrder { [weak self] in
-            // It fails only when the conversation has ended; `.ended` tells why.
-            do { try await talk.read(pieces) } catch { self?.isReading = false }
+            do { try await talk.read(pieces) } catch { self?.refused(error) }
         }
     }
+
+    private func refused(_ error: any Error) {
+        isReading = false
+        // The conversation has ended, and `.ended` tells why.
+        if error as? ConversationError == .notRunning { return }
+        notRead("The text was not read: \(error.localizedDescription)", because: nil)
+    }
+
+    /// Keeps the reading for `tryAgain`, and what waits behind it. The kit's sentence names the speaker.
+    private func notRead(_ text: String, because reason: UnheardReply?) {
+        if reason != .nothingToSay {
+            failed = reading
+            held = waiting
+            waiting = []
+        }
+        let help = switch reason {
+        case .muted: "Unmute it, then press Try Again."
+        case .volumeZero: "Turn it up, then press Try Again."
+        case .noOutput: "Connect a speaker or headphones, then press Try Again."
+        case .noSound where hasLookedForVoice && voice == nil: "This Mac may have no Apple voice for the language."
+        case .outputChanged, .noSound, .notPlayed, nil: "Press Try Again to hear it once more."
+        case .nothingToSay: ""
+        }
+        note = [reason?.localizedDescription ?? text, help, held.isEmpty ? "" : "\(count(held)) waiting behind it."]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    private func forgetFailed() {
+        failed = nil
+        held = []
+    }
+
+    /// Never without a word: the user expects to hear these texts.
+    private func dropWaiting() {
+        if !waiting.isEmpty { note = "\(count(waiting)) not read aloud." }
+        waiting = []
+    }
+
+    private func count(_ texts: [String]) -> String { texts.count == 1 ? "1 more text is" : "\(texts.count) more texts are" }
 
     private func inOrder(_ call: @escaping @MainActor () async -> Void) {
         let before = calls

@@ -138,9 +138,21 @@ Keychain and no microphone. The connection is not in the app yet: `BetaTesters.a
   as numbers, and a test measures their contrast.
 - `ConversationPictureTests` draws each state in light and dark. It writes PNG files when `TRUSTY_VOICE_PICTURES` names a
   folder, and fails on an empty picture always.
-- The reader of the user's own words, `ConversationTesterModel` with `Talk.swift` and `ReadingPlan.swift`, has no view any more.
 - `MicrophoneDesk` gives the microphone to a dictation or to one tester. The dictation shortcut ends a conversation and starts
   nothing; the next press dictates. Closing or leaving Full, sleep and a locked screen end it too.
+
+The reader of the user's own words, `ConversationTesterModel` with `Talk.swift` and `ReadingPlan.swift`, has no view any more, so
+its "Try Again" (`tryAgain`) has no button now. Its rules stay, with their tests:
+
+- A pause of 1.35 seconds ends a turn. `ReadingPlan` cuts the text into pieces with varied pauses. Every word stays, in order.
+- Small sounds ("Right.", "Hmm.") are heard and never written: at most one for a text, not for each, never the same twice in a
+  row, English only, with a switch.
+- A voice pauses the reading at once, and words that are not its own end it. Typed text ends it too.
+- macOS removes the app's voice from the microphone's sound. If that does not start, the kit tries once more with another
+  sound format; then the user can go on with headphones, or without interruption: the microphone's sound counts as silence while the app reads.
+- Before the first reading and during each one the app knows whether the speaker of macOS is muted, at volume zero or gone. It says so with
+  the speaker's name, and "Try Again" reads the same text once more. It never changes the volume. "Unknown" stops nothing.
+- A turn that the kit marks as a possible echo, and that has at least half of its words from the reading, is shown but not read.
 
 ## The way to the assistant
 
@@ -159,6 +171,14 @@ protocol `ConversationLink`; `PairedGateway` is the real one.
   gateway refuses a new one; a running one finishes. The amounts and the reset time are the gateway's own (#14837).
 - No key for OpenAI and no owner token is in this app. It writes nothing about the link, the session or the texts into a log.
 - `TEST_KEYS` is set in a debug build only. There a key in memory stands for the Secure Enclave, and `PairedGateway()` refuses to pair.
+
+Hand test with this Mac's microphone and speaker, for each new pair of devices. It is off by default, plays nothing, and the terminal needs
+the permission for the microphone. The second line shows a failed first try with the numbers of the formats:
+
+```bash
+TRUSTY_VOICE_DEVICES=1 swift test -j 2 --filter echoRemovalStartsOnThisMac
+log show --last 5m --predicate 'subsystem == "TrustyVoiceKit" AND category == "conversation"'
+```
 
 ## Icon
 

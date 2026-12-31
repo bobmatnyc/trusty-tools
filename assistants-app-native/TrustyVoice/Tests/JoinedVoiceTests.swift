@@ -37,6 +37,7 @@ private final class QuietAudio: VoiceAudio {
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     let latency = VoiceLatency()
+    let output = VoiceOutput()
     var played: [Float] { state.withLock { $0.played.flatMap { $0 } } }
     func hold() { state.withLock { $0.holds = true } }
     /// What was held has now been played to its end.
