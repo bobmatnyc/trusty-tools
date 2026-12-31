@@ -293,7 +293,7 @@ struct ConversationLine: Identifiable, Equatable {
         case .volumeZero: "Turn it up, then press Try Again."
         case .noOutput: "Connect a speaker or headphones, then press Try Again."
         case .noSound where hasLookedForVoice && voice == nil: "This Mac may have no Apple voice for the language."
-        case .noSound, .notPlayed, nil: "Press Try Again to hear it once more."
+        case .outputChanged, .noSound, .notPlayed, nil: "Press Try Again to hear it once more."
         case .nothingToSay: ""
         }
         note = [reason?.localizedDescription ?? text, help, held.isEmpty ? "" : "\(count(held)) waiting behind it."]

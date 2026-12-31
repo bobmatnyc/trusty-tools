@@ -37,6 +37,8 @@ public enum UnheardReply: Error, Sendable, Equatable {
     case volumeZero(String?)
     /// No output at all, or the named one is gone.
     case noOutput(String?)
+    /// The reply began on the named output, and the system now uses another one. The named one is unplugged or was changed.
+    case outputChanged(String)
     /// The voice delivered nothing, or only silence.
     case noSound(String?)
     /// The reply had text, but no letter and no digit.
@@ -52,6 +54,7 @@ extension UnheardReply: LocalizedError {
         case .volumeZero(let name): "The volume of \(name ?? "the sound output") is zero."
         case .noOutput(let name?): "\(name) is no longer connected."
         case .noOutput(nil): "There is no sound output."
+        case .outputChanged(let name): "\(name) is no longer the sound output."
         case .noSound(let name): "The voice made no sound for \(name ?? "the sound output")."
         case .nothingToSay: "There are no words to speak."
         case .notPlayed(let name): "\(name ?? "The sound output") did not confirm that the reply was played."

@@ -10,19 +10,24 @@ final class MacOutput: Sendable {
     private struct State {
         var last = VoiceOutput()
         var isReading = false
+        /// Counts `readNow`, so that an older reading that ends later does not count.
+        var round = 0
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let queue = DispatchQueue(label: "TrustyVoiceKit.output", qos: .userInitiated)
 
     var current: VoiceOutput {
-        let (last, isFree) = state.withLock { state in
+        let (last, isFree, round) = state.withLock { state in
             defer { state.isReading = true }
-            return (state.last, !state.isReading)
+            return (state.last, !state.isReading, state.round)
         }
         if isFree {
             queue.async { [state] in
                 let output = Self.read()
-                state.withLock { $0 = State(last: output) }
+                state.withLock {
+                    if $0.round == round { $0.last = output }
+                    $0.isReading = false
+                }
             }
         }
         return last
@@ -31,7 +36,10 @@ final class MacOutput: Sendable {
     @discardableResult
     func readNow() -> VoiceOutput {
         let output = Self.read()
-        state.withLock { $0.last = output }
+        state.withLock {
+            $0.last = output
+            $0.round += 1
+        }
         return output
     }
 

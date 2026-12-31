@@ -400,9 +400,7 @@ final class ConversationModel {
         case .replyEnded(let outcome):
             if activity != .idle { activity = .listening }
             if outcome.end == .replaced { replaceAnswer() }
-            // A part that failed has its own message already.
-            let isTold = if case .noSound = outcome.unheard { outcome.failedParts > 0 } else { false }
-            if !isTold, let text = Self.message(outcome.end) { notices.append(Notice(text)) }
+            if !Self.isTold(outcome), let text = Self.message(outcome.end) { notices.append(Notice(text)) }
             // When the conversation is over, `ended` follows, and what waits is not sent.
             guard outcome.end != .conversationEnded else { return }
             isReplying = false
@@ -441,11 +439,18 @@ final class ConversationModel {
         }
     }
 
+    /// Each part that failed has its own message, so the end without any sound adds nothing. After `gaveUp` it does: the rest
+    /// was skipped.
+    private static func isTold(_ outcome: ReplyOutcome) -> Bool {
+        guard case .playbackFailed = outcome.end, case .noSound = outcome.unheard else { return false }
+        return outcome.failedParts > 0
+    }
+
     /// Nil for an end that the user caused or expects.
     private static func message(_ end: ReplyOutcome.End) -> String? {
         switch end {
         case .finished, .interruptedByUser, .replaced, .stopped, .conversationEnded: nil
-        case .gaveUp: "The reply stopped: too many parts could not be spoken."
+        case .gaveUp: "The reply stopped: too many parts could not be spoken. Any parts after them were skipped."
         case .playbackFailed(let cause): "The reply stopped: \(cause.message)"
         }
     }

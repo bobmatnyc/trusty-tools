@@ -42,7 +42,9 @@ struct VoiceOutputTests {
         #expect(outcomes.isEmpty)
         rig.output = output
         rig.tick(at: 0.2)
-        #expect(isUnheard(reason) && rig.commands.last == .stopPlayer && rig.events.last == .listening)
+        // Without any output the system names none; the reply still knows its speaker.
+        let named = reason == .noOutput(nil) ? .noOutput(Self.name) : reason
+        #expect(isUnheard(named) && rig.commands.last == .stopPlayer && rig.events.last == .listening)
     }
 
     /// No tick comes between the change and the last report of the player.
@@ -63,6 +65,46 @@ struct VoiceOutputTests {
         rig.tick(at: 0.1)
         rig.played()
         #expect(outcomes == [ReplyOutcome(end: .finished)])
+    }
+
+    // MARK: The speaker is lost during the reply
+
+    private func startOnTheDeskSpeaker() throws {
+        rig.output = VoiceOutput(name: Self.name, isPresent: true, isMuted: false, volume: 0.8)
+        rig.listen()
+        try rig.startReply("One.")
+    }
+
+    @Test func aLostSpeakerIsNamedWhenAnotherOneTookOver() throws {
+        try startOnTheDeskSpeaker()
+        rig.output = VoiceOutput(name: "Built-in Speaker", isPresent: true, isMuted: false, volume: 0.5)
+        rig.tick(at: 0.1)
+        #expect(outcomes.isEmpty, "the player has not lost anything yet")
+        rig.played(wasHeard: false)
+        #expect(isUnheard(.outputChanged(Self.name)))
+        #expect(outcomes.first?.unheard?.localizedDescription == "Desk Speaker is no longer the sound output.")
+    }
+
+    @Test func aLostSpeakerIsNamedWhenTheNextOneIsMuted() throws {
+        try startOnTheDeskSpeaker()
+        rig.output = VoiceOutput(name: "Built-in Speaker", isPresent: true, isMuted: true)
+        rig.tick(at: 0.1)
+        #expect(isUnheard(.outputChanged(Self.name)))
+    }
+
+    /// The tick or the player can be the first to notice.
+    @Test(arguments: [true, false]) func aLostSpeakerIsNamedWhenNoneIsLeft(tickIsFirst: Bool) throws {
+        try startOnTheDeskSpeaker()
+        rig.output = VoiceOutput(isPresent: false)
+        if tickIsFirst { rig.tick(at: 0.1) } else { rig.played(wasHeard: false) }
+        #expect(isUnheard(.noOutput(Self.name)))
+        #expect(outcomes.first?.unheard?.localizedDescription == "Desk Speaker is no longer connected.")
+    }
+
+    @Test func lostSoundOnTheSameSpeakerIsNoLostSpeaker() throws {
+        try startOnTheDeskSpeaker()
+        rig.played(wasHeard: false)
+        #expect(outcomes == [ReplyOutcome(end: .playbackFailed(.init(PlaybackError.audioLost)))])
     }
 
     // MARK: No sound
@@ -126,7 +168,7 @@ struct VoiceOutputTests {
     // MARK: Words
 
     @Test func eachReasonNamesTheDevice() {
-        let reasons: [UnheardReply] = [.muted(Self.name), .volumeZero(Self.name), .noOutput(Self.name), .noSound(Self.name), .notPlayed(Self.name)]
+        let reasons: [UnheardReply] = [.muted(Self.name), .volumeZero(Self.name), .noOutput(Self.name), .outputChanged(Self.name), .noSound(Self.name), .notPlayed(Self.name)]
         #expect(reasons.allSatisfy { $0.localizedDescription.contains(Self.name) })
         #expect(UnheardReply.muted(Self.name).localizedDescription == "Desk Speaker is muted.")
         #expect(UnheardReply.noOutput(nil).localizedDescription == "There is no sound output.")

@@ -130,6 +130,10 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
         defer { lost.forEach { $0(false) } }
         lock.lock()
         defer { lock.unlock() }
+        #if os(macOS)
+        // Before the owner of the lost audio asks which speaker is in use now.
+        defer { outputs.readNow() }
+        #endif
         guard let engine, let receive else { throw MicrophoneSource.Failure.notStarted }
         player.stop()
         engine.inputNode.removeTap(onBus: 0)
@@ -256,7 +260,12 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         // A player on a stopped engine raises an uncatchable exception.
-        guard let engine, engine.isRunning else { throw PlaybackError.notRunning }
+        guard let engine, engine.isRunning else {
+            #if os(macOS)
+            outputs.readNow()
+            #endif
+            throw PlaybackError.notRunning
+        }
         let id = UUID()
         waiting.withLock { $0[id] = done }
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { @Sendable [waiting] _ in

@@ -49,11 +49,13 @@ extension ConversationCore {
         let since = pendingSince ?? now
         pendingSince = since
         if userIsSpeaking(at: now), hasWords || now - since < BargeIn.limit { return }
-        if let problem = output().problem { notHeard(problem, at: now); return }
+        let output = self.output()
+        if let problem = output.problem { notHeard(problem, at: now); return }
         deliverTurn()
         dropRecognition()
         startGuard()
         replyIsPlaying = true
+        reply?.outputName = output.name
         reply?.plays(from: now)
         phase = .speaking
         send(.speaking)
@@ -81,7 +83,16 @@ extension ConversationCore {
 
     func playbackFailed(_ error: any Error, of id: UUID, at now: Duration) {
         guard reply?.id == id else { return }
-        endReply(.playbackFailed(.init(error)), listenAt: now)
+        if let reason = lostOutput() { notHeard(reason, at: now) } else { endReply(.playbackFailed(.init(error)), listenAt: now) }
+    }
+
+    /// Why: the player only says that its sound is lost, not that the speaker is.
+    /// What: the reason when the output of this reply is gone or no longer in use. Nil when it is the same or unknown.
+    private func lostOutput() -> UnheardReply? {
+        let output = self.output()
+        if let problem = output.problem { return problem }
+        guard let before = reply?.outputName, let name = output.name, name != before else { return nil }
+        return .outputChanged(before)
     }
 
     func stopReply(at now: Duration) { endReply(.stopped, listenAt: now) }
@@ -102,7 +113,7 @@ extension ConversationCore {
         if let end = reply?.end {
             let output = self.output()
             let reason = reply?.unheard(on: output.name) ?? (replyIsPlaying ? output.problem : nil)
-            if let reason, end == .finished { notHeard(reason, at: now) } else { endReply(end, listenAt: now, unheard: reason) }
+            if let reason, end == .finished { notHeard(reason, at: now) } else { endReply(end, listenAt: now, unheard: reason.map(named)) }
             return
         }
         if let next = reply?.nextFetch(at: now) { order(.fetch(next.id, next.text)) }
@@ -110,7 +121,18 @@ extension ConversationCore {
 
     /// Never as `finished`: the caller must tell the user.
     private func notHeard(_ reason: UnheardReply, at now: Duration) {
+        let reason = named(reason)
         endReply(.playbackFailed(.init(reason)), listenAt: now, unheard: reason)
+    }
+
+    /// The user must read which speaker this reply lost, not what the system found in its place.
+    private func named(_ reason: UnheardReply) -> UnheardReply {
+        guard let before = reply?.outputName else { return reason }
+        switch reason {
+        case .noOutput: return .noOutput(before)
+        case .muted(let name?), .volumeZero(let name?), .notPlayed(let name?): return name == before ? reason : .outputChanged(before)
+        default: return reason
+        }
     }
 
     /// Ends the reply, if there is one. `listenAt` opens the microphone for the user again.

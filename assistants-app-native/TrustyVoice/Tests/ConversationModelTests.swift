@@ -361,6 +361,22 @@ struct ConversationModelTests {
         await model.stop()
     }
 
+    @Test func aReplyGivenUpWithoutASoundSaysThatTheRestWasSkipped() async throws {
+        try await listen()
+        let cause = DictationError.Cause(Refusal())
+        for part in ["One.", "Two.", "Three."] { service.stream.send(.replyPartFailed(.init(text: part, reason: .failed(cause)))) }
+        service.stream.send(.replyEnded(.init(end: .gaveUp, failedParts: 3, unheard: .noSound(nil))))
+        try await until { model.notices.count == 4 }
+        #expect(model.notices.last?.text == "The reply stopped: too many parts could not be spoken. Any parts after them were skipped.")
+        // One part and nothing after it: its own message is enough.
+        service.stream.send(.replyPartFailed(.init(text: "Four.", reason: .noAudio)))
+        service.stream.send(.replyEnded(.init(end: .playbackFailed(.init(UnheardReply.noSound(nil))), failedParts: 1, unheard: .noSound(nil))))
+        service.stream.send(.text("next"))
+        try await until { model.liveText == "next" }
+        #expect(model.notices.count == 5)
+        await model.stop()
+    }
+
     @Test func aRefusedStartAndAFailedReplyAreShown() async throws {
         service.stream.refusal = Refusal()
         model.start()

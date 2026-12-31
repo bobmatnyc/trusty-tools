@@ -29,6 +29,8 @@ struct ReplyCore {
     /// The parts requested so far, to compare heard words with.
     private(set) var text = ""
     private(set) var failedParts = 0
+    /// The name of the output on which the reply began to play. The system forgets it when the device is gone.
+    var outputName: String?
     private var waiting: [String] = []
     private var isClosed = false
     private var fetch: Fetch?
