@@ -583,7 +583,7 @@ globalThis.TrustyPageRead = (() => {
     //   `test_text_skipped_off_screen_is_counted`.
     function pageText(scope, max) {
       const counts = {closed_shadow:0, hidden_frame:0, offscreen_text:0, unreadable_frame:0};
-      const main = scope ?? document.body;
+      const main = scope ?? document.body ?? document.documentElement; // #14812: an SVG document has no body.
       let text = main && rendered(main) && onPage(main) && !(scope && guarded(scope)) ?
         withheld(shownText(main) ?? "") : "", parts = 0;
       const add = (path, own) => {
@@ -609,7 +609,7 @@ globalThis.TrustyPageRead = (() => {
         },
         skipped(inner, visible) {
           if (visible) counts.unreadable_frame++;
-          else if (inner ? inner.body?.hasChildNodes() : scope) counts.hidden_frame++;
+          else if (inner ? (inner.body ?? inner.documentElement)?.hasChildNodes() : scope) counts.hidden_frame++;
         },
       };
       for (const el of walk(scope ?? document, seen)) if (offscreen(el)) counts.offscreen_text++;

@@ -12,6 +12,7 @@ import json
 import re
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -543,6 +544,29 @@ def test_a_frame_whose_document_has_no_body_is_read(show):
     result = read(tab)
     assert all(word in result["text"] for word in ["TOP", "DRAWING", "PANE0", "PANE1"]) and "LEAK" not in result["text"], result
     assert "text_omitted" not in result
+
+
+def test_a_page_that_is_an_svg_document_gives_its_shown_text(browser):
+    tab = browser.new_page()
+    try:
+        tab.goto("data:image/svg+xml," + quote("""<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60">
+          <title>LEAK</title><defs><text>LEAK</text></defs><text y="20">DRAWING</text><text style="display:none">LEAK</text>
+          <text style="visibility:hidden">LEAK</text><text y="40" autocomplete="one-time-code">LEAK7</text></svg>"""))
+        assert tab.evaluate("document.body") is None
+        tab.evaluate("source => { (0, eval)(source); }", SCRIPT.read_text(encoding="utf-8"))
+        result = read(tab)
+    finally:
+        tab.close()
+    assert result["text"].strip() == "DRAWING" and "text_omitted" not in result, result
+
+
+def test_a_hidden_frame_with_an_svg_document_is_counted(show):
+    tab = show("<p>TOP</p>" + framed("", 'style="display:none"'))
+    tab.evaluate("""() => { const svg = document.querySelector("iframe").contentDocument;
+      const drawing = `<svg xmlns="http://www.w3.org/2000/svg"><text y="20">LEAK</text></svg>`;
+      svg.replaceChild(svg.adoptNode(new DOMParser().parseFromString(drawing, "image/svg+xml").documentElement), svg.documentElement); }""")
+    result = read(tab)
+    assert result["text"] == "TOP" and result["text_omitted"] == [{"kind": "hidden_frame", "count": 1}], result
 
 
 @pytest.mark.parametrize("tag, display", [("fieldset", "inline"), ("fieldset", "table"), ("button", "inline"), ("button", "ruby")])
