@@ -3,8 +3,11 @@
 Why: a client sends speech as a chat turn only to a daemon that refuses a
 spoken approval, and each assistant has its own daemon (#14811).
 What: ``FeatureCache.of`` reads ``GET /api/console/assistants/<id>/status``
-and keeps the console's ``features`` list unchanged for ``TTL`` seconds. Mock
-mode, a failed read and a non-list give ``[]``; nothing is ever added here.
+and keeps the console's ``features`` list unchanged for ``TTL`` seconds. A
+daemon that answered without the list (no key, a non-list, or a
+``protocol_mismatch``) gives ``[]``, as mock mode does. No answer (a failed or
+unreachable read) gives None, and the entry then has no ``features`` key.
+Nothing is ever added here.
 Test: ``test_assistants.FeatureTests``.
 
 All custom prototype code will be ported to Tauri and Rust.
@@ -16,32 +19,38 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
-from console_backend import BackendError
+from console_backend import BackendError, ConsoleStatus
 
 TTL = 30.0  # seconds; the daemon still refuses per turn when an entry is stale
 
 
-def _read(backend: Any, instance: str) -> list[Any]:
+def _read(backend: Any, instance: str) -> Optional[list[Any]]:
     try:
         found = backend.status(instance).get("features")
     except BackendError as e:  # an older console answers 404
         sys.stderr.write(f"assistant features: {instance}: {e}\n")
-        return []
+        old_daemon = isinstance(e, ConsoleStatus) and e.kind == "protocol_mismatch"  # it did answer
+        return [] if old_daemon else None
     return found if isinstance(found, list) else []
 
 
+def entry(described: dict[str, Any], found: Optional[list[Any]]) -> dict[str, Any]:
+    """One ``assistants`` item; no ``features`` key when the daemon gave no answer (#14811)."""
+    return described if found is None else dict(described, features=found)
+
+
 class FeatureCache:
-    """Instance id to its features; failures are kept too, so a hung daemon delays one list per ``TTL``."""
+    """Instance id to its features; no-answer reads are kept too, so a hung daemon delays one list per ``TTL``."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self.clock = clock
         self._lock = threading.Lock()
-        self._items: dict[str, tuple[float, list[Any]]] = {}
+        self._items: dict[str, tuple[float, Optional[list[Any]]]] = {}
 
-    def of(self, backend: Any, ids: list[str]) -> dict[str, list[Any]]:
-        """``{id: features}`` for every id; stale ids are read side by side."""
+    def of(self, backend: Any, ids: list[str]) -> dict[str, Optional[list[Any]]]:
+        """``{id: features or None}`` for every id; stale ids are read side by side."""
         if backend is None:
             return {aid: [] for aid in ids}
         now = self.clock()

@@ -66,12 +66,13 @@ class Cancelled(BackendError):
 
 
 class ConsoleStatus(BackendError):
-    """A console answer outside 2xx: its ``status`` and its own ``error`` text, if any (#13112)."""
+    """A console answer outside 2xx: its ``status``, and its ``error`` and ``kind`` texts, if any (#13112)."""
 
-    def __init__(self, text: str, status: int, error: Optional[str]) -> None:
+    def __init__(self, text: str, status: int, error: Optional[str], kind: Optional[str] = None) -> None:
         super().__init__(text)
         self.status = status
         self.error = error
+        self.kind = kind  # #14811
 
 
 class Answer(str):
@@ -240,8 +241,9 @@ class ConsoleBackend:
             parsed = None
         if not 200 <= status < 300:
             error = parsed.get("error") if isinstance(parsed, dict) else None
+            kind = parsed.get("kind") if isinstance(parsed, dict) else None
             raise ConsoleStatus(_failure_text(method, path, status, parsed, raw), status,
-                                error if isinstance(error, str) else None)
+                                error if isinstance(error, str) else None, kind if isinstance(kind, str) else None)
         if not isinstance(parsed, dict):
             raise BackendError(f"console {method} {path}: HTTP {status} with a body that is not a JSON object")
         return parsed

@@ -330,7 +330,7 @@ class ChatHandler(BaseHTTPRequestHandler):
                 "backend": "mock stream (tests only)" if backend is None else f"console {backend.origin}",
                 "default": self.server.assistants.default_id,
                 "label": self.server.label,
-                "assistants": [dict(a.describe(), features=features[a.id]) for a in listed],
+                "assistants": [capability.entry(a.describe(), features[a.id]) for a in listed],
             },
         )
 

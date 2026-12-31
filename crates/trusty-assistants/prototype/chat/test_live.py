@@ -50,6 +50,7 @@ class FakeConsole(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), FakeHandler)
         self.requests: list[dict[str, Any]] = []
         self.status = 200
+        self.kind = "ask"  # the ``kind`` of a refused ask
 
 
 class FakeHandler(BaseHTTPRequestHandler):
@@ -78,7 +79,7 @@ class FakeHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         self._record(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
         if self.server.status != 200:
-            self._reply(self.server.status, {"error": "the assistant could not answer", "kind": "ask"})
+            self._reply(self.server.status, {"error": "the assistant could not answer", "kind": self.server.kind})
             return
         self._reply(200, {"instance": "uat", "answer": FAKE_ANSWER})
 
@@ -217,6 +218,29 @@ class SpokenAskTests(LiveCase):
     def test_a_typed_turn_has_no_spoken_key(self) -> None:
         for extra in ({}, {"spoken": False}):
             self.assertNotIn("spoken", self.asked(extra))
+
+
+class SpokenRefusalCodeTests(LiveCase):
+    """#14811: a fixed code when the daemon is too old for a spoken turn."""
+
+    def failure(self, spoken: bool, status: int, kind: str) -> dict[str, Any]:
+        self.fake.status, self.fake.kind = status, kind
+        code, body = self.post("/api/chat/turn", json.dumps({"text": "yes", "spoken": spoken}).encode())
+        self.assertEqual(code, 200, body)
+        with urllib.request.urlopen(self.base + "/api/chat/stream/" + body["turn_id"], timeout=10) as r:
+            events = parse_sse(r.read().decode("utf-8"))
+        return next(data for event, data in events if event == "failure")
+
+    def test_a_spoken_turn_refused_as_too_old_carries_the_code(self) -> None:
+        got = self.failure(True, 502, "protocol_mismatch")
+        self.assertEqual(got.get("code"), "spoken_marker_unsupported", got)
+        self.assertIn("HTTP 502", got["error"])
+        self.assertIn("protocol_mismatch", got["error"])
+
+    def test_other_failures_carry_no_code(self) -> None:
+        for case in ((False, 502, "protocol_mismatch"), (True, 502, "ask"), (True, 500, "protocol_mismatch")):
+            with self.subTest(case=case):
+                self.assertNotIn("code", self.failure(*case))
 
 
 class ConsolePortTests(unittest.TestCase):

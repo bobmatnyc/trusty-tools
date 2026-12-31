@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 import sys
 import threading
 import time
@@ -295,12 +296,18 @@ class FeatureTests(LiveSelectorTests):
     test_late_reply_lands_in_its_own_assistant = None  # type: ignore[assignment]
 
     def features(self) -> dict[str, Any]:
+        """``{id: features}``; an entry with no ``features`` key is left out."""
         status, body = self.call("/api/assistants")
         self.assertEqual(status, 200, body)
-        return {a["id"]: a.get("features") for a in body["assistants"]}
+        return {a["id"]: a["features"] for a in body["assistants"] if "features" in a}
 
     def status_reads(self) -> int:
         return sum(r["path"].endswith("/status") for r in self.fake.requests)
+
+    def fresh(self, case: tuple[int, Any]) -> dict[str, Any]:
+        self.srv.features = capability.FeatureCache()
+        self.fake.statuses["uat"] = case
+        return self.features()
 
     def test_the_console_list_passes_unchanged_per_assistant(self) -> None:
         sent = ["spoken_turn_v1", "a_later_feature", 7]
@@ -308,22 +315,35 @@ class FeatureTests(LiveSelectorTests):
         self.fake.statuses["other"] = (200, {"instance": "other", "running": False, "features": []})
         self.assertEqual(self.features(), {"uat": sent, "other": []})
 
-    def test_a_404_a_500_no_key_and_a_non_list_give_none(self) -> None:
-        cases = ((404, {"error": "not found"}), (500, {"error": "no", "features": ["spoken_turn_v1"]}),
-                 (200, {"running": True}), (200, {"features": "spoken_turn_v1"}),
-                 (200, {"features": {"spoken_turn_v1": True}}), (200, ["spoken_turn_v1"]))
+    def test_a_daemon_that_answered_without_the_marker_gives_an_empty_list(self) -> None:
+        cases = ((200, {"running": True}), (200, {"features": "spoken_turn_v1"}),
+                 (200, {"features": {"spoken_turn_v1": True}}),
+                 (502, {"error": "old daemon", "kind": "protocol_mismatch"}))
         for case in cases:
             with self.subTest(case=case):
-                self.srv.features = capability.FeatureCache()
-                self.fake.statuses["uat"] = case
-                self.assertEqual(self.features()["uat"], [])
+                self.assertEqual(self.fresh(case).get("uat"), [])
 
-    def test_a_slow_status_gives_none_and_the_list_still_answers(self) -> None:
+    def test_no_answer_leaves_the_key_out(self) -> None:
+        cases = ((404, {"error": "not found"}), (500, {"error": "no", "features": ["spoken_turn_v1"]}),
+                 (503, {"error": "unavailable"}), (502, {"error": "no daemon", "kind": "ask"}),
+                 (200, ["spoken_turn_v1"]))
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertNotIn("uat", self.fresh(case))
+
+    def test_an_unreachable_console_is_no_answer(self) -> None:
+        with socket.socket() as s:  # a loopback port with no listener
+            s.bind(("127.0.0.1", 0))
+            dead = s.getsockname()[1]
+        found = capability.FeatureCache().of(console_backend.ConsoleBackend(port=dead), ["uat"])
+        self.assertEqual(found, {"uat": None})
+
+    def test_a_slow_status_leaves_the_key_out_and_the_list_still_answers(self) -> None:
         self.fake.statuses["uat"] = (200, {"features": ["spoken_turn_v1"]})
         self.fake.status_gate = threading.Event()
         self.addCleanup(self.fake.status_gate.set)
         with mock.patch.object(console_backend, "STATUS_TIMEOUT", 0.2):
-            self.assertEqual(self.features(), {"uat": [], "other": []})
+            self.assertEqual(self.features(), {})
 
     def test_a_read_is_kept_for_the_ttl_only(self) -> None:
         now = [0.0]

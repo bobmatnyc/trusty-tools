@@ -65,7 +65,7 @@ import pending_action
 import thread_names
 import turn_files
 import viz
-from console_backend import ASK_KIND_SHORTCUT, BackendError, Cancelled, ConsoleBackend
+from console_backend import ASK_KIND_SHORTCUT, BackendError, Cancelled, ConsoleBackend, ConsoleStatus
 from threads import ThreadError, reply_key
 
 KEEPALIVE_SECS = 5.0  # #13419 AC1: under half the 10 s longest gap a phone may see while an ask runs
@@ -262,7 +262,12 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         settle("ended")  # #14098: a failed or lost console ask leaves no step running
         _, lost = _try_store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
         # #12453 Part F: a failed `failed` save rides on the one failure event; stderr alone hides it.
-        out._send_event("failure", {"error": f"{e}; {lost}" if lost else str(e)})
+        failure = {"error": f"{e}; {lost}" if lost else str(e)}
+        # #14811: a fixed code for a daemon too old for the spoken marker; clients do not parse the text.
+        if (assistant.spoken_of(turn_id) and isinstance(e, ConsoleStatus)
+                and e.status == 502 and e.kind == "protocol_mismatch"):
+            failure["code"] = "spoken_marker_unsupported"
+        out._send_event("failure", failure)
     else:
         # #12617: the name line is never shown. #12453: a Pending action block is left as stored.
         settle("done")  # #14098: the answer ends any step the console left open
