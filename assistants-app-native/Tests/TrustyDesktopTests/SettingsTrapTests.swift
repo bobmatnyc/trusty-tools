@@ -16,7 +16,7 @@ private final class TestWindow: NSWindow {
     override var canBecomeKey: Bool { true }
 }
 
-/// #14909: Settings > Assistant > Channels trapped the owner. Each test drives the page with
+/// Settings > Assistant > Channels had no way out (see #14909). Each test drives the page with
 /// the events a person sends: a click near the Back chevron, and Escape.
 @MainActor final class SettingsTrapTests: XCTestCase {
     private final class Count { var value = 0 }

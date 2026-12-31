@@ -31,8 +31,8 @@ extension ChatStore {
     }
 }
 
-/// Why: #14907 the owner wants assistant names capitalized, while ids name threads, saved
-/// selections and service routes.
+/// Why: assistant names show capitalized, while ids name threads, saved
+/// selections and service routes. See #14907.
 /// What: display text only. Hyphens and underscores become spaces and each word starts with a
 /// capital: "cto-assistant" shows as "Cto Assistant". Never use the result as an id or tag.
 /// Test: `SettingsGearTests.testAssistantNamesShowCapitalizedAndIDsStay`.

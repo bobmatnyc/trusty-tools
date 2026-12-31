@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Why: #14909 Settings > Assistant > Channels trapped the owner. The page replaces the
+/// Why: Settings > Assistant > Channels had no way out (see #14909). The page replaces the
 /// sidebar and its "Back to chat", ⌘, was off outside the chat, Escape did nothing, and a plain
 /// button takes clicks only on its glyph, so the Back target was the 8-point chevron alone.
 /// What: Back takes clicks on its whole 32 by 36 frame, and Escape presses it. A layer that

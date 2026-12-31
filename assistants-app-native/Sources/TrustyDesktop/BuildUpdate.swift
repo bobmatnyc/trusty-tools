@@ -1,7 +1,7 @@
 import AppKit
 import Observation
 
-/// Why: #14910 the owner reads which build runs from the window header.
+/// Why: the window header shows which build runs. See #14910.
 /// What: build-app.sh sets `CFBundleVersion` to the commit count of HEAD. A positive whole
 /// number reads "Build 14876"; anything else, such as the test runner's "16.0", shows nothing.
 /// Test: `BuildUpdateTests.testBuildNumberReadsOnlyAPositiveWholeNumber`.
