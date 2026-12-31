@@ -19,13 +19,23 @@
 #      signature, team, bundle id and enrollment before the swap. While the app
 #      runs, or while CI of the revision is not finished, the build stays
 #      staged; each later run tries the install again. The app is never quit.
+#      Installer exit 3 (installed and verified, clean-up failed) counts as
+#      installed.
 #   5. A failed step stamps the revision "failed": the installed app stays, and
-#      the revision is not built again. One notice per failed revision goes to
+#      the revision is not built again. Each failed revision owes one notice to
 #      the Architect inbox (`trusty-architect-inbox notify`, as
-#      scripts/perf_alert_deliver.py does). A notice that cannot be sent is
-#      sent by a later run; one that was sent is recorded and never sent again.
-#   A run that finds the stamp "building" with no other run alive stamps that
-#   revision failed. The first run of all only records origin/main.
+#      scripts/perf_alert_deliver.py does), kept in notices-due/ apart from the
+#      stamp. Every run retries the owed ones; a delivered one is recorded in
+#      notified and its due file deleted, so a newer stamp never loses one.
+#   Fetch and build each run in their own process group under a time limit;
+#   at the limit the group gets TERM, then KILL 10 s later. A timed-out build
+#   fails; a timed-out fetch defers and leaves the stamp.
+#   Lock: an flock on <state>/run.lock, held on descriptor 9 for the run. The
+#   kernel drops it when the run ends, so no lock is ever stale and no pid is
+#   read. Steps run with descriptor 9 closed, so a left-over child holds none.
+#   A run that finds the stamp "building" holds the lock, so the run that
+#   stamped it has ended: that revision fails. The first run of all only
+#   records origin/main.
 # Test: scripts/tests/test_ta_mac_autobuild.py
 #
 # Switch the service off, and on again (the plist is rendered once, see
@@ -38,7 +48,9 @@
 #   TA_AUTOBUILD_REPO         checkout to fetch in (default: this script's repo)
 #   State directory: always ~/.local/state/ta-mac-autobuild; the Mac app reads
 #   staged builds there and gets no LaunchAgent environment.
-#   TA_AUTOBUILD_TEST_ONLY_STATE_DIR  tests only; the plist never sets it
+#   TA_AUTOBUILD_TEST_ONLY_STATE_DIR, TA_AUTOBUILD_TEST_ONLY_BUILD_LIMIT_S
+#   (default 5400), TA_AUTOBUILD_TEST_ONLY_FETCH_LIMIT_S (default 300): tests
+#   only; the plist never sets them
 #   TA_AUTOBUILD_LOCAL_XCCONFIG  optional Config/Local.xcconfig copied into
 #                             each build worktree; TA_APP_ID_PREFIX and the
 #                             other local_ids.py variables work too
@@ -46,7 +58,8 @@
 #   ARCHITECT_INBOX_DIR       Architect inbox directory for the notice
 #   TM_BIN                    tm, for `tm build-lease --census` (default tm)
 # State files: stamp ("<sha> <baseline|building|staged|installed|failed>"),
-#   notified (one sha per sent notice), build-<sha>.log, install-<sha>.log.
+#   notices-due/<sha> (reason of an owed notice), notified (one sha per
+#   delivered notice), run.lock, fetch.log, build-<sha>.log, install-<sha>.log.
 # Exit: 0 nothing to do, deferred, staged or installed; 1 a step failed.
 # Portability: macOS, bash 3.2.
 
@@ -63,31 +76,61 @@ readonly APP_DIR="assistants-app-native"
 readonly APP_NAME="Trusty Assistants.app"
 readonly LOAD_MAX=16
 readonly SESSION="ta-mac-autobuild"
+BUILD_LIMIT_S="${TA_AUTOBUILD_TEST_ONLY_BUILD_LIMIT_S:-5400}"
+FETCH_LIMIT_S="${TA_AUTOBUILD_TEST_ONLY_FETCH_LIMIT_S:-300}"
+readonly TIMED_OUT=124
 
 say() { printf '%s ta-mac-autobuild: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 git_repo() { git -C "$REPO" "$@"; }
 
-mkdir -p "$STATE/staged" "$STATE/work"
+mkdir -p "$STATE/staged" "$STATE/work" "$STATE/notices-due"
 
 # ---- one run at a time ----------------------------------------------------
 
-worktree=""
+worktree="" step_pid=""
 cleanup() {
+  # A step has its own group, so ending this run (launchctl bootout) ends it too.
+  if [ -n "$step_pid" ]; then kill -TERM -- "-$step_pid" 2> /dev/null || true; fi
   if [ -n "$worktree" ] && [ -e "$worktree" ]; then
     git_repo worktree remove --force "$worktree" > /dev/null 2>&1 || rm -rf -- "${worktree:?}"
     git_repo worktree prune > /dev/null 2>&1 || true
   fi
-  rm -rf -- "${STATE:?}/lock"
 }
-if ! mkdir "$STATE/lock" 2> /dev/null; then
-  holder="$(cat "$STATE/lock/pid" 2> /dev/null || true)"
-  if [ -n "$holder" ] && kill -0 "$holder" 2> /dev/null; then exit 0; fi
-  # The holder has ended, so its lock is stale.
-  rm -rf -- "${STATE:?}/lock"
-  mkdir "$STATE/lock" 2> /dev/null || exit 0
-fi
+# The open file on descriptor 9 carries the lock; perl only takes it.
+exec 9>> "$STATE/run.lock"
+perl -MFcntl=:flock -e 'open(my $fd, ">&=", 9) or exit 2; flock($fd, LOCK_EX | LOCK_NB) or exit 1' \
+  || exit 0
 trap cleanup EXIT
-echo "$$" > "$STATE/lock/pid"
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Run a step in its own process group, with stdin and descriptor 9 closed.
+# Its status, or TIMED_OUT after <limit> s; members left behind get TERM.
+run_bounded() { # <limit s> <log> <command...>
+  local limit="$1" log="$2" pid waited=0 rc=0
+  shift 2
+  perl -e 'setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127' "$@" >> "$log" 2>&1 < /dev/null 9>&- &
+  pid=$!
+  step_pid="$pid"
+  while kill -0 "$pid" 2> /dev/null; do
+    if [ "$waited" -ge "$limit" ]; then
+      kill -TERM -- "-$pid" 2> /dev/null || true
+      waited=0
+      while kill -0 "$pid" 2> /dev/null && [ "$waited" -lt 10 ]; do sleep 1; waited=$((waited + 1)); done
+      kill -KILL -- "-$pid" 2> /dev/null || true
+      wait "$pid" 2> /dev/null || true
+      step_pid=""
+      return "$TIMED_OUT"
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  wait "$pid" || rc=$?
+  kill -TERM -- "-$pid" 2> /dev/null || true
+  step_pid=""
+  return "$rc"
+}
 
 # ---- stamp and notices ----------------------------------------------------
 
@@ -99,27 +142,38 @@ stamp() { # <sha> <status>
   STAMP_SHA="$1" STAMP_STATUS="$2"
 }
 
-# Send the failure notice of the stamped revision unless it was sent.
-send_due_notice() {
-  [ "$STAMP_STATUS" = failed ] || return 0
-  if grep -qx "$STAMP_SHA" "$STATE/notified" 2> /dev/null; then return 0; fi
-  local why
-  why="$(cat "$STATE/failed-$STAMP_SHA" 2> /dev/null || echo "a step failed")"
-  if "$INBOX_BIN" notify --kind blocker --session "$SESSION" \
-    "Mac app autobuild of ${STAMP_SHA:0:12} failed: $why. The installed app is unchanged; the next revision is built. [$SESSION $STAMP_SHA]" \
-    > /dev/null 2>&1; then
-    echo "$STAMP_SHA" >> "$STATE/notified"
-    say "notice sent for $STAMP_SHA"
-  else
-    say "notice for $STAMP_SHA could not be sent; the next run tries again"
-  fi
+delivered() { grep -qx "$1" "$STATE/notified" 2> /dev/null; }
+
+# Send every owed notice once. A delivered sha is recorded before its due file
+# goes, so a run that ends in between never sends it again.
+deliver_notices() {
+  local due sha why
+  for due in "$STATE"/notices-due/*; do
+    [ -f "$due" ] || continue
+    sha="${due##*/}"
+    if ! delivered "$sha"; then
+      why="$(cat "$due")"
+      if ! "$INBOX_BIN" notify --kind blocker --session "$SESSION" \
+        "Mac app autobuild of ${sha:0:12} failed: $why. The installed app is unchanged; the next revision is built. [$SESSION $sha]" \
+        > /dev/null 2>&1; then
+        say "notice for $sha could not be sent; the next run tries again"
+        continue
+      fi
+      echo "$sha" >> "$STATE/notified"
+      say "notice sent for $sha"
+    fi
+    rm -f -- "$due"
+  done
 }
 
 fail() { # <sha> <why>
-  printf '%s\n' "$2" > "$STATE/failed-$1"
+  if ! delivered "$1"; then
+    printf '%s\n' "$2" > "$STATE/notices-due/.$1"
+    mv "$STATE/notices-due/.$1" "$STATE/notices-due/$1"
+  fi
   stamp "$1" failed
   say "FAILED $1: $2"
-  send_due_notice
+  deliver_notices
   exit 1
 }
 
@@ -134,10 +188,14 @@ try_install() {
   [ -d "$(staged_app "$sha")" ] || fail "$sha" "the staged build is missing"
   out="$("$REPO/scripts/install-ta-mac-app.sh" --source "$(staged_app "$sha")" 2>&1)" || rc=$?
   printf '%s\n' "$out" > "$log"
-  if [ "$rc" = 0 ]; then
+  if [ "$rc" = 0 ] || [ "$rc" = 3 ]; then
     stamp "$sha" installed
     rm -rf -- "${STATE:?}/staged/$sha"
-    say "installed $sha"
+    if [ "$rc" = 3 ]; then
+      say "installed $sha; the installer's clean-up failed: $(tail -n 1 <<< "$out"); log $log"
+    else
+      say "installed $sha"
+    fi
     return 0
   fi
   case "$out" in
@@ -175,6 +233,11 @@ lease_ok() {
     say "deferred: the build lease census cannot be read"
     return 1
   fi
+  # An unusable store lists no holders, which is not the same as none.
+  if grep -q "lease store unusable" <<< "$census"; then
+    say "deferred: the build lease store is unusable: $(grep -m 1 "lease store unusable" <<< "$census")"
+    return 1
+  fi
   # shellcheck disable=SC2086 # three numbers
   set -- $counts
   if [ $(($1 + $2)) -ge "$3" ]; then
@@ -197,8 +260,10 @@ build() { # <sha>
       || fail "$sha" "TA_AUTOBUILD_LOCAL_XCCONFIG cannot be copied"
   fi
   say "building $sha"
-  "$worktree/$APP_DIR/NativeSession/build-app.sh" >> "$log" 2>&1 \
-    || fail "$sha" "build-app.sh failed; log $log"
+  local rc=0
+  run_bounded "$BUILD_LIMIT_S" "$log" "$worktree/$APP_DIR/NativeSession/build-app.sh" || rc=$?
+  if [ "$rc" = "$TIMED_OUT" ]; then fail "$sha" "build-app.sh timed out after $BUILD_LIMIT_S s; log $log"; fi
+  [ "$rc" = 0 ] || fail "$sha" "build-app.sh failed (exit $rc); log $log"
   built="$worktree/$APP_DIR/$APP_NAME"
   [ -d "$built/Contents" ] || fail "$sha" "build-app.sh left no app; log $log"
   mkdir -p "$STATE/staged/$sha"
@@ -214,10 +279,17 @@ if [ "$STAMP_STATUS" = building ]; then
   # The lock is ours, so the run that stamped it has ended mid-build.
   fail "$STAMP_SHA" "the build run ended before it finished"
 fi
-send_due_notice
+deliver_notices
 
-if ! git_repo fetch --quiet origin "+refs/heads/main:refs/remotes/origin/main" 2> /dev/null; then
-  say "deferred: git fetch of origin main failed"
+: > "$STATE/fetch.log"
+rc=0
+run_bounded "$FETCH_LIMIT_S" "$STATE/fetch.log" \
+  git -C "$REPO" fetch --quiet origin "+refs/heads/main:refs/remotes/origin/main" || rc=$?
+if [ "$rc" = "$TIMED_OUT" ]; then
+  say "deferred: git fetch of origin main timed out after $FETCH_LIMIT_S s"
+  exit 0
+elif [ "$rc" != 0 ]; then
+  say "deferred: git fetch of origin main failed (exit $rc); log $STATE/fetch.log"
   exit 0
 fi
 head="$(git_repo rev-parse --verify --quiet "refs/remotes/origin/main^{commit}")" \

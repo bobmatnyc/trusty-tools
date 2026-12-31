@@ -11,8 +11,12 @@ Run: python3 -B -m unittest discover -v -s scripts/tests -p 'test_ta_mac_autobui
 """
 from __future__ import annotations
 
+import fcntl
 import os
+import shutil
+import signal
 import subprocess
+import time
 import tempfile
 import textwrap
 import unittest
@@ -25,6 +29,11 @@ FAKE_BUILD = """\
 # Fake build-app.sh: records the commit it builds, then makes an app or fails.
 cd "$(dirname "$0")/.." || exit 9
 git rev-parse HEAD >> "$FAKE_DIR/builds"
+if [ -n "${FAKE_BUILD_HANG:-}" ]; then
+  sleep 300 &
+  echo "$!" >> "$FAKE_DIR/children"
+  wait
+fi
 [ "${FAKE_BUILD_RC:-0}" = 0 ] || exit "$FAKE_BUILD_RC"
 mkdir -p "Trusty Assistants.app/Contents"
 git rev-parse HEAD > "Trusty Assistants.app/Contents/commit"
@@ -37,6 +46,7 @@ cat "$2/Contents/commit" >> "$FAKE_DIR/installs"
 case "${FAKE_INSTALL:-ok}" in
   ok) echo "INSTALLED: /Applications/Trusty Native.app"; exit 0 ;;
   running) echo "REFUSED: the app is running (process 42)." >&2; exit 1 ;;
+  cleanup) echo "IN PLACE: the new app" >&2; exit 3 ;;
   ci) echo 'REFUSED: CI of commit x is not green: "Test" is in_progress/none.' >&2; exit 1 ;;
   *) echo "REFUSED: the bundle id differs: installed a, new b." >&2; exit 1 ;;
 esac
@@ -49,8 +59,21 @@ echo "{ 1.00 2.00 ${FAKE_LOAD15:-3.00} }"
 
 FAKE_TM = """\
 #!/bin/sh
-if [ "${FAKE_LEASE:-free}" = free ]; then held=1; else held=12; fi
+if [ "${FAKE_LEASE:-free}" = busy ]; then held=12; else held=0; fi
 echo "tm build-lease census on fake: 0 build group(s) without a lease, $held lease(s) held, ceiling 12"
+if [ "${FAKE_LEASE:-free}" = unusable ]; then echo "  lease store unusable: permission denied"; fi
+"""
+
+# A git that hangs in `fetch` when FAKE_FETCH_HANG is set, else the real git.
+FAKE_GIT = """\
+#!/bin/sh
+if [ -n "${FAKE_FETCH_HANG:-}" ] && [ "$3" = fetch ]; then
+  sleep 300 &
+  echo "$!" >> "$FAKE_DIR/children"
+  wait
+  exit 1
+fi
+exec "$REAL_GIT" "$@"
 """
 
 FAKE_NOTIFY = """\
@@ -79,6 +102,7 @@ class AutobuildTest(unittest.TestCase):
         write_exe(bindir / "sysctl", FAKE_SYSCTL)
         write_exe(bindir / "tm", FAKE_TM)
         write_exe(bindir / "notify-bin", FAKE_NOTIFY)
+        write_exe(bindir / "git", FAKE_GIT)
         home = root / "home"
         home.mkdir()
         self.env = {
@@ -89,6 +113,7 @@ class AutobuildTest(unittest.TestCase):
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
             "FAKE_DIR": str(self.fake),
+            "REAL_GIT": shutil.which("git") or "git",
             "TA_AUTOBUILD_REPO": str(self.repo),
             "TA_AUTOBUILD_TEST_ONLY_STATE_DIR": str(self.state),
             "ARCHITECT_INBOX_BIN": str(bindir / "notify-bin"),
@@ -104,6 +129,11 @@ class AutobuildTest(unittest.TestCase):
         write_exe(self.repo / "scripts/install-ta-mac-app.sh", FAKE_INSTALL)
 
     def tearDown(self) -> None:
+        for pid in self.lines("children"):
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except (ProcessLookupError, ValueError):
+                pass
         self._tmp.cleanup()
 
     # ---- helpers --------------------------------------------------------
@@ -125,9 +155,22 @@ class AutobuildTest(unittest.TestCase):
     def app_change(self, n: int) -> str:
         return self.commit(f"app change {n}", f"assistants-app-native/Sources/f{n}.swift", f"{n}\n")
 
-    def run_script(self, **env: str) -> subprocess.CompletedProcess[str]:
+    def run_script(self, timeout: int = 60, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["/bin/bash", str(SCRIPT)], env={**self.env, **env},
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, timeout=timeout)
+
+    def assert_children_gone(self) -> None:
+        pids = [int(pid) for pid in self.lines("children")]
+        self.assertTrue(pids, "the fake step started no child")
+        for pid in pids:
+            for _ in range(50):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail(f"child {pid} of the timed-out step is still alive")
 
     def lines(self, name: str) -> list[str]:
         path = self.fake / name
@@ -274,6 +317,93 @@ class AutobuildTest(unittest.TestCase):
         self.assertEqual(self.stamp(), [sha, "failed"])
         self.assertEqual(self.lines("builds"), [])
         self.assertEqual(len(self.lines("notices")), 1)
+
+    # ---- fix round: notices, exit 3, time limits, lease store, lock -----
+
+    def test_a_notice_owed_for_an_older_failed_sha_survives_a_newer_stamp(self) -> None:
+        self.baseline()
+        failed = self.app_change(1)
+        self.run_script(FAKE_BUILD_RC="3", FAKE_NOTIFY_RC="1")
+        newer = self.app_change(2)
+        self.run_script(FAKE_NOTIFY_RC="1")
+        self.assertEqual(self.stamp(), [newer, "installed"])
+        self.assertEqual(self.lines("notices"), [])
+        for _ in range(2):
+            self.run_script()
+        notices = self.lines("notices")
+        self.assertEqual(len(notices), 1, notices)
+        self.assertIn(f"[ta-mac-autobuild {failed}]", notices[0])
+
+    def test_two_failed_shas_each_get_one_notice(self) -> None:
+        self.baseline()
+        first = self.app_change(1)
+        self.run_script(FAKE_BUILD_RC="3", FAKE_NOTIFY_RC="1")
+        second = self.app_change(2)
+        self.run_script(FAKE_BUILD_RC="3", FAKE_NOTIFY_RC="1")
+        for _ in range(2):
+            self.run_script()
+        notices = self.lines("notices")
+        self.assertEqual(len(notices), 2, notices)
+        self.assertEqual(sum(first in n for n in notices), 1)
+        self.assertEqual(sum(second in n for n in notices), 1)
+
+    def test_installer_exit_3_is_installed_with_a_failed_cleanup(self) -> None:
+        self.baseline()
+        sha = self.app_change(1)
+        result = self.run_script(FAKE_INSTALL="cleanup")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.stamp(), [sha, "installed"])
+        self.assertIn("clean-up failed", result.stdout)
+        self.assertEqual(self.lines("notices"), [])
+
+    def test_a_build_past_its_time_limit_fails_and_leaves_no_child(self) -> None:
+        self.baseline()
+        sha = self.app_change(1)
+        result = self.run_script(timeout=30, FAKE_BUILD_HANG="1",
+                                 TA_AUTOBUILD_TEST_ONLY_BUILD_LIMIT_S="2")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(self.stamp(), [sha, "failed"])
+        self.assertIn("timed out", result.stdout)
+        self.assert_children_gone()
+        self.assert_no_worktrees()
+
+    def test_a_fetch_past_its_time_limit_leaves_the_stamp(self) -> None:
+        base = self.baseline()
+        self.app_change(1)
+        result = self.run_script(timeout=30, FAKE_FETCH_HANG="1",
+                                 TA_AUTOBUILD_TEST_ONLY_FETCH_LIMIT_S="2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("deferred: git fetch", result.stdout)
+        self.assertEqual(self.stamp(), [base, "baseline"])
+        self.assertEqual(self.lines("builds"), [])
+        self.assert_children_gone()
+
+    def test_an_unusable_lease_store_refuses_the_build(self) -> None:
+        base = self.baseline()
+        self.app_change(1)
+        result = self.run_script(FAKE_LEASE="unusable")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("deferred: the build lease store is unusable", result.stdout)
+        self.assertEqual(self.lines("builds"), [])
+        self.assertEqual(self.stamp(), [base, "baseline"])
+
+    def test_a_lock_naming_a_reused_or_empty_pid_does_not_stall(self) -> None:
+        self.baseline()
+        sha = self.app_change(1)
+        (self.state / "lock").mkdir(exist_ok=True)
+        (self.state / "lock/pid").write_text(f"{os.getpid()}\n")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.lines("builds"), [sha])
+
+    def test_a_live_lock_is_not_taken(self) -> None:
+        self.baseline()
+        self.app_change(1)
+        with open(self.state / "run.lock", "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.run_script()
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.assertEqual(self.lines("builds"), [])
 
 
 if __name__ == "__main__":
