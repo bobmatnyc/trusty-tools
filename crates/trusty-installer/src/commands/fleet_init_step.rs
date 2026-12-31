@@ -51,8 +51,8 @@ pub const RETRY_BROWSER_BUILD: &str = "tm install --install-mcp-servers";
 /// The retry when `tm` built trusty-browser but could not sign it.
 pub const RETRY_BROWSER_SIGN: &str = "tctl sign trusty-browser";
 
-/// How long one setup command may run. `tm install` may `cargo install`
-/// trusty-browser, which tm itself bounds at 10 minutes.
+/// How long one setup command may run. An older `tm install` may `cargo
+/// install` trusty-browser, which tm itself bounds at 10 minutes.
 pub const SETUP_DEADLINE: Duration = Duration::from_secs(20 * 60);
 
 /// The prefix of every report line this step prints.
@@ -349,22 +349,17 @@ fn run_tm_install(
     emit: &mut dyn FnMut(Level, &str),
 ) -> (SetupLine, Browser) {
     let command = command_line(tm, &TM_INSTALL_ARGS);
-    // #12443 ruling 03:43Z: announce it; the browser build can take minutes.
-    emit(
-        Level::Info,
-        &format!(
-            "{LINE_PREFIX} starting `{command}`; it may build trusty-browser, which can take \
-             several minutes"
-        ),
-    );
+    // #12443 ruling 03:43Z: announce it. #14847: it builds no browser (#13504).
+    emit(Level::Info, &format!("{LINE_PREFIX} starting `{command}`"));
     let run = runner.run(tm, &TM_INSTALL_ARGS);
     let browser = run.as_ref().map_or(Browser::Silent, browser_part);
     let (status, line) = match run {
         Ok(out) if out.success || only_browser_unsigned(&out) => (
             SetupStatus::Done,
             format!(
-                "{LINE_PREFIX} `{command}` set up (or confirmed) tm's Claude Code hooks, MCP \
-                 server entries, agents and skills"
+                // #14847: it registers no browser MCP server, so it names none.
+                "{LINE_PREFIX} `{command}` set up (or confirmed) tm's Claude Code hooks, \
+                 agents and skills"
             ),
         ),
         other => (
