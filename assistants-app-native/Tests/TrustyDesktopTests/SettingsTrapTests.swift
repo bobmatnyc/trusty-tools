@@ -64,7 +64,7 @@ private final class TestWindow: NSWindow {
     }
 
     private func pressEscape(_ window: NSWindow) async throws {
-        let escape = String(Character(UnicodeScalar(27)))
+        let escape = String(Character(UnicodeScalar(UInt8(27))))
         let event = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: escape,

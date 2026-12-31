@@ -149,7 +149,7 @@ struct AssetsWorkspace: View {
             // #14909: Escape returns to chat, unless an open media preview's Back holds it.
             Button(action: close) { Label("Back to chat", systemImage: "chevron.backward").contentShape(Rectangle()) }
                 .buttonStyle(.plain).foregroundStyle(Foundry.secondary)
-                .keyboardShortcut(mediaPreview ? nil : .cancelAction).help("Back to chat (Esc)")
+                .keyboardShortcut(mediaPreview ? nil : KeyboardShortcut.cancelAction).help("Back to chat (Esc)")
             Text("Settings").font(.largeTitle.bold()).padding(.vertical, 12).accessibilityAddTraits(.isHeader)
             ForEach(AssetTab.allCases) { section in
                 Button {
