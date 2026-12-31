@@ -62,12 +62,12 @@ def counts(result):
     return {e["kind"]: e["count"] for e in result.get("text_omitted", [])}
 
 
-# #14812: the review's pages for frames in shadow trees, each beside a shown light-DOM frame. Shown frames keep their
-# text and hidden ones give none; a frame that no evidence places is withheld under its own kind.
+# #14812: the review's pages for frames in shadow trees, each beside a shown light-DOM frame. Hidden frames
+# give no text; a shown one that shares its place with a hidden one is withheld with it, as unplaced_frame.
 @pytest.mark.parametrize("path, wanted, omitted", [
-    ("/s-one", {"GTEXT": 1}, {"hidden_frame": 1}),
+    ("/s-one", {"GTEXT": 0}, {"unplaced_frame": 2}),
     ("/s-none", {"GTEXT": 2}, {"hidden_frame": 1, "closed_shadow": 1}),
-    ("/s-hop", {"GTEXT": 1}, {"hidden_frame": 1}),
+    ("/s-hop", {"GTEXT": 0}, {"unplaced_frame": 2}),
     ("/s-mid", {}, {"hidden_frame": 2}),
     ("/s-closed", {}, {"hidden_frame": 1, "closed_shadow": 1}),
     ("/s-mixed", {"FARTEXT": 0, "COVEREDTEXT": 0}, {"unplaced_frame": 3}),

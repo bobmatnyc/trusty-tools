@@ -17,7 +17,7 @@ const omitted = (closed_shadow, hidden_frame, unreadable_frame, unplaced_frame =
 
 // The pageFrames record of one frame element: at `place`, with `more` fields.
 const at = (place, more = {}) => ({place, boxed:true, shown:true, origin:CHILD, unread:true, ...more});
-// A worker over documents `docs`: {id, origin, frames (pageFrames fields), text, text_omitted, onScreen}.
+// A worker over documents `docs`: {id, origin, frames (pageFrames fields), text, text_omitted}.
 // `broken.lookup` makes the lookup of the frames fail.
 function worker(docs, broken = {}) {
   const asked = [], marks = new Set(), bare = {addListener() {}, removeListener() {}};
@@ -32,7 +32,6 @@ function worker(docs, broken = {}) {
         const base = {origin:d.origin, url:d.origin + "/"};
         if (func.name === "pageFrames") return {frameId:d.id, documentId:"D" + d.id, result:{...base, root:true, children:[], drawn:true, objects:0, ...d.frames}};
         if (func.name === "pageProbe") return {frameId:d.id, documentId:"D" + d.id, result:[d.origin, "T", base.url]};
-        if (func.name === "pageOnScreen") return {frameId:d.id, documentId:"D" + d.id, result:d.onScreen === true};
         asked.push([d.id, args[2].include_text]);
         marks.add(args[2].mark);
         const {text = "", text_omitted:list} = args[2].include_text ? d : {};
@@ -88,32 +87,30 @@ test("a shown object is counted whatever other frames the page has", async () =>
   assert.deepEqual(r.text_omitted, omitted(0, 0, 1));
 });
 
-// #14812: the frame's own place, the records of the top document, whether Chrome reports it on screen, the outcome.
+// #14812: the frame's own place, the records of the top document, the outcome.
 const HID = {shown:false}, NONE = {shown:false, boxed:false};
 test("a frame's text is asked for only when every frame it can be is shown", async () => {
-  for (const [place, records, onScreen, outcome, drawn = true] of [
-    ["0", [at("0")], false, "shown"],
-    ["0", [at("0", HID)], true, "hidden"],
-    ["0/3", [at("0", HID), at("0/3")], true, "hidden"],
-    ["0/3", [at("0")], false, "unplaced"],            // Nothing says how the frame between shows it.
-    ["0/3", [at("0")], true, "shown"],
-    ["?", [at("?"), at("?")], false, "shown"],
-    ["?", [at("?", HID), at("?", HID)], false, "hidden"],
-    ["?", [at("?"), at("?", HID)], false, "unplaced"],
-    ["?", [at("?"), at("?", HID)], true, "shown"],
-    ["?", [at("?"), at("?", NONE)], false, "shown"],
-    ["?", [at("?"), at("?", NONE)], false, "hidden", false],
-    ["?", [at("0")], false, "unplaced"],              // No record.
-    ["", [at("0")], false, "unplaced"],               // Only the top document has this place.
-    [undefined, [at("0")], false, "unplaced"],
+  for (const [place, records, outcome, drawn = true] of [
+    ["0", [at("0")], "shown"],
+    ["0", [at("0", HID)], "hidden"],
+    ["0/3", [at("0", HID), at("0/3")], "hidden"],
+    ["0/3", [at("0")], "unplaced"],            // Nothing says how the frame between shows it.
+    ["?", [at("?"), at("?")], "shown"],
+    ["?", [at("?", HID), at("?", HID)], "hidden"],
+    ["?", [at("?"), at("?", HID)], "unplaced"],
+    ["?", [at("?"), at("?", NONE)], "shown"],
+    ["?", [at("?"), at("?", NONE)], "hidden", false],
+    ["?", [at("0")], "unplaced"],              // No record.
+    ["", [at("0")], "unplaced"],               // Only the top document has this place.
+    [undefined, [at("0")], "unplaced"],
     // Of the two frames at "?", one was not looked into, and this may be a frame in it.
-    ["?/0", [at("?"), at("?"), at("?/0")], false, "unplaced"],
+    ["?/0", [at("?"), at("?"), at("?/0")], "unplaced"],
   ]) {
     const w = worker([
       {id:0, origin:TOP, text:"TOP", frames:{place:"", frames:records.map(f => ({...f, unread:false}))}},
-      {id:5, origin:CHILD, text:"CHILD", frames:{place, frames:[], drawn}, onScreen},
+      {id:5, origin:CHILD, text:"CHILD", frames:{place, frames:[], drawn}},
     ]);
-    const label = JSON.stringify([place, records, onScreen]), shown = outcome === "shown";
+    const label = JSON.stringify([place, records]), shown = outcome === "shown";
     const want = outcome === "hidden" ? omitted(0, 1, 0) : shown ? [] : omitted(0, 0, 0, 1);
     const r = await w.read();
     assert.equal(r.text.includes("CHILD"), shown, label);
@@ -126,12 +123,12 @@ test("a frame's text is asked for only when every frame it can be is shown", asy
   }
 });
 
-test("once every shown frame of a place is found, the others there are hidden", async () => {
+test("a shown and a hidden frame of one place are both withheld, whatever either answers", async () => {
   const docs = [{id:0, origin:TOP, frames:{place:"", frames:[at("?"), at("?", HID)]}},
     {id:5, origin:CHILD, text:"ONE", frames:{place:"?", frames:[]}},
-    {id:6, origin:CHILD, text:"TWO", frames:{place:"?", frames:[]}, onScreen:true}];
+    {id:6, origin:CHILD, text:"TWO", frames:{place:"?", frames:[]}}];
   const r = await worker(docs).read();
-  assert.deepEqual([r.text.includes("ONE"), r.text.includes("TWO"), r.text_omitted], [false, true, omitted(0, 1, 0)]);
+  assert.deepEqual([r.text.includes("ONE"), r.text.includes("TWO"), r.text_omitted], [false, false, omitted(0, 0, 0, 2)]);
 });
 
 test("a scoped read whose frame lookup fails gives no text and says so", async () => {

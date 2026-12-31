@@ -81,8 +81,8 @@ globalThis.TrustyFrameActs = (() => {
   //   "unplaced" for frame `id`, and `unread` counts the shown frames and objects of `read` that no read enters, less
   //   those whose origin is in `denied`. #14812: a frame is placed by its position under each window above it, never
   //   by its origin. Frames in the shadow trees of one document share the place "?", so there a frame is shown or
-  //   hidden only when all it could be are. "unplaced" is every other case, a missing record included. `rivals(id)` is
-  //   the place of frame `id` and how many frames the page shows there, or null without a record.
+  //   hidden only when all it could be are. "unplaced" is every other case, a missing record included, and its
+  //   text is withheld: telling such frames apart would mean hiding the agent's marks, and Cancel with them.
   // Test: tests/js/text_omitted.test.mjs `a frame's text is asked for only when every frame it can be is shown`.
   function textGaps(hits, read, denied) {
     const records = new Map(), landed = new Map();
@@ -112,32 +112,13 @@ globalThis.TrustyFrameActs = (() => {
       unread += Math.min(count, Math.max(0, records.get(place).length - (landed.get(place) ?? 0)));
     }
     const answer = id => hits.find(hit => hit.frameId === id)?.result ?? {};
-    const rivals = id => {
-      const {place} = answer(id);
-      return records.has(place) && complete(place) ? {place, shown:records.get(place).filter(f => f.boxed && f.shown).length} : null;
-    };
-    return {unread, rivals, state(id) {
+    return {unread, state(id) {
       const {place, drawn} = answer(id);
       if (drawn === false) return "hidden";
       if (!place) return "unplaced"; // "" is the top's own place.
       const steps = place.split("/"), states = steps.map((_, i) => judge(steps.slice(0, i + 1).join("/")));
       return ["hidden", "unplaced"].find(s => states.includes(s)) ?? "shown";
     }};
-  }
-  // Why: a frame that its place does not identify may still be on screen (#14812).
-  // What: injected into that frame's isolated world. Answers true once Chrome reports the document visible to the user:
-  //   IntersectionObserver's `isVisible` is true only when no frame above, style or overlay hides it. Anything else,
-  //   such as a frame scrolled out of view, half transparent or covered, answers false after 400 ms. The page sees
-  //   none of it.
-  // Test: tests/extension/test_read_text_frames.py `test_only_shown_frames_in_shadow_trees_give_text`.
-  function pageOnScreen() {
-    return new Promise(done => {
-      const watch = new IntersectionObserver(list => { if (list.some(e => e.isVisible === true)) end(true); },
-        {trackVisibility:true, delay:100});
-      const end = seen => { watch.disconnect(); done(seen); };
-      watch.observe(document.documentElement);
-      setTimeout(() => end(false), 400);
-    });
   }
   // The longest start of `text`, shorter than it, that `fits` accepts; "" when none does (#14810).
   function longest(text, fits) {
@@ -317,5 +298,5 @@ globalThis.TrustyFrameActs = (() => {
     return {of, tag, lost, locate, watch, witnessed};
   }
 
-  return {pageWitness, pageWitnessTop, pageWitnessed, pageSettle, pageOnScreen, FRAME_REF, textGaps, longest, tally, worker};
+  return {pageWitness, pageWitnessTop, pageWitnessed, pageSettle, FRAME_REF, textGaps, longest, tally, worker};
 })();

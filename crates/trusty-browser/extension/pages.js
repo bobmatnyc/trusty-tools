@@ -970,9 +970,8 @@ TrustyPages.commands = deps => {
   //   its own origin: an opaque origin, a missing permission or more than CHILD_FRAMES granted frames deny it.
   //   Declared cross-origin children Chrome did not inject into are denied when their origin is not granted.
   //   Answers null when the top frame did not answer, else {top, frames, denied, unread}; it reads no child content.
-  //   #14812: with `text`, each frame has a `state` (TrustyFrameActs.textGaps), and one that its place does not settle
-  //   is "shown" when Chrome itself reports it on screen. #14810: `unread` counts the shown frames that are neither
-  //   in `frames` nor denied, such as one that failed to load.
+  //   #14812: with `text`, each frame has a `state` (TrustyFrameActs.textGaps). #14810: `unread` counts the shown
+  //   frames that are neither in `frames` nor denied, such as one that failed to load.
   // Test: tests/extension/test_frames.mjs `a granted child frame is read with attribution`,
   //   `a child frame without host permission is denied with no content`, `grants are not inherited by grandchildren`.
   async function framesOf(tabId, text = false) {
@@ -1004,32 +1003,8 @@ TrustyPages.commands = deps => {
     }
     const gaps = TrustyFrameActs.textGaps(hits, [top, ...frames.map(f => roots.find(h => h.frameId === f.id))], denied);
     for (const frame of text ? frames : []) frame.state = gaps.state(frame.id);
-    await settlePlaces(tabId, top.documentId, frames.filter(f => f.state === "unplaced"), gaps.rivals);
     return {top, frames, unread:gaps.unread,
       denied:[...denied].map(([origin, reason]) => ({origin, reason}))};
-  }
-  // Why: a shown frame in a shadow tree must keep its text beside a hidden one that its place cannot tell apart (#14812).
-  // What: sets "shown" on each of `open` that Chrome reports on screen. Once as many of a place are found as the page
-  //   shows there, the others are "hidden", which ends the wait; else it ends after 400 ms and the rest stay
-  //   "unplaced". The agent's marks cover the page, so they are hidden meanwhile, as for a screenshot.
-  // Test: tests/extension/test_read_text_frames.py `test_only_shown_frames_in_shadow_trees_give_text`.
-  async function settlePlaces(tabId, document, open, rivals) {
-    if (!open.length) return;
-    const found = id => open.filter(f => f.state === "shown" && rivals(f.id)?.place === rivals(id)?.place).length;
-    const spent = f => f.state === "unplaced" && rivals(f.id) !== null && found(f.id) >= rivals(f.id).shown;
-    const look = async (frame, done) => {
-      try {
-        const [hit] = await chrome.scripting.executeScript({target:{tabId, documentIds:[frame.document]},
-          func:TrustyFrameActs.pageOnScreen});
-        if (hit?.documentId === frame.document && hit.result === true) frame.state = "shown";
-      } catch { /* The frame is gone, so nothing shows that it is on screen. */ }
-      if (open.every(f => f.state === "shown" || spent(f))) done();
-    };
-    await marks.conceal?.(tabId, document, true);
-    try {
-      await new Promise(done => Promise.all(open.map(frame => look(frame, done))).then(done));
-    } finally { await marks.conceal?.(tabId, document, false); }
-    for (const frame of open.filter(spent)) frame.state = "hidden";
   }
   const frameKey = (tab, id) => tab + ":" + id;
   // #11808: resolves a frame-scoped action ref to the child document a read recorded.

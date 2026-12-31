@@ -79,9 +79,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// reload of netcapture.js, moved, which the console read uses too;
 /// #14810: pages_read.js reads the text of open shadow roots and same-origin frames and counts what it left out,
 /// which pages.js sums over the frames with pages_frames.js, and neither asks a hidden frame for its text;
-/// #14812: pages_frames.js places a frame by its position and Chrome's own visibility report, not by its origin, and
+/// #14812: pages_frames.js places a frame by its position, not by its origin, withholds one that this leaves open, and
 /// pages.js starts each marker line with a random value that the reply names.
-const EMBEDDED_SIGNATURE: &str = "dd6720c3837bcec9d705491c09f8108c645c3971385f1330106785700ab24692";
+const EMBEDDED_SIGNATURE: &str = "f0d7200b7ffd011e6a2aae56262991dc5d3562afe225ad2b06f5a7348ad7c44e";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
