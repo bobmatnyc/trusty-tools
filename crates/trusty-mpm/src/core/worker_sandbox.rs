@@ -36,16 +36,34 @@
 //!   store with a key only the daemon's signature can read; a `launchctl`
 //!   Bash deny plus a `~/Library/LaunchAgents` write deny only raise the bar.
 //!
-//! A palace directory created at the data dir root after launch, when
-//! `palaces/` does not exist, is not denied either.
+//! - Processes that run commands OUTSIDE the seatbelt, each reachable from a
+//!   worker's Bash. The tmux server: the worker reaches every unix socket,
+//!   so `tmux send-keys` or `tmux new-window` runs a command in a pane the
+//!   seatbelt does not cover. The sccache server: whoever connects names
+//!   the compiler, and the server runs it unconfined (#8928). The tm daemon
+//!   socket: its spawn and send verbs start or drive sessions outside the
+//!   seatbelt. MCP servers: Claude Code starts them itself, outside the Bash
+//!   sandbox, and their tools read files as the same user. Plan: the same
+//!   as (e), a store only the daemon's user can open; until then, deny the
+//!   tmux and sccache sockets to a worker once the narrow policy may refuse
+//!   sockets, and refuse a worker the memory and file MCP servers.
+//!
+//! A worker cannot rewrite the settings tiers its next launch reads
+//! ([`worker_settings_files`]), and a launch refuses a tier that loosens the
+//! store deny ([`refuse_loosened_deny`]). A palace directory created at the
+//! data dir root after launch, when `palaces/` does not exist, is not denied.
 //! Test: `worker_sandbox_tests.rs`.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::core::claude_sandbox::{NoHomeForSandbox, OptInSandboxError};
+use crate::core::claude_sandbox::NoHomeForSandbox;
 use crate::core::session_launch::{SandboxInputs, SandboxRole};
+
+#[path = "worker_sandbox_tiers.rs"]
+mod tiers;
+pub use tiers::{loosening, refuse_loosened_deny, worker_settings_files, worker_tier_files};
 
 /// The app name trusty-memory resolves its data dir with.
 pub const MEMORY_APP: &str = "trusty-memory";
@@ -136,17 +154,63 @@ pub fn real_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Why the Claude Code sandbox cannot start for a worker on this host, when
+/// tm can tell before launch (#14843).
+///
+/// Why: the worker policy fails permissive (`failIfUnavailable: false`), so
+/// a host with no sandbox backend runs the worker with no store deny, and the
+/// owner rule is that this is reported, never silent.
+/// What: [`sandbox_backend_gap_at`] over this process's `PATH`.
+/// Test: `a_missing_sandbox_backend_is_named_14843`.
+pub fn sandbox_backend_gap() -> Option<String> {
+    sandbox_backend_gap_at(std::env::var_os("PATH").as_deref())
+}
+
+/// [`sandbox_backend_gap`] with the `PATH` passed in.
+///
+/// What: on macOS, a missing `/usr/bin/sandbox-exec` (the seatbelt runner);
+/// on Linux, `bwrap` or `socat` not on `path`; on any other platform, always
+/// a gap. `None` means only that the backend is present: Claude Code still
+/// decides at runtime whether the sandbox starts, and tm cannot see that.
+/// Test: `a_missing_sandbox_backend_is_named_14843`.
+pub fn sandbox_backend_gap_at(path: Option<&std::ffi::OsStr>) -> Option<String> {
+    let tail = "so Claude Code runs the worker's commands with no store deny";
+    if cfg!(target_os = "macos") {
+        let runner = Path::new("/usr/bin/sandbox-exec");
+        return (!runner.is_file())
+            .then(|| format!("no {} on this host, {tail}", runner.display()));
+    }
+    if cfg!(target_os = "linux") {
+        let dirs: Vec<PathBuf> = path
+            .map(|p| std::env::split_paths(p).collect())
+            .unwrap_or_default();
+        let missing: Vec<&str> = ["bwrap", "socat"]
+            .into_iter()
+            .filter(|bin| !dirs.iter().any(|dir| dir.join(bin).is_file()))
+            .collect();
+        return (!missing.is_empty())
+            .then(|| format!("{} not on PATH, {tail}", missing.join(" and ")));
+    }
+    Some(format!(
+        "Claude Code has no command sandbox on this platform, {tail}"
+    ))
+}
+
 /// The `permissions.deny` rules that keep the Read and Edit tools off each
-/// `store` path (an `Edit` rule also covers Write) (#14843).
+/// `store` path (an `Edit` rule also covers Write), and the Edit tool off
+/// each `settings` file (#14843).
 ///
 /// Test: `a_worker_launch_gets_the_narrow_policy_14843`.
-fn store_tool_rules(store: &[PathBuf]) -> Vec<String> {
+fn store_tool_rules(store: &[PathBuf], settings: &[PathBuf]) -> Vec<String> {
     let mut rules = Vec::new();
     for path in store {
         for tool in ["Read", "Edit"] {
             rules.push(format!("{tool}(/{})", path.display()));
             rules.push(format!("{tool}(/{}/**)", path.display()));
         }
+    }
+    for file in settings {
+        rules.push(format!("Edit(/{})", file.display()));
     }
     rules
 }
@@ -160,30 +224,28 @@ fn store_tool_rules(store: &[PathBuf]) -> Vec<String> {
 /// `failIfUnavailable: false`, so no launch that works today is refused
 /// (a host with no sandbox runs the worker unconfined, as before);
 /// `credentials.preset: "none"`, so Claude Code's own credential-store deny
-/// (`~/.ssh`, `~/.aws` and others) is off; `denyRead` and `denyWrite` the
-/// [`SandboxInputs::memory_store_deny`] paths only; `allowWrite` the home,
-/// `/tmp` and the temp dir (real paths) and the target dir; every unix
-/// socket (tmux included) and local binding allowed; the store's Read and
-/// Edit rules in `permissions.deny`. No `env` key and no user tier: the
-/// credential env and `RUSTC_WRAPPER` stay as they are. The network cannot
-/// be opened fully: `allowedDomains` takes no bare `*`, so it lists
+/// (`~/.ssh`, `~/.aws` and others) is off; `denyRead` the
+/// [`SandboxInputs::memory_store_deny`] paths, `denyWrite` those and the
+/// `settings` files ([`worker_settings_files`]); `allowWrite` `/`, which
+/// `denyWrite` takes precedence over (Claude Code's settings schema); every
+/// unix socket (tmux included) and local binding allowed; the matching
+/// Read and Edit rules in `permissions.deny`. No `env` key and no user tier:
+/// the credential env and `RUSTC_WRAPPER` stay as they are. The network
+/// cannot be opened fully: `allowedDomains` takes no bare `*`, so it lists
 /// [`crate::core::session_launch::ALLOWED_DOMAINS`] with no
 /// `strictAllowlist`, and another host is asked for on a prompt.
 /// Test: `a_worker_launch_gets_the_narrow_policy_14843`,
-/// `the_narrow_policy_denies_only_the_store_14843`.
-pub fn worker_policy(inputs: &SandboxInputs) -> Value {
+/// `the_narrow_policy_denies_only_the_store_14843`,
+/// `a_worker_cannot_write_its_settings_tiers_14843`.
+pub fn worker_policy(inputs: &SandboxInputs, settings: &[PathBuf]) -> Value {
     let store = &inputs.memory_store_deny;
-    let mut writable = vec![
-        inputs.home.clone(),
-        real_path(Path::new("/tmp")),
-        real_path(&std::env::temp_dir()),
-    ];
-    writable.extend(inputs.cargo_target_dir.iter().cloned());
     let text = |list: &[PathBuf]| -> Vec<String> {
         list.iter().map(|p| p.display().to_string()).collect()
     };
+    let mut deny_write = text(store);
+    deny_write.extend(text(settings));
     json!({
-        "permissions": { "deny": store_tool_rules(store) },
+        "permissions": { "deny": store_tool_rules(store, settings) },
         "sandbox": {
             "enabled": true,
             "failIfUnavailable": false,
@@ -193,8 +255,8 @@ pub fn worker_policy(inputs: &SandboxInputs) -> Value {
             "filesystem": {
                 "disabled": false,
                 "denyRead": text(store),
-                "denyWrite": text(store),
-                "allowWrite": text(&writable),
+                "denyWrite": deny_write,
+                "allowWrite": ["/"],
             },
             "network": {
                 "allowAllUnixSockets": true,
@@ -205,71 +267,106 @@ pub fn worker_policy(inputs: &SandboxInputs) -> Value {
     })
 }
 
-/// Appends the `store` deny to an agent-role `payload`: each path to
-/// `denyRead` and `denyWrite`, and its Read and Edit rules to
-/// `permissions.deny` (#14843).
+/// Appends the worker deny to an agent-role `payload`: each `store` path to
+/// `denyRead` and `denyWrite`, each `settings` file to `denyWrite`, and
+/// their Read and Edit rules to `permissions.deny` (#14843).
 ///
 /// Test: `a_worker_payload_denies_the_store_under_the_override_14843`.
-fn add_store_deny(payload: &mut Value, store: &[PathBuf]) {
-    let entries: Vec<Value> = store
-        .iter()
-        .map(|p| json!(p.display().to_string()))
-        .collect();
-    for key in ["denyRead", "denyWrite"] {
+fn add_store_deny(payload: &mut Value, store: &[PathBuf], settings: &[PathBuf]) {
+    let entries = |list: &[PathBuf]| -> Vec<Value> {
+        list.iter()
+            .map(|p| json!(p.display().to_string()))
+            .collect()
+    };
+    for (key, extra) in [("denyRead", &[][..]), ("denyWrite", settings)] {
         if let Some(list) = payload
             .pointer_mut(&format!("/sandbox/filesystem/{key}"))
             .and_then(Value::as_array_mut)
         {
-            list.extend(entries.iter().cloned());
+            list.extend(entries(store));
+            list.extend(entries(extra));
         }
     }
     if let Some(list) = payload
         .pointer_mut("/permissions/deny")
         .and_then(Value::as_array_mut)
     {
-        list.extend(store_tool_rules(store).into_iter().map(Value::from));
+        let rules = store_tool_rules(store, settings);
+        list.extend(rules.into_iter().map(Value::from));
     }
 }
 
-/// The sandbox payload a worker launch in `workspace` carries (#14843).
-///
-/// Why: the worker deny is on by default, so a worker launch is sandboxed
-/// even when the operator did not opt in.
-/// What: without `opted_in`, [`worker_policy`] over
-/// [`crate::core::session_launch::launch_sandbox_inputs`] and
-/// [`resolve_memory_store_deny`]; there is no tmux refusal, since every
-/// socket is allowed. With `opted_in`, the opt-in launch of the agent role
-/// ([`crate::core::claude_sandbox::opted_in_launch_sandbox`], unchanged)
-/// plus the store deny.
+/// [`worker_launch_sandbox_in`] with no relocated config dir.
 ///
 /// # Errors
 ///
-/// [`OptInSandboxError`] as the opt-in launch refuses; with no `home` the
-/// launch is refused, never started unsandboxed.
+/// As [`worker_launch_sandbox_in`].
 ///
 /// Test: `a_worker_launch_gets_the_narrow_policy_14843`,
-/// `a_worker_payload_denies_the_store_under_the_override_14843`,
 /// `a_worker_launch_with_no_home_is_refused_14843`.
 pub fn worker_launch_sandbox(
     opted_in: bool,
     workspace_tmux: Option<&str>,
     workspace: &Path,
     home: Option<&Path>,
-) -> Result<Value, OptInSandboxError> {
-    let no_home = || NoHomeForSandbox {
-        workspace: workspace.to_path_buf(),
-    };
+) -> Result<Value, String> {
+    worker_launch_sandbox_in(opted_in, workspace_tmux, workspace, home, None)
+}
+
+/// The sandbox payload a worker launch in `workspace` carries, whose Claude
+/// Code reads its user tier from `config_dir` when set (#14843).
+///
+/// Why: the worker deny is on by default, so a worker launch is sandboxed
+/// even when the operator did not opt in.
+/// What: first [`refuse_loosened_deny`] over [`worker_tier_files`]. Without
+/// `opted_in`, [`worker_policy`] over
+/// [`crate::core::session_launch::launch_sandbox_inputs`],
+/// [`resolve_memory_store_deny`] and [`worker_settings_files`]; there is no
+/// tmux refusal, since every socket is allowed. With `opted_in`, the opt-in
+/// launch of the agent role
+/// ([`crate::core::claude_sandbox::opted_in_launch_sandbox`], unchanged)
+/// plus the same deny.
+///
+/// # Errors
+///
+/// The opt-in launch's refusal; a tier that loosens the deny; with no
+/// `home` the launch is refused, never started unsandboxed.
+///
+/// Test: `a_worker_payload_denies_the_store_under_the_override_14843`,
+/// `a_tier_that_loosens_the_deny_refuses_the_worker_launch_14843`,
+/// `a_worker_cannot_write_its_settings_tiers_14843`.
+pub fn worker_launch_sandbox_in(
+    opted_in: bool,
+    workspace_tmux: Option<&str>,
+    workspace: &Path,
+    home: Option<&Path>,
+    config_dir: Option<&Path>,
+) -> Result<Value, String> {
+    let home = home.ok_or_else(|| {
+        NoHomeForSandbox {
+            workspace: workspace.to_path_buf(),
+        }
+        .to_string()
+    })?;
     let store = resolve_memory_store_deny();
+    // See #14843: a tier the worker or a repo wrote must not undo the deny.
+    refuse_loosened_deny(
+        &worker_tier_files(workspace, home, config_dir),
+        home,
+        &store,
+    )?;
+    let settings = worker_settings_files(workspace, home, config_dir);
     if !opted_in {
-        let home = home.ok_or_else(no_home)?;
         let mut inputs = crate::core::session_launch::launch_sandbox_inputs(workspace, home);
         inputs.memory_store_deny = store;
-        return Ok(worker_policy(&inputs));
+        return Ok(worker_policy(&inputs, &settings));
     }
     let role = SandboxRole::Agent;
     let opt_in = crate::core::claude_sandbox::opted_in_launch_sandbox;
-    let mut payload = opt_in(true, workspace_tmux, role, workspace, home)?.ok_or_else(no_home)?;
-    add_store_deny(&mut payload, &store);
+    let mut payload = opt_in(true, workspace_tmux, role, workspace, Some(home))
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "the opt-in launch built no sandbox payload".to_owned())?;
+    add_store_deny(&mut payload, &store, &settings);
     Ok(payload)
 }
 

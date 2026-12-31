@@ -81,8 +81,9 @@ pub(super) fn managed_sandbox(
 /// Why: a worker reaches memory only through the daemon, so its launch
 /// always carries a policy that denies the trusty-memory store: the narrow
 /// worker policy, or the agent role plus the store deny when opted in.
-/// What: [`crate::core::worker_sandbox::worker_launch_sandbox`] for the
-/// payload (refused with no home, never dropped), then the same no-write
+/// What: [`crate::core::worker_sandbox::worker_launch_sandbox_in`] for the
+/// payload, with `config_dir` as the user tier (refused with no home or a
+/// tier that loosens the deny, never dropped), then the same no-write
 /// cleanup step as [`managed_sandbox_at`] for `profile`'s role and the
 /// operator's own `opted_in`.
 /// Test: `a_worker_launch_gets_the_narrow_policy_14843`,
@@ -96,9 +97,19 @@ pub(super) fn worker_sandbox_at(
     opted_in: bool,
 ) -> Result<Option<serde_json::Value>, RuntimeError> {
     use crate::core::session_launch as sl;
-    let payload =
-        crate::core::worker_sandbox::worker_launch_sandbox(opted_in, workspace_tmux, cwd, home)
-            .map_err(|err| RuntimeError::Spawn(err.to_string()))?;
+    // See #14843: the fail-permissive sandbox is never silent.
+    if let Some(why) = crate::core::worker_sandbox::sandbox_backend_gap() {
+        tracing::warn!(cwd = %cwd.display(), "#14843: worker sandbox not enforcing: {why}");
+    }
+    // See #14843: the user tier this launch reads is `config_dir`'s.
+    let payload = crate::core::worker_sandbox::worker_launch_sandbox_in(
+        opted_in,
+        workspace_tmux,
+        cwd,
+        home,
+        Some(config_dir),
+    )
+    .map_err(RuntimeError::Spawn)?;
     if let Some(home) = home {
         let inputs = sl::launch_sandbox_inputs(cwd, home);
         sl::apply_launch_sandbox(

@@ -608,6 +608,12 @@ pub struct ManagedSessionSummary {
     /// Test: `ls_row_says_why_a_conversation_was_not_resumed_14511`.
     #[serde(default)]
     pub conversation_lost: Option<String>,
+    /// #14843: why a worker launch runs without an enforced sandbox,
+    /// mirroring `daemon::managed_routes::SessionSummary::sandbox_not_enforcing`.
+    /// `None` when it is enforced, or from an older daemon.
+    /// Test: `ls_row_says_a_worker_sandbox_is_not_enforcing_14843`.
+    #[serde(default)]
+    pub sandbox_not_enforcing: Option<String>,
     /// The record's fleet role (#8942), mirroring
     /// `daemon::managed_routes::SessionSummary::kind`. `None` from a
     /// pre-#8942 daemon, which never sends it.

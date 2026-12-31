@@ -1421,6 +1421,7 @@ pub(crate) fn make_active_test_record(tmux_name: &str, task: &str, ws_path: &str
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     }
 }
 
@@ -1562,6 +1563,7 @@ async fn manager_reconcile_skips_decommissioned() {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     };
     {
         let mut store = mgr.store.write().await;
@@ -1635,6 +1637,7 @@ async fn manager_reconcile_skips_deleted() {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     };
     {
         let mut store = mgr.store.write().await;
@@ -1718,6 +1721,7 @@ async fn manager_reconcile_backfills_stale_pending_decision_on_terminal_record()
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     };
     {
         let mut store = mgr.store.write().await;
@@ -2340,6 +2344,7 @@ pub(super) async fn seed_record(
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     };
     if seeds_live_tmux {
         mgr.tmux
@@ -2874,6 +2879,7 @@ async fn reap_aged_ephemeral_picks_old_ephemeral_only() {
             stop_cause: None,
             kind: Default::default(),
             claude_sandbox: false,
+            sandbox_not_enforcing: None,
         };
         mgr.store.write().await.upsert(record).await.expect("seed");
     }
@@ -2976,6 +2982,7 @@ async fn manager_decommission_unowned_skips_deletion() {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     };
     mgr.store.write().await.upsert(record).await.unwrap();
 

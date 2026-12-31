@@ -319,6 +319,7 @@ fn row(state: &str) -> trusty_mpm::client::ManagedSessionSummary {
         unresumable: false,
         stale_assets: false,
         stale_assets_unchecked: false,
+        sandbox_not_enforcing: None,
         attached: false,
         slot: 1,
         deleted: false,

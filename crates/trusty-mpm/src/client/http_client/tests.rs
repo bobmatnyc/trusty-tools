@@ -1025,6 +1025,7 @@ async fn decommission_conflict_surfaces_the_guard_reason() {
             stop_cause: None,
             kind: Default::default(),
             claude_sandbox: false,
+            sandbox_not_enforcing: None,
         };
         mgr.store
             .write()

@@ -84,6 +84,7 @@ fn record_round_trips_injection_status() {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     };
     record.injection_status = InjectionStatus::Success;
     let json = serde_json::to_string(&record).expect("serialize");

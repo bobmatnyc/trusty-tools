@@ -47,7 +47,34 @@ pub(super) async fn launch_adapter(
     framework_root: &std::path::Path,
 ) -> Box<dyn RuntimeAdapter> {
     let worker = mgr.scope().is_worker(&record.id); // See #14843
+    if worker {
+        let gap = crate::core::worker_sandbox::sandbox_backend_gap();
+        note_sandbox_enforcement(mgr, &record.id, gap).await;
+    }
     crate::runtime::build_launch_adapter(record, tmux, framework_root, worker).await
+}
+
+/// Logs and records on the session that a worker launch's sandbox is not
+/// enforcing (`gap` is why), or clears the note when `gap` is `None`
+/// (#14843).
+///
+/// Why: the worker sandbox fails permissive; the owner rule is a named
+/// report, never a silent fallback. `tm session ls` shows the record's note.
+/// What: a `warn!` line naming the session, then
+/// [`SessionManager::set_sandbox_not_enforcing`]; a store error is logged,
+/// never a launch refusal.
+/// Test: `a_worker_launch_with_no_sandbox_backend_is_reported_14843`.
+pub(super) async fn note_sandbox_enforcement(
+    mgr: &SessionManager,
+    id: &ManagedSessionId,
+    gap: Option<String>,
+) {
+    if let Some(why) = &gap {
+        warn!(%id, "#14843: sandbox not enforcing for worker session: {why}");
+    }
+    if let Err(e) = mgr.set_sandbox_not_enforcing(id, gap).await {
+        warn!(%id, "#14843: the sandbox note was not stored: {e}");
+    }
 }
 
 /// Refuses a worker spawn whose `runtime` selector is not Claude Code

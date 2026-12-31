@@ -49,6 +49,7 @@ fn session(name: &str, state: &str, slot: u32) -> ManagedSessionSummary {
         unresumable: false,
         stale_assets: false,
         stale_assets_unchecked: false,
+        sandbox_not_enforcing: None,
         attached: false,
         slot,
         deleted: false,

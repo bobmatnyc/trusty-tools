@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::{
-    memory_store_deny_paths, real_path, seatbelt_profile, worker_launch_sandbox, worker_marked,
-    worker_policy,
+    loosening, memory_store_deny_paths, real_path, sandbox_backend_gap_at, seatbelt_profile,
+    worker_launch_sandbox, worker_launch_sandbox_in, worker_marked, worker_policy,
 };
 use crate::core::session_launch::SandboxInputs;
 
@@ -91,10 +91,11 @@ fn a_root_layout_denies_each_palace_and_the_future_palaces_dir_14843() {
 
 /// #14843 (Architect decision 1): a worker launch without the opt-in is
 /// sandboxed with the narrow policy: no command leaves the sandbox, and it
-/// keeps every socket, local binding, `~/.ssh`, a home-wide write, its env
-/// and an unfiltered host list (no `strictAllowlist`).
+/// keeps every socket, local binding, `~/.ssh`, a write anywhere (`/`), its
+/// env and an unfiltered host list (no `strictAllowlist`).
 /// Red at 86cf7922ad: the launch carried the full agent role, which allows
-/// only tm's sockets, denies `~/.ssh` and sets `strictAllowlist`.
+/// only tm's sockets, denies `~/.ssh` and sets `strictAllowlist`. Red at
+/// a7fa726777 (fix round item 4): `allowWrite` named the home and temp dirs.
 #[test]
 fn a_worker_launch_gets_the_narrow_policy_14843() {
     let (_dir, root) = scratch();
@@ -127,7 +128,7 @@ fn a_worker_launch_gets_the_narrow_policy_14843() {
     let read = strings(&payload, "/sandbox/filesystem/denyRead");
     assert!(!read.iter().any(|p| p.contains(".ssh")), "{read:?}");
     let write = strings(&payload, "/sandbox/filesystem/allowWrite");
-    assert!(write.contains(&home.display().to_string()), "{write:?}");
+    assert_eq!(write, vec!["/".to_owned()], "a write anywhere, as today");
 }
 
 /// #14843: the narrow policy denies exactly the store paths it is given, on
@@ -138,7 +139,7 @@ fn the_narrow_policy_denies_only_the_store_14843() {
     let store = root.join("data/trusty-memory/palaces");
     let mut inputs = SandboxInputs::new(root.join("ws"), root.join("home"));
     inputs.memory_store_deny = vec![store.clone()];
-    let payload = worker_policy(&inputs);
+    let payload = worker_policy(&inputs, &[]);
     let text = store.display().to_string();
     for key in ["denyRead", "denyWrite"] {
         let list = strings(&payload, &format!("/sandbox/filesystem/{key}"));
@@ -259,5 +260,113 @@ fn real_path_resolves_the_nearest_existing_ancestor_14843() {
         if folders.starts_with("/var/folders") {
             assert!(real_path(&folders.join(tail)).starts_with("/private/var/folders"));
         }
+    }
+}
+
+/// #14843 fix round, item 2: a worker cannot write the settings tiers its
+/// next launch reads, nor the MCP files: each is in `denyWrite` and has an
+/// `Edit` rule, and none is denied for reading.
+/// Red at a7fa726777: the worker policy denied only the store.
+#[test]
+fn a_worker_cannot_write_its_settings_tiers_14843() {
+    let (_dir, root) = scratch();
+    let (ws, home, config) = (root.join("ws"), root.join("home"), root.join("cfg"));
+    for dir in [&ws, &home, &config] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    let tiers = [
+        ws.join(".claude/settings.json"),
+        ws.join(".claude/settings.local.json"),
+        ws.join(".mcp.json"),
+        home.join(".claude/settings.json"),
+        home.join(".claude.json"),
+    ];
+    let payload = worker_launch_sandbox(false, None, &ws, Some(&home)).expect("a payload");
+    let write = strings(&payload, "/sandbox/filesystem/denyWrite");
+    let read = strings(&payload, "/sandbox/filesystem/denyRead");
+    let rules = strings(&payload, "/permissions/deny");
+    for file in &tiers {
+        let text = file.display().to_string();
+        assert!(write.contains(&text), "denyWrite lacks {text}: {write:?}");
+        assert!(!read.contains(&text), "{text} stays readable: {read:?}");
+        let rule = format!("Edit(/{text})");
+        assert!(rules.contains(&rule), "{rule}: {rules:?}");
+    }
+    let relocated =
+        worker_launch_sandbox_in(false, None, &ws, Some(&home), Some(&config)).expect("a payload");
+    let write = strings(&relocated, "/sandbox/filesystem/denyWrite");
+    for file in [config.join("settings.json"), config.join(".claude.json")] {
+        let text = file.display().to_string();
+        assert!(write.contains(&text), "denyWrite lacks {text}: {write:?}");
+    }
+}
+
+/// #14843 fix round, item 2: a worker launch is refused when its user,
+/// project or local tier loosens the store deny, and goes ahead under a tier
+/// that does not.
+/// Red at a7fa726777: the launch read no tier and went ahead.
+#[test]
+#[serial_test::serial]
+fn a_tier_that_loosens_the_deny_refuses_the_worker_launch_14843() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    let (_dir, root) = scratch();
+    let (ws, home) = (root.join("ws"), root.join("home"));
+    for dir in [ws.join(".claude"), home.join(".claude")] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    let data = root.join("data");
+    let _env = EnvVarGuard::set(trusty_common::data_dir::DATA_DIR_OVERRIDE_ENV, &data);
+    let palaces = data.join("trusty-memory/palaces").display().to_string();
+    let bad = [
+        json!({"sandbox": {"excludedCommands": ["cat"]}}),
+        json!({"sandbox": {"enabled": false}}),
+        json!({"sandbox": {"allowUnsandboxedCommands": true}}),
+        json!({"sandbox": {"filesystem": {"disabled": true}}}),
+        json!({"sandbox": {"filesystem": {"allowRead": [palaces.clone()]}}}),
+        json!({"sandbox": {"filesystem": {"allowRead": ["/**"]}}}),
+        json!({"sandbox": {"filesystem": {"allowRead": ["relative/dir"]}}}),
+    ];
+    let tiers = [
+        home.join(".claude/settings.json"),
+        ws.join(".claude/settings.json"),
+        ws.join(".claude/settings.local.json"),
+    ];
+    for tier in &tiers {
+        for body in &bad {
+            std::fs::write(tier, body.to_string()).expect("write tier");
+            let got = worker_launch_sandbox(false, None, &ws, Some(&home));
+            assert!(got.is_err(), "{}: {body} must refuse", tier.display());
+            let why = got.expect_err("refused");
+            assert!(why.contains("loosens"), "{why}");
+        }
+        let fine = json!({"sandbox": {"excludedCommands": [],
+            "filesystem": {"allowRead": [root.join("elsewhere").display().to_string()]}}});
+        std::fs::write(tier, fine.to_string()).expect("write tier");
+        assert!(
+            worker_launch_sandbox(false, None, &ws, Some(&home)).is_ok(),
+            "{fine}"
+        );
+        std::fs::write(tier, b"{}").expect("reset tier");
+    }
+    let home_rel = json!({"sandbox": {"filesystem": {"allowRead": ["~/x"]}}});
+    assert!(loosening(&home_rel, &home, &[home.join("x/palaces")]).is_some());
+}
+
+/// #14843 (Architect ruling 05:03Z): a host with no sandbox backend is named,
+/// so the fail-permissive launch is reported: on Linux a PATH with no
+/// `bwrap` or `socat` names both; on macOS the answer follows
+/// `/usr/bin/sandbox-exec`.
+#[test]
+fn a_missing_sandbox_backend_is_named_14843() {
+    let (_dir, empty) = scratch();
+    let gap = sandbox_backend_gap_at(Some(empty.as_os_str()));
+    if cfg!(target_os = "linux") {
+        let why = gap.expect("a gap");
+        assert!(why.contains("bwrap") && why.contains("socat"), "{why}");
+    } else if cfg!(target_os = "macos") {
+        let present = std::path::Path::new("/usr/bin/sandbox-exec").is_file();
+        assert_eq!(gap.is_none(), present, "{gap:?}");
+    } else {
+        assert!(gap.is_some());
     }
 }

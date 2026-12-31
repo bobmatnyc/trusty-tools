@@ -310,6 +310,7 @@ fn architect_record(
         stop_cause: None,
         kind,
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     }
 }
 

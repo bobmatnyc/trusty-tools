@@ -98,6 +98,7 @@ async fn reconcile_backfills_source_id_from_workspace_git_remote() {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     };
     mgr.store.write().await.upsert(record).await.expect("seed");
 
@@ -200,6 +201,7 @@ async fn reconcile_backfills_source_id_for_stopped_record() {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     };
     mgr.store.write().await.upsert(record).await.expect("seed");
 

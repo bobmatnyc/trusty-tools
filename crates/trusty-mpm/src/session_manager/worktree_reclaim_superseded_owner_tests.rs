@@ -97,6 +97,7 @@ pub(super) fn pm_record(tmux_name: &str, current: &str) -> SessionRecord {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     }
 }
 
