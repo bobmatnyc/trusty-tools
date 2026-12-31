@@ -117,23 +117,21 @@ hide their fields; the cue asks them once for each launch with the light switche
 Codex answers to these. If it needs `AXEnhancedUserInterface`, which only a dictation uses, the cue stays off there until then.
 A field that is unknown, read-only or secure gets no cue, and a dictation works as without it.
 
-Not in this app: a conversation with the assistant.
-
 ## Beta: conversation
 
-Beta is a part of Full only. In "Conversation" the app reads the user's own words back; nothing writes an answer. Turns,
-interruption, the echo check and the choice of the voice are TrustyVoiceKit's, as in the iPhone app.
+Beta is a part of Full only. "Conversation" is the page for a spoken conversation with the assistant in the voice Marin (#14807).
+`ConversationView` draws one plain value, `ConversationState`, and hands each button to a closure. It knows no network, no
+Keychain and no microphone. The connection is not in the app yet: `BetaTesters.act` answers each button with a sentence.
 
-- A pause of 1.35 seconds ends a turn. `ReadingPlan` cuts the text into pieces with varied pauses. Every word stays, in order.
-- Small sounds ("Right.", "Hmm.") are heard and never written: at most one for a text, not for each, never the same twice in a
-  row, English only, with a switch.
-- A voice pauses the reading at once, and words that are not its own end it. Typed text ends it too.
-- macOS removes the app's voice from the microphone's sound. If that does not start, the user can go on with headphones, or
-  without interruption: then the microphone's sound counts as silence while the app reads.
-- A turn that the kit marks as a possible echo, and that has at least half of its words from the reading, is shown but not read.
+- Start stands below the lines on where the sound and the texts go and what a turn costs. The state, the microphone and Stop
+  are above the part that scrolls.
+- `ConversationWords.swift` has the words, the buttons and the symbol of each state; `ConversationColors.swift` has the colours
+  as numbers, and a test measures their contrast.
+- `ConversationPictureTests` draws each state in light and dark. It writes PNG files when `TRUSTY_VOICE_PICTURES` names a
+  folder, and fails on an empty picture always.
+- The reader of the user's own words, `ConversationTesterModel` with `Talk.swift` and `ReadingPlan.swift`, has no view any more.
 - `MicrophoneDesk` gives the microphone to a dictation or to one tester. The dictation shortcut ends a conversation and starts
   nothing; the next press dictates. Closing or leaving Full, sleep and a locked screen end it too.
-- Recognition is Apple's, on this Mac only. The texts are in memory until the next Start.
 
 ## Icon
 
