@@ -366,7 +366,8 @@ async fn start_session_in_place(
             );
             // DOC-28 cutover bridge: print catch-up digest as seed context.
             // CUTOVER BRIDGE — remove post-migration (#1762)
-            if let Some(ctx) = report.catchup_context {
+            // #14528: borrow, so `report.printed_notices()` below can still read it.
+            if let Some(ctx) = &report.catchup_context {
                 println!("\n---\n\n## Recent Activity (catch-up)\n\n{ctx}");
             }
             // Issue #2149: a roster-deploy failure no longer aborts
