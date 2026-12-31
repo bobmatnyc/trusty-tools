@@ -31,6 +31,10 @@
 //!
 //! Test: the sibling `tests.rs`; `cli_parses_pr_*` in `tests.rs`.
 
+// #14782: the batch rule `tm pr merge` applies (replaces the #12404 rollup gate).
+pub(crate) mod batch_gate;
+pub(crate) mod batch_record;
+pub(crate) mod batch_stale;
 pub(crate) mod body;
 // #8614: the failing/running checks gate `tm pr merge` applies.
 pub(crate) mod check_gate;
@@ -51,8 +55,6 @@ pub(crate) mod queue_check;
 pub(crate) mod queue_batch;
 // #8638: one latest-run rule for every rollup reader (queue-check, wait).
 pub(crate) mod rollup;
-// #12404: `tm pr merge` refuses a single merge while reviewed PRs wait.
-pub(crate) mod rollup_gate;
 // Dr4: the `rung:N` label `tm pr open` writes and `tm pr queue-check` reads.
 pub(crate) mod rung_label;
 // #11673: `tm pr watch add|ls|rm`, the daemon PR watch's table verbs.
