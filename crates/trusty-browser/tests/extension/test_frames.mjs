@@ -218,6 +218,21 @@ test("a child frame's entries carry class and id when asked", async () => {
   }
 });
 
+// #14652: a top-document file input that is not shown must not push a child's shown match over the limit.
+test("a find at its limit drops a file input that is not shown before a child frame's match", async () => {
+  const hidden = {...element("11.8", "CHILD-LABEL-file"), tag:"input", type:"file", hidden:"display"};
+  const b = browser({frames:[{id:0, origin:TOP, document:"D0", children:[CHILD],
+    elements:[element("11.7", "CHILD-LABEL-top"), hidden]}, {id:7, origin:CHILD, document:"D7",
+    elements:[element("22.0", "CHILD-LABEL-7"), element("22.1", "CHILD-LABEL-8")]}], allowed:[TOP + "/*", CHILD + "/*"]});
+  const cmds = commands(b), at = async limit => {
+    const {matches, truncated} = plain(await ask(cmds, "page_find", {...FIND, limit})).result;
+    return [matches.map(m => m.ref), truncated];
+  };
+  assert.deepEqual(await at(4), [["11.7", "11.8", "7:22.0", "7:22.1"], false]);
+  assert.deepEqual(await at(3), [["11.7", "7:22.0", "7:22.1"], true]);
+  assert.deepEqual(await at(2), [["11.7", "7:22.0"], true]);
+});
+
 test("the frame count and byte share stay inside the result budget", async () => {
   const many = Array.from({length:12}, (_, i) => ({id:i + 1, origin:`https://f${i}.test`, document:"F" + i,
     elements:Array.from({length:40}, (_, n) => element(`5.${n}`, "x".repeat(150)))}));

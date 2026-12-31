@@ -196,13 +196,16 @@ globalThis.TrustyPages = (() => {
   //   one that left the top document through a shadow host or frame), then dispatches dragstart, drag and
   //   dragend on the source and dragenter, dragover and drop on the target, sharing one DataTransfer. The drop
   //   fires only when the target cancels dragover (the HTML drop-target rule); otherwise dragleave fires. A
-  //   cancelled dragstart ends the drag at once. The events are synthetic (isTrusted false); see #11312.
+  //   cancelled dragstart ends the drag at once. A hidden file input answers Obscured (#14652).
+  //   The events are synthetic (isTrusted false); see #11312.
   // Test: tests/test_pages_dom.py `test_drag_fires_the_drag_sequence_and_drops`,
   //   `test_drag_reaches_a_draggable_inside_an_open_shadow_root`.
   function pageDrag(ref, target) {
     const resolve = globalThis.__trustyBrowserRefs?.resolve;
     const source = resolve?.(ref), sink = resolve?.(target);
     if (!source || !sink) return {error:"StaleElement"};
+    const unboxed = globalThis.__trustyBrowserRefs.unboxed; // #14652: a hidden file input is page_upload's only.
+    if (unboxed?.(source) || unboxed?.(sink)) return {error:"Obscured"};
     if (source === sink || source.contains(sink)) return {error:"NotDraggable"};
     const point = el => {
       el.scrollIntoView({block:"center", inline:"center"});
@@ -261,6 +264,8 @@ globalThis.TrustyPages = (() => {
     if (ref !== null) {
       el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
       if (!el) return {error:"StaleElement"};
+      // #14652: an Enter would submit a hidden file input's form; "type" answers NotEditable below.
+      if (action === "press" && globalThis.__trustyBrowserRefs.unboxed?.(el)) return {error:"Obscured"};
     }
     const KINDS = ["text","search","email","url","tel","password","number"];
     // #14340: these fields hold a value, not typed text: every partial value sanitizes to "", so `native` sets them.
@@ -736,6 +741,7 @@ globalThis.TrustyPages = (() => {
   function pageHover(ref) {
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
+    if (globalThis.__trustyBrowserRefs.unboxed?.(el)) return {error:"Obscured"}; // #14652
     el.scrollIntoView({block:"center", inline:"center"});
     const box = el.getBoundingClientRect();
     const at = {cancelable:true, composed:true, pointerType:"mouse", isPrimary:true,
@@ -1057,7 +1063,13 @@ TrustyPages.commands = deps => {
       if (mode === "read" && child.text) out.text += "\n\n[frame " + frame.id + "]\n" + child.text;
       if (child.truncated) out.truncated = true;
     }
-    if (out[list].length > limit) { out[list].length = limit; out.truncated = true; }
+    if (out[list].length > limit) {
+      // #14652: a file input that is not shown never takes a place from a shown element of a later frame.
+      const unshown = e => e.type === "file" && ["display","visibility"].includes(e.hidden);
+      for (let i = out[list].length; i-- > 0 && out[list].length > limit;) if (unshown(out[list][i])) out[list].splice(i, 1);
+      out[list].length = Math.min(out[list].length, limit);
+      out.truncated = true;
+    }
     return fit({...out, frames, denied_frames:denied.slice(0, DENIED_FRAMES)}, list, budget);
   }
   // Why: a frame-scoped ref must name the child document it was read from, never one the frame navigated to.
@@ -1196,7 +1208,7 @@ TrustyPages.commands = deps => {
       throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     }
     const result = hit?.result, error = result?.error;
-    if (["StaleElement","NotEditable","NotSelectable","NoSuchOption","NotDraggable"].includes(error)) {
+    if (["StaleElement","NotEditable","NotSelectable","NoSuchOption","NotDraggable","Obscured"].includes(error)) {
       throw refuse(error, {tab:req.tab});
     }
     // #14053: nothing was changed, or the editor changed something else; `cause`, `before` and `after` say what.
