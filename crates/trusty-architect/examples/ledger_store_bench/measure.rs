@@ -3,10 +3,10 @@
 //!
 //! Why: the owner compares the backends on the same host, against a 75 MiB
 //! idle and a 150 MiB active goal, with no new dependency.
-//! What: [`Stats`] (nearest-rank p50 and p95); [`Mem::sample`]
-//! (`getrusage` peak RSS, plus the macOS physical footprint from
+//! What: [`Stats`] (nearest-rank p50 and p95); [`Mem::sample`] (peak RSS
+//! by [`PEAK_METHOD`], plus the macOS physical footprint from
 //! `proc_pid_rusage`, or `VmRSS`/`VmHWM` from `/proc/self/status` on
-//! Linux); [`host`] (OS, release, machine, CPU, logical CPUs, memory).
+//! Linux); [`reset_peak`]; [`host`] (OS, release, machine, CPU, logical CPUs, memory).
 //! Test: run time only; this is a bench.
 
 use std::ffi::CStr;
@@ -35,24 +35,52 @@ impl Stats {
 /// One memory sample, in bytes; `None` where the host has no such figure.
 #[derive(Debug, Clone, Copy)]
 pub struct Mem {
-    /// `getrusage(RUSAGE_SELF).ru_maxrss`: the peak resident set so far.
-    pub max_rss: Option<u64>,
+    /// The judged peak resident set of this process image: `ru_maxrss` on
+    /// macOS, `VmHWM` on Linux (see [`PEAK_METHOD`]).
+    pub peak_rss: Option<u64>,
+    /// `getrusage(RUSAGE_SELF).ru_maxrss` as bytes, for reference. On Linux
+    /// it keeps the pre-exec peak of the fork, so it is not judged there.
+    pub rusage_maxrss: Option<u64>,
     /// The current physical footprint (macOS) or `VmRSS` (Linux).
     pub now: Option<u64>,
     /// The lifetime peak footprint (macOS) or `VmHWM` (Linux).
     pub peak: Option<u64>,
 }
 
+/// How [`Mem::peak_rss`] is read, printed with every memory figure.
+#[cfg(target_os = "macos")]
+pub const PEAK_METHOD: &str = "macOS: getrusage ru_maxrss (bytes) of an exec'd child that only \
+    loads and refreshes; footprint from proc_pid_rusage(RUSAGE_INFO_V4)";
+/// How [`Mem::peak_rss`] is read, printed with every memory figure.
+#[cfg(not(target_os = "macos"))]
+pub const PEAK_METHOD: &str = "Linux: VmHWM from /proc/self/status of an exec'd child \
+    (a fresh address space), reset with clear_refs=5 at child start; \
+    getrusage ru_maxrss (KiB) shown for reference only";
+
 impl Mem {
     /// Samples the process now.
     pub fn sample() -> Self {
         let (now, peak) = footprint();
+        let rusage_maxrss = max_rss();
+        let peak_rss = if cfg!(target_os = "macos") {
+            rusage_maxrss
+        } else {
+            peak
+        };
         Self {
-            max_rss: max_rss(),
+            peak_rss,
+            rusage_maxrss,
             now,
             peak,
         }
     }
+}
+
+/// Resets the peak resident set where the kernel allows it (Linux:
+/// `echo 5 > /proc/self/clear_refs` resets `VmHWM`); `false` elsewhere or
+/// when the write fails.
+pub fn reset_peak() -> bool {
+    cfg!(target_os = "linux") && std::fs::write("/proc/self/clear_refs", "5").is_ok()
 }
 
 fn max_rss() -> Option<u64> {

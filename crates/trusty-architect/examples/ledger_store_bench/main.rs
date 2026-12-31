@@ -4,17 +4,21 @@
 //! Why: the owner chooses the token ledger state's backend for the Rust
 //! dashboard from measured figures, on one host, like for like.
 //! What: `ledger_store_bench [--files N] [--rows N] [--seed S] [--iters N]
-//! [--full-iters N] [--changed-files N] [--row-incs N] [--backend
-//! json|redb|sqlite|all] [--dir PATH] [--memory]`. It builds one seeded
+//! [--full-iters N] [--changed-files N] [--row-incs N] [--cache-mib N]
+//! [--backend all|<name>[,<name>...]] [--dir PATH] [--memory]`, names
+//! json, redb, sqlite. It builds one seeded
 //! synthetic state, then per backend times a full save (fresh store), a full
 //! load (freshly opened store) and a refresh (load, apply one sweep, save),
-//! and reads the on-disk size after the full save and after the refreshes.
+//! and reads the on-disk size after the full save and after the refreshes,
+//! each time with the store closed, then again after compaction (see
+//! [`SIZE_METHOD`]). Both databases get the same page cache, `--cache-mib`.
 //! It checks every backend's loaded state, after the full save and after
 //! the refreshes, equal to the JSON store's (`==` and the same `export_v1`
 //! bytes), and exits 1 on a mismatch. It prints one table and one JSON line.
-//! `--memory` instead prepares each store, then runs one child process per
-//! backend that loads the state (idle) and runs the refreshes (active), and
-//! prints peak RSS and footprint against the 75 MiB and 150 MiB goals.
+//! `--memory` instead prepares the stores in one child process, then runs one
+//! more exec'd child per backend that loads the state (idle) and runs the
+//! refreshes (active), and prints its own peak RSS ([`measure::PEAK_METHOD`])
+//! and footprint against the 75 MiB and 150 MiB goals.
 //! Test: run time; the equality checks are the bench's own assertions.
 
 mod measure;
@@ -32,7 +36,7 @@ use trusty_architect::tasks::track::token_store::{
     JsonFileStore, TokenState, TokenStore, export_v1,
 };
 
-use measure::{Mem, Stats, mib};
+use measure::{Mem, PEAK_METHOD, Stats, mib};
 use redb_store::RedbStore;
 use sqlite_store::SqliteStore;
 use synth::Shape;
@@ -41,6 +45,18 @@ type Res<T> = Result<T, Box<dyn Error>>;
 
 const IDLE_GOAL: u64 = 75 * 1024 * 1024;
 const ACTIVE_GOAL: u64 = 150 * 1024 * 1024;
+/// The page cache both databases get by default. The compacted state is
+/// under 16 MiB at the default shape, so either engine can hold all of it
+/// (loads measure the engine, not cache misses), and the cache stays well
+/// inside the 75 MiB idle goal.
+const DEFAULT_CACHE_MIB: usize = 16;
+const DURABILITY: &str = "json: temp file, fsync (sync_all), rename per save; \
+    redb: Durability::Immediate (default, synced at commit); \
+    sqlite: WAL, synchronous=FULL, fullfsync=ON, checkpoint_fullfsync=ON";
+const SIZE_METHOD: &str = "closed = bytes of the store's files after it is dropped \
+    (sqlite's last close checkpoints and removes the WAL); compacted = closed, then \
+    redb Database::compact until done, sqlite VACUUM + wal_checkpoint(TRUNCATE) + close, \
+    json unchanged";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -69,36 +85,41 @@ impl Kind {
     }
 }
 
-/// A store the bench can size.
-trait Bench: TokenStore {
-    fn disk_bytes(&self) -> Res<u64>;
-}
-
-impl Bench for JsonFileStore {
-    fn disk_bytes(&self) -> Res<u64> {
-        Ok(std::fs::metadata(self.location())?.len())
-    }
-}
-
-impl Bench for RedbStore {
-    fn disk_bytes(&self) -> Res<u64> {
-        Ok(self.file_bytes()?)
-    }
-}
-
-impl Bench for SqliteStore {
-    fn disk_bytes(&self) -> Res<u64> {
-        Ok(self.file_bytes()?)
-    }
-}
-
-fn open(kind: Kind, dir: &Path) -> Res<Box<dyn Bench>> {
+fn open(kind: Kind, dir: &Path, cache: usize) -> Res<Box<dyn TokenStore>> {
     let path = kind.path(dir);
     Ok(match kind {
         Kind::Json => Box::new(JsonFileStore::exclusive(path)?),
-        Kind::Redb => Box::new(RedbStore::open(&path)?),
-        Kind::Sqlite => Box::new(SqliteStore::open(&path)?),
+        Kind::Redb => Box::new(RedbStore::open(&path, cache)?),
+        Kind::Sqlite => Box::new(SqliteStore::open(&path, cache)?),
     })
+}
+
+/// The bytes of a closed store's files (the state file, plus SQLite's WAL
+/// and shared-memory files when present).
+fn closed_bytes(kind: Kind, dir: &Path) -> Res<u64> {
+    let base = kind.path(dir).into_os_string();
+    let mut total = 0;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut p = base.clone();
+        p.push(suffix);
+        match std::fs::metadata(&p) {
+            Ok(m) => total += m.len(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(total)
+}
+
+/// `(closed, compacted)` bytes of a store nobody has open, by [`SIZE_METHOD`].
+fn sizes(kind: Kind, dir: &Path, cache: usize) -> Res<(u64, u64)> {
+    let closed = closed_bytes(kind, dir)?;
+    match kind {
+        Kind::Json => {}
+        Kind::Redb => redb_store::compact(&kind.path(dir), cache)?,
+        Kind::Sqlite => sqlite_store::compact(&kind.path(dir))?,
+    }
+    Ok((closed, closed_bytes(kind, dir)?))
 }
 
 /// Deletes a store's files, so the next open starts empty.
@@ -122,10 +143,18 @@ struct Args {
     full_iters: usize,
     changed: usize,
     incs: usize,
+    cache_mib: usize,
     backends: Vec<Kind>,
     dir: Option<PathBuf>,
     memory: bool,
     child: Option<Kind>,
+    prepare: bool,
+}
+
+impl Args {
+    fn cache_bytes(&self) -> usize {
+        self.cache_mib * 1024 * 1024
+    }
 }
 
 fn parse_args() -> Res<Args> {
@@ -139,15 +168,18 @@ fn parse_args() -> Res<Args> {
         full_iters: 20,
         changed: 50,
         incs: 100,
+        cache_mib: DEFAULT_CACHE_MIB,
         backends: Kind::ALL.to_vec(),
         dir: None,
         memory: false,
         child: None,
+        prepare: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
-        if flag == "--memory" {
-            a.memory = true;
+        if flag == "--memory" || flag == "--prepare-child" {
+            a.memory |= flag == "--memory";
+            a.prepare |= flag == "--prepare-child";
             continue;
         }
         let v = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -159,9 +191,13 @@ fn parse_args() -> Res<Args> {
             "--full-iters" => a.full_iters = v.parse()?,
             "--changed-files" => a.changed = v.parse()?,
             "--row-incs" => a.incs = v.parse()?,
+            "--cache-mib" => a.cache_mib = v.parse()?,
             "--dir" => a.dir = Some(PathBuf::from(v)),
             "--backend" if v == "all" => a.backends = Kind::ALL.to_vec(),
-            "--backend" => a.backends = vec![Kind::parse(&v).ok_or("unknown --backend")?],
+            "--backend" => {
+                let kinds: Option<Vec<Kind>> = v.split(',').map(Kind::parse).collect();
+                a.backends = kinds.ok_or("unknown --backend")?;
+            }
             "--memory-child" => a.child = Some(Kind::parse(&v).ok_or("unknown backend")?),
             _ => return Err(format!("unknown flag {flag}").into()),
         }
@@ -172,7 +208,10 @@ fn parse_args() -> Res<Args> {
     if synth::row_indexes_used(a.shape, a.iters, a.incs) > synth::ROW_KEY_SPACE {
         return Err("--rows plus new rows over --iters exceed the row key space".into());
     }
-    if !a.memory && a.child.is_none() && !a.backends.contains(&Kind::Json) {
+    if a.cache_mib == 0 {
+        return Err("--cache-mib must be positive".into());
+    }
+    if !a.memory && a.child.is_none() && !a.prepare && !a.backends.contains(&Kind::Json) {
         a.backends.insert(0, Kind::Json); // the reference
     }
     Ok(a)
@@ -199,14 +238,16 @@ fn timed<T>(f: impl FnOnce() -> Res<T>) -> Res<(T, Duration)> {
     Ok((v, t.elapsed()))
 }
 
-fn load_some(s: &dyn Bench) -> Res<TokenState> {
+fn load_some(s: &dyn TokenStore) -> Res<TokenState> {
     s.load()?.ok_or_else(|| "the store holds no state".into())
 }
 
 struct Row {
     kind: Kind,
-    size_full: u64,
-    size_after: u64,
+    /// `(closed, compacted)` bytes after the full save.
+    size_full: (u64, u64),
+    /// `(closed, compacted)` bytes after the refreshes.
+    size_after: (u64, u64),
     load: Stats,
     save: Stats,
     refresh: Stats,
@@ -226,22 +267,24 @@ fn run_backend(
     st: &TokenState,
     re: &Reference,
 ) -> Res<(Row, Reference)> {
+    let cache = a.cache_bytes();
     let mut saves = Vec::with_capacity(a.full_iters);
     for _ in 0..a.full_iters {
         remove_store(kind, dir)?;
-        let mut s = open(kind, dir)?;
+        let mut s = open(kind, dir, cache)?;
         saves.push(timed(|| Ok(s.save(st.view())?))?.1);
     }
-    let size_full = open(kind, dir)?.disk_bytes()?;
     let (mut loads, mut full) = (Vec::with_capacity(a.full_iters), TokenState::default());
     for _ in 0..a.full_iters {
-        let s = open(kind, dir)?;
+        let s = open(kind, dir, cache)?;
         let (got, d) = timed(|| load_some(&*s))?;
         loads.push(d);
         full = got;
     }
     check_equal(&format!("{} full load", kind.name()), &full, &re.full)?;
-    let mut s = open(kind, dir)?;
+    // Every store is closed here; the refreshes start from the compacted file.
+    let size_full = sizes(kind, dir, cache)?;
+    let mut s = open(kind, dir, cache)?;
     load_some(&*s)?; // primes a database store's diff, untimed
     let mut refresh = Vec::with_capacity(a.iters as usize);
     for it in 0..a.iters {
@@ -260,7 +303,8 @@ fn run_backend(
         &after,
         &re.after,
     )?;
-    let size_after = s.disk_bytes()?;
+    drop(s);
+    let size_after = sizes(kind, dir, cache)?;
     let row = Row {
         kind,
         size_full,
@@ -292,21 +336,22 @@ fn compare(a: &Args, dir: &Path) -> Res<()> {
         rows.push(row);
     }
     println!(
-        "{:<8} {:>10} {:>11} {:>16} {:>16} {:>19}",
+        "{:<8} {:>17} {:>17} {:>16} {:>16} {:>19}",
         "backend",
-        "size MiB",
-        "after MiB",
+        "size MiB cl/cmp",
+        "after MiB cl/cmp",
         "load p50/p95 ms",
         "save p50/p95 ms",
         "refresh p50/p95 ms"
     );
+    let size_pair = |(c, k): (u64, u64)| format!("{:.2} / {:.2}", mib(c), mib(k));
     let pair = |s: &Stats| format!("{:.2} / {:.2}", s.pct_ms(50), s.pct_ms(95));
     for r in &rows {
         println!(
-            "{:<8} {:>10.2} {:>11.2} {:>16} {:>16} {:>19}",
+            "{:<8} {:>17} {:>17} {:>16} {:>16} {:>19}",
             r.kind.name(),
-            mib(r.size_full),
-            mib(r.size_after),
+            size_pair(r.size_full),
+            size_pair(r.size_after),
             pair(&r.load),
             pair(&r.save),
             pair(&r.refresh)
@@ -320,8 +365,10 @@ fn compare(a: &Args, dir: &Path) -> Res<()> {
         .map(|r| {
             json!({
                 "backend": r.kind.name(),
-                "size_full_bytes": r.size_full,
-                "size_after_bytes": r.size_after,
+                "size_full_closed_bytes": r.size_full.0,
+                "size_full_compacted_bytes": r.size_full.1,
+                "size_after_closed_bytes": r.size_after.0,
+                "size_after_compacted_bytes": r.size_after.1,
                 "load_p50_ms": r.load.pct_ms(50), "load_p95_ms": r.load.pct_ms(95),
                 "save_p50_ms": r.save.pct_ms(50), "save_p95_ms": r.save.pct_ms(95),
                 "refresh_p50_ms": r.refresh.pct_ms(50), "refresh_p95_ms": r.refresh.pct_ms(95),
@@ -332,53 +379,69 @@ fn compare(a: &Args, dir: &Path) -> Res<()> {
         "bench": "ledger_store", "host": measure::host(), "seed": a.shape.seed,
         "files": a.shape.files, "rows": a.shape.rows, "iters": a.iters,
         "full_iters": a.full_iters, "changed_files": a.changed, "row_incs": a.incs,
+        "cache_mib": a.cache_mib, "durability": DURABILITY, "size_method": SIZE_METHOD,
         "equal": true, "results": results,
     });
     println!("{line}");
     Ok(())
 }
 
-/// The parent of `--memory`: prepares each store, then one child each.
-fn memory(a: &Args, dir: &Path) -> Res<()> {
+/// The `--prepare-child` process: writes the synthetic state into every
+/// store, so the memory parent never holds the state itself.
+fn prepare(a: &Args, dir: &Path) -> Res<()> {
     let st = synth::state(a.shape)?;
     for &kind in &a.backends {
         remove_store(kind, dir)?;
-        open(kind, dir)?.save(st.view())?;
+        open(kind, dir, a.cache_bytes())?.save(st.view())?;
     }
-    drop(st);
+    Ok(())
+}
+
+/// Runs this binary again with the shape flags, `--dir` and `extra`.
+fn child(a: &Args, dir: &Path, extra: &[&str]) -> Res<()> {
+    let num = [
+        ("--files", a.shape.files.to_string()),
+        ("--rows", a.shape.rows.to_string()),
+        ("--seed", a.shape.seed.to_string()),
+        ("--iters", a.iters.to_string()),
+        ("--changed-files", a.changed.to_string()),
+        ("--row-incs", a.incs.to_string()),
+        ("--cache-mib", a.cache_mib.to_string()),
+    ];
+    let mut cmd = Command::new(std::env::current_exe()?);
+    for (flag, v) in &num {
+        cmd.arg(flag).arg(v);
+    }
+    let names: Vec<&str> = a.backends.iter().map(|k| k.name()).collect();
+    cmd.arg("--backend").arg(names.join(","));
+    let status = cmd.arg("--dir").arg(dir).args(extra).status()?;
+    if !status.success() {
+        return Err(format!("the child {extra:?} failed: {status}").into());
+    }
+    Ok(())
+}
+
+/// Why: a child's peak RSS must reflect its own backend only.
+/// What: the stores are prepared in a child of their own; then each
+/// backend runs in a fresh exec'd child (`Command`, so a new process image
+/// and address space). The parent prints its own peak before each spawn,
+/// the most a child could inherit.
+fn memory(a: &Args, dir: &Path) -> Res<()> {
+    child(a, dir, &["--prepare-child"])?;
     println!(
-        "goals: idle {:.0} MiB, active {:.0} MiB (judged on peak RSS)",
+        "goals: idle {:.0} MiB, active {:.0} MiB, judged on peak RSS",
         mib(IDLE_GOAL),
         mib(ACTIVE_GOAL)
     );
-    let exe = std::env::current_exe()?;
+    println!("peak RSS method: {PEAK_METHOD}");
     for &kind in &a.backends {
-        let status = Command::new(&exe)
-            .args([
-                "--files",
-                &a.shape.files.to_string(),
-                "--rows",
-                &a.shape.rows.to_string(),
-            ])
-            .args([
-                "--seed",
-                &a.shape.seed.to_string(),
-                "--iters",
-                &a.iters.to_string(),
-            ])
-            .args([
-                "--changed-files",
-                &a.changed.to_string(),
-                "--row-incs",
-                &a.incs.to_string(),
-            ])
-            .arg("--dir")
-            .arg(dir)
-            .args(["--memory-child", kind.name()])
-            .status()?;
-        if !status.success() {
-            return Err(format!("the {} memory run failed: {status}", kind.name()).into());
-        }
+        let parent = Mem::sample();
+        println!(
+            "parent peak RSS before the {} child: {} MiB",
+            kind.name(),
+            opt_mib(parent.peak_rss)
+        );
+        child(a, dir, &["--memory-child", kind.name()])?;
     }
     Ok(())
 }
@@ -397,7 +460,8 @@ fn verdict(b: Option<u64>, goal: u64) -> &'static str {
 
 /// One `--memory` child: idle after the load, active after the refreshes.
 fn memory_child(kind: Kind, a: &Args, dir: &Path) -> Res<()> {
-    let mut s = open(kind, dir)?;
+    let reset = measure::reset_peak();
+    let mut s = open(kind, dir, a.cache_bytes())?;
     let st = load_some(&*s)?;
     let idle = Mem::sample();
     drop(st);
@@ -415,19 +479,24 @@ fn memory_child(kind: Kind, a: &Args, dir: &Path) -> Res<()> {
     println!(
         "memory {:<6} idle peak RSS {:>7} MiB ({}), footprint {} MiB | active peak RSS {:>7} MiB ({}), peak footprint {} MiB | refresh p50 {:.2} ms",
         kind.name(),
-        opt_mib(idle.max_rss),
-        verdict(idle.max_rss, IDLE_GOAL),
+        opt_mib(idle.peak_rss),
+        verdict(idle.peak_rss, IDLE_GOAL),
         opt_mib(idle.now),
-        opt_mib(active.max_rss),
-        verdict(active.max_rss, ACTIVE_GOAL),
+        opt_mib(active.peak_rss),
+        verdict(active.peak_rss, ACTIVE_GOAL),
         opt_mib(active.peak),
         times.pct_ms(50)
     );
     let line = json!({
         "bench": "ledger_store_memory", "host": measure::host(), "backend": kind.name(),
         "seed": a.shape.seed, "files": a.shape.files, "rows": a.shape.rows, "iters": a.iters,
-        "idle_max_rss_bytes": idle.max_rss, "idle_footprint_bytes": idle.now,
-        "active_max_rss_bytes": active.max_rss, "active_peak_footprint_bytes": active.peak,
+        "peak_rss_method": PEAK_METHOD, "peak_reset": reset,
+        "cache_mib": a.cache_mib, "durability": DURABILITY,
+        "idle_peak_rss_bytes": idle.peak_rss, "idle_rusage_maxrss_bytes": idle.rusage_maxrss,
+        "idle_footprint_bytes": idle.now,
+        "active_peak_rss_bytes": active.peak_rss,
+        "active_rusage_maxrss_bytes": active.rusage_maxrss,
+        "active_peak_footprint_bytes": active.peak,
         "idle_goal_bytes": IDLE_GOAL, "active_goal_bytes": ACTIVE_GOAL,
     });
     println!("{line}");
@@ -450,11 +519,22 @@ fn run() -> Res<()> {
     if let Some(kind) = a.child {
         return memory_child(kind, &a, &dir);
     }
+    if a.prepare {
+        return prepare(&a, &dir);
+    }
     println!("host: {}", measure::host());
     println!(
         "params: seed={} files={} rows={} iters={} full_iters={} changed_files={} row_incs={}",
         a.shape.seed, a.shape.files, a.shape.rows, a.iters, a.full_iters, a.changed, a.incs
     );
+    println!(
+        "cache: {} MiB page cache for redb (set_cache_size) and sqlite (cache_size); json has none",
+        a.cache_mib
+    );
+    println!("durability: {DURABILITY}");
+    if !a.memory {
+        println!("size: {SIZE_METHOD}");
+    }
     if a.memory {
         memory(&a, &dir)
     } else {

@@ -8,7 +8,8 @@
 //! little-endian `i64`s (the same bytes the redb store keeps), and
 //! `meta(k, v)` holding `v`. WAL journal; `synchronous=FULL` and
 //! `fullfsync=ON` so a commit is as durable as the JSON store's fsync and
-//! redb's default commit. A save is one transaction of upserts and deletes.
+//! redb's default commit. The page cache is set explicitly, the same budget
+//! as the redb store's. A save is one transaction of upserts and deletes.
 //! Test: run time; the bench exits 1 when the round trip differs.
 
 use std::collections::BTreeMap;
@@ -45,11 +46,12 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
-    /// Opens (or creates) the database at `path` in WAL mode.
+    /// Opens (or creates) the database at `path` in WAL mode, with a page
+    /// cache of `cache_bytes` (`PRAGMA cache_size` in KiB, negative).
     ///
     /// # Errors
     /// The file cannot be opened, WAL cannot be set, or the schema fails.
-    pub fn open(path: &Path) -> Result<Self, TokenStoreError> {
+    pub fn open(path: &Path, cache_bytes: usize) -> Result<Self, TokenStoreError> {
         let conn = Connection::open(path).map_err(db_err)?;
         let mode: String = conn
             .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))
@@ -59,6 +61,9 @@ impl SqliteStore {
                 "journal_mode is {mode}, not wal"
             )));
         }
+        let kib = i64::try_from(cache_bytes / 1024).map_err(db_err)?;
+        conn.pragma_update(None, "cache_size", -kib)
+            .map_err(db_err)?;
         conn.execute_batch(SCHEMA).map_err(db_err)?;
         Ok(Self {
             path: path.to_owned(),
@@ -66,21 +71,21 @@ impl SqliteStore {
             known: Mutex::new(Known::default()),
         })
     }
+}
 
-    /// The database, WAL and shared-memory files' bytes, after a
-    /// `wal_checkpoint(TRUNCATE)` folds the WAL into the database.
-    pub fn file_bytes(&self) -> Result<u64, TokenStoreError> {
-        let conn = self.conn.lock().map_err(poisoned)?;
-        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-            .map_err(db_err)?;
-        let mut total = 0;
-        for suffix in ["", "-wal", "-shm"] {
-            let mut p = self.path.clone().into_os_string();
-            p.push(suffix);
-            total += std::fs::metadata(&p).map_or(0, |m| m.len());
-        }
-        Ok(total)
-    }
+/// Why: SQLite's equivalent of redb's compaction, so the three sizes are
+/// read the same way: closed, with free pages and the WAL folded away.
+/// What: opens the closed database at `path`, runs `VACUUM` and
+/// `wal_checkpoint(TRUNCATE)`, and closes it (the last close removes the
+/// WAL and shared-memory files).
+///
+/// # Errors
+/// The file cannot be opened or a statement fails.
+pub fn compact(path: &Path) -> Result<(), TokenStoreError> {
+    let conn = Connection::open(path).map_err(db_err)?;
+    conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+        .map_err(db_err)?;
+    conn.close().map_err(|(_, e)| db_err(e))
 }
 
 impl TokenStore for SqliteStore {

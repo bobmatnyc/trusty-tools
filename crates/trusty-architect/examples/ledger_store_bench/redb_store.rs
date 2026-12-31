@@ -6,7 +6,9 @@
 //! object; `rows` maps a row key to its counts as packed little-endian
 //! `i64`s; `meta` holds `v`. A path key is a B-tree lookup, so a sweep
 //! rewrites only the entries it changed. A save commits one write
-//! transaction with redb's default durability (fsync before commit returns).
+//! transaction with redb's default durability, `Durability::Immediate`
+//! (the file is synced before commit returns). The page cache is set
+//! explicitly, the same budget as the SQLite store's.
 //! Test: run time; the bench exits 1 when the round trip differs.
 
 use std::path::{Path, PathBuf};
@@ -31,24 +33,43 @@ pub struct RedbStore {
 }
 
 impl RedbStore {
-    /// Opens (or creates) the database at `path`. redb locks the file, so
-    /// this store is its one writer.
+    /// Opens (or creates) the database at `path` with a page cache of
+    /// `cache_bytes`. redb locks the file, so this store is its one writer.
     ///
     /// # Errors
     /// The file is not a redb database or cannot be opened.
-    pub fn open(path: &Path) -> Result<Self, TokenStoreError> {
-        let db = Database::create(path).map_err(db_err)?;
+    pub fn open(path: &Path, cache_bytes: usize) -> Result<Self, TokenStoreError> {
+        let db = Database::builder()
+            .set_cache_size(cache_bytes)
+            .create(path)
+            .map_err(db_err)?;
         Ok(Self {
             path: path.to_owned(),
             db,
             known: Mutex::new(Known::default()),
         })
     }
+}
 
-    /// The file's size in bytes.
-    pub fn file_bytes(&self) -> std::io::Result<u64> {
-        Ok(std::fs::metadata(&self.path)?.len())
+/// Why: a copy-on-write file keeps freed pages until compacted, so its
+/// size is compared with the others only after [`Database::compact`].
+/// What: opens the closed database at `path`, compacts it until redb
+/// reports no further compaction (at most 16 passes), then closes it.
+///
+/// # Errors
+/// The file cannot be opened or compaction fails.
+pub fn compact(path: &Path, cache_bytes: usize) -> Result<(), TokenStoreError> {
+    let mut db = Database::builder()
+        .set_cache_size(cache_bytes)
+        .create(path)
+        .map_err(db_err)?;
+    // Bounded: each pass reports whether it moved pages.
+    for _ in 0..16 {
+        if !db.compact().map_err(db_err)? {
+            break;
+        }
     }
+    Ok(())
 }
 
 impl TokenStore for RedbStore {
