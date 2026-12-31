@@ -90,15 +90,58 @@ import Testing
     let rig = Rig()
 
     private func make(canQuit: Bool = true, quit: @escaping @MainActor () -> Void = {}) -> MainMenu {
-        MainMenu(canQuit: { canQuit }, quit: quit)
+        MainMenu(canQuit: { canQuit }, modes: ModeLink(current: { [rig] in rig.app.menuSection }, choose: { [rig] in rig.app.choose($0) },
+                                                       shortcut: { [rig] in rig.app.shortcut }), quit: quit)
     }
 
-    private func fileMenu(_ main: MainMenu) throws -> NSMenu { try #require(main.menu.items.last?.submenu) }
+    private func menu(_ title: String, _ main: MainMenu) throws -> NSMenu {
+        try #require(main.menu.items.first { $0.title == title }?.submenu)
+    }
+    private func fileMenu(_ main: MainMenu) throws -> NSMenu { try menu("File", main) }
 
-    @Test func theUserSeesOnlyFileWithQuit() throws {
+    @Test func theModesStandInViewWithTheirKeysAndACheckMark() throws {
+        let main = make(), view = try menu("View", main), lines = view.items.filter { !$0.isSectionHeader }
+        let titles = view.items.map { $0.title }, keys = lines.map { $0.keyEquivalent }
+        #expect(titles == ["Voice Typing", "Sound File", "History", "Words", "Beta", "Conversation", "Meeting"])
+        #expect(keys == ["1", "2", "3", "4", "5", "6"])
+        let headings = view.items.map { $0.isSectionHeader }, areReady = lines.allSatisfy { !$0.isHidden && $0.keyEquivalentModifierMask == .command }
+        #expect(headings == [false, false, false, false, true, false, false] && areReady)
+        let withMini = lines.map { main.validateMenuItem($0) }
+        #expect(!withMini.contains(true), "off with Mini")
+        rig.app.switchView(to: .full)
+        for (line, section) in zip(lines, FullSection.allCases) {
+            let action = try #require(line.action)
+            _ = main.perform(action, with: line)
+            #expect(rig.app.section == section)
+            let withFull = lines.map { main.validateMenuItem($0) }
+            #expect(!withFull.contains(false))
+            let marked = lines.filter { $0.state == .on }.map { $0.title }
+            #expect(marked == [section.name])
+        }
+        rig.app.isChoosingFile = true
+        let action = try #require(lines[0].action), isOn = main.validateMenuItem(lines[0])
+        _ = main.perform(action, with: lines[0])
+        #expect(!isOn && rig.app.section == .meeting, "the file panel goes first")
+    }
+
+    /// The keys of all menus, and the dictation shortcut, which macOS gives to the dictation first.
+    @Test func noKeyIsThereTwice() throws {
+        let main = make(), view = try menu("View", main), file = try fileMenu(main)
+        let keys = (file.items + view.items).map { $0.keyEquivalent }.filter { !$0.isEmpty }
+        #expect(keys.count == 12 && Set(keys).count == 12)
+        #expect(rig.app.shortcut.modifiers == .option)
+        let store = FakeStore()
+        store.shortcut = Shortcut(keyCode: 20, keyLabel: "3", modifiers: .command)
+        let app = Rig(store: store).app
+        let other = MainMenu(canQuit: { true }, modes: ModeLink(current: { app.menuSection }, choose: { app.choose($0) }, shortcut: { app.shortcut })) {}
+        let left = try menu("View", other).items.filter { !$0.isSectionHeader }.map { $0.keyEquivalent }
+        #expect(left == ["1", "2", "", "4", "5", "6"])
+    }
+
+    @Test func theUserSeesOnlyFileWithQuitAndView() throws {
         let main = make(), file = try fileMenu(main)
         let parts = main.menu.items.map { $0.title }, seen = file.items.filter { !$0.isHidden }, titles = seen.map { $0.title }
-        #expect(parts == ["Trusty Voice", "File"])
+        #expect(parts == ["Trusty Voice", "File", "View"])
         #expect(main.menu.items.first?.submenu?.items.isEmpty == true)
         #expect(titles == ["Quit Trusty Voice"])
         #expect(seen.first?.keyEquivalent == "q" && seen.first?.keyEquivalentModifierMask == .command)
@@ -124,6 +167,8 @@ import Testing
             main.menuNeedsUpdate(menu)
             #expect(menu.items.last?.isHidden == true)
         }
+        let added = try menu("View", main).items.last
+        #expect(added?.allowsKeyEquivalentWhenHidden == false, "such as the tab bar")
         let seen = try fileMenu(main).items.filter { !$0.isHidden }
         #expect(seen.count == 1)
     }
