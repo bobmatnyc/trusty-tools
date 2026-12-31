@@ -528,11 +528,14 @@ fn prepare_session_notices_an_index_trusty_search_refused_14185() {
 
     let report = prepare_session(&fw, project).expect("prep succeeds");
 
+    // #14528: a session start only opens the index, so a refusal reads as
+    // "unavailable" with the daemon's message, not as an unconfirmed create.
     assert!(
         report
             .asset_notices
             .iter()
-            .any(|n| n.contains("did not confirm this project's index")),
+            .any(|n| n.starts_with("the search index of ")
+                && n.ends_with(" is unavailable: index_held")),
         "{:?}",
         report.asset_notices
     );
