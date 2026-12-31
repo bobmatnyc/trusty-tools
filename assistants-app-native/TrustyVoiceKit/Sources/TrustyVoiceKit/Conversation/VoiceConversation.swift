@@ -241,6 +241,12 @@ public final class VoiceConversation: @unchecked Sendable {
         await closing?.value
     }
 
+    /// Why: an app tells the user before the first reply that the speaker is muted.
+    /// What: the output as it is now. During a run it is at most one tick old, and `.microphone(isOpen: true)` comes after its
+    /// first reading. Without a run it can be old or unknown.
+    /// Test: `theOutputIsKnownAtTheStart`
+    public var output: VoiceOutput { audio.output }
+
     private func onQueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { continuation.resume(with: Result(catching: work)) }
@@ -258,7 +264,8 @@ public final class VoiceConversation: @unchecked Sendable {
         let recognizer = phrase == nil ? recognizer : recognizer.onDeviceOnly()
         let core = ConversationCore(now: clock.now, sampleRate: speech.sampleRate, recognizer: recognizer,
                                     earlierAudioIsOpen: release != nil, turnSilence: turnSilence,
-                                    phrase: phrase, keepsReply: keepsReply, latency: { [audio] in audio.latency }) { [mailbox] request, event in
+                                    phrase: phrase, keepsReply: keepsReply,
+                                    output: { [audio] in audio.output }, latency: { [audio] in audio.latency }) { [mailbox] request, event in
             mailbox.enqueue(id) { core, now in core.recognized(request, event, at: now) }
         }
         if let release {

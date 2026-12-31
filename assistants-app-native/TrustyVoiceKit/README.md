@@ -27,6 +27,11 @@ await conversation.stop()                      // ends everything
 - `turn.mayBeEcho` marks words that may be the end of the reply. The package never sends or drops them.
 - `speak` takes a whole text or a stream of parts. A failed part comes as `.replyPartFailed` and the
   next one is spoken. Three failures in a row, or two time-outs without a spoken part between them, end the reply.
+- A reply that nobody could hear never ends as `.finished`. Its outcome has `unheard`: the output is muted, at volume zero or gone, the voice made
+  no sound, or no end of the sound was reported within its length plus 5 s. `localizedDescription` is a sentence with the name of the output. Call
+  `speak` with the same text for another try; the package sends nothing. It never changes a volume.
+- `output` is the output as it is now, read again at each tick (65 ms). Read it when `.microphone(isOpen: true)` comes. What a device does not tell stays nil
+  and stops nothing. On the iPhone all of it is nil. A speaker that is turned down at its own knob is not known.
 - The user can interrupt: 0.12 s of voice pauses the reply, and words that are not its own end it. The
   first word is kept. Without them the reply goes on after 0.7 s without a voice, at the latest after 2 s.
 - A short word spoken over a reply stops it but has `mayBeEcho`, because it can be the reply itself.

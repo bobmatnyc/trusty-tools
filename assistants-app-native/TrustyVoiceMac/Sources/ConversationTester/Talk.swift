@@ -8,6 +8,8 @@ import TrustyVoiceKit
 protocol Talk: Sendable {
     /// `.ended` is the last event.
     func start() async throws -> AsyncStream<ConversationEvent>
+    /// The speaker as it is now. It is known once the microphone is open.
+    var output: VoiceOutput { get }
     /// Call it only when no other reading is under way.
     func read(_ pieces: [SpokenPiece]) async throws
     /// Silent at once, and listening again.
@@ -32,6 +34,7 @@ final class KitTalk: Talk {
     }
 
     func start() async throws -> AsyncStream<ConversationEvent> { try await conversation.start() }
+    var output: VoiceOutput { conversation.output }
 
     func read(_ pieces: [SpokenPiece]) async throws {
         voice.expect(pieces)

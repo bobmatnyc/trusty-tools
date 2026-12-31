@@ -33,7 +33,7 @@ extension ConversationCore {
     }
 
     func speech(_ samples: [Float], for part: UUID, at now: Duration) {
-        guard let id = reply?.id, reply?.received(samples.count, for: part, at: now) == true else { return }
+        guard let id = reply?.id, reply?.received(samples, for: part, at: now) == true else { return }
         guard !replyIsPlaying else { order(.play(reply: id, samples)); return }
         pendingSpeech.append(samples)
         playPending(at: now)
@@ -49,10 +49,12 @@ extension ConversationCore {
         let since = pendingSince ?? now
         pendingSince = since
         if userIsSpeaking(at: now), hasWords || now - since < BargeIn.limit { return }
+        if let problem = output().problem { notHeard(problem, at: now); return }
         deliverTurn()
         dropRecognition()
         startGuard()
         replyIsPlaying = true
+        reply?.plays(from: now)
         phase = .speaking
         send(.speaking)
         for samples in pendingSpeech { order(.play(reply: id, samples)) }
@@ -73,7 +75,7 @@ extension ConversationCore {
     func played(_ count: Int, of id: UUID, wasHeard: Bool, at now: Duration) {
         guard reply?.id == id else { return }
         guard wasHeard else { playbackFailed(PlaybackError.audioLost, of: id, at: now); return }
-        reply?.played(count)
+        reply?.played(count, at: now)
         advanceReply(at: now)
     }
 
@@ -85,7 +87,11 @@ extension ConversationCore {
     func stopReply(at now: Duration) { endReply(.stopped, listenAt: now) }
 
     func tickReply(at now: Duration) {
+        // Asked at each tick, also without a reply, so that the answer is new when one begins.
+        let output = self.output()
         playPending(at: now)
+        if replyIsPlaying, let problem = output.problem { notHeard(problem, at: now); return }
+        if phase == .speaking, reply?.isLost(at: now) == true { notHeard(.notPlayed(output.name), at: now); return }
         guard let failure = reply?.expire(at: now) else { return }
         order(.cancelFetch)
         send(.replyPartFailed(failure))
@@ -93,12 +99,22 @@ extension ConversationCore {
     }
 
     private func advanceReply(at now: Duration) {
-        if let end = reply?.end { endReply(end, listenAt: now); return }
+        if let end = reply?.end {
+            let output = self.output()
+            let reason = reply?.unheard(on: output.name) ?? (replyIsPlaying ? output.problem : nil)
+            if let reason, end == .finished { notHeard(reason, at: now) } else { endReply(end, listenAt: now, unheard: reason) }
+            return
+        }
         if let next = reply?.nextFetch(at: now) { order(.fetch(next.id, next.text)) }
     }
 
+    /// Never as `finished`: the caller must tell the user.
+    private func notHeard(_ reason: UnheardReply, at now: Duration) {
+        endReply(.playbackFailed(.init(reason)), listenAt: now, unheard: reason)
+    }
+
     /// Ends the reply, if there is one. `listenAt` opens the microphone for the user again.
-    func endReply(_ end: ReplyOutcome.End, listenAt now: Duration? = nil) {
+    func endReply(_ end: ReplyOutcome.End, listenAt now: Duration? = nil, unheard: UnheardReply? = nil) {
         guard let ended = reply else { return }
         let wasPlaying = replyIsPlaying
         reply = nil
@@ -107,7 +123,7 @@ extension ConversationCore {
         pendingSince = nil
         order(.cancelFetch)
         order(.stopPlayer)
-        send(.replyEnded(ReplyOutcome(end: end, failedParts: ended.failedParts)))
+        send(.replyEnded(ReplyOutcome(end: end, failedParts: ended.failedParts, unheard: unheard)))
         // Without any audio the microphone was never closed to the user.
         guard wasPlaying, let now else { return }
         if case .probing = phase { listenOn(after: ended.text, at: now) } else { listen(after: ended.text, at: now) }
@@ -130,9 +146,10 @@ extension ConversationCore {
         for sound in sounds { feedRecognizer(sound.samples, at: sound.at) }
     }
 
-    func resumeReply() {
+    func resumeReply(at now: Duration) {
         guard case .probing = phase else { return }
         dropRecognition()
+        reply?.plays(from: now)
         startGuard()
         phase = .speaking
         order(.resumePlayer)

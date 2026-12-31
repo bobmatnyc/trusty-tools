@@ -31,6 +31,8 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
     /// The delays since the last start. Read by the conversation, which must not wait for `lock`.
     private let delays = OSAllocatedUnfairLock(initialState: VoiceLatency())
     var latency: VoiceLatency { delays.withLock { $0 } }
+    private let outputs = MacOutput()
+    var output: VoiceOutput { outputs.current }
     #endif
 
     private struct VoiceProcessingOff: LocalizedError {
@@ -61,6 +63,10 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
         self.engine = engine
         self.receive = receive
         isPaused = false
+        #if os(macOS)
+        // Without an output the engine can raise an uncatchable exception.
+        if case .noOutput(let name) = outputs.readNow().problem { throw UnheardReply.noOutput(name) }
+        #endif
         try policy.activateShared()
         if echo == .systemRemoval {
             do {
@@ -183,6 +189,7 @@ final class VoiceEngine: CaptureSource, @unchecked Sendable {
     // MARK: Player
 
     func play(_ samples: [Float], done: @escaping @Sendable (Bool) -> Void) throws {
+        // `ReplyCore.received` lets no empty block through.
         guard !samples.isEmpty else { done(true); return }
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
               let target = buffer.floatChannelData?[0] else { throw PlaybackError.badFormat }

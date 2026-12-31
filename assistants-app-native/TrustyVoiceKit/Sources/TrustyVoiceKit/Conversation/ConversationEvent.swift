@@ -63,7 +63,7 @@ public struct SpeechPartFailure: Sendable, Equatable {
     public enum Reason: Sendable, Equatable {
         /// The source reported a time-out, or sent no audio for 30 seconds.
         case timedOut
-        /// The source finished without any audio.
+        /// The source finished without any audio, or with silence only.
         case noAudio
         case failed(DictationError.Cause)
     }
@@ -77,8 +77,11 @@ public struct SpeechPartFailure: Sendable, Equatable {
 }
 
 /// Why: an app shows the rest of a reply as text when it was not spoken.
-/// What: how a reply ended and how many of its parts failed.
-/// Test: `ReplyCoreTests`, `BargeInTests`
+/// What: how a reply ended and how many of its parts failed. `unheard` names the reason when the reply, or the rest of it,
+/// could not be heard; the end is then `playbackFailed` with the same sentence, or `gaveUp`, and never `finished`.
+/// `finished` means that the sound was sent to an output that is not known to be silent. The app can speak the same text
+/// again with `speak`; the package keeps and sends nothing.
+/// Test: `ReplyCoreTests`, `BargeInTests`, `VoiceOutputTests`
 public struct ReplyOutcome: Sendable, Equatable {
     public enum End: Sendable, Equatable {
         /// Everything was played, except for the parts that failed.
@@ -91,17 +94,19 @@ public struct ReplyOutcome: Sendable, Equatable {
         case stopped
         /// Too many parts failed. The audio that had arrived was played.
         case gaveUp
-        /// The player failed or lost its audio.
+        /// The player failed or lost its audio, or nobody could hear it; see `unheard`.
         case playbackFailed(DictationError.Cause)
         /// The conversation ended first.
         case conversationEnded
     }
     public let end: End
     public let failedParts: Int
+    public let unheard: UnheardReply?
 
-    public init(end: End, failedParts: Int = 0) {
+    public init(end: End, failedParts: Int = 0, unheard: UnheardReply? = nil) {
         self.end = end
         self.failedParts = failedParts
+        self.unheard = unheard
     }
 }
 

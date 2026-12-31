@@ -18,6 +18,10 @@ public struct ConversationTesterView: View {
                 .fixedSize(horizontal: false, vertical: true)
             controls
             if let note = model.note { Text(note).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            if model.canTryAgain {
+                Button("Try Again") { model.tryAgain() }
+                    .help("Reads the last text once more. The text itself is not added or sent again.")
+            }
             if model.needsEchoChoice { choice }
             texts
             entry

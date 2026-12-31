@@ -400,7 +400,9 @@ final class ConversationModel {
         case .replyEnded(let outcome):
             if activity != .idle { activity = .listening }
             if outcome.end == .replaced { replaceAnswer() }
-            if let text = Self.message(outcome.end) { notices.append(Notice(text)) }
+            // A part that failed has its own message already.
+            let isTold = if case .noSound = outcome.unheard { outcome.failedParts > 0 } else { false }
+            if !isTold, let text = Self.message(outcome.end) { notices.append(Notice(text)) }
             // When the conversation is over, `ended` follows, and what waits is not sent.
             guard outcome.end != .conversationEnded else { return }
             isReplying = false
