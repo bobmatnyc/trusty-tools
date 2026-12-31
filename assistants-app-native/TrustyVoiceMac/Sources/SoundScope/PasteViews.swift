@@ -56,9 +56,14 @@ package struct PasteDrawing: View {
     }
 
     package var body: some View {
+        let overrun = PasteLines.overrun(form)
         Canvas { context, size in
-            for line in lines { draw(line, in: context, size) }
+            // Heights and colours are those of the band; only the canvas is wider, because its edges cut too.
+            context.translateBy(x: overrun, y: 0)
+            let band = CGSize(width: size.width - 2 * overrun, height: size.height)
+            for line in lines { draw(line, in: context, band) }
         }
+        .padding(.horizontal, -overrun)
     }
 
     private func draw(_ line: PasteLines.Line, in context: GraphicsContext, _ size: CGSize) {

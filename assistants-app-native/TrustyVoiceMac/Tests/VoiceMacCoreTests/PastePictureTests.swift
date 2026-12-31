@@ -8,6 +8,7 @@ import Testing
 /// What: brings the real controller on a fake Mac into each state, and draws its band and its word with the drawings of the
 /// app into PNG files, in the places of Mini and of Full. A file cannot hold the glass of macOS, so Mini is only its film
 /// here; the buttons of its lower half and the notice of a kept text are not drawn. `TRUSTY_VOICE_PICTURES` names the folder.
+/// The ends of the lines in Mini are looked for without it too.
 @MainActor struct PastePictureTests {
     nonisolated static let folder = ProcessInfo.processInfo.environment["TRUSTY_VOICE_PICTURES"]
 
@@ -34,6 +35,57 @@ import Testing
             }
         }
         #expect(files == 44)
+    }
+
+    /// The outermost coloured points of a low, a middle and a high line, turning and with Reduce Motion, against the inner circle.
+    @Test(arguments: [false, true]) func bothEndsInMiniMeetTheArc(isCalm: Bool) throws {
+        let roll = PasteRoll(began: Date(timeIntervalSinceReferenceDate: 0)), radius = FaceLayout.traceRadius
+        let shot = Shot(name: "ends", band: .rolling(roll), word: "Writing", seconds: 1, isCalm: isCalm)
+        let image = try render(BandPicture(shot: shot, isRound: true, scheme: .dark), .dark)
+        let width = image.width, height = image.height, colors = try colors(of: image)
+        // From the middle of the face to the middle of a pixel, in points.
+        func place(_ pixel: Int, _ count: Int) -> CGFloat { (CGFloat(pixel) + 0.5 - CGFloat(count) / 2) / 2 }
+
+        let lines = (isCalm ? PasteLines.still : roll.lines(at: roll.began.addingTimeInterval(1)))
+            .filter { $0.opacity > 0.4 }.sorted { $0.height < $1.height }
+        try #require(lines.count >= 7)
+        for line in [lines[0], lines[lines.count / 2], lines[lines.count - 1]] {
+            let y = FaceLayout.trace.minY + PasteLines.ends(of: line, in: FaceLayout.trace.size, .dome).left.y
+            // The line itself, and the glow below it, which is between 1 and 2 points from its middle.
+            for offset in [0, 1.5 * CGFloat(line.width)] {
+                let row = Int(((y + offset) * 2 + CGFloat(height) / 2).rounded(.down)), level = place(row, height)
+                let arc = (radius * radius - level * level).squareRoot()
+                for isRight in [false, true] {
+                    // From the middle of the face outwards.
+                    let points = (0..<width / 2).map { colors[row * width + (isRight ? width / 2 + $0 : width / 2 - 1 - $0)] }
+                    let inside = points[Int((arc - 12) * 2)]
+                    try #require(inside > 15, "the line is there, more colour than the grey rim has")
+                    let last = try #require(points.lastIndex(where: { $0 * 2 > inside }))
+                    #expect(abs(CGFloat(last + 1) / 2 - arc) <= 0.5, "height \(line.height), offset \(offset), right \(isRight)")
+                }
+            }
+        }
+        // Only the lines have a colour in this picture.
+        let outside = colors.indices.filter { colors[$0] > 12 && hypot(place($0 % width, width), place($0 / width, height)) > radius + 0.5 }
+        #expect(outside.isEmpty, "nothing beyond the arc")
+    }
+
+    /// How much colour each pixel has: 0 for black, grey and white.
+    private func colors(of image: CGImage) throws -> [Int] {
+        let width = image.width, height = image.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let isRead = bytes.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        try #require(isRead)
+        return (0..<width * height).map { (index: Int) -> Int in
+            let red = Int(bytes[index * 4]), green = Int(bytes[index * 4 + 1]), blue = Int(bytes[index * 4 + 2])
+            return max(red, green, blue) - min(red, green, blue)
+        }
     }
 
     private func shots() async -> [Shot] {
@@ -72,10 +124,14 @@ import Testing
         return shots
     }
 
-    private func save(_ view: BandPicture, _ scheme: ColorScheme, _ folder: URL, _ name: String) throws {
+    private func render(_ view: BandPicture, _ scheme: ColorScheme) throws -> CGImage {
         let renderer = ImageRenderer(content: view.environment(\.colorScheme, scheme))
         renderer.scale = 2
-        let image = try #require(renderer.cgImage)
+        return try #require(renderer.cgImage)
+    }
+
+    private func save(_ view: BandPicture, _ scheme: ColorScheme, _ folder: URL, _ name: String) throws {
+        let image = try render(view, scheme)
         let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
         try data.write(to: folder.appending(path: name + ".png"))
     }

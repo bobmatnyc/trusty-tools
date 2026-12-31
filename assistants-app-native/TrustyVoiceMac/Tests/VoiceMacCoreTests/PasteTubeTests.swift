@@ -57,7 +57,8 @@ struct PasteTubeTests {
 
     @Test(arguments: [StandingWave.Form.dome, .line]) func bothEndsOfEveryLineHaveTheSameHeight(form: StandingWave.Form) {
         let size = form == .dome ? FaceLayout.trace.size : FullLayout.wave(width: 760).size
-        let side: CGFloat = form == .dome ? 4 : 0
+        // In Mini over the edges of the band, up to the circle; in Full to the edges of the window.
+        let side: CGFloat = form == .dome ? -4 : 0
         for time in times {
             for line in PasteLines.lines(at: time) {
                 let ends = PasteLines.ends(of: line, in: size, form)
@@ -70,6 +71,39 @@ struct PasteTubeTests {
         }
         let low = PasteLines.ends(of: PasteLines.still[0], in: size, form), high = PasteLines.ends(of: PasteLines.still[6], in: size, form)
         #expect(low.left.y > high.left.y, "up in the band is up on the screen")
+    }
+
+    /// The half width of the inner circle, 138 points, at the lowest, the middle and the highest place: 12, 53 and 94 points above
+    /// the middle of the face.
+    @Test func bothEndsInMiniLieOnTheInnerCircle() {
+        let trace = FaceLayout.trace, radius = FaceLayout.traceRadius
+        let places: [(line: PasteLines.Line, y: CGFloat, arc: CGFloat)] = [
+            (PasteLines.still[0], -12, 137.48), (PasteLines.still[3], -53, 127.42), (PasteLines.still[6], -94, 101.04)
+        ]
+        for (line, y, arc) in places {
+            let ends = PasteLines.ends(of: line, in: trace.size, .dome)
+            #expect(abs(trace.minY + ends.left.y - y) < 1e-9)
+            let cut = (radius * radius - y * y).squareRoot()
+            // From the middle of the face, as the circle leaves them.
+            #expect(abs(max(trace.minX + ends.left.x, -cut) + arc) < 0.5 && abs(min(trace.minX + ends.right.x, cut) - arc) < 0.5)
+        }
+        // The straight part of the widest stroke, the shadow, reaches the circle too, so no round end is seen.
+        for line in PasteLines.still + times.flatMap({ PasteLines.lines(at: $0) }) {
+            let ends = PasteLines.ends(of: line, in: trace.size, .dome), half = 4 * CGFloat(line.width)
+            for y in [ends.left.y - half, ends.left.y, ends.left.y + half].map({ trace.minY + $0 }) {
+                let cut = (radius * radius - y * y).squareRoot()
+                #expect(trace.minX + ends.left.x <= -cut && trace.minX + ends.right.x >= cut)
+            }
+        }
+    }
+
+    @Test(arguments: [CGFloat(720), 760, 1224]) func inFullTheLinesEndAtTheEdgesOfTheWindow(width: CGFloat) {
+        let size = FullLayout.wave(width: width).size
+        for line in PasteLines.still + PasteLines.lines(at: 1) {
+            let ends = PasteLines.ends(of: line, in: size, .line), height = 2 * line.height - 1
+            #expect(ends.left == StandingWave.point(at: 0, height: height, in: size, .line))
+            #expect(ends.right == StandingWave.point(at: 1, height: height, in: size, .line))
+        }
     }
 
     /// The area of the wave is 82 points high in Mini and 64 in Full, four points from the edges of its frame. The lines have the same

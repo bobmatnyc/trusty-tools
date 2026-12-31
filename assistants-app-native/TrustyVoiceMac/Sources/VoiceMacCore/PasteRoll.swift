@@ -81,10 +81,16 @@ public enum PasteLines {
     /// `front`: 0 at both edges, 1 nearest to the eye.
     private static func light(_ front: Double) -> Double { 0.5 + 0.5 * front }
 
-    /// The left and the right end of a line in a band of this size.
+    /// How far the lines run over the left and the right edge of the band. In Mini each line is as wide as the circle that cuts
+    /// it, so this circle makes both ends at every height. In Full the edges of the band are those of the window.
+    public static func overrun(_ form: StandingWave.Form) -> CGFloat {
+        form == .dome ? FaceLayout.traceRadius - FaceLayout.trace.width / 2 : 0
+    }
+
+    /// The left and the right end of a line in a band of this size, before the circle of Mini cuts it.
     public static func ends(of line: Line, in size: CGSize, _ form: StandingWave.Form) -> (left: CGPoint, right: CGPoint) {
-        let height = 2 * line.height - 1
-        return (StandingWave.point(at: 0, height: height, in: size, form), StandingWave.point(at: 1, height: height, in: size, form))
+        let y = StandingWave.point(at: 0.5, height: 2 * line.height - 1, in: size, form).y, overrun = overrun(form)
+        return (CGPoint(x: -overrun, y: y), CGPoint(x: size.width + overrun, y: y))
     }
 
     private static func smooth(_ value: Double) -> Double {
