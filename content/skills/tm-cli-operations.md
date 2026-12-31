@@ -3,7 +3,7 @@ name: tm-cli-operations
 description: Operate the tm / trusty-mpm CLI — set up and manage MCP servers, drive session lifecycle, and run health diagnostics
 user-invocable: true
 metadata:
-  version: "1.1.2"
+  version: "1.2.0"
 category: pm-reference
 tags: [cli, mcp, sessions, services, doctor, auth, operations, pm-recommended]
 effort: medium
@@ -307,7 +307,7 @@ tm session clean [--dir <path>]        # reap dead sessions
 **Managed fleet sessions** (provisioned in isolated worktrees):
 
 ```bash
-tm session new <repo> --task "<desc>" [--git-ref main] [--name-hint …] [--runtime claude-code|tcode]
+tm session new <repo> --task "<desc>" [--git-ref main] [--name-hint …] [--runtime claude-code|tcode|tcode-micro]
 tm session ls [--current | --source-id owner/repo] [--all] [--json]
 tm session activity <id>               # what a session is doing (no attach)
 tm session send <id> "<text>"          # inject text into the pane

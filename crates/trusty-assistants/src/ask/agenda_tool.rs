@@ -10,12 +10,14 @@
 //! viewer, and the plan store; joins them with [`super::agenda`]. Each
 //! source that fails, or is read only in part, is listed under `missing`
 //! and `complete` is false. Times are shown in the `time_zone` argument,
-//! else the own calendar's zone, else the owner calendar's; with none known
-//! the call is refused, never answered in UTC. Task lists and plans are read only on the owner
-//! channel, like `task_lists`. Registered for every instance with no
-//! `[grants]` row: it writes nothing.
+//! else the own calendar's zone, else the owner calendar's, else the owner
+//! profile's ([`super::agenda_zone`], #14036), and `time_zone_source` names
+//! which; with none known the call is refused, never answered in UTC. Task
+//! lists and plans are read only on the owner channel, like `task_lists`.
+//! Registered for every instance with no `[grants]` row: it writes nothing.
 //! Test: `crate::ask::agenda_tool::tests` — the whole module.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -27,10 +29,12 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use super::agenda::{
     AgendaItem, SourceRead, Window, calendar_items, order, plan_items, task_items,
 };
+use super::agenda_zone::{ZoneRead, listing_zone, pick_zone, profile_zone};
 use super::conflicts::Source;
 use super::gw_backend::{AccountSource, CalendarBackend, LiveCalendar};
 use crate::assistants::AssistantHome;
 use crate::plan::PlanStore;
+use crate::settings::profile::profile_path;
 use crate::tasks::{Principal, TaskStore};
 
 /// The tool's registered name.
@@ -74,6 +78,7 @@ pub fn register_agenda(
         backend: Arc::new(LiveCalendar),
         tasks: TaskStore::for_home(home),
         plans: PlanStore::for_home(home),
+        profile: profile_path().ok(),
         viewer,
     }));
 }
@@ -84,6 +89,8 @@ pub struct AgendaTool {
     backend: Arc<dyn CalendarBackend>,
     tasks: TaskStore,
     plans: PlanStore,
+    /// #14036: the owner profile file; `None` when no home directory resolves.
+    profile: Option<PathBuf>,
     /// `None`: the turn is off the owner channel; tasks and plans are missing.
     viewer: Option<Principal>,
 }
@@ -125,10 +132,20 @@ pub fn parse_args(args: &Value) -> Result<AgendaArgs, String> {
     Ok((start, end, zone))
 }
 
+/// The name `missing`, `sources_read` and the zone fields give a calendar.
+fn label_of(source: Source) -> &'static str {
+    match source {
+        Source::Own => "calendar:own",
+        Source::Owner => "calendar:owner",
+    }
+}
+
 impl AgendaTool {
     /// Read every source over `[start, end)` and join them; a source that
     /// cannot be read is named under `missing`. Refuses only when no zone is
-    /// known: not given, and reported by neither calendar.
+    /// known: not given, and in neither calendar nor the owner profile.
+    /// Test: `an_unusable_account_with_no_zone_given_keeps_tasks_and_plans`,
+    /// `no_known_zone_is_refused_naming_every_source`.
     async fn report(
         &self,
         start: DateTime<Utc>,
@@ -144,6 +161,7 @@ impl AgendaTool {
             };
         // #13783: the calendar read `calendar_availability` uses, own then owner.
         let mut listings = Vec::new();
+        let mut zones: Vec<ZoneRead> = Vec::new();
         match self.source.resolve().await {
             Ok(account) => {
                 let (min, max) = (start.to_rfc3339(), end.to_rfc3339());
@@ -153,38 +171,33 @@ impl AgendaTool {
                     calendars.push((Source::Owner, owner));
                 }
                 for (source, id) in calendars {
-                    listings.push((source, self.backend.list_events(who, id, &min, &max).await));
+                    let listing = self.backend.list_events(who, id, &min, &max).await;
+                    zones.push((label_of(source), listing_zone(&listing)));
+                    listings.push((source, listing));
+                }
+                if account.owner_calendar().is_none() {
+                    zones.push((label_of(Source::Owner), Err("none is set".to_string())));
                 }
             }
-            Err(e) => note(
-                "calendar",
-                Some(format!("no usable Google account: {e}")),
-                &mut read,
-            ),
+            Err(e) => {
+                let reason = format!("no usable Google account: {e}");
+                zones.push(("calendar", Err(reason.clone())));
+                note("calendar", Some(reason), &mut read);
+            }
         }
-        // #13783: the argument, then the own calendar's zone, then the owner's;
-        // never a silent UTC, which would put date-only items on the wrong day.
-        let listed_zone = listings.iter().find_map(|(_, listing)| {
-            listing
-                .as_ref()
-                .ok()
-                .and_then(|body| body.get("timeZone"))
-                .and_then(Value::as_str)
-                .and_then(|z| z.parse::<Tz>().ok())
-        });
-        let zone = zone
-            .or(listed_zone)
-            .ok_or("no calendar reports a time zone; give `time_zone`")?;
-        let window = Window { start, end, zone };
+        // #13783: never a silent UTC, which would put date-only items on the
+        // wrong day. #14036: the owner profile's zone before a refusal.
+        let picked = pick_zone(zone, zones, || profile_zone(self.profile.as_deref()))?;
+        let window = Window {
+            start,
+            end,
+            zone: picked.zone,
+        };
         let mut items: Vec<AgendaItem> = Vec::new();
         for (source, listing) in &listings {
             let (rows, reason) = calendar_items(*source, listing, &window);
             items.extend(rows);
-            let label = match source {
-                Source::Own => "calendar:own",
-                Source::Owner => "calendar:owner",
-            };
-            note(label, reason, &mut read);
+            note(label_of(*source), reason, &mut read);
         }
         let (rows, reason) = self.read_tasks(&window).await;
         items.extend(rows);
@@ -197,20 +210,39 @@ impl AgendaTool {
         items.truncate(MAX_ITEMS);
         let complete = missing.is_empty() && dropped == 0;
         let local = |t: DateTime<Utc>| t.with_timezone(&window.zone).to_rfc3339();
+        let mut advice = if complete {
+            "every source was read in full; give each time exactly as listed, and no end \
+             or duration where an item has none"
+                .to_string()
+        } else {
+            "the agenda is NOT complete: name each source under `missing` as not read, with \
+             its reason, never as empty; give each time exactly as listed"
+                .to_string()
+        };
+        // #14036: a fallback zone is said, never used in silence.
+        if !picked.passed_over.is_empty() {
+            advice.push_str(&format!(
+                "; say that the times are in {}, the zone of `{}`, because the sources under \
+                 `time_zone_passed_over` gave none",
+                window.zone.name(),
+                picked.source
+            ));
+        }
+        let passed_over: Vec<Value> = picked
+            .passed_over
+            .iter()
+            .map(|(source, reason)| json!({"source": source, "reason": reason}))
+            .collect();
         Ok(json!({
             "time_zone": window.zone.name(),
+            "time_zone_source": picked.source,
+            "time_zone_passed_over": passed_over,
             "window_start": local(start), "window_end": local(end),
             "complete": complete,
             "sources_read": read, "missing": missing,
             "items": items.iter().map(|i| i.to_json(window.zone)).collect::<Vec<_>>(),
             "items_left_out": dropped,
-            "note": if complete {
-                "every source was read in full; give each time exactly as listed, and no end \
-                 or duration where an item has none"
-            } else {
-                "the agenda is NOT complete: name each source under `missing` as not read, \
-                 never as empty; give each time exactly as listed"
-            },
+            "note": advice,
         }))
     }
 
@@ -272,7 +304,7 @@ impl ToolExecutor for AgendaTool {
                     "properties": {
                         "start": {"type": "string", "description": "Window start, RFC 3339 with offset (included)."},
                         "end": {"type": "string", "description": "Window end, RFC 3339 with offset (excluded); at most 14 days after start."},
-                        "time_zone": {"type": "string", "description": "IANA zone for the times returned; default: the own calendar's zone, else the owner calendar's."}
+                        "time_zone": {"type": "string", "description": "IANA zone for the times returned; default: the own calendar's zone, else the owner calendar's, else the owner profile's; `time_zone_source` names the one used."}
                     },
                     "required": ["start", "end"]
                 }

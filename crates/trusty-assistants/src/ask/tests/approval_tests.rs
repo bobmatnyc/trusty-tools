@@ -514,9 +514,13 @@ async fn the_engine_turn_reaches_a_tool_and_falls_back_outside_it() {
         key: "k1".into(),
     };
     let threaded = crate::ask::turn_for(&ada, Some(&thread), None, "yes", OWNER);
+    // #13600: the thread file holds the message, so `owner_text` stays empty.
+    assert_eq!(threaded.owner_text(), None);
     assert_eq!(
         threaded,
-        engine_turn(&thread_id(Origin::Owner, "k1"), None).with_origin(OWNER)
+        engine_turn(&thread_id(Origin::Owner, "k1"), None)
+            .saying(Some("yes".into()))
+            .with_origin(OWNER)
     );
 }
 
@@ -1000,6 +1004,49 @@ fn bidi_and_zero_width_characters_are_shown_as_escapes() {
     );
 }
 
+/// #13600: a character that renders as nothing is shown as an escape, in every
+/// approval. Accents, other scripts and emoji stay; an emoji's variation
+/// selector is shown behind it.
+#[test]
+fn a_character_that_renders_as_nothing_is_shown_as_an_escape() {
+    for c in [
+        '\u{AD}',
+        '\u{34F}',
+        '\u{61C}',
+        '\u{70F}',
+        '\u{115F}',
+        '\u{17B4}',
+        '\u{180B}',
+        '\u{180E}',
+        '\u{200B}',
+        '\u{2061}',
+        '\u{2064}',
+        '\u{206A}',
+        '\u{2800}',
+        '\u{3164}',
+        '\u{FE00}',
+        '\u{FE0F}',
+        '\u{FFA0}',
+        '\u{FFF9}',
+        '\u{13430}',
+        '\u{16FE4}',
+        '\u{1BCA0}',
+        '\u{1D159}',
+        '\u{1D173}',
+        '\u{E0001}',
+        '\u{E0020}',
+        '\u{E007F}',
+        '\u{E0100}',
+    ] {
+        let fields = format!("text: a\\u{{{:x}}}b\n", u32::from(c));
+        assert_fields(&json!({ "text": format!("a{c}b") }), &fields);
+    }
+    assert_fields(
+        &json!({"text": "Zoë Ångström, e\u{301}, 日本語, שלום, हिन्दी, 🎉 ❤\u{FE0F}"}),
+        "text: Zoë Ångström, e\u{301}, 日本語, שלום, हिन्दी, 🎉 ❤\\u{fe0f}\n",
+    );
+}
+
 /// #12453: a value's own `\u{8}` text is told apart from an escaped
 /// backspace: its backslash is shown as `\u{5c}`; other backslashes stay.
 #[test]
@@ -1155,6 +1202,7 @@ fn store_unfiltered_proposal(ctx: &ApprovalCtx, turns: &[&str]) -> String {
             display: "to: bob@example.com".into(),
             owner_turns,
             anchor_sha256,
+            payload: None,
         })
         .expect("store the proposal");
     id

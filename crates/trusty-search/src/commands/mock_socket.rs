@@ -76,7 +76,7 @@ pub(crate) async fn mock_daemon_streaming(
 }
 
 /// Bind a scratch socket and serve `router` on it.
-async fn serve(router: RpcRouter) -> MockDaemon {
+pub(crate) async fn serve(router: RpcRouter) -> MockDaemon {
     let dir = tempfile::tempdir().expect("scratch socket dir");
     let socket = dir.path().join("ts.sock");
     let listener = trusty_common::uds::bind_hardened(&socket).expect("bind the scratch socket");

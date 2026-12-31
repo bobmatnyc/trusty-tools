@@ -543,7 +543,7 @@ fn an_unresolvable_repository_blocks_instead_of_answering() {
 ///
 /// Why: the reported case verbatim. In `breezeblue-ai/breeze-tts` local `main`
 /// tracks `fork` (`bobmatnyc/breeze-tts`) because `origin` 403s for the
-/// operator's account; `fix/matsuoka-respelling` merged as
+/// operator's account; a respelling branch merged as
 /// `bobmatnyc/breeze-tts#5`, and the ADR-0057 removal gate still refused the
 /// worktree because it asked `origin` for a pull request never opened there.
 /// The assertion is on the SLUG for the same reason as every test in this file:
@@ -569,17 +569,13 @@ fn a_fork_branch_is_searched_in_the_repository_it_was_pushed_to() {
             "https://github.com/bobmatnyc/breeze-tts.git",
         ],
     );
-    git_ok(&repo, &["checkout", "-b", "fix/matsuoka-respelling"]);
+    git_ok(&repo, &["checkout", "-b", "fix/name-respelling"]);
     git_ok(
         &repo,
-        &[
-            "config",
-            "branch.fix/matsuoka-respelling.pushRemote",
-            "fork",
-        ],
+        &["config", "branch.fix/name-respelling.pushRemote", "fork"],
     );
 
-    let remote = push_remote_for_branch(&repo, "fix/matsuoka-respelling")
+    let remote = push_remote_for_branch(&repo, "fix/name-respelling")
         .expect("the branch names its push remote");
     assert_eq!(remote, "fork");
     assert_eq!(

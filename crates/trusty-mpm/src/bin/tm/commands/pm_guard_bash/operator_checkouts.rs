@@ -19,7 +19,7 @@
 //! in `tests/tm_hook_pm_guard_operator_checkouts.rs` runs the binary.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::commands::pm_guard_bash::io_islands::{main_checkout_root, user_config};
 use trusty_mpm::core::config::MpmConfig; // #13887: off the text clock.
@@ -149,9 +149,7 @@ fn command_is_a_lone_reset(command: &str) -> bool {
 /// Exit 0 is `Some(true)`, exit 1 is `Some(false)`, and anything else — git
 /// missing, a bad revision, a signal — is `None` (fail closed).
 fn content_matches(root: &Path, rev: &str) -> Option<bool> {
-    let status = Command::new("git")
-        .arg("-C")
-        .arg(root)
+    let status = trusty_common::git::command_in(root)
         .args([
             "diff",
             "--quiet",

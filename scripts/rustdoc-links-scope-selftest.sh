@@ -105,7 +105,8 @@ assert_eq "multi-line assembly subject, body below" release \
 
 echo "rustdoc-links-scope: other events"
 assert_eq "workflow_dispatch" release "$(scope workflow_dispatch false '' '' '')"
-assert_eq "unknown event fails closed" release "$(scope schedule true '' '' '')"
+assert_eq "schedule, the nightly run (#14170)" release "$(scope schedule true '' '' '')"
+assert_eq "unknown event fails closed" release "$(scope repository_dispatch true '' '' '')"
 
 echo "rustdoc-links-scope: merge_group"
 assert_eq "queued release commit" release \

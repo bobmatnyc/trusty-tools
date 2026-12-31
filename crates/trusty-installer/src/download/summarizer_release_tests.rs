@@ -427,12 +427,15 @@ async fn summarizer_archive_installs_into_a_clean_home() {
 /// Why (#12262, #12470): release.yml builds the archive and the installer
 /// keeps the binaries it expects from it; a binary list or asset variant that
 /// drifts between the two ships an archive the installer drops or never
-/// requests. The converter needs Rust 1.98, so it builds in its own workspace.
+/// requests. The converter is a separate workspace pinned to 1.98.1 (MSRV
+/// 1.94, published as its own crate, #13966), so both binaries build there.
 /// What: parses release.yml's trusty-summarizer block; asserts `BINARIES`
 /// equals [`RELEASE_BINARIES`] and the installer's `installed_binaries` set,
 /// that `CARGO_DIR` is the worker workspace (which pins its own toolchain)
-/// and the build step runs cargo there, and (#13712) that the AL2023
-/// load-dynamic asset is built while the installer routes the crate to it.
+/// and the build step runs cargo there, that `CARGO_FEATURES` turns on the
+/// worker's `summarizer-backends` (#13966: without it the shipped CLI has no
+/// fastembed or ureq backends), and (#13712) that the AL2023 load-dynamic
+/// asset is built while the installer routes the crate to it.
 /// Test: This is the test.
 #[test]
 fn release_yml_summarizer_block_matches_the_installer() {
@@ -462,10 +465,20 @@ fn release_yml_summarizer_block_matches_the_installer() {
         yml.contains(r#"cd "${{ matrix.cargo_dir }}""#),
         "the build step must run cargo in matrix.cargo_dir"
     );
+    // #13966: the worker links trusty-summarizer with default features off.
+    assert_eq!(
+        value("CARGO_FEATURES"),
+        "trusty-summarizer-convert/summarizer-backends"
+    );
 
     // #13712: the AL2023 asset exists, and the installer routes to it.
     assert_eq!(value("AL2023_VARIANT"), "true");
-    assert_eq!(value("AL2023_FEATURES"), "trusty-summarizer/load-dynamic");
+    // #13966: the AL2023 legs build with AL2023_FEATURES alone, so it keeps
+    // the backends as well.
+    assert_eq!(
+        value("AL2023_FEATURES"),
+        "trusty-summarizer-convert/summarizer-backends,trusty-summarizer/load-dynamic"
+    );
     assert!(
         glibc::ORT_CRATES.contains(&CRATE),
         "the AL2023 asset is built, so a low-glibc host must be routed to it"

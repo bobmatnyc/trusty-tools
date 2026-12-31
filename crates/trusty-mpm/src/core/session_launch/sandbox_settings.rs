@@ -66,6 +66,9 @@ pub struct SandboxInputs {
     /// The sccache server socket, when the operator runs one. Only the
     /// unsandboxed Architect gets its client env (#10102).
     pub sccache_socket: Option<PathBuf>,
+    /// #13351: where the launch's user-tier cleanup may write; `Off` unless
+    /// [`super::launch_sandbox_inputs`] read `TRUSTY_SANDBOX=1`.
+    pub sandbox_scope: crate::core::launch_home::SandboxScope,
 }
 
 impl SandboxInputs {

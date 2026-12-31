@@ -111,7 +111,8 @@ impl TokenUsage {
 /// review).  A typed enum makes the reduce match exhaustive.
 /// What: `Reviewed` carries the per-unit verdict and findings; `Skipped` carries
 /// the metadata note (e.g. `"deleted file"`); `Failed` carries the per-chunk
-/// error string AND a flag distinguishing a pathological over-budget chunk (the
+/// error string (a transport error, or a reply that was cut off or did not parse,
+/// #14133) AND a flag distinguishing a pathological over-budget chunk (the
 /// #1639 single-file-over-cap fail-closed case) from a transient LLM error.
 /// Test: constructed in `map_tests.rs`; consumed in `reduce_tests.rs`.
 #[derive(Debug, Clone)]
@@ -189,9 +190,11 @@ pub struct MapReduceStats {
     pub units_total: usize,
     /// Units that were reviewed by an LLM call (`Reviewed`).
     pub files_reviewed: usize,
-    /// Units skipped without an LLM call (`Skipped` — metadata-only/budget).
+    /// Units skipped without an LLM call (`Skipped` — metadata-only, or past the
+    /// call or character limit).
     pub files_skipped: usize,
-    /// Units whose LLM call failed and whose review was dropped (`Failed`).
+    /// Units whose LLM call failed, or whose reply was cut off or did not parse
+    /// (#14133), so the file was not reviewed (`Failed`).
     pub files_failed: usize,
     /// Units that were a single hunk exceeding the per-file budget (#1639
     /// pathological case — a subset of `files_failed`).
@@ -207,7 +210,8 @@ impl MapReduceStats {
     /// Why: a partial map-reduce review must be honestly flagged — the #1639
     /// fail-closed guard is the backstop, but for a per-file partial result we
     /// surface a degraded banner instead of failing the whole review CLOSED.
-    /// What: returns `files_failed > 0 || hunks_oversized > 0`.
+    /// What: returns `files_failed > 0 || hunks_oversized > 0`. #14133: a unit
+    /// past a limit counts only as skipped here; the runner adds those files.
     /// Test: `reduce_stats_partial_flag`.
     pub fn is_partial(&self) -> bool {
         self.files_failed > 0 || self.hunks_oversized > 0

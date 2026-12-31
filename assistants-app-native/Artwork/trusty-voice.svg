@@ -1,0 +1,16 @@
+<!--
+  Source of the Trusty Voice app icon. The robot and its colours come from trusty-robot.svg;
+  sound bars replace its prompt mouth. The field fills the square, because iOS rounds the corners.
+  TrustyVoice/README.md has the command that makes the PNG.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" fill="#2B1C12"/>
+  <g transform="translate(32 32) scale(0.9) translate(-32 -31.75)">
+    <path d="M32 21V13" stroke="#E9B98A" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="32" cy="10" r="3.5" fill="#E9B98A"/>
+    <rect x="12" y="21" width="40" height="36" rx="8" fill="#D97742"/>
+    <rect x="21" y="28" width="6" height="6" rx="1.5" fill="#2B1C12"/>
+    <rect x="37" y="28" width="6" height="6" rx="1.5" fill="#2B1C12"/>
+    <path d="M20 44V47M26 41.5V49.5M32 39V52M38 41.5V49.5M44 44V47" stroke="#2B1C12" stroke-width="3" stroke-linecap="round"/>
+  </g>
+</svg>

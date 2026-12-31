@@ -54,7 +54,7 @@
 	 * disambiguation and install lines intact and is reachable from the nav;
 	 * `tests/mobile-overflow.test.ts` measures it at 375px and 320px.
 	 */
-	import { GITHUB_URL } from '$lib/site';
+	import { GITHUB_URL, MPM_DEFINITION_HREF } from '$lib/site';
 
 	const IDENTITY_DOC = `${GITHUB_URL}/blob/main/content/instructions/docs/WHAT-IS-TRUSTY-MPM.md`;
 
@@ -84,7 +84,10 @@
 			Coming from claude-mpm
 		</h1>
 		<p class="mt-6 max-w-2xl text-lg text-foundry-secondary">
-			trusty-mpm is a Rust meta-harness for Claude Code sessions, driven by one binary called
+			<a href={MPM_DEFINITION_HREF} class="text-foundry-primary underline underline-offset-2"
+				>trusty-mpm</a
+			>
+			is a Rust meta-harness for Claude Code sessions, driven by one binary called
 			<code class="text-base">tm</code>. If you already run a PM-style multi-agent setup, the way
 			you start a session barely changes. What changes is everything underneath it: a supervising
 			daemon instead of a per-session process, tmux-hosted sessions you can walk away from, and

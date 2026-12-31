@@ -51,13 +51,13 @@ struct MediaSharePane: View {
                 guard store.threads.contains(where: { $0.key == key }), !store.busy.contains(key) else {
                     throw ChatError("Choose an available thread.")
                 }
-                let attachment = DraftAttachment(name: file.name, data: data)
+                let attachment = try await AttachmentWork.shared.prepare { [name = file.name] in RawAttachment(name: name, data: data) }
                 store.addAttachments([attachment], to: key)
                 guard store.attachments[key]?.last?.id == attachment.id else {
                     throw ChatError(store.errors[key] ?? "Couldn’t attach the file.")
                 }
                 openChat(key)
-            } catch { issue = error.localizedDescription }
+            } catch { issue = AttachmentProblem.text(for: error) }
         }
     }
 }

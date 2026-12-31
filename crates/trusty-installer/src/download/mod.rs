@@ -41,6 +41,10 @@ pub mod fetch;
 pub(crate) mod fresh_exec;
 pub mod glibc;
 mod glibc_need;
+// #14085: the installer is never replaced by an older build, and its cargo
+// fallback installs one approved version.
+pub(crate) mod installer_cargo;
+pub(crate) mod installer_floor;
 // #5491: pinned-version, fail-closed install path for consumers that pin exact
 // versions — additive; `try_install_prebuilt` below keeps its latest+fallback
 // semantics for its existing callers.
@@ -179,7 +183,8 @@ pub enum Outcome {
     /// be taken over. Terminal — the caller reports it as a failure (#9974).
     CargoRecord(CargoRecordError),
     /// The resolved release is older than the installed build, or either
-    /// version is unreadable. Terminal — nothing was downloaded (#10584).
+    /// version is unreadable. Terminal: nothing was downloaded (#10584), or a
+    /// newer or unreadable installer landed during the download (#14085).
     Refused(version_guard::DowngradeRefusal),
 }
 
@@ -463,7 +468,8 @@ pub(crate) async fn try_install_prebuilt_guarded_at(
 ///
 /// What: `Ok` → [`Outcome::Installed`]. A [`fetch::DownloadError::ChecksumMismatch`]
 /// → [`Outcome::ChecksumMismatch`], logged at ERROR because it is a security
-/// event and `info` is below the installer's default filter. Every other error
+/// event and `info` is below the installer's default filter. #14085: a
+/// [`version_guard::DowngradeRefusal`] → [`Outcome::Refused`]. Every other error
 /// → [`Outcome::Fallback`], logged at INFO because a 404 on an unbuilt platform
 /// is routine.
 ///
@@ -507,6 +513,11 @@ fn classify(
             Outcome::ChecksumMismatch(mismatch)
         }
         Err(fetch::DownloadError::Other(e)) => {
+            // #14085: a refusal to replace the installer is terminal, no fallback.
+            let e = match e.downcast::<version_guard::DowngradeRefusal>() {
+                Ok(refusal) => return Outcome::Refused(refusal),
+                Err(e) => e,
+            };
             tracing::info!(crate_name, version, archive_name, error = %e, "prebuilt unavailable");
             Outcome::Fallback {
                 reason: format!(
@@ -559,7 +570,8 @@ pub fn http_client() -> reqwest::Client {
 /// calls `fetch::download_and_verify`, then `fetch::extract_binaries`, then
 /// `fetch::place_binaries`. #5518: returns `fetch::DownloadError` rather than a
 /// bare `anyhow::Error`, so the checksum verdict survives this hop — a
-/// `.context()` wrap here is what used to erase it.
+/// `.context()` wrap here is what used to erase it. #14085: the installer goes
+/// through [`installer_floor::place_archive`] instead of `place_binaries`.
 ///
 /// Test: `tests::a_checksum_mismatch_is_reported_as_a_checksum_mismatch` drives
 /// it through the orchestrator against a fixture server; the live path is
@@ -567,7 +579,7 @@ pub fn http_client() -> reqwest::Client {
 async fn install_from_urls(
     client: &reqwest::Client,
     crate_name: &str,
-    _version: &str,
+    version: &str,
     archive_name: &str,
     tarball_url: &str,
     sha_url: &str,
@@ -618,6 +630,13 @@ async fn install_from_urls(
     for name in &binary_names {
         glibc_need::check_binary(crate_name, &extract_dir.join(name), host_glibc)
             .map_err(anyhow::Error::from)?;
+    }
+
+    // #14085: the installer reads its destination again before each rename.
+    if crate_name == installer_floor::INSTALLER {
+        let placed =
+            installer_floor::place_archive(&extract_dir, install_dir, &binary_names, version);
+        return Ok(placed.await?);
     }
 
     // Atomically place into the install directory.

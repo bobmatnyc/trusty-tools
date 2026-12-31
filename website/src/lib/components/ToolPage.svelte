@@ -26,6 +26,8 @@
 	let { tool, children }: Props = $props();
 
 	const sourceUrl = $derived(`${GITHUB_URL}/tree/main/crates/${tool.name}`);
+	// `null` for a tool with no release: the Install section prints only its note.
+	const command = $derived(installCommand(tool));
 </script>
 
 <svelte:head>
@@ -36,7 +38,7 @@
 <!-- HERO -->
 <section class="border-b border-foundry-border">
 	<div class="mx-auto max-w-content px-4 py-14 sm:px-6 sm:py-20">
-		<p class="eyebrow">{tool.unit} · {tool.tagline}</p>
+		<p class="eyebrow">{tool.tagline}</p>
 		<h1
 			class="mt-4 break-words font-display text-4xl font-bold leading-tight tracking-tight text-foundry-primary sm:text-5xl"
 		>
@@ -45,7 +47,9 @@
 		<p class="mt-6 max-w-2xl text-lg text-foundry-secondary">{tool.lede}</p>
 
 		<div class="mt-8 flex flex-wrap gap-3">
-			<a href="#install" class="btn btn-primary">Install</a>
+			{#if command}
+				<a href="#install" class="btn btn-primary">Install</a>
+			{/if}
 			{#if tool.docsPath}
 				<a href={tool.docsPath} class="btn btn-secondary">Read the docs</a>
 			{/if}
@@ -86,14 +90,14 @@
 		{:else}
 			<p class="mt-3 max-w-2xl text-foundry-secondary">{tool.install.note}</p>
 		{/if}
-		<!-- `min-w-0`: a `<pre>` never wraps, so without it the flex child
-		     widens to the longest command and the page scrolls sideways. -->
-		<div class="mt-6 max-w-xl min-w-0">
-			<pre
-				class="overflow-x-auto rounded-sm border border-foundry-border bg-foundry-card p-3 text-xs leading-relaxed text-foundry-text">{installCommand(
-					tool
-				)}</pre>
-		</div>
+		{#if command}
+			<!-- `min-w-0`: a `<pre>` never wraps, so without it the flex child
+			     widens to the longest command and the page scrolls sideways. -->
+			<div class="mt-6 max-w-xl min-w-0">
+				<pre
+					class="overflow-x-auto rounded-sm border border-foundry-border bg-foundry-card p-3 text-xs leading-relaxed text-foundry-text">{command}</pre>
+			</div>
+		{/if}
 		<p class="mt-6 max-w-2xl text-sm text-foundry-secondary">
 			Build and test this crate from a checkout with
 			<code class="text-sm">cargo test -p {tool.cargoPackage}</code>.

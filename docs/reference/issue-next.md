@@ -86,3 +86,5 @@ into place.
 The list can be up to 10 minutes old. The consuming agent re-reads the one
 issue it picks (state, assignee and board Status) before it claims it, and
 drops the issue if it closed, gained another assignee, or left a ready Status.
+It then checks who owns the issue:
+["Issue ownership"](../../content/skills/tm-ticketing.md#issue-ownership).

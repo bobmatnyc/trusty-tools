@@ -101,6 +101,15 @@ pub struct BaseClient {
     /// Read only by the feature-gated read handlers.
     #[cfg_attr(not(feature = "unrouted-slack-mcp"), allow(dead_code))]
     workspace_url: tokio::sync::OnceCell<String>,
+    /// #12800: whether the list and read tools add the fields a check needs
+    /// (`slack-mcp serve --read-details`). Off unless the flag is passed.
+    read_details: bool,
+    /// #12800: whether a `429` is returned at once
+    /// (`slack-mcp serve --no-rate-limit-retry`). Off unless the flag is passed.
+    no_rate_limit_retry: bool,
+    /// #12800: `(user_id, bot_id)` from `auth.test`, fetched once on first use.
+    #[cfg_attr(not(feature = "unrouted-slack-mcp"), allow(dead_code))]
+    identity: tokio::sync::OnceCell<(String, Option<String>)>,
 }
 
 impl BaseClient {
@@ -128,6 +137,9 @@ impl BaseClient {
             base_url: SLACK_API_BASE.to_string(),
             permalinks: false,
             workspace_url: tokio::sync::OnceCell::new(),
+            read_details: false,
+            no_rate_limit_retry: false,
+            identity: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -162,6 +174,9 @@ impl BaseClient {
             base_url: base_url.into(),
             permalinks: false,
             workspace_url: tokio::sync::OnceCell::new(),
+            read_details: false,
+            no_rate_limit_retry: false,
+            identity: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -198,6 +213,45 @@ impl BaseClient {
     #[cfg_attr(not(feature = "unrouted-slack-mcp"), allow(dead_code))]
     pub(crate) fn workspace_url_cell(&self) -> &tokio::sync::OnceCell<String> {
         &self.workspace_url
+    }
+
+    /// Turn on the extra fields of the list and read tools (#12800).
+    ///
+    /// Why: a recurring check must tell its own and service messages, edits and
+    /// archived channels apart. Other consumers keep their answers byte for
+    /// byte and make no extra `auth.test` call.
+    /// Test: `tests/slack_check_reads_http.rs::the_details_come_out_only_when_asked_for`.
+    #[must_use]
+    pub fn with_read_details(mut self, on: bool) -> Self {
+        self.read_details = on;
+        self
+    }
+
+    /// Whether the list and read tools add the extra fields.
+    pub fn read_details(&self) -> bool {
+        self.read_details
+    }
+
+    /// The cell caching `(user_id, bot_id)` from `auth.test` (#12800).
+    #[cfg_attr(not(feature = "unrouted-slack-mcp"), allow(dead_code))]
+    pub(crate) fn identity_cell(&self) -> &tokio::sync::OnceCell<(String, Option<String>)> {
+        &self.identity
+    }
+
+    /// Return a `429` at once instead of waiting it out (#12800).
+    ///
+    /// Why: a check has less time than the waits of one rate-limited call can
+    /// take; it must stop and come back later.
+    /// What: with `on`, every method call sends one request, and a `429` is
+    /// [`SlackError::RateLimited`] with `retries: 0` and the wait Slack named,
+    /// not cut to [`MAX_RETRY_AFTER`] ([`DEFAULT_RETRY_AFTER`] when it named
+    /// none). `false`, the default, keeps the bounded retries.
+    /// Test: `tests/slack_check_reads_http.rs::a_rate_limit_comes_back_at_once_when_asked`,
+    /// `::a_rate_limit_is_waited_out_by_default`.
+    #[must_use]
+    pub fn with_no_rate_limit_retry(mut self, on: bool) -> Self {
+        self.no_rate_limit_retry = on;
+        self
     }
 
     /// Whether a user token was resolved (a user-scope search call can be
@@ -373,6 +427,13 @@ impl BaseClient {
             }
 
             if status == StatusCode::TOO_MANY_REQUESTS {
+                if self.no_rate_limit_retry {
+                    // #12800: nobody sleeps it here, so the whole wait is told.
+                    return Err(SlackError::RateLimited {
+                        retries,
+                        retry_after: advertised_wait(response.headers()),
+                    });
+                }
                 let retry_after = retry_after_from_headers(response.headers());
                 if retries >= max_retries {
                     return Err(SlackError::RateLimited {
@@ -446,14 +507,19 @@ fn interpret_envelope(status: u16, value: Value) -> Result<Value, SlackError> {
 /// Test: `retry_after_from_headers_reads_seconds`,
 /// `retry_after_from_headers_clamps`, `retry_after_from_headers_defaults`.
 fn retry_after_from_headers(headers: &HeaderMap) -> Duration {
-    let Some(secs) = headers
+    advertised_wait(headers).min(MAX_RETRY_AFTER)
+}
+
+/// The wait a `Retry-After` header names in seconds, uncut, else
+/// [`DEFAULT_RETRY_AFTER`].
+/// Test: `retry_after_from_headers_defaults`,
+/// `tests/slack_check_reads_http.rs::a_rate_limit_comes_back_at_once_when_asked`.
+fn advertised_wait(headers: &HeaderMap) -> Duration {
+    headers
         .get(RETRY_AFTER)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.trim().parse::<u64>().ok())
-    else {
-        return DEFAULT_RETRY_AFTER;
-    };
-    Duration::from_secs(secs).min(MAX_RETRY_AFTER)
+        .map_or(DEFAULT_RETRY_AFTER, Duration::from_secs)
 }
 
 #[cfg(test)]

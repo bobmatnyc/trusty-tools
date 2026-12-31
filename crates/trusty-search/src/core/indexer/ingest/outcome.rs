@@ -39,6 +39,13 @@ impl CodeIndexer {
     }
 }
 
+/// `index_file_outcome` refused chunks at the cap (#100). A retry is refused
+/// too, so the watcher arms no rescan for it (#14411).
+/// Test: `a_save_refused_at_the_chunk_cap_arms_no_rescan`.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct ChunkCapRefusal(pub(super) String);
+
 /// The result of one successful `CodeIndexer::index_file_outcome` call.
 ///
 /// Why: a write that produced no chunks is not the write the caller asked

@@ -4,7 +4,7 @@ slug: using-chatgpt-with-the-architect
 summary: "Use a local Codex chat in the ChatGPT desktop app to get a personal briefing from the Architect or talk through a project decision by voice."
 kind: how-to
 status: ready
-author: Bob
+author: bobmatnyc
 ---
 
 I want to be able to ask two questions in one breath: “How much time do I have before my next meeting, and what does the Architect need from me?” My calendar knows the first answer. The Architect knows the second. I open a local Codex chat in the ChatGPT desktop app on the computer running my Architect. The plugin gives that chat a line to my projects, so I can ask the personal assistant I already use for both answers.
@@ -37,7 +37,7 @@ The plugin runs on the host and talks to the Architect over local MCP (Model Con
 
 ## Install the plugin
 
-You’ll need Python 3.8 or later, a Codex CLI with the `codex plugin` command, and a running Architect. For a standard Trusty MPM installation, run `tm fleet status --json` on the same machine. Look for the expected project directory and a live binding (`binding.ok` is `true`). If you’re setting up your first Architect, start with the [Trusty Tools installation guide](/install).
+You’ll need Python 3.8 or later, a Codex CLI with the `codex plugin` command, and a running Architect. For a standard [Trusty MPM](/tools/trusty-mpm#mpm--multi-agent-project-manager) installation, run `tm fleet status --json` on the same machine. Look for the expected project directory and a live binding (`binding.ok` is `true`). If you’re setting up your first Architect, start with the [Trusty Tools installation guide](/install).
 
 [Download Architect Communication 0.1.0 (ZIP)](/downloads/architect-communication-0.1.0.zip). Unzip it somewhere you intend to keep it. In a terminal, change to the extracted `architect-communication-plugin` directory, the one containing `README.md`, and run:
 

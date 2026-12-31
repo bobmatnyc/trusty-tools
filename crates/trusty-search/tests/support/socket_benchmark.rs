@@ -6,7 +6,7 @@
 //! through the crate's own [`DaemonClient`].
 //! What: three required environment variables, none with a default:
 //! - `TRUSTY_SEARCH_BENCH_SOCKET` — absolute path of the sandbox daemon's
-//!   socket (`<sandbox dir>/data/trusty-search.sock`). Refused when it is the
+//!   socket (`<sandbox dir>/data/trusty-search/trusty-search.sock`). Refused when it is the
 //!   live install's default socket.
 //! - `TRUSTY_SEARCH_BENCH_INDEX` — the index id every call names.
 //! - `TRUSTY_SEARCH_TEST_CORPUS_ROOT` — the marked disposable corpus copy, as
@@ -66,7 +66,7 @@ pub fn validate_socket(raw: Option<&OsStr>, live: &Path) -> Result<PathBuf, Stri
         .ok_or_else(|| {
             format!(
                 "set {SOCKET_ENV} to the sandbox daemon's socket \
-                 (<dir>/data/trusty-search.sock from scripts/sandbox_search_daemon.sh); \
+                 (<dir>/data/trusty-search/trusty-search.sock from scripts/sandbox_search_daemon.sh); \
                  there is no default"
             )
         })?;

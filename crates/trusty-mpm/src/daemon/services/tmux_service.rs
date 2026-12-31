@@ -301,7 +301,8 @@ impl TmuxService {
     /// the discover-binary + create-session + send-keys ritual. Co-locating
     /// the spawn flow with the other tmux operations keeps every "talk to
     /// tmux" call routed through [`TmuxService`].
-    /// What: validates that the `claude` binary is on `PATH` and tmux is
+    /// What: refuses a bare-shaped folder inside a checkout (422), then
+    /// validates that the `claude` binary is on `PATH` and tmux is
     /// available (each missing precondition maps to
     /// [`DaemonError::Unprocessable`], i.e. HTTP 422 — the request is
     /// well-formed but the daemon cannot honour it on this host), then
@@ -312,11 +313,14 @@ impl TmuxService {
     /// Test: `spawn_claude_without_binary_is_unprocessable`,
     /// `spawn_claude_without_tmux_is_unprocessable`, and the handler-level
     /// `spawn_session_without_claude_returns_422` and
-    /// `spawn_session_without_tmux_returns_422` integration cases. The
+    /// `spawn_session_without_tmux_returns_422` integration cases, and
+    /// `register_session_bare_shape_in_a_checkout_is_refused`. The
     /// `send_line`-failure rollback (#1456) is covered by
     /// `spawn_claude_rollback_kills_session_on_send_failure` (real-tmux,
     /// `#[ignore]`).
     pub fn spawn_claude(tmux_name: &str, workdir: &Path) -> Result<(), DaemonError> {
+        crate::core::harness_root::refuse_bare_shape_in_a_checkout(workdir)
+            .map_err(|e| DaemonError::Unprocessable(e.to_string()))?;
         // Verify `claude` is installed first so a missing binary fails fast
         // *before* any tmux state is created — otherwise an operator would be
         // left with an empty tmux session and no helpful error.

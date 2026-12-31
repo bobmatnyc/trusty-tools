@@ -6,7 +6,7 @@
 **Issues:** [#1246] (this RFC)
 **Related:** [#1237] (`TicketSystem` trait), [#1244] (`tm ticket` `TicketSystem`/`CommandRunner` seam), [#1220] (`~/.trusty-tools/<crate>/config.yaml` convention)
 **Cross-repo:** acme-admin/unicorn-factory ADR-0004 (harness → trusty-mpm migration), acme-admin/unicorn-factory#100 (first consumer — adopt the YAML model), acme-admin/unicorn-factory#103 (migration PR), acme-admin/unicorn-factory#97 (epic)
-**Author:** Bob Matsuoka
+**Author:** bobmatnyc
 
 ---
 

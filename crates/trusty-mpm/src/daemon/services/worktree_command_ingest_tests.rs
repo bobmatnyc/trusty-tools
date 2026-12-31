@@ -397,7 +397,7 @@ async fn a_failed_record_is_never_silent_and_never_blocks() {
     );
     assert_ne!(row().status, CheckStatus::Ok);
     assert!(read_ingest_failure(&h.ledger()).unwrap().unwrap().sticky);
-    // A command that cannot be parsed is reported the same way.
+    // A skipped add (#13740) adds to the count and keeps the sticky record.
     let report = h
         .bash(
             HookEvent::PostToolUse,
@@ -405,7 +405,7 @@ async fn a_failed_record_is_never_silent_and_never_blocks() {
             &fixture.repo,
         )
         .await
-        .expect("a parse failure spawns its report");
+        .expect("a skip spawns its report");
     assert_eq!(report.errors.len(), 1, "{report:?}");
     let failures = read_ingest_failure(&h.ledger())
         .unwrap()
@@ -576,15 +576,84 @@ async fn an_unresolvable_remove_is_recorded_and_warns_12664() {
     assert_eq!(row.status, CheckStatus::Warn, "{}", row.message);
 }
 
-/// #12664: an unresolvable `git worktree add` may have made a tree no record
-/// names, so it stays sticky through a later clean S2b record.
+/// 🔴 #13740: a `git worktree add "$R/..."` that made a tree is skipped, never
+/// sticky, its literal path is never recorded, and a later add is recorded and
+/// clears the record.
+///
+/// Fails on the base: the parser filed the call under `errors`, which the
+/// ingest records sticky.
 #[tokio::test]
-async fn an_unresolvable_add_stays_sticky_through_a_clean_record_12664() {
+async fn a_variable_path_add_is_skipped_without_the_sticky_marker_13740() {
+    let fixture = GitWorktreeFixture::new();
+    let root = root_of(&fixture);
+    let h = Harness::new(&fixture.repo).await;
+    let command = format!(
+        "R='{}'; git worktree add -b s2b/13740 \"$R/wt-13740\"",
+        root.display()
+    );
+    let report = h
+        .run(&command, &fixture.repo)
+        .await
+        .expect("a skip is reported");
+    assert!(root.join("wt-13740").is_dir(), "the shell made the tree");
+    assert!(report.added.is_empty(), "{report:?}");
+    assert_eq!(report.errors.len(), 1, "{report:?}");
+    let failure = read_ingest_failure(&h.ledger())
+        .unwrap()
+        .expect("the skip is recorded, never silent");
+    assert!(failure.error.contains("$R/wt-13740"), "{failure:?}");
+    assert!(!failure.sticky, "{failure:?}");
+    assert_eq!(h.count(|_| true), 0, "no path is recorded");
+    let row =
+        || crate::daemon::doctor::doctor_worktree_registry::check_worktree_registry(h.home.path());
+    assert_eq!(row().status, CheckStatus::Warn, "{}", row().message);
+
+    h.run("git worktree add -b s2b/13740b ../wt-13740b", &fixture.repo)
+        .await
+        .expect("work");
+    assert_eq!(h.live(), vec![ledger_key(&root.join("wt-13740b"))]);
+    assert_eq!(read_ingest_failure(&h.ledger()).unwrap(), None);
+    assert_eq!(row().status, CheckStatus::Ok, "{}", row().message);
+}
+
+/// #13740 fail-open guard: a real failure in the same command as a skipped
+/// add still sets the sticky marker, and a later skip does not unset it.
+#[tokio::test]
+async fn a_real_failure_beside_a_skipped_add_stays_sticky_13740() {
+    let fixture = GitWorktreeFixture::new();
+    let h = Harness::new(&fixture.repo).await;
+    let registry = crate::project::registry_data_dir_under(h.state.framework_root());
+    std::fs::write(registry.join("projects.json"), b"{torn").unwrap();
+    let command = "R=..; git worktree add -b s2b/skip \"$R/wt-skip\" \
+                   && git worktree add -b s2b/real ../wt-real";
+    let report = h.run(command, &fixture.repo).await.expect("work");
+    assert_eq!(report.errors.len(), 2, "{report:?}");
+    let failure = read_ingest_failure(&h.ledger()).unwrap().expect("recorded");
+    assert!(
+        failure.error.contains("project registry unreadable"),
+        "{failure:?}"
+    );
+    assert!(failure.sticky, "{failure:?}");
+    h.bash(
+        HookEvent::PostToolUse,
+        "git worktree add \"$WT\"",
+        &fixture.repo,
+    )
+    .await
+    .expect("work");
+    let failure = read_ingest_failure(&h.ledger()).unwrap().expect("kept");
+    assert!(failure.sticky, "{failure:?}");
+}
+
+/// #12664, #13740: an add the parser cannot read (an unbalanced quote) is a
+/// real failure, so it stays sticky through a later clean S2b record.
+#[tokio::test]
+async fn an_unreadable_add_stays_sticky_through_a_clean_record_12664() {
     let fixture = GitWorktreeFixture::new();
     let h = Harness::new(&fixture.repo).await;
     h.bash(
         HookEvent::PostToolUse,
-        "git worktree add \"$WT\"",
+        "git worktree add \"unbalanced",
         &fixture.repo,
     )
     .await

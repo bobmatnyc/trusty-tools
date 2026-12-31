@@ -31,7 +31,7 @@ use thiserror::Error;
 use super::ancestry::{
     OsProcessTable, ProcessError, ProcessTable, StartTime, is_self_or_descendant,
 };
-use crate::api::SecretKey;
+use crate::api::{SecretKey, SiteOrigin};
 
 /// The TTL cap [`GrantRegistry::os_default`] applies at mint: one hour.
 pub const DEFAULT_MAX_TTL: Duration = Duration::from_secs(60 * 60);
@@ -149,6 +149,9 @@ pub struct GrantScope {
     pub project: PathBuf,
     /// Whether the registrar had a Claude Code ancestor.
     pub agent_parent: bool,
+    /// The one site the grant's values are for; a resolve must name the same
+    /// one, or none when this is `None` (#14196).
+    pub destination: Option<SiteOrigin>,
 }
 
 impl GrantScope {
@@ -157,7 +160,14 @@ impl GrantScope {
         Self {
             project: project.into(),
             agent_parent,
+            destination: None,
         }
+    }
+
+    /// The same scope, for values that go to `destination` (#14196).
+    pub fn with_destination(mut self, destination: Option<SiteOrigin>) -> Self {
+        self.destination = destination;
+        self
     }
 }
 

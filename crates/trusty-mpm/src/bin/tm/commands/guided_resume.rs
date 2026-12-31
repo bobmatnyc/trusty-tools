@@ -982,6 +982,7 @@ pub(crate) async fn restart_via_daemon(
             // asynchronously and marks the session errored if that fails.
             // Deserialize the body and check the final state.
             let body: trusty_mpm::client::ManagedSessionSummary = resp
+                .index_warning(crate::commands::managed_route::print_index_warning)
                 .json()
                 .await
                 .context("failed to parse daemon resume response")?;

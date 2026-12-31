@@ -730,6 +730,54 @@ fn a_corrupt_stop_marker_refuses_and_exits_non_zero() {
     assert!(!env.socket().exists(), "no daemon bound");
 }
 
+/// Why: #12745 — under `KeepAlive {SuccessfulExit=false}` a start that fails
+/// (here a corrupt stop marker, exit 1) restarts every 30 s and appends to the
+/// LaunchAgent's `StandardErrorPath` each time. Each start opens the log
+/// afresh, as launchd does; the first finds it past the 8 MiB cap and rotates
+/// it, so the old log moves to `.1` intact and later starts write to a fresh
+/// live log. Pre-fix no `.1` exists and the live log keeps the seed.
+/// Test: itself.
+#[test]
+fn a_daemon_start_rotates_an_oversized_launchd_log() {
+    let env = Env::new();
+    std::fs::write(env.home_of("e2e").join("stopped.json"), b"not json").expect("marker");
+    let dir = env.home.path().join("Library/Logs/trusty-assistants");
+    std::fs::create_dir_all(&dir).expect("log dir");
+    let path = dir.join("ask-daemon-e2e.log");
+    let seed = vec![b'o'; 8 * 1024 * 1024 + 1];
+    std::fs::write(&path, &seed).expect("seed log");
+    for start in 0..3 {
+        let log = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("open log");
+        let out = env
+            .ta()
+            .args(["ask-daemon", "e2e"])
+            .stdin(Stdio::null())
+            .stderr(log)
+            .output()
+            .expect("run ta ask-daemon");
+        assert_eq!(out.status.code(), Some(1), "start {start}: {out:?}");
+    }
+    let rotated = std::fs::read(dir.join("ask-daemon-e2e.log.1")).expect(".1 exists");
+    assert!(rotated == seed, ".1 is the old log, byte for byte");
+    let live = std::fs::read_to_string(&path).expect("live log");
+    assert!(
+        live.len() < 64 * 1024,
+        "live log is small: {} bytes",
+        live.len()
+    );
+    assert!(
+        live.matches("is stopped").count() >= 3,
+        "every start wrote to the fresh live log:\n{live}"
+    );
+    assert!(
+        !dir.join("ask-daemon-e2e.log.2").exists(),
+        "one rotation only"
+    );
+}
+
 /// Why: #13116 — idle (stdin released) and busy (a second daemon on a served
 /// socket) stay terminal: exit 0, so launchd does not respawn them.
 /// Test: itself.
@@ -1064,4 +1112,156 @@ fn status_without_a_running_daemon_fails_with_a_message() {
     );
     assert!(!env.socket().exists(), "no daemon was started");
     assert!(env.log().is_empty(), "no daemon log: {}", env.log());
+}
+
+/// #14124: the words every refusal of the relay-only instance carries.
+const RELAY_ONLY: &str = "reached only through the Architect relay";
+
+/// #14124: `text` is the relay refusal and repeats neither a path nor `asked`;
+/// instance `architect` got no daemon, socket, turn or thread file.
+fn assert_relay_refusal(env: &Env, text: &str, asked: &str) {
+    assert!(text.contains(RELAY_ONLY), "{text}");
+    assert!(text.contains("Architect chat"), "names the way in: {text}");
+    for dir in [env.home.path(), env.data.path()] {
+        let dir = dir.display().to_string();
+        assert!(!text.contains(&dir), "a path leaked: {text}");
+    }
+    assert!(!text.contains(asked), "the question leaked: {text}");
+    assert_eq!(env.log_of("architect"), "", "a daemon was started");
+    assert!(!env.socket_of("architect").exists(), "a socket was bound");
+    assert_eq!(env.turn_log_of("architect"), "", "a turn was logged");
+    let threads = env.home_of("architect").join("stores/threads");
+    assert!(!threads.exists(), "a thread file was written");
+}
+
+/// Why: #14124 criteria 1 and 3 — `ta ask architect` is refused before a
+/// daemon starts, even with an unreadable config; the instance stays listed.
+/// Test: itself.
+#[test]
+fn ta_ask_refuses_the_relay_only_instance_before_a_daemon_starts() {
+    let env = Env::with_instances(&["architect", "e2e"]);
+    std::fs::write(env.home_of("architect").join("config.toml"), "not = [toml").expect("config");
+    for question in ["marker question", "/code marker question"] {
+        let out = env.run(&["ask", "architect", question]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{question} must fail: {out:?}");
+        assert!(out.stdout.is_empty(), "no answer: {out:?}");
+        assert_relay_refusal(&env, &stderr, "marker question");
+    }
+    let list = env.run(&["list"]);
+    assert_eq!(String::from_utf8_lossy(&list.stdout), "architect\ne2e\n");
+}
+
+/// Why: #14124 — MCP `chat` compares the validated id, so a padded one is
+/// refused too.
+/// Test: itself.
+#[test]
+fn mcp_chat_refuses_the_relay_only_instance() {
+    let env = Env::with_instances(&["architect"]);
+    for id in ["architect", " architect "] {
+        let reply = env.mcp_chat(id, "marker question");
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap_or("");
+        assert_relay_refusal(&env, text, "marker question");
+    }
+}
+
+/// Why: #14124 — a scheduled post to `architect` settles failed with the
+/// refusal and starts nothing; another instance's plan still runs.
+/// Test: itself.
+#[test]
+fn a_due_plan_of_the_relay_only_instance_fails_with_the_refusal() {
+    let env = Env::with_instances(&["architect", "e2e"]);
+    let slot = chrono::Utc::now() - chrono::TimeDelta::minutes(5);
+    for (id, plan) in [("architect", "aaaaaaaaaaaa"), ("e2e", "bbbbbbbbbbbb")] {
+        let record = serde_json::json!({
+            "kind": "created", "v": 1, "id": plan, "at": "2026-01-01T00:00:00Z",
+            "assistant": id, "title": "t", "instruction": "marker question",
+            "rule": {"kind": "once", "at": slot.format("%Y-%m-%dT%H:%M").to_string()},
+            "tz": "UTC", "next_run": slot.format("%Y-%m-%dT%H:%M:00Z").to_string(),
+        });
+        let stores = env.home_of(id).join("stores");
+        std::fs::create_dir_all(&stores).expect("stores");
+        std::fs::write(stores.join("plans.jsonl"), format!("{record}\n")).expect("seed");
+    }
+    let out = env.run(&["plan", "tick", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one report");
+    env.wait_idle_of("e2e");
+    let run_of = |id: &str| {
+        let runs = report["runs"].as_array().expect("runs");
+        runs.iter()
+            .find(|r| r["assistant"] == id)
+            .unwrap_or_else(|| panic!("no run of {id}: {report}"))
+            .clone()
+    };
+    assert_eq!(run_of("e2e")["state"], "done", "{report}");
+    let refused = run_of("architect");
+    assert_eq!(refused["state"], "failed", "{report}");
+    let error = refused["error"].as_str().unwrap_or("");
+    assert_relay_refusal(&env, error, "marker question");
+}
+
+/// An agent config for `id` declaring `aws_profile = "missing-14745"`, a
+/// Bedrock `[ask] model` in its home, and fake AWS files that define only
+/// `other`; returns the `(AWS_CONFIG_FILE, AWS_SHARED_CREDENTIALS_FILE)` paths.
+fn declare_undefined_profile(env: &Env, id: &str) -> (PathBuf, PathBuf) {
+    let agents = env.home.path().join(".trusty-agents/agents");
+    std::fs::create_dir_all(&agents).expect("agent dir");
+    std::fs::write(
+        agents.join(format!("{id}.toml")),
+        format!(
+            "[agent]\nname = \"{id}\"\nrole = \"assistant\"\n\
+             model = \"bedrock/us.anthropic.claude-sonnet-4-6\"\ndescription = \"test\"\n\n\
+             [llm]\ntemperature = 0.0\nmax_tokens = 1024\naws_profile = \"missing-14745\"\n\n\
+             [system_prompt]\ncontent = \"You are {id}.\"\n"
+        ),
+    )
+    .expect("agent config");
+    std::fs::write(
+        env.home_of(id).join("config.toml"),
+        format!("id = \"{id}\"\n\n[ask]\nmodel = \"bedrock/us.anthropic.claude-sonnet-4-6\"\n"),
+    )
+    .expect("home config");
+    let aws = env.home.path().join("aws-14745");
+    std::fs::create_dir_all(&aws).expect("aws dir");
+    let config = aws.join("config");
+    let credentials = aws.join("credentials");
+    std::fs::write(&config, "[profile other]\nregion = us-east-1\n").expect("aws config");
+    std::fs::write(
+        &credentials,
+        "[other]\naws_access_key_id = AKIAFAKEOTHER0014745\naws_secret_access_key = fake\n",
+    )
+    .expect("aws credentials");
+    (config, credentials)
+}
+
+/// Why: #14745 — a declared AWS profile the AWS files do not define fails the
+/// daemon's start: non-zero exit, no `ready`, nothing bound, and the profile
+/// named on stderr. The live client (no `TCODE_MOCK_LLM`) with fake AWS files
+/// in a temp dir; nothing calls AWS. Fails on 1a25e4dd0b, which printed
+/// `ready` and served.
+/// Test: itself.
+#[test]
+fn a_declared_aws_profile_that_is_not_defined_fails_the_start() {
+    let env = Env::new();
+    let (config, credentials) = declare_undefined_profile(&env, "e2e");
+    let out = env
+        .ta()
+        .env_remove("TCODE_MOCK_LLM")
+        .env("AWS_CONFIG_FILE", &config)
+        .env("AWS_SHARED_CREDENTIALS_FILE", &credentials)
+        .args(["ask-daemon", "e2e"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run ask-daemon");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "the start must fail: {out:?}");
+    assert!(!stdout.contains("ready"), "no readiness line: {stdout}");
+    assert!(
+        stderr.contains("missing-14745"),
+        "the profile is named: {stderr}"
+    );
+    assert!(!env.socket().exists(), "nothing bound");
 }

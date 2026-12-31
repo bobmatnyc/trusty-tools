@@ -31,7 +31,11 @@ self-refresh step in fleet_poll_selfrefresh.py (#10571). This file keeps the
 cycle, the state file and main, and re-exports every moved name. Each cycle
 also runs the Architect watchdog (fleet_poll_watchdog.py, architect-watchdog.py),
 the Intent Ledger cadence jobs (il-cron.py) and the clear-signal check
-(ctx-watch.py), and appends their findings as alerts.
+(ctx-watch.py), and appends their findings as alerts. #13273: each cycle
+writes inbox/dashboard-live.json (its own pane classification) and
+inbox/dashboard-feed.json (dashboard_feed.build_feed over that map), the
+files the dashboard lists sessions from; --dry-run writes neither. After the cycle, once a UTC day,
+il_check.py checks that every live session has a readable Intent Ledger (#14005).
 Config (env, all optional): ARCHITECT_SESSION (default tm-architect),
 ARCHITECT_POLL_SESSION (default <ARCHITECT_SESSION>-poll),
 ARCHITECT_INBOX_DIR (default <root>/inbox), ARCHITECT_QUIET_SESSIONS_FILE
@@ -41,7 +45,7 @@ see README.md.
 Test: tests/test_fleet_poll.py, tests/test_quiet_sessions.py,
 tests/test_fleet_poll_workspace_servers.py, tests/test_fleet_poll_split.py,
 tests/test_fleet_poll_lock.py, tests/test_fleet_poll_owner_answers.py,
-tests/test_fleet_poll_pm_messages.py
+tests/test_fleet_poll_pm_messages.py, tests/test_fleet_poll_dashboard.py
 Usage: scripts/fleet-poll.py [--once] [--interval N] [--dry-run]
        (normally run via scripts/start-fleet-poll.sh)
 Exit: 0 after --once or --dry-run; 3 when another live poller holds
@@ -111,6 +115,7 @@ self_ctx = _load_by_path("self_ctx", "self-ctx.py")
 quiet_sessions = _load_by_path("quiet_sessions", "quiet-sessions.py")
 owner_answers = _load_by_path("owner_answers", "owner_answers.py")  # #10670: the answer store
 fleet_poll_deps = _load_by_path("fleet_poll_deps", "fleet_poll_deps.py")  # PR-B2: dep_degraded
+il_check = _load_by_path("il_check", "il_check.py")  # #14005: the daily ledger check
 pm_intake = _load_by_path("pm_intake", "pm_intake.py")  # #10764: the PM-message queue
 watchdog = _load_by_path("architect_watchdog", "architect-watchdog.py")
 il_cron = _load_by_path("il_cron", "il-cron.py")
@@ -132,6 +137,8 @@ capture, capture_pane, send_to_architect = _io.capture, _io.capture_pane, _io.se
 read_events, swap_used_mb, host_alerts = _io.read_events, _io.swap_used_mb, _io.host_alerts
 swap_probe, _swap_counters, _memory_pressure = _io.swap_probe, _io._swap_counters, _io._memory_pressure
 acquire_poll_lock = _io.acquire_poll_lock
+dashboard_live_row, write_dashboard, EXITED_ROW = _io.dashboard_live_row, _io.write_dashboard, _io.EXITED_ROW  # #13273
+merge_live_row = _io.merge_live_row  # #13273
 resolve_context_bar, self_ctx_alerts = _alerts.resolve_context_bar, _alerts.self_ctx_alerts
 il_cron_alerts, ctx_watch_alerts = _alerts.il_cron_alerts, _alerts.ctx_watch_alerts
 owner_answer_alerts, ANSWER_KINDS = _alerts.owner_answer_alerts, _alerts.ANSWER_KINDS
@@ -159,13 +166,15 @@ def cycle(state, dry_run=False, now=None):
     bar = resolve_context_bar(dry_run)
     watched = [p for p in panes
                if p["session"].startswith("tm-") and p["session"] not in SKIP_SESSIONS]
-    candidates, infos, current = [], [], {}
+    # #13273: dash_rows, not `live`: `live` below is the set of watched pane keys.
+    candidates, infos, current, dash_rows = [], [], {}, {}
     for p in watched:
         s, pid = p["session"], p["pane"]
         current[s] = pid
         pane_st = state["panes"].setdefault(f"{s}|{pid}", {})
         if p["cmd"] in SHELLS or p["cmd"].startswith("-"):
             pane_st["idle_since"] = None
+            merge_live_row(dash_rows, s, dict(EXITED_ROW))  # #13273: one row per session, all its panes merged
             if not quiet_sessions.is_test_fixture_session(s):
                 candidates.append(alert("exited", f"shell-{p['cmd']}",
                                         f"pane runs {p['cmd']}, not Claude", s, pid, now))
@@ -177,6 +186,7 @@ def cycle(state, dry_run=False, now=None):
             continue
         infos.append((s, info))
         found = evaluate(info, pane_st, now, s, pid, bar)
+        merge_live_row(dash_rows, s, dashboard_live_row(info, pane_st, now))  # #13273: after evaluate(), which sets idle_since
         candidates += found
         if dry_run:
             print(f"  {s} {pid} cmd={p['cmd']} box={info['box']} agents={info['agents']} "
@@ -240,6 +250,7 @@ def cycle(state, dry_run=False, now=None):
     # #10599 PR-1's slot (prototype :2000): never type into the box twice in a cycle.
     if not result.startswith("sent"):
         watch_phrase = f"{watch_phrase} {self_refresh_step(state, panes, now, dry_run)}".rstrip()
+    write_dashboard(dash_rows, now, dry_run)  # #13273: both dashboard files, every cycle; a failure is logged as an ERROR line
     held_phrase = f" held={len(on_hold)} ({hold['reason']})" if hold["held"] else ""
     info_phrase = f" info=[{'; '.join(info)}]" if info else ""
     log(f"panes={len(watched)} new={len(new)} suppressed={suppressed}{held_phrase}{info_phrase} "
@@ -301,6 +312,7 @@ def main(argv=None):
                 save_state(state)
         except Exception as e:  # one bad cycle must not stop the poller
             log(f"ERROR {type(e).__name__}: {e}", args.dry_run)
+        il_check.step(ROOT, dry_run=args.dry_run, log=log)  # #14005: outside cycle(), which stops early when tmux is down; never raises
         if args.once or args.dry_run:
             return 0
         time.sleep(args.interval)

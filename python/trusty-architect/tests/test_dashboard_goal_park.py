@@ -1,9 +1,9 @@
-"""Dashboard goal park / unpark and the session-goal links (node, no browser), on both HTML files.
+"""Dashboard parked goals and the session-goal links (node, no browser). Goals are parked in the session chat (#14005).
 
-owner 2026-10-11 04:09Z: goals can be parked and unparked. 04:12Z: goals link to sessions; parking a session
+Goals link to sessions; parking a session
 that an unparked goal depends on asks for confirmation first.
 
-Test: scripts/test_dashboard_goal_park.py
+Test: tests/test_dashboard_goal_park.py
 """
 import json
 import os
@@ -29,21 +29,6 @@ class TestGoalPark(unittest.TestCase):
     def each(self, body):
         return [run(p, body) for p in PAGES]
 
-    def test_park_patch_dates_and_until_unparked(self):
-        body = """const now = new Date(2026, 9, 11, 4, 0, 0);
-        const t = goalParkPatch("tomorrow", "owner", now), u = goalParkPatch("unparked", "owner", now);
-        console.log(JSON.stringify({ t, u, tu: new Date(t.parked.until).getDate(), un: goalUnparkPatch("owner", now) }));"""
-        for r in self.each(body):
-            self.assertEqual(r["tu"], 12)
-            self.assertEqual(r["t"]["parked"]["choice"], "owner")
-            self.assertIsNone(r["t"]["park_ack"])
-            self.assertIn("park_ack", r["t"])
-            self.assertIsNone(r["u"]["parked"]["until"])
-            self.assertEqual(r["u"]["parked"]["by"], "owner")
-            self.assertIsNone(r["un"]["parked"])
-            self.assertIn("park_ack", r["un"])
-            self.assertEqual(r["un"]["unparked_by"], "owner")
-
     def test_parked_flag_and_text(self):
         body = """console.log(JSON.stringify([goalParked({}), goalParked({ parked: null }), goalParked({ parked: { until: null } }),
           goalParkText({ parked: { until: null } }), goalParkText({ parked: { until: "2026-10-12T09:00:00Z" } }).indexOf("parked until ") === 0]));"""
@@ -66,7 +51,7 @@ class TestGoalParkWiring(unittest.TestCase):
     def test_pages_wire_park_confirm_and_links(self):
         for p in PAGES:
             s = open(p, encoding="utf-8").read()
-            for needle in ('id="sub-gp"', "goalParkControl(g, kind)", "parkConfirmText(s.name, deps)", 'jumpKV(kv, "Goals"',
+            for needle in ('id="sub-gp"', "parkConfirmText(s.name, deps)", 'jumpKV(kv, "Goals"',
                            'kind: "pconf"', "parkedGoals()", 'db.collection("goals")'):
                 self.assertIn(needle, s, (os.path.basename(os.path.dirname(p)), needle))
 

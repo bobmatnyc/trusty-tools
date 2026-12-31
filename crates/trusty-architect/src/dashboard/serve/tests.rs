@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use super::events::{Broker, Event, ScanState, VersionSource};
@@ -158,8 +159,8 @@ fn harness_cache_marks_old_snapshots_stale() {
 struct Versions(Mutex<BTreeMap<String, i64>>, Mutex<i128>);
 
 impl VersionSource for Versions {
-    fn collections(&self) -> Vec<String> {
-        vec!["items".into()]
+    fn collections(&self) -> Result<Vec<String>, String> {
+        Ok(vec!["items".into()])
     }
     fn stamp(&self, _coll: &str) -> Option<(i128, u64, u64)> {
         Some((*self.1.lock().expect("lock"), 0, 0))
@@ -201,7 +202,7 @@ fn broker_scan_reports_changes() {
 fn broker_resyncs_a_full_queue() {
     let src = Arc::new(Versions(Mutex::new(BTreeMap::new()), Mutex::new(0)));
     let b = Broker::new(src, Duration::from_millis(10));
-    let sub = b.subscribe();
+    let sub = b.subscribe().expect("a stream");
     assert_eq!(b.count(), 1);
     for i in 0..=super::events::QUEUE_MAX {
         b.publish(&Event {
@@ -210,10 +211,14 @@ fn broker_resyncs_a_full_queue() {
             version: 1,
         });
     }
-    let first = b.next(&sub, Duration::from_millis(10)).expect("an event");
+    // #13508: the stream is polled; nothing blocks on it.
+    let mut cx = Context::from_waker(Waker::noop());
+    let Poll::Ready(Some(first)) = sub.poll_event(&mut cx) else {
+        panic!("an event");
+    };
     assert_eq!(first.coll, "*", "a full queue becomes one resync event");
-    assert_eq!(b.next(&sub, Duration::from_millis(10)), None);
-    b.unsubscribe(&sub);
+    assert_eq!(sub.poll_event(&mut cx), Poll::Pending);
+    drop(sub);
     assert_eq!(b.count(), 0);
 }
 

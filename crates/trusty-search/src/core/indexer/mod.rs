@@ -54,6 +54,7 @@ pub(crate) mod helpers;
 pub(crate) mod graph_refresh;
 mod idle_evict;
 // #9450: the idle persist, detached from the indexer lock.
+pub(crate) use idle_evict::lap_ms;
 pub use idle_evict::WriteCooldownPersist;
 mod ingest;
 // #9284: named in `embed_window_stats`, read by the status report.
@@ -71,6 +72,8 @@ mod quarantine;
 // #10209: writes and a rehydrate's scan-then-publish never interleave.
 mod rehydrate_fence;
 mod search;
+// #12809: dated test reports count half for conceptual queries.
+pub(crate) mod test_report;
 // #9459: a corpus closed for a normal stop refuses later writes.
 mod shutdown_detach;
 // #7920: chunks.json empty/foreign-over-populated overwrite guard.
@@ -84,7 +87,7 @@ pub(crate) use warm::warm_corpus;
 
 pub(crate) use ingest::deferred::VectorCoverage;
 /// #10294: the per-wave deferred-embed driver `service::reindex` runs.
-pub(crate) use ingest::deferred_stream::run_deferred_embed;
+pub(crate) use ingest::deferred_stream::{finish_vector_build, run_deferred_embed};
 /// Re-export for `EmbedPool::with_autotune`'s inflight-aware worker floor
 /// (issue #3748 PR #3784 review finding 3) — see
 /// `ingest::embed::resolve_embed_inflight`'s doc comment.
@@ -133,6 +136,7 @@ pub(crate) use helpers::{
 pub use corpus_fault::CorpusReadUnavailable;
 pub use delete_close::IndexDeleted;
 // #8976: what one `index_file` write did, reported by `POST /index-file`.
+pub(crate) use ingest::outcome::ChunkCapRefusal;
 pub use ingest::outcome::IndexFileOutcome;
 // #8976: the failed-remove fault seam for `service::reindex::hash_withhold_tests`.
 #[cfg(test)]
@@ -146,6 +150,9 @@ pub(crate) use batch_remove::{BatchRemoveCounts, BatchRemoveError};
 // #8959: the failed-redb-delete fault seam for `tests::file_lifecycle_8959`.
 #[cfg(test)]
 pub(crate) use ingest::supersede::TEST_FAIL_CHUNK_DELETE;
+// #14269: the failed-batch-commit seam for `watch_rescan_14269_tests`.
+#[cfg(test)]
+pub(crate) use ingest::batch_write::TEST_FAIL_BATCH_COMMIT;
 // #9230: a real redb chunk-write failure for `service::reindex::hash_withhold_tests`.
 #[cfg(test)]
 pub(crate) use tests::incremental_stamp_9230::break_chunk_writes;
@@ -179,6 +186,8 @@ pub use search::timings::{QueryPhase, SearchTimings};
 pub use search::SearchOutcome;
 pub use typeahead::{TypeaheadHit, TypeaheadMode, TypeaheadResponse};
 pub(crate) use types::ChunkSnapshot;
+// #14269: the rescan's hashes that wait for a vector snapshot.
+pub(crate) use ingest::pending_hashes::PendingHashes;
 pub use types::{CodeChunk, CommitTimings, ParsedBatch, SearchMode, SearchQuery, SearchStage};
 
 /// Record "now" on an index's idle clock ([`CodeIndexer::touch_activity`]).

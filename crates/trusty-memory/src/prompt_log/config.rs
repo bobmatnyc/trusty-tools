@@ -212,6 +212,11 @@ pub struct PromptLogEntry {
     /// palace resolved, so no recall was attempted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recall_query: Option<RecallQueryShape>,
+    /// The usual preview of each injected drawer whose bullet shows another
+    /// text, because it was cut around an exact match (#14232). The backfill
+    /// report joins a drawer to `injection` by that usual preview.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recut_previews: Vec<String>,
     /// Wall-clock duration of the invocation, in milliseconds.
     pub duration_ms: u64,
 }
@@ -244,6 +249,7 @@ impl PromptLogEntry {
             palace_facts_count: None,
             unread_messages_count: None,
             recall_query: None,
+            recut_previews: Vec::new(),
             duration_ms: 0,
         }
     }
@@ -256,6 +262,14 @@ impl PromptLogEntry {
     #[must_use]
     pub fn with_recall_query(mut self, shape: Option<RecallQueryShape>) -> Self {
         self.recall_query = shape;
+        self
+    }
+
+    /// Builder: attach the usual previews of drawers shown with another text.
+    /// Test: `a_preview_cut_around_a_match_is_counted_once`.
+    #[must_use]
+    pub fn with_recut_previews(mut self, previews: Vec<String>) -> Self {
+        self.recut_previews = previews;
         self
     }
 

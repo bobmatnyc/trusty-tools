@@ -22,6 +22,7 @@
 //! limits, store layout, `mpm.dbatg.*` request types).
 //! MB1595 adds [`sched`], the Architect's one job scheduler, and its
 //! `trusty-architect-sched` binary (shadow mode, parity, cutover, rollback).
+//! Its builtin [`merge_check`] job (#14154) tracks merged issues without a check.
 //! #10063 adds [`dashboard`], the Architect dashboard store (formats, locking,
 //! versions, batches, tally).
 //! #12028 P1c adds [`technical_level`], [`level_lint`] (and its
@@ -91,6 +92,7 @@ pub mod ledger_spec;
 pub mod level_lint;
 pub mod lifecycle; // See #12287
 pub mod mcp; // See #12300
+pub mod merge_check; // See #14154
 pub mod metail; // See #12294 W3e-3
 mod pointer;
 pub mod poller;

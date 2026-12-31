@@ -10,6 +10,10 @@
 //! Test: this file IS the test.
 #![cfg(unix)]
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 // #14069: the fake `ta` and `call` moved to `support/settings_ta.rs`.
 #[path = "support/settings_ta.rs"]
 mod settings_ta;
@@ -18,7 +22,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use settings_ta::{Case, SELF, call, refuse, respond, words};
+use settings_ta::{Case, PAGE, SELF, call, refuse, respond, words};
 use tower::ServiceExt;
 use trusty_console::server::{AppState, build_router, guard_loopback_listener};
 
@@ -35,7 +39,7 @@ fn project_view(dir: &str, revision: &str) -> Value {
 async fn project_get_serves_what_ta_prints() {
     let view = project_view("/work/izzie", "r1");
     let case = Case::new(&["izzie"], &respond(&view));
-    let (status, body) = call(case.state(), "GET", PROJECT, None, None).await;
+    let (status, body) = call(case.state(), "GET", PROJECT, None, Some(PAGE)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, view);
     assert_eq!(
@@ -101,7 +105,7 @@ async fn each_read_runs_its_ta_verb() {
         (PROFILE, words(&["settings", "profile", "get"])),
     ] {
         let case = Case::new(&["izzie"], &respond(&answer));
-        let (status, body) = call(case.state(), "GET", uri, None, None).await;
+        let (status, body) = call(case.state(), "GET", uri, None, Some(PAGE)).await;
         assert_eq!(status, StatusCode::OK, "{uri}: {body}");
         assert_eq!(body, answer, "{uri}");
         assert_eq!(case.calls(), vec![expected], "{uri}");
@@ -226,7 +230,7 @@ async fn an_unknown_instance_is_404_and_runs_no_ta() {
         "/api/console/assistants/ghost/skills",
         "/api/console/assistants/ghost/sign-ins",
     ] {
-        let (status, body) = call(case.state(), "GET", uri, None, None).await;
+        let (status, body) = call(case.state(), "GET", uri, None, Some(PAGE)).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {body}");
     }
     assert!(case.calls().is_empty(), "an unknown instance runs no ta");
@@ -239,7 +243,7 @@ async fn a_missing_profile_is_404() {
         &[],
         &refuse("not_found: no user profile is set; run `ta config profile set --name <name>`"),
     );
-    let (status, body) = call(case.state(), "GET", PROFILE, None, None).await;
+    let (status, body) = call(case.state(), "GET", PROFILE, None, Some(PAGE)).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["kind"], "not_found");
 }
@@ -257,7 +261,7 @@ async fn a_failed_read_is_502_not_an_empty_answer() {
             "GET",
             "/api/console/assistants/izzie/skills",
             None,
-            None,
+            Some(PAGE),
         )
         .await;
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{answer}: {body}");
@@ -314,6 +318,7 @@ async fn raw_get(state: AppState, uri: &str) -> (StatusCode, String, String) {
         .method("GET")
         .uri(uri)
         .header("host", host)
+        .header("x-ta-console-read", "1")
         .body(Body::empty())
         .expect("request");
     let resp = router.oneshot(req).await.expect("router response");

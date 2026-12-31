@@ -44,14 +44,11 @@ const PORT: u16 = 7890;
 
 /// Case -> the golden case whose expectation it now carries (#12302), with
 /// why. A `HEAD` keeps the headers and drops the body.
-const MOVED: [(&str, &str); 5] = [
+const MOVED: [(&str, &str); 3] = [
     // The Host guard moved to the console's listener: these are now served.
     ("guard-host-foreign", "page-root"),
     ("guard-host-missing", "page-root"),
     ("guard-host-port-mismatch", "config-json"),
-    // The SSE stream is not served: the route table's unknown-path 404.
-    ("api-events", "unknown-path"),
-    ("api-events-head-405", "unknown-path"),
 ];
 
 fn fixture(name: &str) -> PathBuf {

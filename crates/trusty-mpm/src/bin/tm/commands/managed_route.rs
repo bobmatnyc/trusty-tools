@@ -7,7 +7,7 @@
 //! `src/client/`: each clap variant is mapped to a [`TrustyCommand`], executed by
 //! the single [`CommandExecutor`], and the returned [`CommandResult`] is rendered
 //! for the terminal here. The CLI thus shares the exact dispatch, daemon client,
-//! and the canonical [`resolve_target`] resolver with every other adapter (TUI,
+//! and the canonical [`resolve_unique`] resolver with every other adapter (TUI,
 //! Telegram, Web), so a new endpoint is wired once.
 //! What: [`to_command`] maps a managed [`SessionAction`] to a [`TrustyCommand`];
 //! [`render_cli`] renders a [`CommandResult`] as plain, scriptable terminal text
@@ -19,7 +19,7 @@
 //! is covered by the executor tests and `tests/session_manager_mvp.rs`.
 
 use trusty_mpm::client::{
-    CommandExecutor, CommandResult, ManagedSessionSummary, TrustyCommand, resolve_target,
+    CommandExecutor, CommandResult, ManagedSessionSummary, TrustyCommand, resolve_unique,
 };
 
 use crate::cli::SessionAction;
@@ -164,6 +164,7 @@ pub(crate) fn render_cli(result: &CommandResult) -> String {
             state,
             runtime,
             attach_cmd,
+            ..
         } => format!("spawned {name} ({id}) [{state}] runtime={runtime}\n  attach: {attach_cmd}"),
         CommandResult::ManagedSessions(list) => {
             if list.is_empty() {
@@ -190,6 +191,7 @@ pub(crate) fn render_cli(result: &CommandResult) -> String {
             state,
             action,
             workspace_removed,
+            ..
         } => match action.as_str() {
             "stopped" => {
                 format!("runtime stopped {id} (workspace intact; use 'resume' to restart)")
@@ -213,47 +215,51 @@ pub(crate) fn render_cli(result: &CommandResult) -> String {
 /// session's `id`, but a pane-identity cross-check (`commands::pane_identity`)
 /// needs the record's own captured `pane_id` too. Both callers now share this
 /// one fetch-and-resolve, rather than each re-implementing the "list, then
-/// `resolve_target`" round trip.
-/// What: fetches the managed list via the shared [`CommandExecutor`]'s client
+/// `resolve_unique`" round trip.
+/// What: reads the managed records through `session::target::live_records`
 /// and returns a clone of the matched [`ManagedSessionSummary`], or `None`
-/// when the daemon is unreachable / nothing matches.
-/// Test: the resolver precedence is covered by `client::resolver` tests;
+/// when nothing matches. #14104: a list that cannot be read is an error, a
+/// tombstone matches only by its exact id, and a name that several live
+/// sessions share is an error listing their ids.
+/// Test: the resolver precedence is covered by `client::resolver` tests, the
+/// shared-name rule by `session/shared_name_tests.rs`;
 /// `resolve_managed_match` (below) is a thin projection of this and shares
 /// its coverage.
 pub(crate) async fn resolve_managed_summary(
     daemon: &trusty_mpm::client::DaemonClient,
     id_or_name: &str,
-) -> Option<ManagedSessionSummary> {
-    let sessions = executor(daemon)
-        .client()
-        .list_managed_sessions()
-        .await
-        .ok()?;
-    resolve_target(&sessions, id_or_name).cloned()
+) -> anyhow::Result<Option<ManagedSessionSummary>> {
+    // #14104: an unread list is no proof that the name is not managed. Taken as
+    // such, `stop` ran the project DELETE, which decommissions managed records.
+    let sessions = super::session::target::live_records(daemon, id_or_name).await?;
+    resolve_unique(&sessions, id_or_name)
+        .map(|found| found.cloned())
+        .map_err(anyhow::Error::msg)
 }
 
 /// Resolve a fuzzy id/name against the managed session list (managed-vs-project
-/// routing decision for `stop`/`resume`).
+/// routing decision for `resume`; `stop` uses `session::target::stop_target`).
 ///
 /// Why (#1218): the canonical `tm session stop`/`resume` verbs are managed-aware
 /// — a managed id/name routes to the managed runtime; anything else falls back to
 /// the project-session path. The matching now goes through the ONE canonical
-/// [`resolve_target`] resolver (Phase 1B collapsed the bespoke
+/// [`resolve_unique`] resolver (Phase 1B collapsed the bespoke
 /// `classify_managed_target`/`resolve_managed_id`), so the precedence (id-exact →
 /// name-exact → unambiguous prefix) is identical to every other surface.
 /// What: thin projection of [`resolve_managed_summary`] onto just the matched
-/// session's canonical id, or `None` when the daemon is unreachable / nothing
-/// matches (the caller then takes the project path, exactly as the old
-/// `resolve_managed_id` did).
+/// session's canonical id, or `None` when nothing matches (the caller then
+/// takes the project path). #14104: `Err` when several live sessions share the
+/// name or the list cannot be read, so the caller takes neither path.
 /// Test: the resolver precedence is covered by `client::resolver` tests; the
-/// managed-vs-project fallback by the integration suite.
+/// managed-vs-project fallback by the integration suite; the unread list by
+/// `stop_refuses_when_the_managed_list_cannot_be_read_14104`.
 pub(crate) async fn resolve_managed_match(
     daemon: &trusty_mpm::client::DaemonClient,
     id_or_name: &str,
-) -> Option<String> {
-    resolve_managed_summary(daemon, id_or_name)
-        .await
-        .map(|s| s.id)
+) -> anyhow::Result<Option<String>> {
+    Ok(resolve_managed_summary(daemon, id_or_name)
+        .await?
+        .map(|s| s.id))
 }
 
 /// Resolve a PROJECT-session id/name to its canonical UUID via the shared
@@ -262,7 +268,7 @@ pub(crate) async fn resolve_managed_match(
 /// Why: `tm session events` needs a UUID for `GET /sessions/{id}/events`, but
 /// operators may pass a friendly `tm-*`/`tmpm-*` name. Phase 1B collapsed the bespoke
 /// `resolve_session_id` here so the project-session lookup uses the SAME
-/// [`resolve_target`] precedence (id-exact → name-exact → unambiguous prefix) as
+/// [`resolve_unique`] precedence (id-exact → name-exact → unambiguous prefix) as
 /// every managed path.
 /// What: fetches the typed project-session list via the shared client and returns
 /// the matched row's UUID string, or `None` when the daemon is unreachable /
@@ -273,7 +279,8 @@ pub(crate) async fn resolve_project_session_id(
     id_or_name: &str,
 ) -> anyhow::Result<Option<String>> {
     let rows = executor(daemon).client().sessions().await?;
-    Ok(resolve_target(&rows, id_or_name).map(|r| r.id.0.to_string()))
+    let found = resolve_unique(&rows, id_or_name).map_err(anyhow::Error::msg)?; // #14104
+    Ok(found.map(|r| r.id.0.to_string()))
 }
 
 /// Execute a managed [`SessionAction`] through chat-core and print the result.
@@ -317,14 +324,29 @@ pub(crate) async fn run(
     Ok(true)
 }
 
+/// Print why a started session's search index is not refreshed yet (#14185).
+pub(crate) fn print_index_warning(warning: &str) {
+    eprintln!("tm: warning: search index: {warning}");
+}
+
 /// The daemon warning a successful result carries, for stderr (#12897).
 ///
 /// Why: `tm session send` installs no tracing subscriber, so a warn-mode
 /// relay notice logged there reached no one.
-/// Test: `cli_warning_reports_the_send_warning`.
+/// Test: `cli_warning_reports_the_send_warning`,
+/// `tm_session_new_and_resume_print_the_index_warning_14185`.
 pub(crate) fn cli_warning(result: &CommandResult) -> Option<&str> {
     match result {
         CommandResult::ManagedSent { warning, .. } => warning.as_deref(),
+        // #14185: the session started; its search index is not refreshed yet.
+        CommandResult::ManagedSpawned {
+            search_index_warning,
+            ..
+        }
+        | CommandResult::ManagedLifecycle {
+            search_index_warning,
+            ..
+        } => search_index_warning.as_deref(),
         _ => None,
     }
 }
@@ -528,6 +550,7 @@ mod tests {
             state: "Provisioning".into(),
             runtime: "claude-code".into(),
             attach_cmd: "tmux attach -t '=tmpm-red-owl'".into(),
+            search_index_warning: None,
         };
         let out = render_cli(&r);
         assert_eq!(
@@ -607,6 +630,7 @@ mod tests {
             state: "Stopped".into(),
             action: "stopped".into(),
             workspace_removed: None,
+            search_index_warning: None,
         };
         assert_eq!(
             render_cli(&stop),
@@ -618,6 +642,7 @@ mod tests {
             state: "Running".into(),
             action: "resumed".into(),
             workspace_removed: None,
+            search_index_warning: None,
         };
         assert_eq!(render_cli(&resume), "resumed alpha (m-1) [Running]");
     }
@@ -630,6 +655,7 @@ mod tests {
             state: "Decommissioned".into(),
             action: "decommissioned".into(),
             workspace_removed: verdict,
+            search_index_warning: None,
         }
     }
 

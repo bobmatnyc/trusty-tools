@@ -63,6 +63,8 @@ pub(super) const UNGRANTED: &[&str] = &[
     SERVICE_DIRECTORY_TOOL_NAME,
     // #13437: the read-only native task lists.
     TASK_LISTS_TOOL_NAME,
+    // #13773: overlap and duration minutes; pure, registered with no grant.
+    crate::ask::time_overlap::TIME_OVERLAP_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
 ];
 
@@ -95,6 +97,8 @@ pub(super) const READS: &[&str] = &[
     SERVICE_DIRECTORY_TOOL_NAME,
     // #13437: read class, so an event turn keeps it.
     TASK_LISTS_TOOL_NAME,
+    // #13773: overlap and duration minutes; pure, registered with no grant.
+    crate::ask::time_overlap::TIME_OVERLAP_TOOL_NAME,
 ];
 
 /// `names`, owned and sorted.
@@ -789,7 +793,12 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          whole minutes in seconds}, {\"kind\": \"hourly\"}, {\"kind\": \"daily\", \"at\": \
          \"HH:MM\"}, {\"kind\": \"weekly\", \"weekday\": \"mon\", \"at\": \"HH:MM\"} or \
          {\"kind\": \"monthly\", \"day\": 1, \"at\": \"HH:MM\"}. Times are the owner's local \
-         time; never add a time zone. A weekly rule takes one weekday; for several days, say \
+         time, with no zone in the block, unless the owner names a time zone. Then add a \
+         top-level \"tz\" with its IANA name, such as \"UTC\" or \"America/New_York\", and write \
+         the day and time in that zone as the owner gave them, never converted. Your reply \
+         states the same time and zone as the block. A zone with no such name (an offset such \
+         as UTC+5, or one you do not know) cannot be scheduled: say so, write no block, and \
+         never use another zone instead. A weekly rule takes one weekday; for several days, say \
          that is not supported yet and write no block. The block only proposes the task: say \
          it is scheduled only once the owner confirms it. Write no block unless the owner \
          asked to schedule something, and never more than one. You cannot change a scheduled \

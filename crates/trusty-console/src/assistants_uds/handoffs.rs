@@ -305,6 +305,7 @@ fn fold(raw: &[u8]) -> HandoffList {
 
 /// `GET /api/console/assistants/{id}/handoffs` — the instance's delegated tasks.
 ///
+/// #14320: the route is behind `write_guard::require_owner_access`.
 /// What: the id is validated, and an id `ta list` does not name refused,
 /// exactly as `/turns` does (`400` naming the rule, `404` with `available`).
 /// No ledger is `200 {"state":"unavailable","reason":"no handoff ledger"}`.

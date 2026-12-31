@@ -80,6 +80,10 @@ pub(crate) enum FleetAction {
         /// else `tm-architect`).
         #[arg(long)]
         session: Option<String>,
+        /// The daemon's own run after a lost tmux server (#14511): starts an
+        /// absent Architect or nothing, and keeps its conversation on failure.
+        #[arg(long, hide = true)]
+        after_server_loss: bool,
     },
     /// Bind the running Architect `claude` this command runs under (#8878).
     ///

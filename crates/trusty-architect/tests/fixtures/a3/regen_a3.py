@@ -468,6 +468,7 @@ def sc(case, captures, panes=(SUP,), n=3, logged=None, dry_run=False, fallback=O
 
 
 Q1 = "A3b Q1: an empty box after typing sends nothing"
+LEFT = "A3 wake, #14264: text still in the box after Enter, on ten reads, was not delivered"
 Q3 = "A3 Q3 / rule 4: Enter only on equality; BSpace only when the box ends with our own text"
 WAKE = [
     sc("no_tm_architect_pane", [], panes=(["tm-x", "%4", "11"],)),
@@ -481,7 +482,9 @@ WAKE = [
     sc("suggestion_box_sends", [screen(PM_TURN, box="try /tm-fleet-check", dim=True), "{wrapped}", EMPTY]),
     sc("need_you_form_one_alert", [EMPTY, "{wrapped}", EMPTY], n=1, logged=0),
     sc("need_you_form_many", [EMPTY, "{wrapped}", EMPTY], n=4, logged=7),
-    sc("still_in_box_after_enter", [EMPTY, "{wrapped}", "{boxed}"]),
+    sc("still_in_box_after_enter", [EMPTY, "{wrapped}"] + ["{boxed}"] * 10,
+       ruling={"name": LEFT, "keep": 7, "erase": False, "reread": 9,
+               "result": "failed: still in the box after Enter; not delivered"}),
     sc("active_pane_is_chosen", [EMPTY, "{wrapped}", EMPTY],
        panes=(["tm-architect", "%1", "10"], ["tm-architect", "%2", "11"], ["tm-x", "%3", "11"])),
     sc("wrong_session_refused", [EMPTY], fallback={"display-message": "tm-api\n", "send-keys": ""}),
@@ -563,6 +566,7 @@ def wake_rows():
                 argv = calls[:r["keep"]]
                 if r["erase"]:
                     argv += [DM, ["send-keys", "-t", "%1"] + ["BSpace"] * len(msg), CAP]
+                argv += [CAP] * r.get("reread", 0)
                 rulings.append(json.dumps({"case": case["case"], "ruling": r["name"], "python": got},
                                           ensure_ascii=False))
                 got = {"argv": argv, "result": r["result"], "raises": None}

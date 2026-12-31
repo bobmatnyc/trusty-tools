@@ -19,6 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use trusty_architect::SystemClock;
 use trusty_architect::ledger::rpc::{
     BatchRequest, BatchResponse, InitRequest, InitResponse, ShowRequest, StoreRef, TextResponse,
@@ -28,6 +29,10 @@ use trusty_architect::ledger::writer::{self, Writer};
 use trusty_architect::ledger::{Code, LedgerError, Registration, State, StorePaths, init_store};
 
 use crate::core::session_ref_publish::scan_for_credentials;
+
+#[cfg(test)]
+#[path = "dbatg_tests.rs"]
+mod tests;
 
 /// The `mpm.dbatg.*` methods the daemon serves (#9758).
 pub const METHODS: &[&str] = &["mpm.dbatg.init", "mpm.dbatg.batch", "mpm.dbatg.show"];
@@ -148,10 +153,68 @@ pub fn batch(req: &BatchRequest) -> Result<BatchResponse, LedgerError> {
     Writer::new(&SystemClock, &scan).batch(req)
 }
 
+/// The MCP `show` result: the prototype's `text` and the size warnings.
+///
+/// Why: `show` must warn before the 16 KB refusal (#12622), and its `text`
+/// is the prototype's bytes, so the warning cannot ride inside it.
+/// What: `warnings` has `batch`'s shape: always present, empty under the
+/// 8 KB bar. Built by the client (the MCP dispatch), never a daemon reply:
+/// `mpm.dbatg.show` stays `{text}`, which a pre-#12622 client's strict
+/// `TextResponse` requires.
+/// Test: `dbatg_tool_show_carries_size_warnings`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShowResponse {
+    /// The summary line or the whole store, as the prototype prints it.
+    pub text: String,
+    /// `show_warning`'s line once `state.json` is past the warn bar.
+    pub warnings: Vec<String>,
+}
+
 /// `mpm.dbatg.show`: the summary line or the whole store. Reads only.
 ///
 /// # Errors
 /// As [`writer::show`].
+// #12622: the daemon reply stays `{text}`; a client adds the warning (`show_warnings`).
 pub fn show(req: &ShowRequest) -> Result<TextResponse, LedgerError> {
     writer::show(&req.store, req.brief).map(|text| TextResponse { text })
+}
+
+/// [`show`] plus the size warning, for a client that reads the store itself.
+///
+/// Why: the MCP tool answers `{text, warnings}` like `batch` (#12622) while
+/// the daemon reply stays `{text}`.
+/// What: runs [`show`], then [`show_warnings`]; a bad store keeps its error.
+/// Test: `dbatg_tool_show_carries_size_warnings`.
+///
+/// # Errors
+/// As [`writer::show`]; the warning never turns it into an error.
+pub fn show_with_warnings(req: &ShowRequest) -> Result<ShowResponse, LedgerError> {
+    let text = show(req)?.text;
+    Ok(ShowResponse {
+        text,
+        warnings: show_warnings(&req.store),
+    })
+}
+
+/// The size warning for `store`, computed by the client after a good `show`.
+///
+/// Why: a client warns past the 8 KB bar without the daemon reply carrying it
+/// (#12622). What: `show_warning`'s line, or the unreadable-size line.
+/// Test: `dbatg_cli_show_warns_from_a_text_only_daemon_reply`,
+/// `dbatg_show_fails_open_on_an_unreadable_size_only`.
+pub fn show_warnings(store: &StoreRef) -> Vec<String> {
+    size_warnings(writer::show_warning(store))
+}
+
+/// `show_warning`'s outcome as `warnings`.
+///
+/// #12622 fail-open check: the store was just read, so a size that cannot be
+/// read (the file removed between the two reads) is reported as a warning,
+/// never an error that would discard the good text.
+/// Test: `dbatg_show_fails_open_on_an_unreadable_size_only`.
+fn size_warnings(size: Result<Option<String>, LedgerError>) -> Vec<String> {
+    match size {
+        Ok(line) => line.into_iter().collect(),
+        Err(e) => vec![format!("SIZE: state.json size unreadable ({e})")],
+    }
 }

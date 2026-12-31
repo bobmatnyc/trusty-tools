@@ -7,6 +7,7 @@
 //! `seed_shared_embedder_with_mock()` test helper.
 //! Test: `shared_embedder_is_singleton` in retrieval::tests.
 
+use super::handle::PalaceHandle;
 use crate::engine::EngineError;
 use crate::engine::embed::{Embedder, FastEmbedder};
 use crate::engine::timeouts;
@@ -130,6 +131,16 @@ pub fn shared_embedder_initialized() -> bool {
     SHARED_EMBEDDER.initialized()
 }
 
+/// The shared embedder when it is loaded; it never loads one (#14232).
+///
+/// Why: `memory.health` names the model that answers, not the one configured,
+/// and must stay cheap.
+/// Test: `health_names_the_loaded_model_and_loads_none`.
+#[cfg(feature = "server")]
+pub(crate) fn shared_embedder_if_loaded() -> Option<Arc<dyn Embedder + Send + Sync>> {
+    SHARED_EMBEDDER.get().cloned()
+}
+
 /// Pre-seed the shared embedder with a `MockEmbedder` for offline tests.
 ///
 /// Why: CI environments cannot download the ~23 MB ONNX model from HuggingFace
@@ -161,4 +172,19 @@ pub fn seed_shared_embedder_with_mock() {
 #[cfg(any(test, feature = "embedder-test-support"))]
 pub fn seed_shared_embedder_with(embedder: Arc<dyn Embedder + Send + Sync>) {
     let _ = SHARED_EMBEDDER.set(embedder);
+}
+
+/// The vector of `query`, or `None` when the embedder gave none.
+///
+/// Why (#14232): exact lookup scores by the same vector as the lane beside it,
+/// so a recall embeds its question once.
+pub(super) async fn embed_query(
+    handle: &PalaceHandle,
+    embedder: &dyn Embedder,
+    query: &str,
+) -> anyhow::Result<Option<Vec<f32>>> {
+    // #12271: a palace opened before the embedder was ready is checked here.
+    handle.ensure_embedder_identity(embedder);
+    let embeddings = embedder.embed_batch(&[query.to_string()]).await?;
+    Ok(embeddings.into_iter().next())
 }

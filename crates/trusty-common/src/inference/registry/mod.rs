@@ -12,15 +12,17 @@
 //! [`ProviderCapabilities`], the static seed table with
 //! [`capabilities`]/[`capabilities_for`]/[`all`] queries, and — from the
 //! `context` and `pricing` submodules — [`context_window`] (incl. the #2330
-//! haiku fix) and [`pricing`]/[`Pricing`].
+//! haiku fix) and [`pricing`]/[`pricing_for_prompt`]/[`Pricing`].
 //! Test: inline `tests` + `context`/`pricing` submodule tests; registry queries
 //! in `crates/trusty-common/tests/inference_foundation.rs`.
 
+mod claude_pricing;
 mod context;
 mod pricing;
 
+pub use claude_pricing::cache_write_1h_rate;
 pub use context::{DEFAULT_CONTEXT_WINDOW, context_window};
-pub use pricing::{Pricing, pricing};
+pub use pricing::{Pricing, pricing, pricing_for_prompt};
 
 use std::fmt;
 

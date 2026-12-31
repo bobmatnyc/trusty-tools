@@ -95,18 +95,32 @@ pub const MOCK_LLM_ECHO_SOAK_LOAD: &str = "echo-soak-load";
 /// The `TCODE_MOCK_LLM` value that selects [`SlowEchoLlmClient`]: one `bash` `sleep 15`, then a final reply.
 pub const MOCK_LLM_ECHO_SLOW: &str = "echo-slow";
 
+/// Every `TCODE_MOCK_LLM` value [`build_llm_client`] accepts as a mock (#14139).
+///
+/// Test: `task::mock_llm::mock_llm_mode_tests::every_known_mock_mode_builds_its_mock_and_not_the_live_client`.
+pub const KNOWN_MOCK_MODES: &[&str] = &[
+    MOCK_LLM_RECORD,
+    MOCK_LLM_ECHO,
+    MOCK_LLM_ECHO_FANOUT,
+    MOCK_LLM_ECHO_RECALL,
+    MOCK_LLM_ECHO_SEARCH,
+    MOCK_LLM_ECHO_SOAK,
+    MOCK_LLM_ECHO_SOAK_LOAD,
+    MOCK_LLM_ECHO_SLOW,
+    MOCK_LLM_ECHO_WAIT,
+    MOCK_LLM_SEND_EMAIL,
+    MOCK_LLM_ECHO_EDIT,
+];
+
 /// Build the `Arc<dyn InferenceAdapter>` `task.run` executions share.
 ///
 /// Why: the single seam that decides "real model or offline mock" — kept
 /// here (not inlined at each call site) so the decision is made exactly
 /// once and is easy to find.
-/// What: if [`MOCK_LLM_ENV`] is set to [`MOCK_LLM_ECHO`], returns an
-/// [`EchoLlmClient`]; if set to [`MOCK_LLM_ECHO_FANOUT`] (DOC-39 AC-13),
-/// returns a [`FanoutEchoLlmClient`]; if set to [`MOCK_LLM_ECHO_SEARCH`]
-/// (DOC-39 Slice B), returns a [`SearchEchoLlmClient`]; if set to
-/// [`MOCK_LLM_ECHO_SOAK`] (issue #3869), returns a [`SoakEchoLlmClient`].
-/// Otherwise builds a
-/// real `DispatchingLlmClient` — routing
+/// What: reads [`MOCK_LLM_ENV`] and hands it to [`build_llm_client_with`]
+/// with the real `DispatchingLlmClient` as the live constructor. A mock is
+/// wrapped in [`RequestLogLlmClient`] when [`MOCK_RECORD_ENV`] names a file
+/// (#14140). The live client routes
 /// `bedrock/*` slugs to AWS Bedrock, `fireworks/*` to Fireworks, and everything
 /// else to OpenRouter (#1021 phase 1; #2406). Construction touches no
 /// credentials: the OpenAI-dialect providers resolve their key lazily via the
@@ -116,25 +130,99 @@ pub const MOCK_LLM_ECHO_SLOW: &str = "echo-slow";
 /// `DispatchingLlmClient::chat` → an actionable error) when a model that needs
 /// it is actually dispatched.
 /// Test: `task::mock_llm::tests::mock_env_selects_echo_client`,
-/// `task::mock_llm::tests::real_client_builds_without_openrouter_key`.
+/// `task::mock_llm::tests::real_client_builds_without_openrouter_key`,
+/// `task::mock_llm::mock_llm_requests::tests::unset_record_env_builds_no_wrapper_and_writes_nothing`,
+/// `task::mock_llm::mock_llm_mode_tests::env_typo_refuses_while_empty_and_unset_build_the_live_client`.
 pub fn build_llm_client() -> Result<Arc<dyn InferenceAdapter>, RpcError> {
-    match std::env::var(MOCK_LLM_ENV).ok().as_deref() {
-        // #12655: live-check mock recording each request's time and tools.
-        Some(MOCK_LLM_RECORD) => return Ok(Arc::new(RecordingEchoLlmClient::from_env())),
-        Some(MOCK_LLM_ECHO) => return Ok(Arc::new(EchoLlmClient::new())),
-        Some(MOCK_LLM_ECHO_FANOUT) => return Ok(Arc::new(FanoutEchoLlmClient::new())),
-        Some(MOCK_LLM_ECHO_RECALL) => return Ok(Arc::new(RecallEchoLlmClient::new())),
-        Some(MOCK_LLM_ECHO_SEARCH) => return Ok(Arc::new(SearchEchoLlmClient::new())),
-        Some(MOCK_LLM_ECHO_SOAK) => return Ok(Arc::new(SoakEchoLlmClient::new())),
-        Some(MOCK_LLM_ECHO_SOAK_LOAD) => return Ok(Arc::new(SoakLoadEchoLlmClient::new())),
-        Some(MOCK_LLM_ECHO_SLOW) => return Ok(Arc::new(SlowEchoLlmClient::new())),
-        // #12453: sliced wait a `ta ask` cancel can interrupt
-        Some(MOCK_LLM_ECHO_WAIT) => return Ok(Arc::new(WaitEchoLlmClient::new())),
-        // #12453: one `send_email` write-tool call for the approval live check
-        Some(MOCK_LLM_SEND_EMAIL) => return Ok(Arc::new(SendEmailLlmClient::new())),
-        _ => {}
+    build_llm_client_for_bedrock(None, None, false)
+}
+
+/// [`build_llm_client`] on an assistant's declared AWS `region` and `profile`.
+///
+/// Why (#14745): a declared `[llm] aws_profile` must reach the Bedrock client,
+/// and an engine that will call Bedrock must refuse an undefined one at start.
+/// What: a mock still wins and reads no profile. Otherwise [`live_client`]:
+/// the live dispatcher on `BedrockChatClient::with_profile`, which refuses an
+/// undefined profile, naming it, before any call when `check_profile` is set,
+/// and before its first Bedrock call otherwise. `None`/`None` is the default chain.
+/// Test: `task::mock_llm::mock_llm_mode_tests::the_live_client_checks_a_declared_profile_only_when_asked`.
+pub fn build_llm_client_for_bedrock(
+    region: Option<&str>,
+    profile: Option<&str>,
+    check_profile: bool,
+) -> Result<Arc<dyn InferenceAdapter>, RpcError> {
+    build_llm_client_with(std::env::var(MOCK_LLM_ENV), || {
+        live_client(region, profile, check_profile)
+    })
+}
+
+/// The live dispatcher on the declared AWS settings; see
+/// [`build_llm_client_for_bedrock`].
+fn live_client(
+    region: Option<&str>,
+    profile: Option<&str>,
+    check_profile: bool,
+) -> Result<Arc<dyn InferenceAdapter>, RpcError> {
+    let bedrock = crate::llm::BedrockChatClient::with_profile(region, profile);
+    if check_profile {
+        bedrock
+            .check_profile()
+            .map_err(|e| RpcError::internal(e.to_string()))?;
     }
-    Ok(Arc::new(DispatchingLlmClient::new()))
+    Ok(Arc::new(DispatchingLlmClient::with_bedrock(bedrock)))
+}
+
+/// Select the client for the raw [`MOCK_LLM_ENV`] value `raw`.
+///
+/// Why (#14139): an unknown value used to fall through to the live client, so
+/// a stale tcode that did not know a new mode made a real Bedrock call.
+/// What: unset or empty calls `live`; a value in [`KNOWN_MOCK_MODES`] builds
+/// that mock; any other value, non-Unicode included, is an error naming the
+/// value and the known modes, returned before `live` could run.
+/// Test: `task::mock_llm::mock_llm_mode_tests::unknown_mock_mode_refuses_and_never_builds_the_live_client`,
+/// `task::mock_llm::mock_llm_mode_tests::unset_or_empty_mock_mode_builds_the_live_client`.
+fn build_llm_client_with(
+    raw: Result<String, std::env::VarError>,
+    live: impl FnOnce() -> Result<Arc<dyn InferenceAdapter>, RpcError>,
+) -> Result<Arc<dyn InferenceAdapter>, RpcError> {
+    let mode = match raw {
+        Err(std::env::VarError::NotPresent) => return live(),
+        Err(std::env::VarError::NotUnicode(v)) => {
+            return Err(unknown_mock_mode(&v.to_string_lossy()));
+        }
+        Ok(v) if v.is_empty() => return live(),
+        Ok(v) => v,
+    };
+    let mock: Arc<dyn InferenceAdapter> = match mode.as_str() {
+        // #12655: live-check mock recording each request's time and tools.
+        MOCK_LLM_RECORD => Arc::new(RecordingEchoLlmClient::from_env()),
+        MOCK_LLM_ECHO => Arc::new(EchoLlmClient::new()),
+        MOCK_LLM_ECHO_FANOUT => Arc::new(FanoutEchoLlmClient::new()),
+        MOCK_LLM_ECHO_RECALL => Arc::new(RecallEchoLlmClient::new()),
+        MOCK_LLM_ECHO_SEARCH => Arc::new(SearchEchoLlmClient::new()),
+        MOCK_LLM_ECHO_SOAK => Arc::new(SoakEchoLlmClient::new()),
+        MOCK_LLM_ECHO_SOAK_LOAD => Arc::new(SoakLoadEchoLlmClient::new()),
+        MOCK_LLM_ECHO_SLOW => Arc::new(SlowEchoLlmClient::new()),
+        // #12453: sliced wait a `ta ask` cancel can interrupt
+        MOCK_LLM_ECHO_WAIT => Arc::new(WaitEchoLlmClient::new()),
+        // #12453: one `send_email` write-tool call for the approval live check
+        MOCK_LLM_SEND_EMAIL => Arc::new(SendEmailLlmClient::new()),
+        // #14140: delegate, edit the tree, hold the PM for a steer
+        MOCK_LLM_ECHO_EDIT => Arc::new(EditEchoLlmClient::new()),
+        // #14139: no fallback to the live client for an unknown mode.
+        other => return Err(unknown_mock_mode(other)),
+    };
+    // #14140: `TCODE_MOCK_RECORD` logs every mock request; never a live one.
+    Ok(wrap_with_request_log(mock, request_log_path_from_env()))
+}
+
+/// The refusal for an unknown [`MOCK_LLM_ENV`] value (#14139).
+fn unknown_mock_mode(value: &str) -> RpcError {
+    RpcError::internal(format!(
+        "{MOCK_LLM_ENV}={value:?} is not a known mock mode, so tcode builds no client \
+         (unset it for the real provider). Known modes: {}",
+        KNOWN_MOCK_MODES.join(", ")
+    ))
 }
 
 /// A deterministic, scripted `InferenceAdapter` for offline task-execution
@@ -642,6 +730,18 @@ pub use mock_llm_send::{
 mod mock_llm_record;
 pub use mock_llm_record::{MOCK_LLM_RECORD, MOCK_LLM_RECORD_LOG_ENV, RecordingEchoLlmClient};
 
+// #14140: `echo-edit` and the `TCODE_MOCK_RECORD` request log, split out for the 500-SLOC cap.
+#[path = "mock_llm_edit.rs"]
+mod mock_llm_edit;
+pub use mock_llm_edit::{
+    EDIT_EXTRA_PM_TURNS, EDIT_FILE, EDIT_LINE, EDIT_WAIT, EditEchoLlmClient, MOCK_LLM_ECHO_EDIT,
+};
+#[path = "mock_llm_requests.rs"]
+mod mock_llm_requests;
+pub use mock_llm_requests::{
+    MOCK_RECORD_ENV, RequestLogLlmClient, request_log_path_from_env, wrap_with_request_log,
+};
+
 /// Serializes every test in this crate that sets/reads the process-wide
 /// [`MOCK_LLM_ENV`] var — `cargo test` runs tests in parallel within one
 /// binary, and an unguarded `set_var`/`remove_var` pair would race across
@@ -891,3 +991,8 @@ mod tests {
         );
     }
 }
+
+// #14139: mode-selection tests, split out for the file's size.
+#[cfg(test)]
+#[path = "mock_llm_mode_tests.rs"]
+mod mock_llm_mode_tests;

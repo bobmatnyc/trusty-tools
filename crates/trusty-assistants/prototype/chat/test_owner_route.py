@@ -221,6 +221,54 @@ class TailnetHostTests(unittest.TestCase):
             backend.ask("q")
 
 
+class ReadTokenTests(unittest.TestCase):
+    """``read_token`` refuses every file it must not trust, and returns nothing (#14092).
+
+    Assertions test ``is None`` with a case label only, so a failure never
+    prints a token value.
+    """
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.good = self.dir / "owner-token"
+        self.good.write_text(TOKEN + "\n")
+        os.chmod(self.good, 0o600)
+
+    def refused(self, path: Path, case: str) -> None:
+        self.assertTrue(owner_route.read_token(path) is None, f"{case}: a token was returned")
+
+    def test_a_valid_owned_file_returns_its_token(self) -> None:
+        self.assertTrue(owner_route.read_token(self.good) == TOKEN, "the valid file was refused")
+
+    def test_a_symlink_to_a_valid_file_is_refused(self) -> None:
+        link = self.dir / "link"
+        link.symlink_to(self.good)
+        self.refused(link, "symlink")
+
+    def test_a_file_owned_by_another_uid_is_refused(self) -> None:
+        # Seam: the real fstat st_uid is compared with a patched effective uid, so no root is needed.
+        other = self.good.stat().st_uid + 1
+        with mock.patch.object(owner_route.os, "geteuid", return_value=other):
+            self.refused(self.good, "foreign uid")
+
+    def test_a_missing_empty_unreadable_or_fifo_file_is_refused(self) -> None:
+        empty = self.dir / "empty"
+        empty.write_bytes(b"")
+        os.chmod(empty, 0o600)
+        self.refused(self.dir / "absent", "missing")
+        self.refused(empty, "empty")
+        fifo = self.dir / "fifo"
+        os.mkfifo(fifo, 0o600)
+        self.refused(fifo, "fifo")  # O_NONBLOCK: the open returns instead of waiting for a writer
+        if os.geteuid() != 0:  # root reads a 0o000 file, so this arm needs a normal user
+            unreadable = self.dir / "unreadable"
+            unreadable.write_text(TOKEN)
+            os.chmod(unreadable, 0o000)
+            self.refused(unreadable, "permission error")
+
+
 class FindTailscaleTests(unittest.TestCase):
     """``detect_tailnet_ip`` under a bare launchd PATH (#12453)."""
 

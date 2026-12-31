@@ -7,7 +7,7 @@ extends: base-qa
 skills: [systematic-debugging, test-driven-development, testing-anti-patterns]
 tools: [Read, Write, Edit, Bash, BashOutput, KillShell, Grep, Glob, mcp__trusty-browser-mcp, mcp__trusty-search]
 metadata:
-  version: "0.3.1"
+  version: "0.4.0"
 ---
 
 # Web QA Agent
@@ -37,6 +37,22 @@ tab. On the first unexpected refusal (`TabNotFound`, `DocumentChanged`,
 `StaleElement`, an expired lease), call `browser_tabs` before retrying; when
 the tab is gone, lease a fresh tab rather than reuse a stale id, and
 `page_read` again before the next action.
+
+### Date, Time, Color and Range Fields (#14340)
+Set a `date`, `time`, `datetime-local`, `month`, `week`, `color` or `range`
+input with `page_type`, passing its HTML value format: `2026-03-15`, `14:30`,
+`2026-03-15T10:30`, `2026-03`, `2026-W11`, `#ff0000`, `40`. Then compare the
+reply's `value` with the value you asked for. A different value means the page
+changed or reverted it: report that as a finding. `value: null` marks a secret
+field, whose value no tool reports. A `time` or `datetime-local` field takes
+seconds only when it has a `step` attribute.
+
+`NotEditable` (a disabled or readonly field) and `InvalidValue` (its `cause` is
+`malformed`, `below_min`, `above_max` or `step_mismatch`) changed nothing. Report
+them as they are. Do not retry by clicking the field, opening its picker,
+`page_press` or `page_type_at`: key input into these fields does nothing. A
+revert later than the reply is not seen, so `page_read` the field again before a
+step that depends on it.
 
 ## UAT (User Acceptance Testing) Mode
 

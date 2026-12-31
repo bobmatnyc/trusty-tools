@@ -1,0 +1,3 @@
+Added
+- `GET /api/architect/events` streams the Architect dashboard's store changes as SSE instead of answering 404, behind the same listener guards as its neighbours: `retry: 3000`, `: open`, one `data:` frame per change and `: hb` after 15 s of silence. A client that leaves releases its subscription, and a graceful shutdown ends the open streams first (#13508).
+- `serve` exits within 5 s of the shutdown signal plus its own cleanup: each listener gives open responses 5 s to finish, then logs and cuts off what is left. A peer that stopped reading, or an open machine-status stream, no longer holds the shutdown (#13508).

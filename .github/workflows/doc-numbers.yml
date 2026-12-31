@@ -25,6 +25,7 @@ on:
     paths:
       - "docs/specs/**"
       - "docs/adr/**"
+      - "docs/*/decisions/**"
       - "docs/trusty-code/**"
       - "docs/trusty-installer/research/02-design/**"
       - ".doc-number-allowlist.tsv"
@@ -45,6 +46,7 @@ on:
     paths:
       - "docs/specs/**"
       - "docs/adr/**"
+      - "docs/*/decisions/**"
       - "docs/trusty-code/**"
       - "docs/trusty-installer/research/02-design/**"
       - ".doc-number-allowlist.tsv"

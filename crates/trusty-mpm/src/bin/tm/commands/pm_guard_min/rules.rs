@@ -16,6 +16,7 @@ use super::binding::Binding;
 use super::facts::{Cmd, Facts, parse_bash};
 use super::paths::{canon, is_trust_anchor, is_trusty_launch_job, resolve};
 use super::rules_git::{r2_destructive, r3_cross_repo};
+use super::unread::names_anchor;
 
 /// What a rule evaluation may read besides the payload.
 #[derive(Debug, Clone)]
@@ -70,8 +71,11 @@ pub(crate) fn evaluate(tool: &str, input: &Value, env: &GuardEnv) -> (Option<Hit
 /// What: the rule-1 [`Hit`] for an edit tool's target or any Bash write
 /// target, plus the Bash [`Facts`] (`None` for other tools). `Err` names
 /// why rule 1 could not judge: `no_target` (an edit tool with no string
-/// path), `bash_unjudged` (the parse dropped part of the command).
+/// path), `bash_unjudged` (the parse dropped part of the command),
+/// `bash_unparsed` (#14108: the parse reported an error, found no write, and
+/// the command names an anchor).
 /// Test: `r1_flags_writes_to_each_anchor`, `an_unreadable_project_settings_file_is_an_r1_hit`,
+/// `a_command_the_grammar_cannot_read_is_refused_beside_an_anchor_14108`,
 /// `a_dropped_bash_parse_refuses`, `an_edit_with_no_target_refuses`.
 pub(crate) fn r1_decide(
     tool: &str,
@@ -105,6 +109,10 @@ pub(crate) fn r1_decide(
                 })
                 // #12419 fix round (#8439): plutil rewriting any plist in place.
                 .or_else(|| facts.cmds.iter().find_map(r1_plutil_in_place));
+            // #14108: beside a parse error "no write found" is no answer.
+            if r1.is_none() && facts.broken && names_anchor(command, &facts, &env.cwd, &env.home) {
+                return Err("bash_unparsed");
+            }
             Ok((r1, Some(facts)))
         }
         _ => Ok((None, None)),
@@ -444,3 +452,7 @@ mod settings_tests;
 #[cfg(test)]
 #[path = "rules_launchd_tests.rs"]
 mod launchd_tests;
+
+#[cfg(test)]
+#[path = "rules_forms_tests.rs"]
+mod forms_tests;

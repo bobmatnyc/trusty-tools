@@ -22,6 +22,9 @@
 //!
 //! Test: `cargo test -p trusty-mcp --test single_flight_exclusion`.
 
+// #13970: `single_flight` exists only with the default-on `daemon-bridge` feature.
+#![cfg(feature = "daemon-bridge")]
+
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};

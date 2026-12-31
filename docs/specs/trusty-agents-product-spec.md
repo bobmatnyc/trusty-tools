@@ -9,7 +9,7 @@ spec_refs:
 
 **Status:** Draft  
 **Subsystem:** trusty-agents — product vision / agent model / eventstream processing  
-**Owner:** Engineering (trusty-agents) / Bob Matsuoka  
+**Owner:** Engineering (trusty-agents) / owner  
 **Last-updated:** 2026-09-11  
 **Spec ID:** `SPEC-AGENTS-01~draft` … `SPEC-AGENTS-08~draft` (DOC-54)
 

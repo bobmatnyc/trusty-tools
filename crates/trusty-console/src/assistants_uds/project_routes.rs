@@ -8,7 +8,8 @@
 //! id): `GET` the list `{"projects": [...]}`, `POST {id}` one bare project,
 //! and `PATCH {action, id?, revision?, ...}` one owner action answering the
 //! full changed project. `PATCH` carries [`require_plan_writer`]; the gated
-//! listener check is the caller's (`config_routes::router`). Refusals map as
+//! listener check and the owner rule on every method (#14320) are the
+//! caller's (`config_routes::router`). Refusals map as
 //! in `config_routes::refusal_status`: stale `409`, duplicate `409`, unknown
 //! id or instance `404`, a bad root or body `400`.
 //! Test: `tests/assistants_projects.rs`.

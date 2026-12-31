@@ -955,6 +955,8 @@ fn migrate_legacy_usearch_if_present(
 
 // #12271: identity check, block and whole-palace replacement.
 mod identity;
+// #14232: similarity by drawer id, for the exact lookup.
+mod by_id;
 
 #[cfg(test)]
 mod tests;

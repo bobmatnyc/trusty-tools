@@ -22,6 +22,7 @@
 set -euo pipefail
 
 root="$(cd "${1:-$(dirname "$0")/..}" && pwd)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$root" || exit 2 # #14249
 S="$(mktemp -d)"
 trap 'rm -rf "${S}"' EXIT
 export S

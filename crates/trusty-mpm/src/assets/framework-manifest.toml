@@ -284,6 +284,7 @@ universal = [
   "root-cause-tracing",
   "rust-build-performance",
   "rust-delivery-workflow",
+  "rust-review",
   "rust-runtime-performance",
   "security-scanning",
   "self-improvement-loop",

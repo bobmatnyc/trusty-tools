@@ -271,6 +271,48 @@ fn runner_install_agent_writes_only_its_plist() {
     );
 }
 
+/// #13389: `ta runner install-agent` keeps a variable added to its file, names
+/// it without its value, and refuses a file it cannot parse.
+#[test]
+fn runner_install_agent_keeps_added_variables() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let env = Env::with_instances(&[]);
+    let bins = tempfile::tempdir().expect("bins");
+    let ta = bins.path().join("ta");
+    std::fs::write(&ta, "#!/bin/sh\n").expect("stub");
+    std::fs::set_permissions(&ta, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let install = || {
+        env.ta()
+            .args(["runner", "install-agent"])
+            .env("PATH", bins.path())
+            .output()
+            .expect("install-agent")
+    };
+    let agents = env.home.path().join("Library/LaunchAgents");
+    let plist = agents.join("com.trusty.assistants.runner.plist");
+    std::fs::create_dir_all(&agents).expect("mkdir");
+    let extra = "<key>EXTRA</key><string>hunter2</string>";
+    let old = format!(
+        "<plist version=\"1.0\"><dict><key>EnvironmentVariables</key><dict>{extra}</dict></dict></plist>"
+    );
+    std::fs::write(&plist, old).expect("plist");
+    let out = install();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    let body = std::fs::read_to_string(&plist).expect("read");
+    assert!(body.contains(extra), "{body}");
+    assert!(body.contains("<string>runner</string>"), "{body}");
+    assert!(stdout.contains("existing file: EXTRA\n"), "{stdout}");
+    assert!(!stdout.contains("hunter2"), "{stdout}");
+
+    std::fs::write(&plist, "not a plist").expect("plist");
+    assert!(!install().status.success());
+    assert_eq!(
+        std::fs::read_to_string(&plist).expect("read"),
+        "not a plist"
+    );
+}
+
 /// #12951 fix round, items 3 and 4: a Runner that cannot start leaves its
 /// reason in the existing instance logs, since launchd discards stderr, and
 /// a KeepAlive restart loop adds no line while nothing changes.
@@ -343,5 +385,68 @@ fn an_unwritable_instance_log_falls_back_to_stderr() {
     assert!(
         stderr.contains("trusty-agents-alpha.log unwritable"),
         "{stderr}"
+    );
+}
+
+/// Why: #14745 — an instance whose declared AWS profile the AWS files do not
+/// define is not hosted, its log names the profile, and the other instance is
+/// still hosted. The live client (no `TCODE_MOCK_LLM`) with fake AWS files in
+/// a temp dir; beta is never asked, so nothing calls a model or AWS. Fails on
+/// 1a25e4dd0b, which hosted alpha.
+/// Test: itself.
+#[test]
+fn an_instance_with_an_undefined_profile_is_not_hosted() {
+    let env = Env::with_instances(&["alpha", "beta"]);
+    let agents = env.home.path().join(".trusty-agents/agents");
+    std::fs::create_dir_all(&agents).expect("agent dir");
+    std::fs::write(
+        agents.join("alpha.toml"),
+        "[agent]\nname = \"alpha\"\nrole = \"assistant\"\n\
+         model = \"bedrock/us.anthropic.claude-sonnet-4-6\"\ndescription = \"test\"\n\n\
+         [llm]\ntemperature = 0.0\nmax_tokens = 1024\naws_profile = \"missing-14745\"\n\n\
+         [system_prompt]\ncontent = \"You are alpha.\"\n",
+    )
+    .expect("agent config");
+    std::fs::write(
+        env.home.path().join("trusty-agents/alpha/config.toml"),
+        "id = \"alpha\"\n\n[ask]\nmodel = \"bedrock/us.anthropic.claude-sonnet-4-6\"\n",
+    )
+    .expect("home config");
+    let aws = env.home.path().join("aws-14745");
+    std::fs::create_dir_all(&aws).expect("aws dir");
+    std::fs::write(aws.join("config"), "[profile other]\nregion = us-east-1\n").expect("config");
+    std::fs::write(
+        aws.join("credentials"),
+        "[other]\naws_access_key_id = AKIAFAKEOTHER0014745\naws_secret_access_key = fake\n",
+    )
+    .expect("credentials");
+
+    let mut runner = env
+        .ta()
+        .env_remove("TCODE_MOCK_LLM")
+        .env("AWS_CONFIG_FILE", aws.join("config"))
+        .env("AWS_SHARED_CREDENTIALS_FILE", aws.join("credentials"))
+        .args(["runner", "run"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn runner");
+    let mut ready = String::new();
+    BufReader::new(runner.stdout.take().expect("stdout"))
+        .read_line(&mut ready)
+        .expect("ready line");
+    assert_eq!(ready.trim(), "ready");
+    let alpha_bound = env.socket_of("alpha").exists();
+    let beta_bound = env.socket_of("beta").exists();
+    sigterm(&runner);
+    wait_exit(&mut runner);
+    assert!(!alpha_bound, "alpha, on an undefined profile, was hosted");
+    assert!(beta_bound, "beta, with no declared profile, was not hosted");
+    let log = env.log_of("alpha");
+    assert!(log.contains("runner `alpha`: not hosted"), "{log}");
+    assert!(
+        log.contains("missing-14745"),
+        "the log names the profile: {log}"
     );
 }

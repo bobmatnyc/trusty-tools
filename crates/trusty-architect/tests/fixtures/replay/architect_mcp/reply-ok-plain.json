@@ -16,7 +16,7 @@
   "reads": [
     "inbox/pm-messages.jsonl"
   ],
-  "stdout": "replied and acked ba5459af89c0\n",
+  "stdout": "replied and acked ba5459af89c0\ncodex wake: not sent: held, no Codex thread is recorded for ba5459af89c0\n",
   "stderr": "",
   "exit": 0,
   "writes": {

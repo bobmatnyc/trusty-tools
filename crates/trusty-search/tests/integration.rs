@@ -52,6 +52,7 @@ mod port_dashboard_no_http_9214;
 mod registry_isolation;
 mod reindex_quantize_env_conflict_8737;
 mod residency_cold_park;
+mod search_changing_note_14411;
 mod serve_no_http_9542;
 mod src_bin_coverage_7694;
 // #9993 G6: read-only storage probe (one ignored sandbox test + helper tests).

@@ -21,7 +21,7 @@ const REPO_ROOT = path.resolve(HERE, '../../..');
 
 describe('flagship tool records are grounded in the repository', () => {
 	it('names a crate directory that exists', () => {
-		expect(TOOLS.length).toBe(5);
+		expect(TOOLS.length).toBe(7);
 		for (const tool of TOOLS) {
 			expect(existsSync(path.join(REPO_ROOT, 'crates', tool.name, 'Cargo.toml')), tool.name).toBe(
 				true

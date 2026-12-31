@@ -88,10 +88,28 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
                     break;
                 }
             };
+            // #12983: names for the banner, which touch no tab, so outside the grant's checks.
+            // #11207: a workflow session answers its verbs only, so `describe` is its unknown op.
+            let op = request.get("op").and_then(Json::as_str);
+            if !workflow && op == Some(crate::marks::DESCRIBE) {
+                let named = crate::marks::describe(&core, session.id, &request);
+                if write_frame(&mut writer, &named).await.is_err() {
+                    break;
+                }
+                continue;
+            }
             let ran = if workflow {
                 crate::broker_workflow::dispatch(&core, &mut session, &request).await
             } else {
-                dispatch(&core, &mut session, &request).await
+                // #11213: an agent that leaves during a console read stops it; the read still ends in its own order.
+                let (grant, owner) = (session.grant.clone(), session.owner.clone());
+                let gone =
+                    crate::pages_console::stop_when_gone(&core, grant, owner, &request, &reader);
+                let mut ran = std::pin::pin!(dispatch(&core, &mut session, &request));
+                tokio::select! {
+                    done = &mut ran => done,
+                    () = gone => ran.await,
+                }
             };
             let response = match ran {
                 Ok(reply) => reply,
@@ -99,6 +117,8 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
                 // A Python ValueError (a malformed worker origin) closes the session.
                 Err(Stop::Close) => break,
             };
+            // #14102: outside the journal and the audit, so a retry does not repeat it.
+            let response = core.headers.tell(session.id, response);
             if write_frame(&mut writer, &response).await.is_err() {
                 break;
             }
@@ -111,6 +131,10 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
         let mut inner = core.lock();
         inner.sessions.retain(|s| s.id != session.id);
         core.close_session(&mut inner, &session.grant, session.id);
+        // #14102: after the session left the list, so no set can begin for it.
+        if core.headers.end_session(session.id) {
+            core.settle_headers();
+        }
         // #12716: the tabs it opened stay open; later sessions see them as orphaned.
         crate::pages_orphans::record(&mut inner, &session.opened);
         let held: Vec<_> = inner
@@ -133,8 +157,12 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
             })
             .collect::<Vec<_>>()
     };
+    let described = core.marks.forget(session.id);
     for (peer, claim) in held {
         clear(&core, peer.as_deref(), &claim).await;
+        if let Some(peer) = peer.filter(|_| described) {
+            crate::marks::clear(&core, &session.grant, &peer, claim.tab); // #12983
+        }
     }
     crate::emulation::reconcile(&core).await; // #11371: reset the session's emulated tabs.
 }
@@ -241,12 +269,17 @@ pub(crate) async fn dispatch(
     } else {
         None
     };
+    // #14102: a valid page_headers call names its origin and header names, never a value.
+    let (site, names) = crate::headers_op::audited(name, request);
+    let reload = crate::pages_console::audited_reload(request); // #11213
     let admitted = line(
         &grant,
         vec![
             ("op", Some(name.into())),
             ("outcome", Some("admitted".into())),
-            ("origin", target),
+            ("origin", target.or_else(|| site.clone())),
+            ("headers", names.clone()),
+            ("reload", reload.clone()),
         ],
     );
     core.record("operation", &admitted)?;
@@ -278,12 +311,17 @@ pub(crate) async fn dispatch(
                 ("op", Some(name.into())),
                 ("outcome", Some(exc.code.as_str().into())),
                 ("tab", seen),
+                // #14102: which rule refused a header value, so an unlisted site reads from the log.
+                ("reason", crate::headers_op::refused(&exc)),
                 // #11808: the child a refused frame action had resolved.
                 ("frames", crate::pages_frames::refusal_hosts(&exc.details)),
                 // #12438: the debugger holder a refused click named, so an incident reads from the log.
                 ("holder", debugger_holder(&exc)),
                 // #12438: the click step it reached, so a stall reads from the log.
                 ("stage", click_stage(&exc)),
+                ("origin", site),
+                ("headers", names),
+                ("reload", reload),
             ];
             core.audit.best_effort("operation", &line(&after, extra));
             if !after.active && exc.code != "OutcomeUnknown" {
@@ -298,6 +336,7 @@ pub(crate) async fn dispatch(
             ("op", Some(name.into())),
             ("outcome", Some("grant_ended".into())),
             ("tab", tab.map(Json::Int)),
+            ("reload", reload),
         ];
         core.audit.best_effort("operation", &line(&after, extra));
         return unknown(session, name, request).ok_or_else(|| gone(&after).into());
@@ -313,13 +352,18 @@ pub(crate) async fn dispatch(
         ("tab", tab.map(Json::Int)),
         ("origin", origin.map(Json::from)),
         // #11301: the child origins a cross-origin frame read returned.
-        ("frames", crate::pages_frames::child_hosts(&reply)),
+        (
+            "frames",
+            crate::pages_frames::child_hosts(crate::pages_console::audited(&reply)),
+        ),
         // #12446: which click ran, and on a script click the refused attach's holder.
         ("path", click_path(&reply)),
         (
             "holder",
             click_path(&reply).and(reply.get("holder").cloned()),
         ),
+        ("headers", names),
+        ("reload", reload),
     ];
     if core.audit.write("operation", &line(&after, extra)).is_err() {
         // The op ran but is unrecorded: end the grant and release no result.

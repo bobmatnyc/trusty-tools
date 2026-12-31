@@ -8,7 +8,7 @@
 //! every executor file under the 500-SLOC cap.
 //! What: inherent `CommandExecutor` methods, one per managed verb. Verbs that
 //! take a target resolve the fuzzy id-or-name against the live managed list via
-//! the canonical [`resolve_target`] resolver before calling the endpoint, so a
+//! the canonical [`resolve_unique`] resolver before calling the endpoint, so a
 //! friendly name or prefix works everywhere. Transport/HTTP failures become a
 //! renderable [`CommandResult::Error`], never a panic.
 //! Test: the `execute_managed_*` tests in `tests.rs` (wire-shape + dispatch).
@@ -17,7 +17,7 @@ use super::CommandExecutor;
 use crate::client::http_client::{
     ManagedAdoptRequest, ManagedDecommissionOutcome, ManagedSessionSummary, ManagedSpawnRequest,
 };
-use crate::client::resolver::resolve_target;
+use crate::client::resolver::resolve_unique;
 use crate::client::result::{CommandResult, ManagedSessionView, ProjectFleetView};
 
 impl CommandExecutor {
@@ -26,9 +26,10 @@ impl CommandExecutor {
     /// Why: every target-taking managed verb accepts an id, a friendly name, or
     /// an unambiguous prefix; resolving once against the live list keeps the
     /// endpoint call unambiguous and the precedence identical across verbs.
-    /// What: fetches the managed list, applies [`resolve_target`], and returns
+    /// What: fetches the managed list, applies [`resolve_unique`], and returns
     /// the matched session's canonical `id`. Returns `Err(CommandResult::Error)`
-    /// when the daemon is unreachable or nothing matches, so callers can `?`-style
+    /// when the daemon is unreachable, nothing matches, or several live
+    /// sessions share the name (#14104), so callers can `?`-style
     /// short-circuit with a renderable error.
     /// Test: covered by `execute_managed_get_unknown_errors` and the happy-path
     /// managed tests.
@@ -38,11 +39,13 @@ impl CommandExecutor {
             .list_managed_sessions()
             .await
             .map_err(|e| CommandResult::Error(format!("daemon unreachable: {e}")))?;
-        match resolve_target(&sessions, target) {
-            Some(found) => Ok(found.clone()),
-            None => Err(CommandResult::Error(format!(
+        match resolve_unique(&sessions, target) {
+            Ok(Some(found)) => Ok(found.clone()),
+            Ok(None) => Err(CommandResult::Error(format!(
                 "managed session {target} not found"
             ))),
+            // #14104: never pick one of several live holders of a name.
+            Err(why) => Err(CommandResult::Error(why)),
         }
     }
 
@@ -92,6 +95,7 @@ impl CommandExecutor {
                 state: resp.state,
                 runtime: resp.runtime,
                 attach_cmd: resp.attach_cmd,
+                search_index_warning: resp.search_index_warning,
             },
             Err(e) => CommandResult::Error(format!("spawn failed: {e}")),
         }
@@ -431,8 +435,8 @@ impl CommandExecutor {
             // Best-effort: a workspace that was never a git worktree makes this a
             // no-op, and a git that fails has nothing to do with the teardown that
             // already succeeded.
-            let out = std::process::Command::new("git")
-                .args(["-C", &dir.to_string_lossy(), "worktree", "prune"])
+            let out = trusty_common::git::command_in(&dir)
+                .args(["worktree", "prune"])
                 .output();
             if let Err(e) = out {
                 tracing::debug!(dir = %dir.display(), "git worktree prune failed: {e}");
@@ -516,6 +520,7 @@ fn lifecycle(
         name: summary.name,
         state: summary.state,
         action: action.to_string(),
+        search_index_warning: summary.search_index_warning,
         workspace_removed,
     }
 }

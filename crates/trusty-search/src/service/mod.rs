@@ -72,6 +72,10 @@ pub mod shutdown_flush;
 pub mod rpc;
 pub mod socket;
 pub mod stall_tracker;
+// #13800: the embedder init wait that keeps a late success.
+pub mod embedder_init_wait;
+#[cfg(test)]
+mod embedder_init_wait_tests;
 // #12840: one daemon per production data dir, on the production socket.
 pub mod start_socket_gate;
 // #8438: the registry-resolved storage layout every write path resolves through.
@@ -101,6 +105,10 @@ pub mod watch_loop;
 pub(crate) mod watch_budget;
 #[cfg(test)]
 mod watch_budget_tests;
+// #14284: whether a stored file is proven deleted, for the rescan and the watcher.
+pub(crate) mod deletion_proof;
+// #14284: the one rescan retry an index has outstanding, split from watch_rescan.
+pub(crate) mod rescan_retry;
 pub mod watch_rescan;
 // #7434: per-root watch identity and state for a multi-root index.
 pub mod watch_roots;
@@ -128,6 +136,9 @@ mod exclude_hold_9059_tests;
 // #9230: every delete path stamps the corpus only when its rows left redb.
 #[cfg(test)]
 mod delete_stamp_9230_tests;
+// #14411: a watcher save keeps the old rows until the new ones are committed.
+#[cfg(test)]
+mod watch_save_5264_tests;
 // #7434: the same fail-closed delete and stamp, under an additional root.
 #[cfg(test)]
 mod delete_stamp_7434_tests;

@@ -59,6 +59,11 @@ pub(crate) mod tmux_session;
 #[path = "test_stale_socket.rs"]
 pub(crate) mod stale_socket;
 
+/// #14380: a bounded fd limit, so a parallel run does not hold pipes open.
+#[cfg(unix)]
+#[path = "test_fd_limit.rs"]
+mod fd_limit;
+
 /// #12724: two threads in lockstep rounds, where a dead thread fails the test
 /// instead of hanging it. Filter on `round_pair`, the module path.
 #[path = "test_round_pair.rs"]

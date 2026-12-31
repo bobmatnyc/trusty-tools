@@ -378,13 +378,15 @@ pub fn run_port(args: PortArgs) -> Result<()> {
 /// Every address is served by `tailnet_peer::serve_listeners`, which gates
 /// each non-loopback listener behind the tailnet peer gate (#7524) and each
 /// loopback listener behind its own Host/Origin check (#9792); all run until
-/// the shared shutdown signal fires. #11074: with `TRUSTY_CONSOLE_TOKEN_FILE`
+/// the shared shutdown signal fires, then drain for at most
+/// `tailnet_peer::drain::SHUTDOWN_DRAIN` (#13508). #11074: with `TRUSTY_CONSOLE_TOKEN_FILE`
 /// set, the token file is validated first and every TCP route needs the token.
 /// Test: Server integration tests in `server.rs` cover the router directly
 /// without exercising this function (to avoid real TCP binding in unit tests);
 /// the listener wiring is `explicit_non_loopback_listener_is_gated_7524`;
 /// `run_serve_refuses_a_bad_token_file_before_binding_11074`;
-/// `serve_exits_ok_when_a_live_console_holds_the_port_12849`.
+/// `serve_exits_ok_when_a_live_console_holds_the_port_12849`;
+/// `the_served_console_ends_its_streams_at_sigterm` runs the built binary.
 pub async fn run_serve(args: ServeArgs) -> Result<()> {
     // #12717: raise the open-file soft limit first; fail-soft, never blocks startup.
     #[cfg(unix)]
@@ -655,12 +657,18 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
         bind::detect_tailscale_ipv4,
         Arc::new(tailnet_peer::TailscaleCliResolver),
     );
+    // #13508: graceful shutdown waits up to `SHUTDOWN_DRAIN` for open
+    // responses, so it ends the dashboard's event streams first.
+    #[cfg(feature = "architect-dashboard")]
+    let shutdown = architect_dashboard::events::closing_streams(&state, shutdown_signal);
+    #[cfg(not(feature = "architect-dashboard"))]
+    let shutdown = shutdown_signal;
     let listeners = tailnet_peer::serve_listeners(
         &addrs,
         &router,
         Arc::new(tailnet_peer::TailscaleCliResolver),
         &magic_dns,
-        shutdown_signal,
+        shutdown,
     )
     .await?;
     // See #10902: the console's own UDS listener, bound once HTTP is up. A

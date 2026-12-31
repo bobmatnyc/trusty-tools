@@ -122,7 +122,8 @@ struct SynthesisResponse {
 /// safety floor (#1665) is re-applied so critical issues cannot be softened past
 /// defined lower bounds.
 /// What:
-///   1. If `!config.synthesis` → returns `reduced` unchanged (legacy path preserved).
+///   1. If `!config.synthesis`, or no file was reviewed (#14133) → returns
+///      `reduced` unchanged.
 ///   2. Captures `mechanical_verdict = reduced.verdict` BEFORE any modification.
 ///   3. Builds a synthesis prompt from PR metadata + deduped finding list.
 ///   4. Calls the LLM; on any error, logs a warning and returns `reduced` unchanged.
@@ -176,6 +177,13 @@ pub(crate) async fn synthesize_review_graded(
     // Gate: synthesis disabled → return unchanged (legacy behaviour preserved).
     if !config.synthesis {
         debug!("synthesis disabled via config.synthesis=false — returning mechanical reduce");
+        return (reduced, None);
+    }
+
+    // #14133: with no reviewed file there is nothing to judge, so a synthesis
+    // APPROVE could only be false. The mechanical verdict stands, unpaid for.
+    if reduced.stats.files_reviewed == 0 {
+        debug!("synthesis skipped: no file was reviewed");
         return (reduced, None);
     }
 

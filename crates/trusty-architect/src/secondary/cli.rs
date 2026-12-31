@@ -7,14 +7,15 @@
 //! follows the wrapper: with no `current.json` it allows at once (Dc6),
 //! else it runs the guard under `SECONDARY_GUARD_TIMEOUT` seconds (default
 //! 4) and turns a nonzero exit, a panic or a timeout into the SU-20 deny.
-//! Every other command follows the `.py` (its stderr is kept). The users
-//! directory is `SECONDARY_USERS_DIR`, else `<checkout>/local/users`; the
+//! `prompt` is in `super::prompt`. Every other command follows the `.py`
+//! (its stderr is kept). The users directory is `SECONDARY_USERS_DIR`, else `<checkout>/local/users`; the
 //! clock is `SECONDARY_GUARD_NOW` when set.
 //! Departures (#12286): with no users directory (no variable, no checkout)
-//! `pre-tool` denies and `begin`, `reply-check` and `sweep` exit 1, where the
+//! `pre-tool` denies and every other command but `prompt` exits 1, where the
 //! script always had its own checkout; `reply-check` needs the checkout for
 //! the owner profile and exits 1 without it; an uncaught exception prints
-//! the traceback's last line only.
+//! the traceback's last line only. `cancel` (#13886) is the port's own command
+//! (`super::cancel`).
 //! Test: `secondary_cli_matches_python_goldens` (tests/secondary_parity.rs),
 //! `pre_tool_denies_on_timeout`, `missing_users_dir_messages_name_the_setting`.
 
@@ -24,11 +25,12 @@ use std::time::Duration;
 
 use super::audit::audit;
 use super::decide::{Decision, Guard, Role, call_text, decide};
-use super::intake::{Inbound, begin, on_prompt};
+use super::intake::{Inbound, begin};
+use super::prompt::prompt;
 use super::pyerr::PyErr;
 use super::reply::{reply_check, sweep};
 use super::time::{Stamp, parse_ts};
-use super::{fsio, sender, session};
+use super::{cancel, fsio, sender, session};
 use crate::argparse::{Args, HELP, Opt};
 use crate::argparse_sub::{self, Cli, Cmd, Sub};
 use crate::pyjson_load::{PyValue, loads};
@@ -40,7 +42,7 @@ const PROG: &str = "secondary-guard.py";
 pub const WRAPPER_DENY: &str = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"secondary-guard: SU-20 guard failed or timed out, denied\"}}\n";
 /// #12286: what a missing users directory lacks, named in the pre-tool deny
 /// reason and the held-reply message so the user knows what to set.
-const NO_USERS_DIR: &str = "no users directory (set SECONDARY_USERS_DIR)";
+pub(super) const NO_USERS_DIR: &str = "no users directory (set SECONDARY_USERS_DIR)";
 
 /// What the caller supplies besides argv and stdin.
 #[derive(Debug, Clone, Default)]
@@ -76,14 +78,21 @@ const fn val(long: &'static str) -> Opt {
     }
 }
 
-const NAMES: [&str; 5] = ["pre-tool", "prompt", "reply-check", "begin", "sweep"];
+const NAMES: [&str; 6] = [
+    "pre-tool",
+    "prompt",
+    "reply-check",
+    "begin",
+    "sweep",
+    "cancel",
+];
 const TOP_USAGE: &str =
-    "usage: secondary-guard.py [-h] {pre-tool,prompt,reply-check,begin,sweep} ...\n";
+    "usage: secondary-guard.py [-h] {pre-tool,prompt,reply-check,begin,sweep,cancel} ...\n";
 const TOP_HELP: &str =
-    "usage: secondary-guard.py [-h] {pre-tool,prompt,reply-check,begin,sweep} ...
+    "usage: secondary-guard.py [-h] {pre-tool,prompt,reply-check,begin,sweep,cancel} ...
 
 positional arguments:
-  {pre-tool,prompt,reply-check,begin,sweep}
+  {pre-tool,prompt,reply-check,begin,sweep,cancel}
 
 options:
   -h, --help            show this help message and exit
@@ -146,7 +155,7 @@ const fn sub(
     }
 }
 
-const SUBS: [Sub; 5] = [
+const SUBS: [Sub; 6] = [
     sub("pre-tool", &[HELP, val("--role")], PRE_USAGE, PRE_HELP),
     sub("prompt", &[HELP], PROMPT_USAGE, PROMPT_HELP),
     sub(
@@ -169,6 +178,7 @@ const SUBS: [Sub; 5] = [
         BEGIN_HELP,
     ),
     sub("sweep", &[HELP], SWEEP_USAGE, SWEEP_HELP),
+    cancel::SUB,
 ];
 
 const CLI: Cli = Cli {
@@ -203,12 +213,12 @@ fn value(a: &Args, i: usize) -> String {
 }
 
 /// `users_dir()`: `None` when neither the variable nor a checkout names one.
-fn users_dir(opts: &Options) -> Option<PathBuf> {
+pub(super) fn users_dir(opts: &Options) -> Option<PathBuf> {
     sender::users_dir(opts.env("SECONDARY_USERS_DIR"), opts.checkout.as_deref())
 }
 
 /// `_now()`.
-fn now(opts: &Options) -> Result<Stamp, PyErr> {
+pub(super) fn now(opts: &Options) -> Result<Stamp, PyErr> {
     opts.env("SECONDARY_GUARD_NOW")
         .map_or_else(|| Ok(Stamp::now_utc()), parse_ts)
 }
@@ -282,7 +292,7 @@ pub fn run_within(
         Cmd::None => return outcome(String::new(), String::new(), 0),
     };
     if index == 1 {
-        return prompt(opts);
+        return prompt(stdin, opts);
     }
     let Some(d) = users_dir(opts) else {
         if index == 2 {
@@ -306,13 +316,15 @@ pub fn run_within(
                 text: &value(&a, 5),
             };
             match now(opts).and_then(|t| begin(&d, &m, t)) {
-                Ok(()) => outcome(String::new(), String::new(), 0),
+                // #13879: the prompt to submit, as one line.
+                Ok(line) => outcome(format!("{line}\n"), String::new(), 0),
                 Err(e) if e.class == "GuardError" => {
                     outcome(String::new(), format!("secondary-guard: {}\n", e.text), 1)
                 }
                 Err(e) => traceback(&e),
             }
         }
+        5 => cancel::run(&d),
         _ => match now(opts).and_then(|t| sweep(&d, t)) {
             Ok((a, t)) => outcome(
                 format!("{{\"audit_removed\": {a}, \"thread_removed\": {t}}}\n"),
@@ -345,30 +357,6 @@ fn reply(d: &Path, user: &str, stdin: ReadStdin<'_>, opts: &Options) -> Outcome 
         Ok(why) if why.is_empty() => outcome(String::new(), String::new(), 0),
         Ok(why) => outcome(String::new(), format!("{}\n", why.join("; ")), 1),
         Err(e) => traceback(&e),
-    }
-}
-
-fn prompt(opts: &Options) -> Outcome {
-    // The prompt text is read but unused by `on_prompt`; a prompt hook never blocks.
-    let Some(d) = users_dir(opts) else {
-        return outcome(
-            String::new(),
-            no_checkout("secondary-guard prompt", "").stderr,
-            0,
-        );
-    };
-    match now(opts).and_then(|t| on_prompt(&d, t)) {
-        Ok(ctx) if ctx.is_empty() => outcome(String::new(), String::new(), 0),
-        Ok(ctx) => outcome(
-            hook_json("UserPromptSubmit", "additionalContext", &ctx),
-            String::new(),
-            0,
-        ),
-        Err(e) => outcome(
-            String::new(),
-            format!("secondary-guard prompt: {}\n", e.repr),
-            0,
-        ),
     }
 }
 

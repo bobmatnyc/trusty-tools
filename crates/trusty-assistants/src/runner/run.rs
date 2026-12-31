@@ -21,6 +21,7 @@ use crate::ask::daemon::{
 };
 use crate::ask::{AskEngine, SharedMcp};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
+use crate::operations::knowledge_pipeline::indexing::at_start;
 use crate::plan::agent::Unit;
 
 /// `ta runner`'s usage text.
@@ -38,8 +39,13 @@ pub enum RunnerError {
     /// The trusty-agents data directory could not be resolved.
     #[error(transparent)]
     Data(#[from] AskDaemonError),
-    /// No instance may be hosted: none exists, or every one is stopped.
-    #[error("no assistant instance to host under {}", .0.display())]
+    /// No instance may be hosted: none exists, or every one was skipped.
+    // #14745: a skip is a stop or an engine that cannot start; say both.
+    #[error(
+        "no assistant instance to host under {}: none exists, or every one is \
+         stopped or has an engine that cannot start (each skipped instance's log says why)",
+        .0.display()
+    )]
     NoInstances(PathBuf),
     /// A signal handler could not be installed.
     #[error("install {what}: {source}")]
@@ -136,6 +142,13 @@ async fn run_hosted() -> Result<i32, RunnerError> {
         &logs,
         &format!("runner: pid {pid} hosting {}", ids.join(", ")),
     );
+    // #13766: in its own task beside the serves; one instance's index at a time.
+    let homes = instances
+        .iter()
+        .filter_map(|i| Some((AssistantInstanceId::new(&i.id).ok()?, Arc::clone(&i.log))))
+        .map(|(id, log)| (AssistantHome::under(&root, id), log))
+        .collect();
+    at_start::spawn(homes);
     let shutdown = async move {
         tokio::select! {
             _ = term.recv() => {}
@@ -213,11 +226,13 @@ fn install_panic_record() {
 
 /// Every hostable instance under `root`, sorted by id.
 ///
-/// What: a stopped instance (a recorded stop or an unreadable marker) is
-/// skipped and its refusal appended to its own log, once per state change
-/// (#12951 fix round: a restart loop adds nothing); it needs a Runner
-/// restart after a resume, as adding an instance does.
-/// Test: `a_stopped_instance_is_not_hosted` (`tests/runner.rs`).
+/// What: a stopped instance (a recorded stop or an unreadable marker), or
+/// one whose engine cannot be built (#14745: an undefined declared AWS
+/// profile), is skipped and its reason appended to its own log, once per
+/// state change (#12951 fix round: a restart loop adds nothing); it needs a
+/// Runner restart after a resume or a fix, as adding an instance does.
+/// Test: `a_stopped_instance_is_not_hosted`,
+/// `an_instance_with_an_undefined_profile_is_not_hosted` (`tests/runner.rs`).
 fn instances_under(root: &Path, data: &Path) -> Result<Vec<Instance>, RunnerError> {
     let ids = crate::assistants::list_instances(root)
         .map_err(|e| RunnerError::Homes(format!("read {}: {e}", root.display())))?;
@@ -228,6 +243,12 @@ fn instances_under(root: &Path, data: &Path) -> Result<Vec<Instance>, RunnerErro
         if let Some(reason) = crate::lifecycle::refusal(&home) {
             // #12951 fix round: once per state change, not per KeepAlive restart.
             let _ = log.line_once(&format!("runner `{id}`: not hosted ({reason})"));
+            continue;
+        }
+        // #14745: an engine that cannot be built (an undefined declared AWS
+        // profile) is not hosted; every other instance still is.
+        if let Err(e) = crate::ask::declared_aws::check_at_start(&home) {
+            let _ = log.line_once(&format!("runner `{id}`: not hosted ({e})"));
             continue;
         }
         hosted.push(instance(home, &id, data, log));

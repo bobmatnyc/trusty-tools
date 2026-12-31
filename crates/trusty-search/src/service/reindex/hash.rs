@@ -127,9 +127,23 @@ pub(crate) async fn forget_file_hash(
     indexer: &crate::core::CodeIndexer,
     rel: &str,
 ) -> anyhow::Result<()> {
+    forget_file_hash_batch(index_id, indexer, vec![rel.to_string()]).await
+}
+
+/// [`forget_file_hash`] for a whole batch, in one redb transaction (#14269).
+///
+/// Test: `a_failed_batch_leaves_no_stored_hash_across_a_restart`.
+pub(crate) async fn forget_file_hash_batch(
+    index_id: &IndexId,
+    indexer: &crate::core::CodeIndexer,
+    rows: Vec<String>,
+) -> anyhow::Result<()> {
     // #12064: a hash row is live state; seen by the carryover check.
     let _live_write = indexer.count_live_write();
-    hashes_for(index_id).remove(std::path::Path::new(rel));
+    let cached = hashes_for(index_id);
+    for rel in &rows {
+        cached.remove(std::path::Path::new(rel));
+    }
     let Some(corpus) = indexer.corpus_store() else {
         return Ok(());
     };
@@ -140,7 +154,6 @@ pub(crate) async fn forget_file_hash(
     {
         anyhow::bail!("injected file-hash delete failure (#9236 test seam)");
     }
-    let rows = vec![rel.to_string()];
     tokio::task::spawn_blocking(move || corpus.delete_file_hash_entries(&rows))
         .await
         .map_err(|e| anyhow::anyhow!("file-hash delete task did not complete: {e}"))?

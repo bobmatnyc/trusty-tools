@@ -21,8 +21,10 @@
 //! own Host/Origin check ([`guard_loopback`], #9792).
 //! Lookups are bounded by a timeout and cached per peer address, single-flight,
 //! so a request burst runs one `tailscale whois`, not one per request.
-//! Test: `tailnet_peer/tests.rs`.
+//! Every listener's graceful shutdown is bounded ([`drain::SHUTDOWN_DRAIN`], #13508).
+//! Test: `tailnet_peer/tests.rs`, `tailnet_peer/drain_tests.rs`.
 
+mod drain;
 mod loopback_origin;
 mod own_name;
 mod self_origin;
@@ -320,7 +322,8 @@ pub struct TailnetRequest;
 /// production wiring.
 /// What: layers [`guard_tailnet_peer`] outermost, keyed to the listener's own
 /// bound address, and serves with `ConnectInfo<SocketAddr>`, which the guard
-/// reads the peer address from.
+/// reads the peer address from. Returns at most [`drain::SHUTDOWN_DRAIN`] after
+/// `shutdown`.
 /// Test: `same_login_peer_is_served`, `foreign_login_peer_gets_403_on_every_route`.
 pub async fn serve_tailnet(
     listener: tokio::net::TcpListener,
@@ -338,12 +341,15 @@ pub async fn serve_tailnet(
                 TailnetGuard { gate, listen },
                 guard_tailnet_peer,
             ));
-    axum::serve(
+    // #13508: a peer that stopped reading must not hold the shutdown.
+    let (stop, stopping) = drain::announced(shutdown);
+    let served = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown)
-    .await
+    .with_graceful_shutdown(stop)
+    .into_future();
+    drain::bounded(listen, stopping, served).await
 }
 
 /// Every console listener, bound and serving ([`serve_listeners`]).
@@ -354,7 +360,8 @@ pub struct ConsoleListeners {
 }
 
 impl ConsoleListeners {
-    /// Wait until the primary listener stops: graceful shutdown, or an error.
+    /// Wait until the primary listener stops: graceful shutdown, which ends
+    /// within [`drain::SHUTDOWN_DRAIN`] of its signal, or an error.
     pub async fn wait_primary(self) -> anyhow::Result<()> {
         self.primary
             .await
@@ -379,6 +386,8 @@ impl ConsoleListeners {
 /// wildcard bind has no host identity, so its gate refuses every request
 /// ([`TailnetPeerGate::authorize`]). The first listener is the primary, whose
 /// task [`ConsoleListeners::wait_primary`] awaits; the rest log their exit.
+/// Each stops accepting at `shutdown` and gives its open responses
+/// [`drain::SHUTDOWN_DRAIN`] to finish (#13508).
 /// Test: `explicit_non_loopback_listener_is_gated_7524`,
 /// `listener_gating_follows_the_ip_not_the_position_7524`,
 /// `a_loopback_request_is_judged_from_the_pid_found_at_accept`,
@@ -403,7 +412,7 @@ where
         let serve: BoxFuture<'static, std::io::Result<()>> = if local.ip().is_loopback() {
             // #9792: reads and writes alike must name this listener.
             let app = guard_loopback(router.clone(), local, magic_dns.clone());
-            let stop = shutdown();
+            let (stop, stopping) = drain::announced(shutdown());
             Box::pin(async move {
                 // #9066 A9, F1: the pid lookup starts at accept, off the loop.
                 #[cfg(unix)]
@@ -412,9 +421,11 @@ where
                     );
                 #[cfg(not(unix))]
                 let app = app.into_make_service();
-                axum::serve(listener, app)
+                // #13508: as in `serve_tailnet`.
+                let served = axum::serve(listener, app)
                     .with_graceful_shutdown(stop)
-                    .await
+                    .into_future();
+                drain::bounded(local, stopping, served).await
             })
         } else {
             if local.ip().is_unspecified() {
@@ -444,6 +455,8 @@ where
     Ok(ConsoleListeners { bound, primary })
 }
 
+#[cfg(test)]
+mod drain_tests;
 #[cfg(test)]
 mod loopback_tests;
 #[cfg(test)]

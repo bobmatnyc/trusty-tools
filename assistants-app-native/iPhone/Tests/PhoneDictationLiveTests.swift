@@ -3,7 +3,7 @@ import UIKit
 import XCTest
 @testable import Trusty
 
-/// Why: #13703 shows live dictated words in the composer and keeps dictation's single auto-send.
+/// Why: #13703 shows live dictated words in the composer and never sends them by itself.
 /// What: drives `PhoneVoice` through its debug recognition seam and checks the composer display rules.
 /// Test: this file.
 @MainActor final class PhoneDictationLiveTests: XCTestCase {
@@ -14,29 +14,28 @@ import XCTest
         XCTAssertEqual(PhoneDictationLive.composerText(draft: "", partial: voice.partial), "book a table")
     }
 
-    func testTheDraftShowsBeforeTheLiveWordsAndStaysAfterTheSend() {
+    func testTheDraftShowsBeforeTheLiveWordsWhichThenJoinIt() {
         let voice = PhoneVoice()
-        let draft = "Typed note"
-        var sent: [String] = []
-        voice.onUtterance = { sent.append($0) }
+        var draft = "Typed note"
+        voice.onUtterance = { XCTFail("dictation sent " + $0) }
+        voice.onKeep = { draft = VoiceDelivery.appending($0, to: draft) }
         voice.simulateRecognition(["for tonight"], mode: .dictation)
         XCTAssertEqual(PhoneDictationLive.composerText(draft: draft, partial: voice.partial), "Typed note for tonight")
         voice.simulateTurnEnd()
-        XCTAssertEqual(sent, ["for tonight"], "the dictated words send, never the draft")
-        XCTAssertEqual(PhoneDictationLive.composerText(draft: draft, partial: voice.partial), draft)
+        XCTAssertEqual(PhoneDictationLive.composerText(draft: draft, partial: voice.partial), "Typed note for tonight")
     }
 
-    func testTheDictationFinalSendsOnceAndClearsTheLiveWords() {
+    func testTheDictationFinalIsKeptOnceAndClearsTheLiveWords() {
         let voice = PhoneVoice()
-        var sent: [String] = []
-        voice.onUtterance = { [weak voice] words in
-            sent.append(words)
-            XCTAssertEqual(voice?.partial, "", "live words are gone before the send")
+        var kept: [String] = []
+        voice.onKeep = { [weak voice] words in
+            kept.append(words)
+            XCTAssertEqual(voice?.partial, "", "live words are gone before they join the draft")
         }
         voice.simulateRecognition(["send the", "send the report"], mode: .dictation)
         voice.simulateTurnEnd()
         voice.simulateTurnEnd()
-        XCTAssertEqual(sent, ["send the report"])
+        XCTAssertEqual(kept, ["send the report"])
         XCTAssertEqual(voice.mode, .off)
         XCTAssertEqual(voice.partial, "")
     }

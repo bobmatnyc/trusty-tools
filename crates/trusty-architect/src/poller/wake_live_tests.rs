@@ -156,6 +156,9 @@ fn live_wake_types_then_enters_and_refuses_a_draft() -> Result<(), Box<dyn std::
     }];
 
     // 1. Empty box: the pointer is typed, confirmed and submitted.
+    // #14264: also while the pane is scrolled up (copy mode).
+    let scrolled = scratch.tmux(&["copy-mode", "-t", pane.as_target()])?;
+    assert!(scrolled.status.success(), "{scrolled:?}");
     let sent = waker.wake_as(SESSION, &panes, 1, None, "")?;
     println!("wake 1 -> {sent}");
     let after = scratch.until(&pane, |s| s.contains('\u{276f}') && !s.contains("[poll"))?;

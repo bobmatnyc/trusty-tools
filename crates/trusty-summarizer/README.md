@@ -112,7 +112,7 @@ Global: `--config PATH`.
 ```sh
 # Converted-text size and token estimate, one JSON line per file; no model.
 trusty-summarizer size workers/summarizer-convert/tests/fixtures/survey.pdf
-# {"bytes":866,"converter":"xberg-1.3.10+w1+t2","format":"pdf","lines":7,"path":"workers/summarizer-convert/tests/fixtures/survey.pdf","text_chars":233,"tokens_est":59}
+# {"bytes":866,"converter":"xberg-1.3.10+w2+t2","format":"pdf","lines":7,"path":"workers/summarizer-convert/tests/fixtures/survey.pdf","text_chars":233,"tokens_est":59}
 ```
 
 `size` gives the values `summarize` records. Text, Markdown and code are
@@ -124,7 +124,7 @@ failed (`{"path","error"}`).
 # Can PDF and Office files be converted? Starts and stops the worker; reads
 # no document. Exit 0, or 2 with the failure and the fallback.
 trusty-summarizer worker
-# {"converter":"xberg-1.3.10+w1","formats":["pdf",...],"status":"ok","worker":"/usr/local/bin/trusty-summarizer-convert"}
+# {"converter":"xberg-1.3.10+w2","formats":["pdf",...],"status":"ok","worker":"/usr/local/bin/trusty-summarizer-convert"}
 # {"error":{"kind":"worker_missing","message":"..."},"fallback":"read the document directly","status":"error"}
 ```
 
@@ -224,6 +224,56 @@ is written by the calling process, so warm and `--no-warm` calls record the
 same. A usage-log write that fails prints
 `trusty-summarizer: warning: usage not recorded: ...` on stderr and does not
 change the command's output or exit status: a broken log never stops a read.
+
+### Savings rows
+
+`open`, `read`, `find` and `summarize` report what the caller received to
+`tm savings record` (trusty-mpm), when an executable `tm` is on `PATH` and
+`CLAUDE_CODE_SESSION_ID` names the calling session (#13629). Without either,
+they record nothing and work the same.
+
+For one session and one document version, the rows add up to one full read
+minus every answer: a 10,000-token document read as an 800-token summary and
+3,000 tokens of passages saves 6,200.
+
+- A document version is the content hash of the file's bytes. The same bytes
+  at another path are the same document; a changed file is a new one.
+- The first `open` of a version in a session takes the baseline, the
+  document's estimated tokens. `tm` keeps one baseline per session and
+  version, also for two reads at once; the reader keeps no state. A later
+  `open` in any form, a repeated full read included, only costs. Another
+  session has its own baseline; a subagent that shares the session id has not.
+- `read` and `find` output only costs, under the version of the one file it
+  came from. `summarize` output only costs, one row for the call. With no
+  `open` in the session the net for that document is negative.
+- An `open` answer counts its whole printed JSON; full text counts as the
+  document, so a first full read saves zero. An answer cut by a closed pipe
+  costs all of its tokens; a cut `open` takes no baseline.
+- One `build` row when an `open` made a summary: the model's own token counts
+  and cost. A cache hit sends none.
+- The rows hold numbers, the session id, opaque read ids and the content
+  hash; never a path, title or text.
+- The answer comes first; a detached recorder then runs `tm`, and the call
+  exits without waiting. The recorder kills a `tm` that runs longer than
+  5 seconds. Each call `tm` refused is one line (`ts`, `row`, `reason`,
+  `tool_version`) in `savings-failures.jsonl` beside the usage log.
+
+The net is an estimate. It reads too high by:
+
+- builds made by `summarize`, builds whose tokens or cost the endpoint does
+  not report, and failed builds that were billed: not recorded;
+- an answer whose row `tm` refused or lost while the version's baseline was
+  recorded by another answer;
+- `size` output, error messages, notes on stderr and the JSON around a full
+  text: not counted.
+
+It reads too low by:
+
+- answers with no `open` in the session, and `open` calls made without the
+  session id;
+- output the caller cut, filtered or sent to a file;
+- a `tm` reply that is late or not understood: the answer is sent again as a
+  cost, so it can count twice.
 
 ### Read hook for Claude Code
 
@@ -500,26 +550,106 @@ Per-file failures and their record `kind`:
 | `worker_crashed` | The worker exited mid-file; the message has its exit status and stderr tail |
 | `worker_timeout` | No answer within `convert.timeout_ms`; the worker is killed |
 | `worker_output_too_large` | The answer exceeded `convert.max_output_bytes`; the worker is killed |
-| `worker_protocol` | A garbled answer, or a worker of another version or build; the message names both builds |
+| `worker_memory_limit` | The document needs more memory than `convert.memory_limit_mb`; the message names the limit, and nothing of the document is returned |
+| `worker_protocol` | A garbled answer, a worker of another version or build (the message names both builds), or a worker that does not serve the output asked for |
+| `depth_limit` | HTML, also in an attachment of an EML file or as PDF text, nested deeper than the converter reads (1,024 levels); the message names the limit, and nothing of the document is returned; the worker stays in use |
 | `conversion_failed` | The worker reported a parse error; the worker stays in use |
 | `no_text_extracted` | The document converted to empty text, as a scanned PDF does |
 | `empty_summary` | The summary mode produced an empty summary, as an extractive mode does on text with no prose sentences; nothing is cached |
 
-After a crash, timeout or oversize answer the next file starts a fresh
+After a crash, timeout, oversize answer or memory limit the next file starts a fresh
 worker, and the batch goes on.
+
+A worker that holds more than 64 MB after a document is also replaced: the
+host returns the answer, ends that worker, and starts a fresh one when the
+next document needs it (about 8 ms). This is not a failure and no record
+shows it (#14377). The figure is the physical footprint on macOS, and
+anonymous plus swapped memory (`RssAnon` + `VmSwap`) on Linux. When it
+cannot be read, as on any other system, workers are kept and the host prints
+one warning on stderr, which is `server.log` for the warm server.
+
+A document that needs more memory than `convert.memory_limit_mb` (512 by
+default) is refused with `worker_memory_limit` (#14382). The worker counts
+the memory its code allocates, on every thread and for every format, and ends
+itself before an allocation that would pass the limit. The count does not
+include thread stacks, the binary, memory taken by C code, and memory the
+system allocator keeps or needs to move a block, so the process can hold more
+than the limit; leave some room.
+
+- `memory_limit_mb` is a whole number of at least 1 (1 MB is 1024 x 1024
+  bytes). Zero, a negative number and text are configuration errors; there is
+  no value for "no limit". A small value refuses more documents, and one too
+  small for the worker to start refuses every document.
+- The host hands the limit to the worker in `TRUSTY_CONVERT_MEMORY_LIMIT_MB`.
+  A worker started without it uses 512, and one started with an invalid value
+  exits with status 1 before its hello.
+- The limit is not in the cache key: a refused document is not cached, and
+  text cached earlier is still served.
+- On a system that is not Unix the limit ends the worker with an abort, which
+  the host reports as `worker_crashed`.
+
+HTML nested deeper than 1,024 levels is refused with `depth_limit` (#14378).
+Xberg's converter skips every node below that depth and Xberg does not say
+so, which used to give a success with text missing. The worker takes the
+converter's own report, so the count is the parser's:
+
+- `html`, `body` and the text itself are levels when the page has them. A
+  plain page in `html` and `body` holds text inside at most 1,021 nested
+  `div`s. Each element is a level, so nested lists (`ul`, `li`) use two
+  levels each and nested tables (`table`, `tr`, `td`) three: a page of 342
+  tables inside each other is over the limit.
+- Elements without an end tag, tags that close by themselves, comments,
+  scripts, styles and attributes add no levels; an unclosed `font` or `div`
+  does.
+- A page over the limit is refused even when only empty elements lie below it.
+- The HTML body of an EML file is read by another parser without this limit
+  and is not refused.
+- An EPUB attached to an EML file is checked in Markdown output; plain output
+  does not use the converter for it. Xberg keeps a chapter with more than
+  1,024 open elements as plain text, and it is not refused, unless an XML
+  error comes before that depth: then the converter gets it, and it is.
+- Known limit: a page is refused in plain output although nothing would be
+  missing when its only text at level 1,024 is in a table cell, as in 341
+  nested tables around a `<b>`. The converter reads tables twice, and its
+  report does not say that only the walk for Markdown was cut.
+- Known limit: a PST file attached to an EML file still loses text without an
+  error when a message in it has only an HTML body, nested past the limit.
+  The converter's report does not differ from the one for an EML body.
+- PDF text that contains HTML tags goes through the converter and is checked.
+- An EML or PDF file is refused for deep HTML in any file inside it, also in
+  one whose text the output does not have.
+- A drawing (`svg`) or formula (`math`) deeper than 64 levels inside a page
+  under the limit is not refused. In Markdown, markup that the converter
+  writes out for it can end at that depth.
+- The limit is fixed in the converter; no setting changes it.
+
+On macOS, Linux and other Unix systems a worker also exits by itself within
+a second of its host process dying, SIGKILL included, even while it is stuck
+in a document (#13950, `src/worker/watch.rs`). On other targets a worker
+whose host is killed runs until its conversion ends.
+
+The worker protocol is version 2. It changes without a new version only by
+adding opt-in request fields (#13965; the rule is in `src/worker/proto.rs`,
+"Versioning"). Version 2 is the `depth_limit` answer (#14378): a worker of
+version 1 (0.3.0 and earlier) cuts deeply nested HTML and reports success, so
+this host refuses it with `worker_protocol`, for plain text and for Markdown.
+A version 1 host refuses this worker the same way. The worker's hello lists
+the outputs it serves, and a host asking for Markdown refuses a worker whose
+hello does not list it.
 
 ```toml
 [convert]
 # worker = "/path/to/trusty-summarizer-convert"
-workers = 2                     # worker processes kept, each serves many files
+workers = 2                     # worker processes kept; each serves files until it holds over 64 MB
 timeout_ms = 60000              # per file
 start_timeout_ms = 10000        # worker start-up and hello
 max_output_bytes = 67108864     # one file's answer (the JSON line with its text)
+memory_limit_mb = 512           # memory one worker may use; a document that needs more is refused
 ```
 
 DOCX paragraphs lose the `(style_name: …)` labels Xberg appends, so
 outline titles and summaries do not carry them. Converted text is cached by
-content hash and converter name (`xberg-1.3.10+w1+t2`, so another
+content hash and converter name (`xberg-1.3.10+w2+t2`, so another
 build's cached text is never served), beside the results. `read --lines A-B report.pdf` then
 prints the lines the outline references from that cache, without running
 the worker.
@@ -529,15 +659,18 @@ the worker.
 The library and CLI are `crates/trusty-summarizer`, a member of the
 trusty-tools workspace (MSRV 1.94). The converter worker is
 `workers/summarizer-convert`, its own Cargo workspace with its own
-`Cargo.lock` and `rust-toolchain.toml` (rustc 1.98.1), because Xberg
-1.3.10 needs Rust 1.98. The root `[workspace] exclude` keeps it out of the
-workspace; `scripts/check_worker_dir_excluded.sh` guards that. The worker
-depends on the library by path, for the wire format.
+`Cargo.lock` and `rust-toolchain.toml` (rustc 1.98.1, the toolchain CI and
+the release build use). Its minimum is Rust 1.94, the same as the library's
+(#13966; its README, "Toolchain"). The root `[workspace] exclude` keeps it
+out of the workspace; `scripts/check_worker_dir_excluded.sh` guards that.
+The worker depends on the library with default features off, by path and
+`version = "0.3"`, for the wire format, and is published to crates.io as
+`trusty-summarizer-convert`.
 
 | Part | Toolchain | Manifest and lockfile |
 |---|---|---|
 | Library and CLI | workspace toolchain (MSRV 1.94) | `crates/trusty-summarizer/Cargo.toml`, root `Cargo.lock` |
-| Converter worker | rustc 1.98.1 | `workers/summarizer-convert/Cargo.toml`, `workers/summarizer-convert/Cargo.lock` |
+| Converter worker | rustc 1.98.1 pin (MSRV 1.94) | `workers/summarizer-convert/Cargo.toml`, `workers/summarizer-convert/Cargo.lock` |
 
 Library and CLI, from the repository root:
 
@@ -548,8 +681,8 @@ cargo test -p trusty-summarizer --no-fail-fast
 ```
 
 Converter worker, from the repository root (binaries in
-`workers/summarizer-convert/target/debug`). The size tests run the
-`trusty-summarizer` binary from the same directory, so build it there
+`workers/summarizer-convert/target/debug`). The size and orphan tests run
+the `trusty-summarizer` binary from the same directory, so build it there
 first:
 
 ```sh
@@ -560,19 +693,24 @@ cargo test --locked --manifest-path workers/summarizer-convert/Cargo.toml --no-f
 
 The release archive must carry both binaries side by side, so a release
 install converts PDF and Office files with no further step (`workers/summarizer-convert/tests/release_layout.rs` pins that layout).
-From source, install both binaries into one directory, so the CLI finds the
-worker beside itself:
+Install both binaries into one directory, so the CLI finds the worker beside
+itself. From crates.io (Rust 1.94 or later):
 
 ```sh
-cargo install --locked --path crates/trusty-summarizer
-cargo install --locked --path workers/summarizer-convert
+cargo install --locked trusty-summarizer trusty-summarizer-convert
 ```
+
+The worker must match the CLI: after an upgrade, install both again, and
+restart running MCP sessions that convert documents.
+
+The crates publish in this order: trusty-mcp 0.2.6, trusty-summarizer 0.3.0,
+`trusty-summarizer-convert`, then trusty-markdown 0.6.0.
 
 This build links Xberg 1.3.10 with no `excel` feature, so XLSX gets
 `unsupported_format`. The `xberg14` feature names a former Xberg 1.4 build
 that this repository does not carry; the code it gates stays, and no
 manifest here turns it on. The worker's converter name
-(`xberg-1.3.10+w1`) names its build, and a host refuses a worker of
+(`xberg-1.3.10+w2`) names its build, and a host refuses a worker of
 another build with a `worker_protocol` record that names both.
 
 The worker tests use the fixtures in

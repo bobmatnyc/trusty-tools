@@ -7,7 +7,7 @@
 //! reaches the session the same way every OTHER `managed_routes` handler does:
 //! through `state.session_manager()` directly.
 //! What: implements the three [`ManagedBackend`] primitives — `resolve` via the
-//! shared [`resolve_target`] resolver over `SessionManager::list`, `send` via
+//! shared [`resolve_unique`] resolver over `SessionManager::list`, `send` via
 //! `SessionManager::send_input`, and `activity` as a lightweight digest built
 //! straight from the [`SessionRecord`] (no tmux capture, no LLM classifier — see
 //! the module doc on `proxy::mod` for why that is a deliberate, documented
@@ -18,13 +18,12 @@
 use async_trait::async_trait;
 
 use crate::client::proxy::{ActivityDigest, ManagedBackend};
-use crate::client::resolve_target;
-use crate::client::resolver::Resolvable;
+use crate::client::resolver::{Liveness, Resolvable, resolve_unique};
 use crate::daemon::state::DaemonState;
 use crate::session_manager::record::{ManagedSessionId, SessionRecord};
 
 impl Resolvable for SessionRecord {
-    /// Why: [`resolve_target`] is the one canonical id/name/prefix resolver every
+    /// Why: [`resolve_unique`] is the one canonical id/name/prefix resolver every
     /// surface uses; a managed session's daemon-internal [`SessionRecord`] must
     /// participate in it exactly like the wire-facing
     /// [`crate::client::http_client::ManagedSessionSummary`] does, so the local
@@ -38,6 +37,12 @@ impl Resolvable for SessionRecord {
     }
     fn resolve_name(&self) -> &str {
         &self.tmux_name
+    }
+    fn resolve_id(&self) -> String {
+        self.id.to_string()
+    }
+    fn liveness(&self) -> Liveness {
+        Liveness::of_managed(&self.state.to_string(), None)
     }
 }
 
@@ -73,7 +78,8 @@ impl ManagedBackend for DirectManagedBackend {
     async fn resolve(&self, target: &str) -> Result<(String, String), String> {
         let mgr = self.state.session_manager().await;
         let records = mgr.list().await;
-        match resolve_target(&records, target) {
+        // #14104: `Err` when several live sessions share the name.
+        match resolve_unique(&records, target)? {
             Some(r) => Ok((r.id.to_string(), r.tmux_name.clone())),
             None => Err(format!("managed session {target} not found")),
         }

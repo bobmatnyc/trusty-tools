@@ -51,9 +51,22 @@ recorded from: `source` (an Architect freeze, checked by
 
 The `il-cron` and `il-archive` goldens stay at the freeze: the port keeps
 the freeze's behaviour where the bundled copy removed it, and each other
-difference is a departure below. Goldens outside the sweep that carry no
-source record: `build/cancel/cases.json`, `chat/goldens.json`,
-`dashboard/*`, `instructions/goldens.json`, `transcript/goldens.json`.
+difference is a departure below. A golden that carries no source record has a
+row in `tests/fixtures/sources.json`: its Python commit, or `unknown`.
+
+### Parity gate
+
+Some parity tests run a real Python and skip without it. With
+`ARCHITECT_PARITY_GATE=1` a skip fails and names what is missing, and each test
+prints `PARITY GATE <test> <writer>: <n> cases compared`; zero fails. A Python
+that exits with a code the test does not expect fails with its code and stderr. The gate
+uses made-up ledgers only. It needs `python3`, `ARCHITECT_SCRIPTS` (a
+`scripts/` directory with `datg.py` and `ilio.py`) for `il_parity`, and
+`TRUSTY_ARCHITECT_DATG_PY` (a `datg.py` with the act-gap rule) for
+`ledger_fresh`. `dashboard_two_writers` and `ledger_factory_store` use the
+bundled scripts unless `ARCHITECT_SCRIPTS` is set. So does
+`ledger_lock_exclusion`, but its gate run needs a `datg.py` with `park-archive`,
+which the bundled one lacks.
 
 ## What it provides
 
@@ -172,13 +185,90 @@ trusty-architect-secondary-guard pre-tool --role architect   # PreToolUse hook
 SECONDARY_USERS_DIR=<checkout>/local/users trusty-architect-secondary-guard pre-tool --role pm
 trusty-architect-secondary-guard prompt                      # UserPromptSubmit hook
 echo "$REPLY" | trusty-architect-secondary-guard reply-check --user NAME
+trusty-architect-secondary-guard begin --user NAME --channel KIND --space ID --request-id ID --text TEXT
+trusty-architect-secondary-guard cancel                      # drop the staged request
 ```
 
 `pre-tool` allows at once when `current.json` is absent, and otherwise denies
 on any fault, nonzero exit or timeout (`SECONDARY_GUARD_TIMEOUT`, 4 s). Run it
 from the checkout, or set `SECONDARY_USERS_DIR`; without either it denies.
+
+`prompt` sets the limits for each turn. A prompt is marked when any line of it
+starts with `[SECONDARY USER `:
+
+- A marked prompt that takes the staged request runs under its user's grants.
+- Any other marked prompt runs with every tool denied, and its context has a
+  `GUARDED TURN:` line. Another user's request stays staged; a malformed record
+  is removed.
+- When the limits cannot be written, there is no users directory, or the hook
+  input cannot be read, a marked prompt is blocked (`decision: block`).
+- Only an owner prompt ends the limits: a prompt that is not empty, not marked
+  and not automated (`[poll`, `[heartbeat`, `[handback`, `[relay`, `[mcp`,
+  `[cross-session`, `[tm-`, the self-clear resume, the daily reconcile), that
+  does not start with `<` or `/`, and that no program typed: a peer session's
+  message, a heartbeat, a relay of the Architect's, hook feedback and the other
+  starts in `hooks/machine_sent.rs`. A voice relay (`[... via Codex]`) and a
+  dashboard chat post are the owner's. A prompt sent while the staged record is
+  malformed does not end them either.
+- An unmarked prompt that meets an unusable record may be a secondary user's.
+  Live limits stay; with none, every tool is denied for that prompt, and stderr
+  says why. The record is removed, so the next owner prompt works normally. A
+  directory named `pending.json` stays: `cancel` removes an empty one; one that is
+  not empty must be removed by hand in a terminal.
+- The hook waits at most 1 s for the lock that `begin` and `cancel` take, and
+  the Architect's live settings stop the hook after 10 s. If the lock stays held, the staged request's
+  prompt is blocked with every tool denied. An owner prompt never waits when
+  nothing is staged or a good request is; over an unusable record it runs with
+  the live limits, or with every tool denied.
+
+In a PM session the write tools cannot change `registry.json`, `current.json` or
+`pending.json` in the users directory. **This does not cover `Bash`:** a shell
+command can still write or remove these files.
+
+The limits need the hook to run: a hook process that dies before its first write
+leaves the turn as the turn before it was.
+
+`begin` stages one request in `pending.json` and prints the prompt to submit for
+it, as one line: the marker `[SECONDARY USER <name> via <channel> req <id>]`, then
+the text with each whitespace run as one space and control and invisible format
+characters removed. It exits 1, with nothing staged and nothing to submit, for a
+user or channel that does not match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, a text
+that is then empty, a request id that is not printable ASCII without spaces
+or `]`, while another request is staged, and when the line cannot be printed. If
+stderr then says that the request may still be staged, run `cancel`.
+The Python script's `begin` printed nothing.
+
+`cancel` removes `pending.json`: a request whose prompt never came, a record that
+nothing can use, or an empty directory in its place. Exit 0 says what was
+removed; exit 3 means that nothing is staged; exit 1 means that it could not be
+removed, as for a directory that is not empty. `begin` then works again. A turn
+that is already running keeps its limits. The line that `begin` printed for the
+cancelled request still gets no tools if it arrives late.
+
+**Limit of `cancel`:** the guard does not remember the cancelled text. If a
+sender submits that text without the marker after the cancel, it counts as the
+owner's message and runs with every tool. This stays so until every sender
+submits the line that `begin` prints ([#13886](https://github.com/bobmatnyc/trusty-tools/issues/13886), criterion 7).
+The same holds when a prompt removes an unusable record: a raw line sent later
+counts as the owner's too.
+
+**A sender must submit that line unchanged, and nothing when `begin` fails.** The
+marker identifies the message, so the line is still matched to its request, and is
+never the owner's, when the text after the marker is cut short, re-wrapped or
+Unicode-normalised on the way. The request waits, with no age limit, for a prompt
+with its marker at the start of a line, or that has no marker and whose whole
+text is the staged text. A prompt whose marker has another user, channel or id,
+or lacks one, or that has two different markers, leaves the request staged and is
+not the owner's.
+
+The guard cannot recognise a sender that ignores the line: a message submitted
+without the marker, or with its first characters cut off, is known only by a text
+equal to the staged one apart from whitespace. With any other change it cannot be
+told from an owner prompt.
 `tests/secondary_parity.rs` replays the Python goldens;
-`tests/secondary_fail_closed.rs` covers each write failing.
+`tests/secondary_fail_closed.rs` covers each write failing;
+`tests/secondary_marked_limits.rs` covers the limits of a marked prompt;
+`tests/secondary_match_cancel.rs` covers the request match and `cancel`.
 
 ## Project lifecycle (`lifecycle`, `trusty-architect-project-lifecycle`)
 
@@ -295,12 +385,18 @@ Departures from the Python:
   only a digest record logged after the clear counts. The script compares
   the minute-resolution log stamp with the clear's second-resolution stamp
   as strings, so the checkpoint's record in the same minute passed.
+- Gate 7 (rate limit) counts every live row that reached the `/clear` step,
+  whatever its exit code; the script counts only exit 0, so a cycle that
+  keeps failing after `/clear` is never limited (#13289). A row that stopped
+  earlier (step `start`, `gates`, `snapshot`, `checkpoint` or `regate`) is
+  not counted.
 - Each silent fallback warns once (`ctx-cycle: warning: ...`): an
   unreadable `ctx-cycle.jsonl`, IL log or transcript, and lines that are
   not JSON objects. The ctx-watch readers warn as in ctx-watch.
 - A crash (a schedule entry with no project, a write that fails) is one
-  `ctx-cycle: <Class>: <text>` line, exit 1, with no row; the script prints
-  a traceback.
+  `ctx-cycle: <Class>: <text>` line, exit 1; the script prints a traceback.
+  It leaves no row, except for a live cycle that reached the `/clear` step:
+  its row has exit 1, so gate 7 counts that clear (#13289).
 - A tmux read that exits non-zero names its exit code, not tmux's stderr;
   a capture that is not UTF-8 is read lossily (the script crashes).
 - With no variable and no checkout, a default path refuses the run (exit 1);
@@ -612,16 +708,134 @@ No network listener.
 
 ```text
 trusty-architect-mcp serve                      # JSON-RPC 2.0, one object per line, on stdio
-trusty-architect-mcp reply <id> <text> [--force]
+trusty-architect-mcp reply <id> <text> [--force] [--done <task id>] [--task <task id>] [--pointer]
 trusty-architect-mcp show <id>
 trusty-architect-mcp list [--unread] [--kind KIND] [--older-than MIN]
 trusty-architect-mcp ack <id> [<id> ...] --note NOTE
+trusty-architect-mcp owner <task id>
+trusty-architect-mcp handoff <task id> <thread id> --generation <current generation>
+trusty-architect-mcp import <task id> <thread id> --since <date or time>
+trusty-architect-mcp run-check <task id> --thread <thread id> --due <planned time>
+trusty-architect-mcp run-clear <missed run id>
+trusty-architect-mcp redirect <id> <thread id> --reference <text>
 ```
 
 - Tools: `architect_send` (one line in `inbox/pm-messages.jsonl`, the full
   body in `inbox/mcp-messages.jsonl`), `architect_status` (the IL digest and
   the dashboard summary, capped at 8 KB) and `architect_get_reply` (rows of
   `inbox/mcp-replies.jsonl`, polled every 2 s up to `wait_seconds`, max 120).
+- Codex records (#14516): a send whose call carries `_meta.threadId` adds
+  `{id, thread}` to `inbox/codex-threads.jsonl`, with or without
+  `inbox/codex-push.on` and whatever the sender calls itself. When that fails, or
+  the id is no uuid, the message is stored and the answer to the send says that
+  replies to it are held. Each `architect_get_reply` that delivered
+  replies adds `{id, replies}` to `inbox/codex-acks.jsonl`. A failed record is
+  one stderr line. The server never queues anything into a Codex thread.
+- `architect_get_reply` with `ack: "<event id>"` adds `{id, event}` to
+  `inbox/codex-acks.jsonl` and answers without the reply text. An event id that
+  is not a stored reply to that message is refused and not recorded.
+- Who gets a reply (#14516): the thread that asked, always. Its origin is the one
+  thread the server recorded for the message in `inbox/codex-threads.jsonl`; a row
+  with a `ts` was linked by hand and is no origin. A claim, release, handoff or
+  import of the task changes nothing about it, and nobody gets a copy.
+  - The only exception is the owner's explicit redirect, for one message.
+    `redirect <id> <thread id> --reference <text>` appends `{id, thread, reference,
+    ts}` to `inbox/codex-redirects.jsonl`; the newest row of a message counts. From
+    then on only the target gets its replies, and what was sent before is not sent
+    again. It is a command of the Architect and no tool of the server. A missing
+    reference, a message without one recorded origin and a thread the server has not
+    recorded are refused.
+  - The program checks that the reference is one line of text and keeps it. It does
+    not verify that the owner spoke; the Architect checks the reference.
+  - Send, repeat, fetch and ack check this again. With no origin, two of them, one
+    by hand only, or a row in either file that cannot be read, the reply is stored
+    and nothing is sent: the output says `not sent: held, <why>`.
+  - The switch decides about pushing alone: without `inbox/codex-push.on` the
+    output says so, and the thread on record can fetch the reply.
+  - `architect_get_reply` answers and acks only for the thread that gets the
+    replies, by the call's `_meta.threadId`. A call without a thread id reads only
+    messages without a recorded thread. A Codex thread cannot read the answer to a
+    message whose thread is not on record, such as one that an older build stored
+    while the switch was off; the reply stays stored and is shown as held.
+- Codex wake (#14516): every `reply` is stored first, then sent once to the one
+  Codex thread that gets the replies to the message, with `codex queue` (20 s bound;
+  `CODEX_PUSH_CMD` replaces the default `/opt/homebrew/bin/codex`). It needs
+  `inbox/codex-push.on`. The `codex wake:` output line says what was sent, or
+  why nothing was: no thread, two threads, the switch off, a failure. With the
+  switch off, a sender not named `codex*`, no thread on record and no Codex option,
+  there is no such line.
+- Tasks (#14516): `reply` with `--task` or `--done` adds `{id, thread, task, ts}`
+  to `inbox/codex-tasks.jsonl` after the reply is stored and before it is sent.
+  A row that cannot be written is a `codex task:` output line; the same command
+  again adds it. No row is changed or removed.
+- Linked messages share a thread and a task on record. A text that may have
+  reached the thread under one of them is not queued for another: the reply is
+  stored, so a fetch gets it, and the output says `closed`. A first send that
+  never started does not count. When the task record cannot be read and another
+  message of the thread carried the same text, nothing is queued until the
+  record is repaired.
+- Owed replies: the hook block (`trusty-architect-inbox inject`) lists, for each
+  thread and task on record, the `reply` command still owed after the newest PM
+  report with a mark: `Task: <id> | done`, `| failed` or `| blocked`, the id
+  exactly as recorded. After the state word stands the line end, a full stop that
+  ends the line, a colon and any text (`| done: what was done`), or the next
+  `Task:`. Nothing else is a mark: not `| done so far`, not a progress line with
+  a `| pct:` under 100. The message kind does not count. On a standing task a PM
+  writes no mark, or `| standing | done`, which is none. A reply clears a
+  message when its time is later than the report's (whole seconds); an ack does
+  not. A file or row that cannot be read is a line of its own in the block.
+- The message holds the text in full, every line quoted with `> `, between a
+  head line with the event id and an end line that asks for the `ack`. A pointer
+  without any of the text goes instead when the text has over 2,000 characters,
+  may hold a secret (`looks_secret`, `secret_shape`, a `Bearer` or `Basic` token,
+  a value on a name such as `"password"` or `AWS_SECRET_ACCESS_KEY`), holds
+  `$name` or a markdown link, or holds a control character (tab included), an
+  invisible or a text-direction character; or with `--pointer`.
+- The event id is `<message id>-<n>`, the reply being the `n`th stored for that
+  message. It is claimed in `inbox/codex-outbox.json`, under
+  `inbox/codex-push.lock`, before the command runs. Only a command that could
+  not be started allows one more attempt; a non-zero exit, a timeout or a crash
+  after the claim allows none, so a message can be lost but not doubled. If a
+  crash came before the claim, the same command again sends it. One text to one
+  message is one event: with `--force` a repeat is stored again but not sent
+  again, while another text is an event of its own. The Python sender's `tick`
+  must stay off. A malformed outbox refuses the wake. The exit code reports the reply, not the wake.
+- Older claims stay valid. A `<message id>-<n>` row of the Python sender stops
+  that event in every state. A `done:<task>:<thread>` row stops the replies to
+  its message that were stored no later than the claim, unless its state is
+  `failed`; it stops no later reply.
+- One owner (#14516): who owns a task says who does the work, never who gets a
+  reply. `inbox/codex-owners.json` maps a task id to `{thread,
+  generation, since, earlier}`; `earlier` lists the former owners with
+  `generation`, `since` and `until`. The file is replaced whole under
+  `inbox/codex-push.lock`, so a crash leaves the old record or the new one, and
+  nothing removes an entry. A record that cannot be read or understood is an
+  error, exit 1, never "no owner".
+  - `owner` and the tool `architect_task_owner` print `<task>: owner <thread>,
+    generation <n>, since <start>` or `<task>: no owner`, exit 0.
+  - The tool `architect_claim_task` claims for the thread in the call's
+    `_meta.threadId`. The first claim gets generation 1; the owner gets the same
+    answer again; another thread is refused.
+  - The tool `architect_release_task` lets the owner, and only it, give its task
+    up; it needs the current generation, and the same call again changes nothing.
+    The entry stays with `thread` null and the last generation used, and `owner`
+    prints `<task>: no owner, given up at generation <n>, since <time>`. A claim or
+    `handoff` with that generation gives the task its next owner, at the next
+    generation. No task moves because its owner is silent.
+  - `handoff` moves a task to another thread at the next generation. The
+    generation given is the one the task has now, so the same command again
+    moves nothing. It is no tool of the server, nor is `import`, which records
+    an assignment kept by hand at generation 1 when no owner is on record.
+  - Only a thread with a row of the server in `inbox/codex-threads.jsonl` can
+    own a task; a row linked by hand does not count.
+  - `handoff` says in its output that every reply still goes to the thread that
+    asked. The generation counts for claim, release and handoff only.
+- Missed runs (#14516): `run-check` ends with exit 0 only when the thread owns the
+  task. Else it ends with exit 1 and a message on stderr and adds `{id, task,
+  due, thread, reason, ts}` to `inbox/codex-missed-runs.jsonl`, once for each
+  task, planned time and thread. The hook block shows each until `run-clear`.
+- Task ids are `zz-T0x@0101` or `T93`, matched exactly. A ledger id without its
+  stamp is refused before anything is written, because ledger ids are reused.
 - The checkout is `ARCHITECT_PROJECT_DIR`, else the nearest `ARCHITECT.md` at
   or above the working directory; the inbox is `ARCHITECT_INBOX_DIR`, else
   `SUPERVISOR_INBOX_DIR`, else `<checkout>/inbox`. `DATG_CMD` and
@@ -636,7 +850,10 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
 - `reply` writes a second reply to the same id as a follow-up; the same
   text again (stripped) writes nothing and exits 0, unless `--force` (#13503).
 - Parity: `tests/replay_architect_mcp.rs` replays 53 recordings of the frozen
-  script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included.
+  script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included;
+  the reply-read rows in `serve-get-reply`, `ack` in the tool list, and
+  `--done`, `--task` and `--pointer` in the `reply` usage are the port's own
+  (#14516).
 - Departures: a run that ends in a Python traceback (an unhashable tool name
   or kind, a non-object `params` on `tools/call`, a `wait_seconds` past the
   float range, stdin that is not UTF-8, a broken stdout) prints the
@@ -967,6 +1184,54 @@ their own errors: only their stderr file shows those.
 Each shadow record in `inbox/shadow-wakes.jsonl` carries `band_load15`
 (`<load15>/<cores>`, one decimal as the band display prints it) when its
 cycle raised a `band` row, so a later window can prove band rows.
+
+## Merge-to-check job (`merge_check`, `trusty-architect-sched merge-check`)
+
+A daily builtin job (#14154). It gives every open `status:merged` issue one
+ledger task, `verify <owner>/<repo>#N`, that stays until the issue's check is
+proven. It reads GitHub and never writes to it.
+
+One key in `local/meta/registry.json` turns it on:
+
+```json
+"merge_check": {"mode": "on"}
+```
+
+| Key | Values |
+|---|---|
+| `mode` | `off` (default), `report` (print what a run would add, close and alert; write nothing), `on` |
+| `repos` | `<owner>/<repo>` slugs; empty means the `repos` of `local/architect.json` |
+
+`trusty-architect-sched merge-check --root <architect>` runs it by hand in the
+configured mode. Run `report` first: the first run lists the whole backlog.
+
+- **Tasks.** The key is the issue reference in the title. The job looks for it
+  in `state.json`, `parked.json` and every archive file before it adds a task.
+  A task goes to the session of the issue's `ws/` label, else the Architect.
+- **Closing.** The job closes a task when the issue is closed as completed and
+  the closing comments prove each acceptance criterion. End the comment with
+  one row per criterion: `- AC<N>: pass, <references>`. The row may also start
+  with the criterion's whole text, or follow a `>` quote of it. After the pass
+  word (`pass`, `passed`, `met` or `verified`) only references may stand:
+  `#12`, `PR 12`, `run 991`, a commit or an `https` link. Put limits and other
+  prose before the rows. Any other text in or after the rows keeps
+  the task, listed as "closed without evidence". A later comment with any other
+  text withdraws the passes of earlier comments, so it must carry every row.
+- **Criteria.** The issue body needs one flat `Acceptance criteria` list of
+  items with four words or more. A list that may go on in another form (a
+  subheading, a table, prose, a nested list) goes to a person.
+- **Reopening.** An issue reopened after its task closed gets a live task
+  again under the same key. Evidence from before the reopening does not count.
+  A task that a person closed under an open issue is named once, not added.
+- **Alert.** At most one list alert a day, kind `meta_miss`, fingerprint
+  `merge-check`. It names new issues, tasks open 7 days (30 with a named
+  blocker) and issues closed without evidence. The whole list is in
+  `local/meta/merge-check-list.md`. A blocker is named in the task field
+  `blocker` or `waiting_on`, or as `blocked by <what>` in its notes.
+- **Failure.** A failed or partial read changes nothing for that repository.
+  Any failure exits 1 and raises one `merge-check-failed` alert a day. The next
+  daily run tries again.
+- **Requests.** At most 165 a run; an unchanged backlog of 180 issues costs 3.
 
 ## License
 

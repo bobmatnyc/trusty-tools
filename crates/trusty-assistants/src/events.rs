@@ -673,7 +673,7 @@ mod tests {
     fn slack_message_received_round_trips() {
         let ev = Event::SlackMessageReceived {
             channel: "C0123ABC".into(),
-            user_display: "Masa".into(),
+            user_display: "Dana".into(),
             text: "what's the deploy status?".into(),
             tier: "all".into(),
         };
@@ -691,7 +691,7 @@ mod tests {
                 tier,
             } => {
                 assert_eq!(channel, "C0123ABC");
-                assert_eq!(user_display, "Masa");
+                assert_eq!(user_display, "Dana");
                 assert_eq!(text, "what's the deploy status?");
                 assert_eq!(tier, "all");
             }

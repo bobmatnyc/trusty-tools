@@ -24,10 +24,15 @@
 #     deploy     the commit's files copied, not the dirty working tree; a
 #                stale file deleted; test_*.py and __pycache__ not copied;
 #                .run/, __pycache__/, SOURCE_SHA backups and other *.bak-*
-#                files kept; SOURCE_SHA is the sha and a newline; kickstart
-#                called once with -k gui/<uid>/com.bobmatnyc.ta-chat; every
+#                files kept; SOURCE_SHA is the sha and a newline; every
 #                tree design_assets.served_trees() names is refreshed and its
 #                stale file deleted (#13227)
+#     restart    (#14797) the stub reports a pid through `launchctl print`:
+#                running -> kill TERM, then kickstart (no -k), new pid named;
+#                hung (pid stays) -> HUNG pid=<pid>, exit 1, no kickstart;
+#                KeepAlive restart during the wait -> no kickstart, new pid
+#                named; not running -> kickstart only; the script holds no
+#                kickstart -k, kill -9, KILL or bootout
 #     no-restart SOURCE_SHA written, launchctl not called
 #     cleanup    no deploy-ta-chat.* temp dir left
 #
@@ -116,21 +121,49 @@ seed_dest() {
 STUB="$T/bin"
 mkdir -p "$STUB"
 CALLS="$T/launchctl.calls"
+PIDF="$T/launchctl.pid"     # the job's pid; empty when not running
+SCENF="$T/launchctl.scen"   # what `kill TERM` does: stop, hung or keepalive
+PRINTN="$T/launchctl.printn" # print calls so far
+FAILF="$T/launchctl.fail"   # PRINT_FAIL as N:CODE, or empty
+# #14797: a stub launchd: print reports the pid; kill and kickstart change it.
 cat > "$STUB/launchctl" <<EOF
 #!/bin/sh
 echo "\$*" >> "$CALLS"
+case "\$1" in
+  print) n=\$(( \$(cat "$PRINTN" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$PRINTN"
+         # PRINT_FAIL N:CODE: the Nth print exits CODE (113 is launchd's not-found).
+         if [ "\$n" = "\$(cut -d: -f1 "$FAILF")" ]; then echo "stub print failure" >&2; exit "\$(cut -d: -f2 "$FAILF")"; fi
+         p="\$(cat "$PIDF" 2>/dev/null)"
+         if [ -n "\$p" ]; then printf '\tpid = %s\n\tstate = running\n' "\$p"; else printf '\tstate = not running\n'; fi ;;
+  kill) case "\$(cat "$SCENF")" in
+          stop) : > "$PIDF" ;;
+          keepalive) echo 2002 > "$PIDF" ;;
+        esac ;;
+  kickstart) echo 3003 > "$PIDF" ;;
+esac
+exit 0
 EOF
 chmod +x "$STUB/launchctl"
 mkdir -p "$T/tmp"
 
 # run NAME ARGS...: the deploy script's output to $T/NAME.out; sets RC.
+# The stub job starts as OLD_PID (empty: not running) and acts as SCENARIO.
+OLD_PID=1001
+SCENARIO=stop
+PRINT_FAIL=""
 run() {
   local name="$1"
   shift
   rm -f "$CALLS"
+  printf '%s\n' "$OLD_PID" > "$PIDF"
+  printf '%s\n' "$SCENARIO" > "$SCENF"
+  printf '%s\n' "$PRINT_FAIL" > "$FAILF"
+  rm -f "$PRINTN"
   (PATH="$STUB:$PATH" TMPDIR="$T/tmp" bash "$DEPLOY" "$@") > "$T/$name.out" 2>&1 && RC=0 || RC=$?
 }
 calls() { if [ -f "$CALLS" ]; then wc -l < "$CALLS" | tr -d ' '; else echo 0; fi; }
+# actions: the launchctl calls that change the job, `;`-joined (print omitted).
+actions() { if [ -f "$CALLS" ]; then grep -v '^print ' "$CALLS" | tr '\n' ';'; fi; }
 listing() { (cd "$ROOTD" && find . -type f | sort | xargs cksum); }
 
 # ── usage ────────────────────────────────────────────────────────────────
@@ -180,7 +213,8 @@ run dry --git-rev "$SHA" --repo "$REPO" --dest "$DEST" --dry-run
 expect_eq "dry-run: exits 0" "$RC" 0
 expect_eq "dry-run: the destination is unchanged" "$(listing)" "$BEFORE"
 expect_eq "dry-run: launchctl not called" "$(calls)" 0
-if grep -q 'stale.py' "$T/dry.out" && grep -q "would run: launchctl kickstart -k" "$T/dry.out"; then
+if grep -q 'stale.py' "$T/dry.out" && grep -q "would run: launchctl kill TERM gui/" "$T/dry.out" \
+  && grep -q "would run: launchctl kickstart gui/" "$T/dry.out"; then
   pass "dry-run: prints the rsync plan and the restart"
 else
   fail "dry-run: prints the rsync plan and the restart" "$(cat "$T/dry.out")"
@@ -206,11 +240,60 @@ expect_file "deploy: a nested *.bak-* kept" "$DEST/static/index.html.bak-2026120
 expect_eq "deploy: SOURCE_SHA is the sha" "$(cat "$DEST/SOURCE_SHA")" "$SHA"
 expect_eq "deploy: SOURCE_SHA is 41 bytes (sha and newline)" "$(wc -c < "$DEST/SOURCE_SHA" | tr -d ' ')" 41
 expect_gone "deploy: no SOURCE_SHA temp file left" "$DEST/.SOURCE_SHA.tmp"
-expect_eq "deploy: kickstart called once" "$(cat "$CALLS" 2>/dev/null)" "kickstart -k gui/$(id -u)/com.bobmatnyc.ta-chat"
 while IFS= read -r tree; do
   expect_eq "deploy: served tree $tree refreshed" "$(cat "$ROOTD/$tree/asset.txt")" "asset v1"
   expect_gone "deploy: a stale file in $tree is deleted" "$ROOTD/$tree/stale.txt"
 done <<< "$SERVED"
+
+# ── restart (#14797) ─────────────────────────────────────────────────────
+J="gui/$(id -u)/com.bobmatnyc.ta-chat"
+expect_eq "restart: a running job gets TERM, then kickstart without -k" "$(actions)" "kill TERM $J;kickstart $J;"
+expect_eq "restart: names the new pid" "$(grep -c 'pid 1001 -> 3003' "$T/deploy.out")" 1
+seed_dest
+SCENARIO=hung
+TA_CHAT_STOP_WAIT_SECS=1 run hung --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
+expect_eq "restart: a hung pid exits 1" "$RC" 1
+expect_eq "restart: a hung pid prints HUNG pid=<pid>" "$(grep -c '^HUNG pid=1001$' "$T/hung.out")" 1
+expect_eq "restart: a hung pid gets no further signal and no kickstart" "$(actions)" "kill TERM $J;"
+seed_dest
+SCENARIO=keepalive
+run keepalive --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
+expect_eq "restart: a KeepAlive restart exits 0" "$RC" 0
+expect_eq "restart: a KeepAlive restart needs no kickstart" "$(actions)" "kill TERM $J;"
+expect_eq "restart: a KeepAlive restart names the new pid" "$(grep -c 'pid 1001 -> 2002' "$T/keepalive.out")" 1
+seed_dest
+SCENARIO=stop
+OLD_PID=""
+run notrunning --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
+expect_eq "restart: a job not running exits 0" "$RC" 0
+expect_eq "restart: a job not running gets kickstart only" "$(actions)" "kickstart $J;"
+OLD_PID=1001
+# A failed print is an error, never "not running"; only exit 113 (not found) is.
+seed_dest
+PRINT_FAIL=1:1
+run pfail1 --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
+expect_eq "restart: a print failing before TERM exits 1" "$RC" 1
+expect_eq "restart: a print failing before TERM sends nothing" "$(actions)" ""
+expect_eq "restart: a print failing before TERM names it" "$(grep -c 'launchctl print' "$T/pfail1.out")" 1
+seed_dest
+PRINT_FAIL=2:1
+run pfail2 --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
+expect_eq "restart: a print failing in the wait exits 1" "$RC" 1
+expect_eq "restart: a print failing in the wait sends no kickstart" "$(actions)" "kill TERM $J;"
+seed_dest
+PRINT_FAIL=3:1
+run pfail3 --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
+expect_eq "restart: a print failing after kickstart exits 1" "$RC" 1
+expect_eq "restart: a print failing after kickstart reports no restart" "$(grep -c '^restarted' "$T/pfail3.out")" 0
+expect_eq "restart: a print failing after kickstart sends nothing more" "$(actions)" "kill TERM $J;kickstart $J;"
+seed_dest
+PRINT_FAIL=1:113
+run notfound --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
+expect_eq "restart: a job not found (exit 113) exits 0" "$RC" 0
+expect_eq "restart: a job not found gets kickstart only" "$(actions)" "kickstart $J;"
+PRINT_FAIL=""
+HITS="$(grep -nE -e 'kickstart[[:space:]]+-k' -e 'kill[[:space:]]+-9' -e 'bootout' -e '(^|[^A-Za-z])KILL([^A-Za-z]|$)' "$DEPLOY" || true)"
+expect_eq "restart: the script holds no kickstart -k, kill -9, KILL or bootout" "$HITS" ""
 
 # ── no restart ───────────────────────────────────────────────────────────
 seed_dest

@@ -37,7 +37,7 @@ crate's label before #11632 renamed the crate; older issues still carry it),
 `trusty-code-tui`, `trusty-common`, `trusty-computer`, `trusty-console`, `trusty-controller`,
 `trusty-crate-contracts`, `trusty-embedderd`,
 `trusty-embedderd-py`, `trusty-events`, `trusty-gworkspace`, `trusty-installer`,
-`trusty-mcp`, `trusty-memory`, `trusty-mpm`, `trusty-okf`, `trusty-review`,
+`trusty-markdown`, `trusty-mcp`, `trusty-memory`, `trusty-mpm`, `trusty-okf`, `trusty-review`,
 `trusty-progress`, `trusty-publish-guard`, `trusty-search`, `trusty-secrets`, `trusty-sld-lint`,
 `trusty-summarizer`, `trusty-websearch`, `tc-services`, `cto-assistant`.
 
@@ -85,8 +85,8 @@ Live titles, as of generation:
   `Backlog · embedderd`, `Backlog · installer`, `Backlog · mcp`,
   `Backlog · memory (triaged)`, `Backlog · mpm/core`, `Backlog · search`,
   `Backlog · tc-services`.
-- Version milestones: `trusty-mpm 2.0.0`, `trusty-mpm 2.1.0`,
-  `trusty-mpm 2.1.0 · cleanup`, `trusty-mpm 2.2.0`, `trusty-mpm 2.3.0`,
+- Version milestones: `trusty-mpm 2.0.0`,
+  `trusty-mpm 2.2.0`, `trusty-mpm 2.3.0`,
   `trusty-mpm 2.4.0`.
 - Epic milestones: `Issue management` (#94) — issue-management work and its
   follow-ups; `Instructional content` (#95).
@@ -122,7 +122,7 @@ milestone, so a workstream parked there evicts the real slot.
 
 ## Release milestones (odd = bugfix, even = feature)
 
-**trusty-mpm minor versions:** odd minors carry bug fixes and even minors carry features. 2.1.0 and 2.3.0 are bug-fix releases; 2.2.0 (compression) and 2.4.0 are feature releases. The rule covers the minor versions of trusty-mpm only: it does not govern patch numbers or the release lines of other crates. The patch-number rules below stay as they are.
+**trusty-mpm minor versions:** odd minors carry bug fixes and even minors carry features. 2.3.0 is a bug-fix release; 2.2.0 (compression) and 2.4.0 are feature releases. The number 2.1.0 is skipped. The rule covers the minor versions of trusty-mpm only: it does not govern patch numbers or the release lines of other crates. The patch-number rules below stay as they are.
 
 Each crate maintains two types of patch-release milestones (owner convention 2026-09-24):
 
@@ -190,7 +190,7 @@ at migration and deleted after one release soak.
 |---|---|---|---|
 | Backlog | Issue created | auto-add workflow, ticketing agent | none |
 | Groomed | Selected for work | ticketing agent, on PM instruction | selecting session in a comment |
-| In development | Engineer session claimed it | PM at dispatch | claim comment, session and date |
+| In development | Engineer session claimed it | PM at dispatch | claim comment: session, short id and date |
 | Development complete | PR open, `Refs #N` | `tm pr open` | PR link |
 | Merged | PR squash-merged | version-control, after a `MERGED` read | squash SHA, main CI run |
 | Deployed | Runs in an installed binary | live-verifying session | what was run, what it printed |
@@ -237,7 +237,7 @@ component and priority labels stay. Target commands: `tm issue transition N <Sta
 
 | Event | Comment posted | It carries |
 |---|---|---|
-| In development (claim at dispatch) | yes | `Claimed by session <name>, <YYYY-MM-DD> — <what is in flight>.` |
+| In development (claim at dispatch) | yes | The claim line in ["Issue ownership"](content/skills/tm-ticketing.md#issue-ownership) |
 | Development complete | yes | The PR link |
 | Merged | yes | The squash SHA, and the post-merge CI run on main |
 | Deployed | yes | What was run against the installed binary and what it printed |
@@ -285,9 +285,8 @@ Every issue body and every comment ends with the attribution line below.
 | `coverage` | every open issue belongs to an epic or to a `Backlog · <area>` milestone |
 
 **Claim reclaim.** Another session takes a claimed issue only when the claim is
-provably stale: the named session is gone AND nothing referencing the issue —
-branch push, PR, comment — has moved since the claim. Either alone is not
-enough.
+provably stale. What stale means, and the check before every claim, start,
+resume and push: ["Issue ownership"](content/skills/tm-ticketing.md#issue-ownership).
 
 ## Epics — trackers and phase issues
 

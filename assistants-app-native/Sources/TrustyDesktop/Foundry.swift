@@ -4,6 +4,8 @@ import SwiftUI
 struct ChatColumn: Layout {
     let referenceWidth: CGFloat
     var minimumInset: CGFloat = 0
+    /// No side margins at any width.
+    static let full = ChatColumn(referenceWidth: .greatestFiniteMagnitude)
 
     func contentWidth(in width: CGFloat) -> CGFloat {
         let inset = max(minimumInset, (width - referenceWidth) / 4)
@@ -52,20 +54,6 @@ enum Foundry {
                            blue: CGFloat(rgb & 255) / 255, alpha: 1)
         })
         #endif
-    }
-}
-
-
-struct ReplyWork: View {
-    let message: Message
-
-    var body: some View {
-        let details = message.steps.compactMap(\.activityDetail)
-        if !details.isEmpty {
-            let elapsed = message.workedMS.map { "Worked for " + TurnStep.duration($0) }
-            let count = String(details.count) + (details.count == 1 ? " step" : " steps")
-            ActivityRow(title: [elapsed, count].compactMap { $0 }.joined(separator: " · "), details: details)
-        }
     }
 }
 

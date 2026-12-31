@@ -1,0 +1,14 @@
+diff --git a/web/src/cache.ts b/web/src/cache.ts
+--- a/web/src/cache.ts
++++ b/web/src/cache.ts
+@@ -1,3 +1,12 @@
+ export class Cache {
+   private inner = new Map<string, string>();
++
++  load(text: string): void {
++    const names = text.split("\n").map((l) => l.toString());
++    for (const n of names) {
++      this.inner.set(n, n);
++    }
++  }
+ }

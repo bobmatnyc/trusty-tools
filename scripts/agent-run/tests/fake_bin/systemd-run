@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Stand-in for `systemd-run --user --scope`: a folder with cgroup.procs, kept up to date from the process tree (#14589).
+
+A process stays a member when it gets a new session or its parent dies, as in a real scope. Limits are not enforced.
+Test: `tests.test_flow`.
+"""
+
+import os
+import subprocess
+import sys
+import time
+
+
+def table():
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True, text=True).stdout
+    rows = [x.split() for x in out.splitlines()]
+    return {int(r[0]): int(r[1]) for r in rows if len(r) == 3 and not r[2].startswith("Z")}
+
+
+def track(root, folder):
+    members = {root}
+    while True:
+        rows = table()
+        members = {p for p in members if p in rows}
+        while more := {p for p, parent in rows.items() if parent in members} - members:
+            members |= more
+        with open(f"{folder}/part", "w") as f:
+            f.write("".join(f"{p}\n" for p in members))
+        os.replace(f"{folder}/part", f"{folder}/cgroup.procs")
+        if not members:
+            break
+        time.sleep(0.03)
+    os.unlink(f"{folder}/cgroup.procs")
+    os.rmdir(folder)
+
+
+def main():
+    words = sys.argv[1:]
+    unit = next(w for w in words if w.startswith("--unit=")).split("=", 1)[1]
+    command = words[words.index("/usr/bin/env"):]
+    folder = os.path.join(os.environ["AGENT_RUN_CGROUP_ROOT"], unit)
+    os.mkdir(folder)
+    root = os.getpid()
+    with open(f"{folder}/cgroup.procs", "w") as f:
+        f.write(f"{root}\n")
+    if os.fork() == 0:
+        os.setsid()
+        if os.fork():
+            os._exit(0)
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        track(root, folder)
+        os._exit(0)
+    os.wait()
+    os.execv(command[0], command)
+
+
+main()

@@ -241,6 +241,66 @@ fn r2_discarding_work_counts_only_in_a_main_checkout() {
     }
 }
 
+/// A bare repository on branch `feat` whose `origin` is `x/y`.
+fn bare_repo(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    let origin = "https://github.com/x/y";
+    for args in [
+        vec!["init", "-q", "--bare", "-b", "feat"],
+        vec!["--git-dir=.", "remote", "add", "origin", origin],
+    ] {
+        let ok = Command::new("git").arg("-C").arg(dir).args(&args).status();
+        assert!(ok.unwrap().success(), "{args:?}");
+    }
+}
+
+/// Git reads nothing from a bare repository it finds only by its directory;
+/// the rules must not take that for "no repository".
+#[test]
+fn r2_and_r3_flag_what_git_did_not_read_in_a_bare_directory() {
+    let h = home();
+    let session = h.path().join("session");
+    git_repo(&session, "git@github.com:Owner/Repo.git");
+    let bare = h.path().join("bare");
+    bare_repo(&bare);
+    let plain = h.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let judge = |cwd: &Path, cmd: &str| {
+        let env = GuardEnv {
+            project_dir: Some(session.clone()),
+            ..env_in(h.path(), cwd)
+        };
+        bash(cmd, &env)
+    };
+    for (cmd, want) in [
+        ("git checkout -- notes.md", "R2"),
+        ("git restore notes.md", "R2"),
+        // The branch is `feat`: a hit only because git did not read it.
+        ("git push --force origin", "R2"),
+        ("git push origin HEAD:feat", "R3"),
+    ] {
+        assert_eq!(judge(&bare, cmd), Some(want), "bare: {cmd}");
+        assert_eq!(judge(&plain, cmd), None, "no repository: {cmd}");
+        let missing = h.path().join("missing");
+        assert_eq!(judge(&missing, cmd), None, "no directory: {cmd}");
+    }
+}
+
+/// Accepted: R3 only logs, and the session's own repository is not known.
+#[test]
+fn r3_logs_every_push_of_a_session_whose_project_is_bare() {
+    let h = home();
+    let bare = h.path().join("bare");
+    bare_repo(&bare);
+    let checkout = h.path().join("checkout");
+    git_repo(&checkout, "https://github.com/x/y");
+    let env = GuardEnv {
+        project_dir: Some(bare),
+        ..env_in(h.path(), &checkout)
+    };
+    assert_eq!(bash("git push origin feat", &env), Some("R3"));
+}
+
 #[test]
 fn r3_flags_a_push_to_another_repo() {
     let h = home();

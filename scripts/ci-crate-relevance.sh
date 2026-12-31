@@ -70,6 +70,7 @@
 # rather than abort the script with no verdict written.
 set -uo pipefail
 
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "." || exit 2 # #14249
 CRATE="${1:-}"
 
 TMPDIR_SELF=""

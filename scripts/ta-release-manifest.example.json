@@ -1,0 +1,34 @@
+{
+  "_comment": "Example for scripts/ta-release-to-host.py; every path is a placeholder. Labels to restart are --label flags. install paths are absolute paths on the production host. A binary or .app needs version (an .app may give git_sha, read from TrustySourceCommit); a source folder needs git_sha, matched against its SOURCE_SHA file. health is an optional command run on the host after the restart. role.ta is asked `plan role --json` first; else the script reads plan-host-role in the ta data dir (prod or dev). role.data_dir is the host's TRUSTY_DATA_DIR_OVERRIDE base, only when it sets one. A label not under labels restarts with kickstart -k; restart bootstrap does bootout, waits up to bootout_wait seconds, then bootstraps plist.",
+  "role": {
+    "ta": "/opt/example/bin/ta"
+  },
+  "labels": {
+    "com.example.plan-runner": {
+      "restart": "bootstrap",
+      "plist": "/opt/example/Library/LaunchAgents/com.example.plan-runner.plist",
+      "bootout_wait": 30
+    }
+  },
+  "artifacts": [
+    {
+      "name": "ta",
+      "local": "/opt/example/release/ta",
+      "install": "/opt/example/bin/ta",
+      "version": "0.0.0",
+      "health": ["/opt/example/bin/ta", "--version"]
+    },
+    {
+      "name": "native-app",
+      "local": "/opt/example/release/Trusty Assistants.app",
+      "install": "/Applications/Trusty Native.app",
+      "git_sha": "0000000000000000000000000000000000000000"
+    },
+    {
+      "name": "chat",
+      "local": "/opt/example/release/chat",
+      "install": "/opt/example/Library/Application Support/trusty-assistants/src-root/chat",
+      "git_sha": "0000000000000000000000000000000000000000"
+    }
+  ]
+}

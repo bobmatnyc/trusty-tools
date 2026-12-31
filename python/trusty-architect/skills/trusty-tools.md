@@ -3,7 +3,7 @@ name: trusty-tools
 description: Architect skill, the trusty-tools reference. Load before answering any question about a trusty crate or binary (what it does, how to install, update or health-check it), and before reading or changing any trusty setting for the user. Holds one section per crate and the configuration map. Architect only.
 user-invocable: true
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 category: monitoring
 tags: [architect, trusty-tools, install, health, configuration]
 effort: medium
@@ -28,7 +28,7 @@ Operations:
 - Check that the stack is healthy: "Health sweep".
 - Read or change any setting: "Configuration map".
 
-Crates (34 workspace packages):
+Crates (35 workspace packages):
 
 - `tc-services`: library, Granola and Google Workspace adapters. "Libraries".
 - `trusty-agents-common`: library, the agent-plugin surface. "Libraries".
@@ -52,6 +52,7 @@ Crates (34 workspace packages):
 - `trusty-events`: the event bus daemon. "trusty-events".
 - `trusty-gworkspace`: Google Workspace MCP server. "trusty-gworkspace".
 - `trusty-installer`: the installer and control plane, binary `tctl`. "trusty-installer".
+- `trusty-markdown`: converts local documents to Markdown. "trusty-markdown".
 - `trusty-mcp`: library, shared MCP protocol primitives. "Libraries".
 - `trusty-memory`: memory palace MCP server and daemon. "trusty-memory".
 - `trusty-mpm`: the harness, binary `tm`. "trusty-mpm".
@@ -188,6 +189,21 @@ On a failure, run the failing member's own health verb from its section next.
   `cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-summarizer --locked`.
 - Health: `trusty-summarizer server status` (the warm server).
 - Configure: map, "trusty-summarizer".
+
+## trusty-markdown
+
+- For: converting local documents (PDF, DOCX, PPTX, HTML, CSV, JSON, text)
+  to Markdown: a library, a CLI (`trusty-markdown <file>`) and an MCP stdio
+  server (`trusty-markdown mcp --root <dir>`).
+- Install: not in the stable set, and not on crates.io yet. By hand:
+  `cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-markdown --locked`.
+  PDF, DOCX, PPTX and HTML also need the converter worker
+  `trusty-summarizer-convert`; from a checkout,
+  `cargo install --locked --path workers/summarizer-convert`.
+- Health: no health verb. Without a usable worker, those four formats fail
+  with `worker_missing`.
+- Configure: no settings file; `--worker` or `$TRUSTY_SUMMARIZER_CONVERT`
+  names the worker, and `mcp --root` sets the directories it may read.
 
 ## trusty-events
 

@@ -180,7 +180,7 @@ struct RestoredCorpus {
 }
 
 /// Milliseconds since `lap`, then restart `lap` (#10195).
-fn lap_ms(lap: &mut Instant) -> u64 {
+pub(crate) fn lap_ms(lap: &mut Instant) -> u64 {
     let now = Instant::now();
     let ms = u64::try_from(now.saturating_duration_since(*lap).as_millis()).unwrap_or(u64::MAX);
     *lap = now;

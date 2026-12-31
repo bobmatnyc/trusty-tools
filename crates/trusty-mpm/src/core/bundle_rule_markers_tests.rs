@@ -23,6 +23,9 @@ use trusty_agents_common::agents::rule_marker::{malformed_markers, marker_id, ru
 /// its id between two rows here.
 /// Test: `every_pinned_rule_marker_is_present_once_in_its_file_10058`.
 pub(super) const PINNED_RULES: &[(&str, &[&str])] = &[
+    // #14174: two authoring notes, out of the resident body. BASE-AGENT names no
+    // skill as a `Skill` call (#8274: most agents lack the tool), and a skill
+    // pointer keeps its "Read `<path>`" form (#8107).
     (
         "content/agents/BASE-AGENT.md",
         &[
@@ -51,6 +54,7 @@ pub(super) const PINNED_RULES: &[(&str, &[&str])] = &[
             "base-agent/summarizer-missing-fallback",
             "base-agent/kill-by-recorded-pid",
             "base-agent/no-credential-file-read",
+            "base-agent/scratch-git-guards",
         ],
     ),
     (

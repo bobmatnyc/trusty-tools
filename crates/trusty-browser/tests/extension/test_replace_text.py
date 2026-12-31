@@ -9,7 +9,8 @@ the only place that names the operation, its arguments and its result.
 The later tests (#14053) use fixtures/rich_text_editors.html, whose editors damage, cancel or hide content,
 and check that such an edit is never reported ok.
 Run: python3 -m pytest crates/trusty-browser/tests/extension/test_replace_text.py
-Test: `test_replace_across_bold_and_italic`, `test_replace_link_middle_word_keeps_href`,
+Test: `test_replace_across_bold_and_italic`, `test_replace_from_inside_bold_into_italic`,
+`test_replace_link_middle_word_keeps_href`,
 `test_replace_whole_link_text_keeps_href`, `test_replace_link_suffix_keeps_href`,
 `test_a_plain_word_changes_and_other_blocks_do_not`, `test_ambiguous_or_missing_text_is_refused_unchanged`,
 `test_occurrence_chooses_a_match`, `test_damage_is_an_error_naming_the_content_now`,
@@ -108,6 +109,12 @@ def test_replace_across_bold_and_italic(tab):
     # that now starts the italic run as U+00A0.
     assert replaced(tab, MIXED, "plain bold words italic", "NEW TEXT") == [
         ["Alpha NEW TEXT", []], ["\N{NO-BREAK SPACE}words", ["i"]], [" omega.", []]]
+
+
+def test_replace_from_inside_bold_into_italic(tab):
+    # #14053: the range starts inside the bold run, so the new text is bold; the rest of each run keeps its mark.
+    assert replaced(tab, MIXED, "words italic", "NEW TEXT") == [
+        ["Alpha plain ", []], ["bold NEW TEXT", ["b"]], [" words", ["i"]], [" omega.", []]]
 
 
 def test_replace_link_middle_word_keeps_href(tab):

@@ -1,0 +1,6 @@
+date,glucose_mg_dl,a1c_pct,ldl_mg_dl,hdl_mg_dl,triglycerides_mg_dl,tsh_miu_l,vitamin_d_ng_ml,hemoglobin_g_dl,note
+2025-11-20,97,5.6,121,52,140,2.1,24,14.1,SYNTHETIC
+2026-02-19,95,5.5,117,54,131,1.9,29,14.3,SYNTHETIC
+2026-05-21,94,5.5,112,55,126,2.0,33,14.2,SYNTHETIC
+2026-08-20,93,5.4,110,56,119,2.2,35,14.4,SYNTHETIC
+2026-11-18,92,5.4,108,57,115,2.0,36,14.3,SYNTHETIC

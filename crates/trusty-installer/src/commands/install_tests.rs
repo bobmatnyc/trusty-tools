@@ -423,7 +423,7 @@ async fn install_one_attaches_the_missing_archive_to_the_cargo_failure() {
 
 /// Why (#12470 critic HIGH): an archive without the converter falls back to
 /// `cargo install trusty-summarizer`, which builds the CLI alone (the
-/// converter is `publish = false`). Once the crate is on crates.io that
+/// converter is its own crate, #13966). Once the crate is on crates.io that
 /// fallback succeeds and the install reported success with no converter.
 /// What: a CLI-only archive yields the fallback; a cargo step that "succeeds"
 /// by placing a CLI stub (no converter) must still fail `install_via_cargo`,

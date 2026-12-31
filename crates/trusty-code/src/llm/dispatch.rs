@@ -79,6 +79,21 @@ impl DispatchingLlmClient {
         }
     }
 
+    /// The dispatcher with `bedrock` as its Bedrock transport.
+    ///
+    /// Why (#14745): an assistant's declared AWS profile and region must be
+    /// the ones its `bedrock/*` calls use.
+    /// What: as [`Self::new`], with the Bedrock cell pre-filled by `bedrock`
+    /// (typically [`BedrockChatClient::with_profile`], whose AWS client is
+    /// still built on first use). Touches no credential.
+    /// Test: `dispatch::tests::with_bedrock_uses_the_given_transport`.
+    pub fn with_bedrock(bedrock: BedrockChatClient) -> Self {
+        Self {
+            openai_compat: OpenAiCompatClient::new(),
+            bedrock: OnceCell::new_with(Some(bedrock)),
+        }
+    }
+
     /// Get (or lazily build) the Bedrock Converse transport.
     ///
     /// Why: AWS credential resolution is async and must never run for a request
@@ -222,6 +237,17 @@ impl InferenceAdapter for DispatchingLlmClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #14745: the Bedrock transport a dispatcher was given is the one a
+    /// `bedrock/*` request reaches, with its region; nothing touches AWS.
+    /// Test: this test.
+    #[tokio::test]
+    async fn with_bedrock_uses_the_given_transport() {
+        let given = BedrockChatClient::with_profile(Some("ap-south-1"), Some("p-14745"));
+        let dispatcher = DispatchingLlmClient::with_bedrock(given);
+        let bedrock = dispatcher.bedrock().await.expect("pre-filled transport");
+        assert_eq!(bedrock.region(), "ap-south-1");
+    }
 
     /// `routes_to_bedrock` is `true` for `bedrock/*` slugs.
     ///

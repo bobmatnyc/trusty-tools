@@ -2,7 +2,7 @@
 
 Generated from `trusty_mpm::mcp::tools::tool_catalog()` — trusty-mpm's own MCP tool surface (`tools/list` over the `serve --stdio` bridge), in catalog order. Regenerate with `tm generate capabilities`.
 
-42 tools.
+43 tools.
 
 ## `session_list`
 
@@ -376,7 +376,7 @@ Send one chat turn to the session coordinator, the same turn as the daemon's `mp
 
 ## `dbatg`
 
-Write or read this PM session's Intent Ledger (goals G, decisions D, asks A, tasks T) in `<project>/.trusty-mpm/dbatg/<session>/`. `op` picks the method: `init` (`project`, `session`, `code`: create the store; same code and session again is a no-op), `batch` (`store`, `request_id`, optional `if_v`, `ops`: apply every op or none; a `request_id` sent again returns the first result and applies nothing), `show` (`store`, optional `brief`). Batch ops, tagged by `op`: `add` {kind G|D|A|T, title, goal, rank, finish, maps, status, to, opts [{l, rec}], id}, `update` {id, title, rank, esc, answer, to, outcome, status, note}, `close` {id, outcome}, `session` {task, next, waiting_on, owed, agents, crons, refs, boundary, ctx_use}, `prune` {dry_run, answered_hours, require_outcome}. Returns `init` {store, v}, `batch` {v, events [{id, ev, note}], archived [ids], warnings}, `show` {text}. Errors end with the CLI exit code: 1 conflict (`if_v`, tamper), 2 refused input (limits, secret-shaped values, unknown ids), 3 store unavailable. Never put a secret value in a field.
+Write or read this PM session's Intent Ledger (goals G, decisions D, asks A, tasks T) in `<project>/.trusty-mpm/dbatg/<session>/`. `op` picks the method: `init` (`project`, `session`, `code`: create the store; same code and session again is a no-op), `batch` (`store`, `request_id`, optional `if_v`, `ops`: apply every op or none; a `request_id` sent again returns the first result and applies nothing), `show` (`store`, optional `brief`). Batch ops, tagged by `op`: `add` {kind G|D|A|T, title, goal, rank, finish, maps, status, to, opts [{l, rec}], id}, `update` {id, title, rank, esc, answer, to, outcome, status, note}, `close` {id, outcome}, `session` {task, next, waiting_on, owed, agents, crons, refs, boundary, ctx_use}, `prune` {dry_run, answered_hours, require_outcome}. Returns `init` {store, v}, `batch` {v, events [{id, ev, note}], archived [ids], warnings}, `show` {text, warnings [strings]: empty, or one line once state.json is past 8 KB, naming its size and `prune`}. Errors end with the CLI exit code: 1 conflict (`if_v`, tamper), 2 refused input (limits, secret-shaped values, unknown ids), 3 store unavailable. Never put a secret value in a field.
 
 | Parameter | Type | Required |
 |---|---|---|
@@ -411,6 +411,14 @@ Read or write the Architect's dashboard store (collections items, goals, session
 | `status` | `string` | no |
 | `store` | `object` | yes |
 | `tailnet` | `string` | no |
+
+## `savings_trend`
+
+Tool-output compression savings per UTC day, oldest day first, for the last 1 to 14 days. READ-ONLY. Tokens and rows only, no price; the totals equal `tm savings status` for the same `days`. Each day and `totals` give, per writing surface (`tm`, ...), `compress_rows`, `tokens_compressed`, `tokens_saved` and `unknown_saved_rows`. `tokens_saved` is null when no row says what it saved, and a minimum while `unknown_saved_rows` is above 0; neither is a zero. `rewrite.state` is `on`, `off` or `unknown`: whether the hook compresses Bash output, as of the day `as_of`. `read_errors` is present only when the ledger could not be read; then there are no figures. `opportunity_partial` marks a day whose dry-run rows were cut at the size cap; the figures here are not affected. Cheap to poll: the daemon keeps the figures and reads only new rows.
+
+| Parameter | Type | Required |
+|---|---|---|
+| `days` | `integer` | no |
 
 ## Sibling Daemon MCP Surfaces
 

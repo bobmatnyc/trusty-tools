@@ -1,0 +1,1920 @@
+{
+ "cases": [
+  {
+   "name": "cut",
+   "steps": [
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:02.5Z\",\"message\":{\"id\":\"m2\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:03.123456Z\",\"message\":{\"id\":\"m3\",\"usage\":{\"input_tokens\":5,\"output_tokens\":6}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "file": "proj/s2.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T22:00:00Z\",\"message\":{\"id\":\"o1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215603.123456,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m3"
+        ],
+        "mtime": 1795219000.0,
+        "off": 625,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        18,
+        30,
+        0,
+        0,
+        0,
+        3,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:02.5Z\",\"message\":{\"id\":\"m2\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215603.123456,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m2"
+        ],
+        "mtime": 1795219000.0,
+        "off": 495,
+        "skip": 1795215603.123456,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ],
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        18,
+        30,
+        0,
+        0,
+        0,
+        3,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:10:00.75Z\",\"message\":{\"id\":\"m4\",\"usage\":{\"input_tokens\":7,\"output_tokens\":8}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "append"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795216200.75,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m4"
+        ],
+        "mtime": 1795219000.0,
+        "off": 621,
+        "skip": 1795215603.123456,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ],
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        25,
+        38,
+        0,
+        0,
+        0,
+        4,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    }
+   ]
+  },
+  {
+   "name": "replaced",
+   "steps": [
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:02.5Z\",\"message\":{\"id\":\"m2\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215602.5,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m2"
+        ],
+        "mtime": 1795219000.0,
+        "off": 495,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       }
+      },
+      "rows": {
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        13,
+        24,
+        0,
+        0,
+        0,
+        2,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:02.5Z\",\"message\":{\"id\":\"m2\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:03.123456Z\",\"message\":{\"id\":\"m3\",\"usage\":{\"input_tokens\":5,\"output_tokens\":6}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:10:00.75Z\",\"message\":{\"id\":\"m4\",\"usage\":{\"input_tokens\":7,\"output_tokens\":8}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "replace"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795216200.75,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m4"
+        ],
+        "mtime": 1795219000.0,
+        "off": 751,
+        "skip": 1795215602.5,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ],
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       }
+      },
+      "rows": {
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        25,
+        38,
+        0,
+        0,
+        0,
+        4,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "op": "restart"
+    },
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "replace"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795216200.75,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 370,
+        "skip": 1795216200.75,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ],
+         [
+          1795215600,
+          "demo-T0b"
+         ],
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       }
+      },
+      "rows": {
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        25,
+        38,
+        0,
+        0,
+        0,
+        4,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    }
+   ]
+  },
+  {
+   "name": "returned",
+   "steps": [
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:02.5Z\",\"message\":{\"id\":\"m2\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:03.123456Z\",\"message\":{\"id\":\"m3\",\"usage\":{\"input_tokens\":5,\"output_tokens\":6}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "file": "proj/s2.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T22:00:00Z\",\"message\":{\"id\":\"o1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215603.123456,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m3"
+        ],
+        "mtime": 1795219000.0,
+        "off": 625,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        18,
+        30,
+        0,
+        0,
+        0,
+        3,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "file": "proj/s1.jsonl",
+     "op": "remove"
+    },
+    {
+     "changed": false,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215603.123456,
+        "ino": null,
+        "kind": "main",
+        "last": [
+         "m3"
+        ],
+        "mtime": 1795219000.0,
+        "off": 625,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        18,
+        30,
+        0,
+        0,
+        0,
+        3,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:02.5Z\",\"message\":{\"id\":\"m2\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:03.123456Z\",\"message\":{\"id\":\"m3\",\"usage\":{\"input_tokens\":5,\"output_tokens\":6}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:10:00.75Z\",\"message\":{\"id\":\"m4\",\"usage\":{\"input_tokens\":7,\"output_tokens\":8}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795216200.75,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m4"
+        ],
+        "mtime": 1795219000.0,
+        "off": 751,
+        "skip": 1795215603.123456,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ],
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        25,
+        38,
+        0,
+        0,
+        0,
+        4,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    }
+   ]
+  },
+  {
+   "name": "returned_shorter",
+   "steps": [
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:02.5Z\",\"message\":{\"id\":\"m2\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:03.123456Z\",\"message\":{\"id\":\"m3\",\"usage\":{\"input_tokens\":5,\"output_tokens\":6}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "file": "proj/s2.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T22:00:00Z\",\"message\":{\"id\":\"o1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215603.123456,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m3"
+        ],
+        "mtime": 1795219000.0,
+        "off": 625,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        18,
+        30,
+        0,
+        0,
+        0,
+        3,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "file": "proj/s1.jsonl",
+     "op": "remove"
+    },
+    {
+     "changed": false,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215603.123456,
+        "ino": null,
+        "kind": "main",
+        "last": [
+         "m3"
+        ],
+        "mtime": 1795219000.0,
+        "off": 625,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        18,
+        30,
+        0,
+        0,
+        0,
+        3,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "op": "restart"
+    },
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215603.123456,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 370,
+        "skip": 1795215603.123456,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ],
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        18,
+        30,
+        0,
+        0,
+        0,
+        3,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:10:00.75Z\",\"message\":{\"id\":\"m4\",\"usage\":{\"input_tokens\":7,\"output_tokens\":8}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "append"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795216200.75,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m4"
+        ],
+        "mtime": 1795219000.0,
+        "off": 496,
+        "skip": 1795215603.123456,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ],
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        25,
+        38,
+        0,
+        0,
+        0,
+        4,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    }
+   ]
+  },
+  {
+   "name": "no_inode_state",
+   "steps": [
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "file": "proj/s2.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T22:00:00Z\",\"message\":{\"id\":\"o1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "op": "state",
+     "state": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "ino": null,
+        "kind": "main",
+        "last": [
+         "m2"
+        ],
+        "mtime": 1795219202.0,
+        "off": 5000
+       },
+       "B/proj/s2.jsonl": {
+        "ino": null,
+        "kind": "main",
+        "last": [],
+        "off": 9000
+       }
+      },
+      "rows": {},
+      "v": 1
+     }
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215601.25,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 370,
+        "skip": 1795219202.0,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123,
+        "skip": 0
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:10:00.75Z\",\"message\":{\"id\":\"m4\",\"usage\":{\"input_tokens\":7,\"output_tokens\":8}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "append"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795216200.75,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m4"
+        ],
+        "mtime": 1795219000.0,
+        "off": 496,
+        "skip": 1795219202.0,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123,
+        "skip": 0
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    }
+   ]
+  }
+ ],
+ "now": 1795219200.0,
+ "prune": [
+  {
+   "name": "prune",
+   "steps": [
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:02.5Z\",\"message\":{\"id\":\"m2\",\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:03.123456Z\",\"message\":{\"id\":\"m3\",\"usage\":{\"input_tokens\":5,\"output_tokens\":6}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "file": "proj/s2.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T22:00:00Z\",\"message\":{\"id\":\"o1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "file": "proj/s3.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T22:00:00Z\",\"message\":{\"id\":\"o1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215603.123456,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m3"
+        ],
+        "mtime": 1795219000.0,
+        "off": 625,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       },
+       "B/proj/s3.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T22|s3|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        18,
+        30,
+        0,
+        0,
+        0,
+        3,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "file": "proj/s1.jsonl",
+     "op": "remove"
+    },
+    {
+     "file": "proj/s3.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T22:00:00Z\",\"message\":{\"id\":\"o1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}"
+     ],
+     "mtime": 1793491000,
+     "op": "write"
+    },
+    {
+     "changed": false,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215603.123456,
+        "ino": null,
+        "kind": "main",
+        "last": [
+         "m3"
+        ],
+        "mtime": 1795219000.0,
+        "off": 625,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T22|s3|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        18,
+        30,
+        0,
+        0,
+        0,
+        3,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "op": "advance",
+     "s": 1123200
+    },
+    {
+     "changed": false,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215603.123456,
+        "ino": null,
+        "kind": "main",
+        "last": [
+         "m3"
+        ],
+        "mtime": 1795219000.0,
+        "off": 625,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T22|s3|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        18,
+        30,
+        0,
+        0,
+        0,
+        3,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "op": "advance",
+     "s": 172800
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {},
+      "rows": {},
+      "v": 1
+     },
+     "op": "sweep"
+    }
+   ]
+  },
+  {
+   "name": "prune_no_mtime",
+   "steps": [
+    {
+     "file": "proj/s2.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T22:00:00Z\",\"message\":{\"id\":\"o1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "op": "state",
+     "state": {
+      "files": {
+       "B/proj/gone.jsonl": {
+        "ino": 7,
+        "kind": "main",
+        "last": [],
+        "off": 10
+       },
+       "B/proj/old.jsonl": {
+        "ino": null,
+        "kind": "main",
+        "last": [],
+        "mtime": 1.0,
+        "off": 10
+       }
+      },
+      "rows": {},
+      "v": 1
+     }
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/gone.jsonl": {
+        "ino": null,
+        "kind": "main",
+        "last": [],
+        "mtime": 1795219321.0,
+        "off": 10
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "op": "advance",
+     "s": 1296000
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {},
+      "rows": {},
+      "v": 1
+     },
+     "op": "sweep"
+    }
+   ]
+  }
+ ],
+ "resumed": [
+  {
+   "name": "resumed_subagent",
+   "steps": [
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0b@1120 go\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:01.250Z\",\"message\":{\"id\":\"m1\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "file": "proj/s1/subagents/agent-a1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:05Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0c@1120 sub\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:06Z\",\"message\":{\"id\":\"x1\",\"usage\":{\"input_tokens\":2,\"output_tokens\":3}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "file": "proj/s2.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T22:00:00Z\",\"message\":{\"id\":\"o1\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "file": "proj/s2/subagents/agent-b1.jsonl",
+     "lines": [
+      "{\"type\":\"user\",\"timestamp\":\"2026-11-20T23:00:05Z\",\"message\":{\"role\":\"user\",\"content\":\"Task: demo-T0d@1120 sub\"}}",
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:00:06Z\",\"message\":{\"id\":\"y1\",\"usage\":{\"input_tokens\":2,\"output_tokens\":3}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "write"
+    },
+    {
+     "file": "proj/s1/subagents",
+     "mtime": 1795219000,
+     "op": "utime"
+    },
+    {
+     "file": "proj/s2/subagents",
+     "mtime": 1795219000,
+     "op": "utime"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795215601.25,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 370,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s1/subagents/agent-a1.jsonl": {
+        "bind": "demo-T0c",
+        "bound": true,
+        "hi": 1795215606.0,
+        "ino": 0,
+        "kind": "sub",
+        "last": [
+         "x1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 236
+       },
+       "B/proj/s2.jsonl": {
+        "hi": 1795212000.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "o1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 123
+       },
+       "B/proj/s2/subagents/agent-b1.jsonl": {
+        "bind": "demo-T0d",
+        "bound": true,
+        "hi": 1795215606.0,
+        "ino": 0,
+        "kind": "sub",
+        "last": [
+         "y1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 236
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        10,
+        20,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0c|unknown": [
+        2,
+        3,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s2|demo-T0d|unknown": [
+        2,
+        3,
+        0,
+        0,
+        0,
+        1,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "op": "restart"
+    },
+    {
+     "file": "proj/s1/subagents/agent-a1.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:20:00Z\",\"message\":{\"id\":\"x2\",\"usage\":{\"input_tokens\":4,\"output_tokens\":5}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "append"
+    },
+    {
+     "file": "proj/s1.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:20:01Z\",\"message\":{\"id\":\"m9\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "append"
+    },
+    {
+     "file": "proj/s2/subagents/agent-b1.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:20:00Z\",\"message\":{\"id\":\"y2\",\"usage\":{\"input_tokens\":4,\"output_tokens\":5}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "append"
+    },
+    {
+     "file": "proj/s2.jsonl",
+     "mtime": 1793491000,
+     "op": "utime"
+    },
+    {
+     "file": "proj/s1/subagents",
+     "mtime": 1793491000,
+     "op": "utime"
+    },
+    {
+     "file": "proj/s2/subagents",
+     "mtime": 1793491000,
+     "op": "utime"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795216801.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m9"
+        ],
+        "mtime": 1795219000.0,
+        "off": 493,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s1/subagents/agent-a1.jsonl": {
+        "bind": "demo-T0c",
+        "bound": true,
+        "hi": 1795216800.0,
+        "ino": 0,
+        "kind": "sub",
+        "last": [
+         "x2"
+        ],
+        "mtime": 1795219000.0,
+        "off": 359
+       },
+       "B/proj/s2/subagents/agent-b1.jsonl": {
+        "bind": "demo-T0d",
+        "bound": true,
+        "hi": 1795215606.0,
+        "ino": 0,
+        "kind": "sub",
+        "last": [
+         "y1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 236
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        11,
+        21,
+        0,
+        0,
+        0,
+        2,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0c|unknown": [
+        6,
+        8,
+        0,
+        0,
+        0,
+        2,
+        0
+       ],
+       "2026-11-20T23|s2|demo-T0d|unknown": [
+        2,
+        3,
+        0,
+        0,
+        0,
+        1,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    },
+    {
+     "file": "proj/s1/subagents/agent-a1.jsonl",
+     "lines": [
+      "{\"type\":\"assistant\",\"timestamp\":\"2026-11-20T23:30:00Z\",\"message\":{\"id\":\"x3\",\"usage\":{\"input_tokens\":6,\"output_tokens\":7}}}"
+     ],
+     "mtime": 1795219000,
+     "op": "append"
+    },
+    {
+     "changed": true,
+     "expect": {
+      "files": {
+       "B/proj/s1.jsonl": {
+        "cur": [
+         1795215600,
+         "demo-T0b"
+        ],
+        "hi": 1795216801.0,
+        "ino": 0,
+        "kind": "main",
+        "last": [
+         "m9"
+        ],
+        "mtime": 1795219000.0,
+        "off": 493,
+        "tl": [
+         [
+          1795215600,
+          "demo-T0b"
+         ]
+        ]
+       },
+       "B/proj/s1/subagents/agent-a1.jsonl": {
+        "bind": "demo-T0c",
+        "bound": true,
+        "hi": 1795217400.0,
+        "ino": 0,
+        "kind": "sub",
+        "last": [
+         "x3"
+        ],
+        "mtime": 1795219000.0,
+        "off": 482
+       },
+       "B/proj/s2/subagents/agent-b1.jsonl": {
+        "bind": "demo-T0d",
+        "bound": true,
+        "hi": 1795215606.0,
+        "ino": 0,
+        "kind": "sub",
+        "last": [
+         "y1"
+        ],
+        "mtime": 1795219000.0,
+        "off": 236
+       }
+      },
+      "rows": {
+       "2026-11-20T22|s2|unattributed|unknown": [
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0b|unknown": [
+        11,
+        21,
+        0,
+        0,
+        0,
+        2,
+        0
+       ],
+       "2026-11-20T23|s1|demo-T0c|unknown": [
+        12,
+        15,
+        0,
+        0,
+        0,
+        3,
+        0
+       ],
+       "2026-11-20T23|s2|demo-T0d|unknown": [
+        2,
+        3,
+        0,
+        0,
+        0,
+        1,
+        0
+       ]
+      },
+      "v": 1
+     },
+     "op": "sweep"
+    }
+   ]
+  }
+ ],
+ "roundtrip": {
+  "snapshot": "{\"files\":{\"B/proj/a.jsonl\":{\"cur\":[1795219000,\"demo-T0b\"],\"hi\":1795219001.25,\"ino\":5,\"kind\":\"main\",\"last\":[\"m1\"],\"mtime\":1795219000.5,\"off\":12,\"skip\":0,\"tl\":[[1795219000,\"demo-T0b\"]]},\"B/proj/b.jsonl\":{\"ino\":null,\"kind\":\"main\",\"last\":[],\"off\":0},\"B/proj/c.jsonl\":{\"ino\":9,\"kind\":\"main\",\"last\":[],\"mtime\":1795219000.0,\"off\":3,\"skip\":1795219003.123456},\"B/proj/c/subagents/agent-x.jsonl\":{\"bind\":\"demo-T0b\",\"bound\":true,\"hi\":1795219004.0,\"ino\":2,\"kind\":\"sub\",\"last\":[\"x\"],\"off\":4}},\"rows\":{\"2026-11-20T23|s1|demo-T0b|unknown\":[10,20,0,0,0,1,0]},\"v\":1}",
+  "state": {
+   "files": {
+    "B/proj/a.jsonl": {
+     "cur": [
+      1795219000,
+      "demo-T0b"
+     ],
+     "hi": 1795219001.25,
+     "ino": 5,
+     "kind": "main",
+     "last": [
+      "m1"
+     ],
+     "mtime": 1795219000.5,
+     "off": 12,
+     "path": "dropped",
+     "skip": 0,
+     "tl": [
+      [
+       1795219000,
+       "demo-T0b"
+      ]
+     ]
+    },
+    "B/proj/b.jsonl": {
+     "ino": null,
+     "kind": "main",
+     "last": [],
+     "off": 0
+    },
+    "B/proj/c.jsonl": {
+     "ino": 9,
+     "kind": "main",
+     "last": [],
+     "mtime": 1795219000.0,
+     "off": 3,
+     "skip": 1795219003.123456
+    },
+    "B/proj/c/subagents/agent-x.jsonl": {
+     "bind": "demo-T0b",
+     "bound": true,
+     "hi": 1795219004.0,
+     "ino": 2,
+     "kind": "sub",
+     "last": [
+      "x"
+     ],
+     "off": 4
+    },
+    "B/proj/nokind.jsonl": {
+     "ino": null,
+     "last": [],
+     "off": 1
+    }
+   },
+   "rows": {
+    "2026-11-20T23|s1|demo-T0b|unknown": [
+     10,
+     20,
+     0,
+     0,
+     0,
+     1,
+     0
+    ]
+   },
+   "v": 1
+  }
+ },
+ "source": {
+  "commit": "0373d491aaa78a955acabeefad4c3f21f38bb296",
+  "repo": "architect",
+  "scripts": {
+   "task_tag.py": "da42b0ba607c8ffc464f3b7d0db93119f16bf6f4",
+   "task_tokens.py": "bdfb384393032bd939a70c4e0032004c93ed915b"
+  },
+  "scripts_tree": "29a9b9cda125d1406574245dc75d15ee1c9a697f"
+ }
+}

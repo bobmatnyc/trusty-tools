@@ -44,6 +44,7 @@ const RID: Field = field("request_id", K::OptStr, D::Null);
 const CAPTURE: Field = field("capture_id", K::Str, D::Required);
 const X: Field = field("x", K::Int, D::Required);
 const Y: Field = field("y", K::Int, D::Required);
+const ATTRIBUTES: Field = field("attributes", K::Bool, D::Bool(false));
 
 const fn tool(
     name: &'static str,
@@ -85,6 +86,7 @@ pub const CONNECT: &[Tool] = &[
             field("max_chars", K::Int, D::Int(50000)),
             field("viewport_only", K::Bool, D::Bool(false)),
             field("include_text", K::Bool, D::Bool(false)),
+            ATTRIBUTES,
         ],
         "page_read",
         &[
@@ -93,6 +95,7 @@ pub const CONNECT: &[Tool] = &[
             "max_chars",
             "viewport_only",
             "include_text",
+            "attributes",
         ],
     ),
     tool(
@@ -104,9 +107,18 @@ pub const CONNECT: &[Tool] = &[
             field("text", K::OptStr, D::Null),
             field("within_ref", K::OptStr, D::Null),
             field("limit", K::Int, D::Int(10)),
+            ATTRIBUTES,
         ],
         "page_find",
-        &["lease", "role", "name", "text", "within_ref", "limit"],
+        &[
+            "lease",
+            "role",
+            "name",
+            "text",
+            "within_ref",
+            "limit",
+            "attributes",
+        ],
     ),
     tool(
         "page_click",
@@ -227,6 +239,17 @@ pub const CONNECT: &[Tool] = &[
         "page_emulate",
         &["lease", "javascript", "color_scheme", "width", "height"],
     ),
+    // #14102: extra request headers for one origin; `mcp_headers` builds the frame.
+    tool(
+        crate::headers::OP,
+        &[
+            LEASE,
+            field("origin", K::OptStr, D::Null),
+            field("headers", K::ListObject, D::Required),
+        ],
+        crate::headers::OP,
+        &["lease", "origin", "headers"],
+    ),
     // #11208: open a tab already leased to this session; close only one it opened.
     tool(
         "browser_open_tab",
@@ -316,6 +339,18 @@ pub const CONNECT: &[Tool] = &[
             "reload",
         ],
     ),
+    // #11213: the leased tab's console, script errors and failed requests.
+    tool(
+        "browser_console_read",
+        &[
+            LEASE,
+            field("window_ms", K::Int, D::Int(1_000)),
+            field("max_entries", K::Int, D::Int(100)),
+            field("reload", K::Bool, D::Bool(false)),
+        ],
+        crate::pages_console::OP,
+        &["lease", "window_ms", "max_entries", "reload"],
+    ),
     tool("browser_release", &[LEASE], "release", &["lease"]),
 ];
 
@@ -384,8 +419,11 @@ impl Server {
         };
         // #13486: page_timing's settings are data only; an argument it does not list is refused, not dropped.
         // #13580: so are page_capture_network's.
-        if matches!(tool.name, "page_timing" | "page_capture_network")
-            && let Json::Object(items) = args
+        // #11213: and browser_console_read's.
+        if matches!(
+            tool.name,
+            "page_timing" | "page_capture_network" | "browser_console_read"
+        ) && let Json::Object(items) = args
             && let Some((key, _)) = items
                 .iter()
                 .find(|(k, _)| tool.fields.iter().all(|f| f.name != k.as_str()))
@@ -394,6 +432,13 @@ impl Server {
             let mut refusal = local("InvalidRequest", &text);
             refusal.insert("field", Json::from(key.as_str()));
             return Err(error_text(name, &refusal));
+        }
+        // #14102: a header value is a secret, so its grants are made here and no error repeats an argument.
+        if tool.name == crate::headers::OP
+            && let Mode::Connect(session, _) = &mut self.mode
+        {
+            let result = crate::mcp_headers::call(session, tool.fields, args);
+            return result.map_err(|frame| error_text(name, &frame));
         }
         let values = validate(tool.name, tool.fields, args)
             .map_err(|e| format!("Error executing tool {name}: {e}"))?;
@@ -427,7 +472,7 @@ impl Server {
     }
 }
 
-/// The frame fields after `op`, in Python's keyword order.
+/// The frame fields after `op`, in Python's keyword order; `attributes` only when true.
 fn frame_fields(
     tool: &Tool,
     get: &dyn Fn(&str) -> Option<Json>,
@@ -447,7 +492,10 @@ fn frame_fields(
             },
             k => get(k).unwrap_or(Json::Null),
         };
-        out.push((*key, value));
+        // #12777: an older broker refuses the key.
+        if *key != "attributes" || value == Json::Bool(true) {
+            out.push((*key, value));
+        }
     }
     Ok(out)
 }

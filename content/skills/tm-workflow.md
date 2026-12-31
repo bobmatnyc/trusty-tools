@@ -3,17 +3,13 @@ name: tm-workflow
 description: The single trusty-mpm delivery workflow — phases and gates, the ticketing/workflow/version-control ownership boundary and handoff, worktree and branch discipline, changelog, PR body, review gate, squash-merge, cleanup, and how a project customizes the workflow via CLAUDE.md
 user-invocable: true
 metadata:
-  version: "2.5.1"
+  version: "2.6.0"
 category: pm-workflow
 tags: [workflow, delivery-chain, pr, branch-protection, worktree, changelog, customization, verification-gates, pm-required]
 effort: medium
 ---
 
 # tm-workflow — The Delivery Workflow
-
-<!-- #5202: this skill absorbed the retired `tm-pr-workflow`. There is one
-     workflow skill. Issue policy lives in `tm-ticketing`; git and PR API
-     mechanics live in the `version-control` agent. -->
 
 This is the **sole workflow authority**: the complete sequence from an accepted
 outcome to a merged PR and a closed issue, plus the gates applied along the way
@@ -127,21 +123,20 @@ issue, not only bugs:
 
 ## Where Each Task Lives
 
-This file holds the rules every delivery needs. Everything else sits in one file
-per task under `references/`, beside this file. Read the file your task needs,
-and only that file. A pointer elsewhere that names a section of `tm-workflow`
-resolves here: find the section name in the middle column.
+This file holds the rules every delivery needs; everything else sits in one file
+per task under `references/`. Read only the file your task needs. A pointer naming a
+`tm-workflow` section that is not in this file: find it in the middle column.
 
 | Task | Sections | File |
 |---|---|---|
 | Pick the phases a task runs, brief each phase, honour an override | "The 5-Phase Model and Its Dispatch Briefs", "Sprint, then Harden — the Rest of the Doctrine", "Layout ADRs Are Defaults, Not Mandates", "Source Citations" | [references/phases.md](references/phases.md) |
 | Decide whether work is done and which findings block it; judge a non-code deliverable (quoted criteria, evidence map, no proxy targets); do deterministic work deterministically; test declared demo/POC work | "Completion Standard — the Full Text", "Demo and POC Work — Minimal Tests, Named Intentions", "Non-Code Deliverables — Quoted Criteria, Evidence Map, No Proxy Targets", "Deterministic Work" | [references/completion-standard.md](references/completion-standard.md) |
-| Choose how wide a test gate runs at each stage | "Test Scope Widens by Stage" | [references/test-scope.md](references/test-scope.md) |
+| Choose how wide a test gate runs at each stage, and when the full regression runs | "Test Scope Widens by Stage", "When the Full Regression Runs" | [references/test-scope.md](references/test-scope.md) |
 | Provision a worktree, keep the main checkout fresh, isolate a dispatch, clean up after merge | "Worktree Discipline (Mandatory Before Any Source Edit)", including "Keep the main checkout fresh"; "Task-Owned Cleanup" | [references/worktree-discipline.md](references/worktree-discipline.md) |
 | Read another session on this repo; own, check or hand off the merge queue | "Concurrent Sessions on One Repo", "Merge-Queue Ownership — the Procedure" | [references/concurrent-sessions-and-merge-queue.md](references/concurrent-sessions-and-merge-queue.md) |
 | Write the changelog entry a PR owes | "Changelog Requirement (Before Merge)" | [references/changelog.md](references/changelog.md) |
 | Handle a red gate the branch did not cause; run the critic and review gates | "Baseline-Failure Protocol (Red That Isn't Yours)", "Critic before PR open", "The trusty-review Gate" | [references/baseline-and-review.md](references/baseline-and-review.md) |
-| Customize the workflow through `CLAUDE.md`; inspect the resolved prompt; pick an output style | "How the PM Prompt Is Assembled", "The One Customization Surface", "Trigger Phrases", "Inspecting the Resolved Prompt", "Output Style Selection (#8533)" | [references/customizing.md](references/customizing.md) |
+| Customize the workflow through `CLAUDE.md`; inspect the resolved prompt; pick an output style | "How the PM Prompt Is Assembled", "The One Customization Surface", "The Safety Core (#8533)", "Trigger Phrases", "Inspecting the Resolved Prompt", "Output Style Selection (#8533)" | [references/customizing.md](references/customizing.md) |
 | Open these files from an agent with no `Skill` tool | the Read path | [references/README.md](references/README.md) |
 
 ## Git Security Review (Mandatory Before Push)
@@ -164,26 +159,16 @@ gated is the ref pushed.
    the scan as passed. `tm pr open` runs this same gate over its own diffs.
 
 1. **`gitleaks` is the primary check**: `gitleaks git --log-opts="origin/main...<branch>"`
-   (verified working, gitleaks 8.30.1). Three-dot, same reason as below — it
-   scopes the scan to commits your branch added. Caveat: a three-dot range
-   passed to `git log`/`--log-opts` is symmetric-difference, not merge-base-to-HEAD
-   — it can also surface commits that only exist on `main`'s side. Treat any
-   hit outside your own commits as a false positive to confirm, not a block.
-2. `git diff origin/main...HEAD` is a **secondary** signal — the diff about to
-   be pushed. Three-dot, because it diffs from the merge base and shows only
-   what YOUR branch changed. Two-dot compares the two commits, so files DELETED
-   from `main` since your branch point come back as your additions: a measured
-   run reported 19 hits that were another PR's deletions where three-dot
-   reported zero across 36 files. A scan people learn to wave through is where
-   a real secret hides.
-3. **`detect-secrets` run against paths, not diff text, is a silent no-op on a
-   branch that isn't checked out** — it scans the working tree on disk, so a
-   scan invoked against a branch other than the one currently checked out finds
-   nothing and reports clean regardless of content.
-4. **The sandbox refuses any path containing the word "secrets"** — a
-   `detect-secrets` invocation naming its own tool or config path can trip this
-   and abort before it scans anything. Route the scan through `gitleaks`
-   instead when that happens.
+   (verified working, gitleaks 8.30.1). In `git log` a three-dot range is a
+   symmetric difference, so it can also surface commits only on `main`'s side:
+   a hit outside your own commits is a false positive to confirm, not a block.
+2. `git diff origin/main...HEAD` is a **secondary** signal. Three-dot diffs
+   from the merge base; two-dot reports files DELETED from `main` since your
+   branch point as your additions (19 false hits where three-dot found zero).
+3. **`detect-secrets` scans the working tree on disk**, so run against a
+   branch that is not checked out it reports clean regardless of content.
+4. **The sandbox refuses any path containing the word "secrets"**, which can
+   abort a `detect-secrets` run before it scans; use `gitleaks` then.
 5. `security` scans the gitleaks output and the diff for API keys, passwords,
    private keys, and tokens, and returns either clean or the list of blocked
    items. Its report states `git diff --name-only --diff-filter=d <range> |
@@ -203,9 +188,8 @@ but still requires branch + PR + squash-merge). The only bypass is release
 tooling (version-bump / lockfile-update commits per the release workflow), and
 only for those commit types.
 
-When a user asks to "commit to main" / "push to main" / "merge to main",
-proactively translate: "Creating feature branch workflow instead" — don't wait
-for a git error to correct course.
+When a user asks to "commit/push/merge to main", say "Creating feature branch
+workflow instead" before any git error does.
 
 ## Minimal PR Body (nine fields)
 
@@ -233,7 +217,7 @@ nine fields are.
    (see `references/baseline-and-review.md`).
 6. `## Gates not run` — every gate the rung asked for that you did NOT run, and
    why (#7336). A provider call automatic approval refused, a suite you skipped
-   for time, an `--include-ignored` run you left out.
+   for time, the ignored tests that did not run.
 7. `## Partial-red accounting` — each target still failing at hand-back, with
    its per-target rerun result (#7336). "This was not an unbroken green
    aggregate run", itemized.
@@ -261,21 +245,33 @@ anyone verified the fix — that is exactly what PR #6894 did to #6888. Grep the
 finished body for a keyword before opening the PR and after every body edit;
 `version-control` carries the command.
 
-**PR body freshness**: when scope or claims change mid-flight, delegate the
-update to `version-control` immediately rather than leaving stale assertions.
+**PR body freshness**: when scope or claims change, have `version-control` update the body at once.
 
 ## Squash-Merge Is Required
 
-PRs merge via **squash-merge only** — one clean commit on `main` per PR. Delete
-the feature branch immediately after. No merge commits, no rebase-merge, for PRs
-landing on `main`.
+PRs land on `main` by **squash-merge only** (no merge commits, no rebase-merge),
+and the feature branch is deleted right after.
 
 ```bash
 tm pr merge <PR>                                  # validated body becomes the squash commit (#6808)
-tm pr merge <PR> --auto                           # arm auto-merge; waits only on running required checks
 tm pr cleanup <PR>                                # remote ref, worktree, local branch
-gh pr merge <PR> --squash                         # fallback on a host without `tm` — no --delete-branch, no checks gate
+gh pr merge <PR> --squash                         # fallback on a host without `tm` only — no --delete-branch, no checks gate
 ```
+
+🔴 **The batch rule (#14782), bobmatnyc/trusty-tools only.** The gate is in
+`tm pr merge`; merge there with `tm pr merge` only. No hook denies a merge
+typed outside `tm` yet (`gh pr merge`, a `gh api` merge, an MCP merge tool);
+that hook is a follow-up. The raw fallback above is for a host without `tm`.
+`tm pr merge` there refuses, with a named reason:
+`auto-merge-refused` (`--auto` arms nothing); `single-with-peer` (an open PR,
+drafts included, shares a crate label with this one and no batch record
+covers it); `batch-record-missing` (a `rollup/*` head with no record);
+`batch-record-incomplete` (a record field is missing or wrong); and
+`stale-evidence` (the base, the PR head or a pushed member head moved after
+the test; a single merge refuses when the base moved after its checks
+started). Allowed and named in the squash body: no compatible peer open, a
+hold label on every peer, a `release/<crate>-<semver>` head, and a base other
+than `main`. Other repositories are not gated until the owner rules.
 
 🔴 **The checks gate (#8614).** `tm pr merge` refuses, with or without
 `--auto`, while any check has failed, while no check has registered (unless
@@ -291,12 +287,10 @@ protection and its rulesets; a failed read refuses. Two escapes exist:
 - `--allow-no-checks` merges a PR on a repository with no CI.
 
 A refusal is a blocker to report. Never route around it with raw
-`gh pr merge` or `--admin`; an admin-merge authorization covers the review gate
-only. The version-control report names the brief clause that authorized the
-merge, and flags a base branch with no required checks as a risk. Before the
-raw-`gh` fallback, one `statusCheckRollup` read must list at least one check
-(or the brief says the repo has no CI) and show no failed or running check
-outside the brief's waivers.
+`gh pr merge` or `--admin`, which covers the review gate only. The merge report
+names the authorizing brief clause and flags a base with no required checks.
+Before the raw-`gh` fallback, `statusCheckRollup` must list a check (or the
+brief says the repo has no CI) with none failed or running outside the waivers.
 
 <!-- rule:tm-workflow/auto-merge-read -->
 🔴 **Never assume auto-merge is available (#8640).** `version-control` reads
@@ -308,25 +302,22 @@ for this repository (enablePullRequestAutoMerge)`, and the merge is a direct
 does not change that answer.
 
 `--delete-branch` fails post-merge whenever a worktree holds the base branch
-(#7104) or the head branch (#8391) — every `isolation: "worktree"` delivery
-holds the head, so treat this as the common case, not the exception. `tm pr
-merge` already tolerates the failure and exits 0; `tm pr cleanup <PR>` finishes
-the job. See version-control's delete-branch sequence for the fallback without
-`tm`.
+(#7104) or the head branch (#8391), as every `isolation: "worktree"` delivery
+does. `tm pr merge` exits 0 on it and `tm pr cleanup <PR>` finishes the job;
+without `tm`, use version-control's delete-branch sequence.
 
-After a squash-merge the local feature branch shows as "unmerged" to git (the
-squashed commit has a different hash). That is expected, not a failed merge —
-but it also means `git branch -d`/`-D` cannot rely on ancestry. Before
-deleting, `git fetch origin`, then confirm `git merge-tree --write-tree
-origin/<base> <head>` equals `git rev-parse origin/<base>^{tree}`; never
-compare the tip's tree against the squash commit's tree, which differ
-whenever `<base>` advanced after the merge.
+A squash leaves the local branch "unmerged" to git, so `git branch -d`/`-D`
+cannot rely on ancestry. Before deleting, `git fetch origin`, then confirm
+`git merge-tree --write-tree origin/<base> <head>` equals `git rev-parse
+origin/<base>^{tree}`, never the tip's tree against the squash commit's tree.
 
 ## Rollup Merge — Reviewed PRs Land as One
 
 Reviewed PRs waiting for a pin reach main as ONE rollup: one PR, one CI run,
-one remote build gate, one pin (owner ruling). Review stays per PR; only delivery is
-batched.
+one pin (owner ruling). Review stays per PR; only delivery is batched. The CI run
+covers the tests the batch affects plus every required merge check, once. A
+remote run holds only what CI does not run ("CI and the gate" below). A batch owes no full regression run; that belongs to the release
+candidate (`references/test-scope.md`, "When the Full Regression Runs").
 
 **Roles.** The Architect sends the member list in merge order: PR number,
 exact reviewed commit, crate, owner session. One integrator session builds the
@@ -340,6 +331,27 @@ offers the head, it passes its rung's gate plus `scripts/member-gate-lints.sh
 --rung <N>`, where the project ships one: the seven CI-only lints, with the
 rustdoc link ratchet from rung 3 (#12452).
 
+**Batch record (#14782).** Before `tm pr merge`, an OWNER, MEMBER or
+COLLABORATOR posts one PR comment holding the line `<!-- tm-batch-record v1 -->`
+and, after it, one ```` ```json ```` block with exactly these keys (unknown keys
+refuse): `version` 1; `mode` `live`; `repo`; `base`; `base_sha` (the base tip
+tested); `grouped_at` (RFC 3339, not before the `base_sha` commit and not in the
+future; a peer opened later does not hold the batch);
+`members` (`number`, `head`, optional `position`, `tree`, `on_warn`);
+`excluded` (`number`, `reason`, optional `head`, `detail`); `combined_head`
+(the PR head, built on `base_sha` from every member head); `tier` (1–3); `evidence.rerun` (`check`, `head`: each check
+green on the combined head) and `evidence.reused` (`check`, `from` sha,
+never a member head, `why`); `load_tests` (`required`, `why`, `results` with `name`, `run`, `head`,
+`result` `pass`; no tier requires them yet, so write `required: false` and the
+reason); `review` (`verdict` APPROVE or WARN, equal to the critic verdict on
+the head; `head`; `comment` link). `tm pr queue-check --batch --json` supplies `base_sha` and `members`. A
+member is grouped before its push, so it starts no CI run of its own; the gate
+accepts a member PR head that is behind the recorded head, unless the member
+was force-pushed after `grouped_at`. A single PR merges only when its head
+contains the base tip; re-running its checks does not test a newer base, so
+update the branch. The record heads
+the squash commit body.
+
 **Build.**
 1. Branch `rollup/<name>` from current `origin/main`.
 2. Merge each member at its listed commit, in list order, as one `--no-ff`
@@ -348,7 +360,9 @@ rustdoc link ratchet from rung 3 (#12452).
    conflicting files. Never resolve a member-vs-member conflict and never edit
    member code. A member that fails a local check (line cap, content bump,
    changelog fragment) is left out the same way.
-4. Open one PR, ready for review. The body is the member table: PR, commit,
+4. Where a comparison gate applies, run it now, on the rollup head, and wait
+   for green ("CI and the gate" below).
+5. Open one PR, ready for review. The body is the member table: PR, commit,
    owner, and each left-out member with its reason.
 
 **Local checks before push** are whole-tree and cargo-free: line cap,
@@ -357,11 +371,26 @@ catch failures that appear only in combination: two members together over the
 SLOC cap, or a content member changed after a content tag with no bump member
 in the same rollup.
 
-**CI and the gate.** One CI wait per head. Confirm every required context by
+**CI and the gate.** A comparison gate checks two implementations of the same
+behaviour against each other. Where the batch touches either one, it runs first
+in the remote run, on every new rollup head, before the CI run starts. Red, or
+a run that compared nothing, stops the batch: start no CI run and report to the
+Architect. It is the one remote step that may repeat CI.
+
+One CI wait per head. Confirm every required context by
 name from `scripts/required-checks.sh` (8 on main, including "CI gate"); a
 duplicate CI run at the same head can hold `mergeStateStatus` BLOCKED until it
-settles. Run one remote build gate per head, only on the Architect's GO, scoped to the
-crates the members touch plus their direct dependents. Wait with one
+settles. A remote run never repeats a test or check that CI runs. It holds only
+what CI does not run, for example:
+
+- a comparison gate between two implementations, always first;
+- the ignored tests that check the changed behaviour of a high-risk member, and
+  the live tests that the members change;
+- another platform or runtime version;
+- the named new tests on their failing commit.
+
+It runs at most once per head, only on the Architect's GO. When CI covers
+everything, there is no remote run. Wait with one
 background loop at a 60 s interval and one blocking wait, not a turn per read.
 A red check: name the failing member from the log, drop it, re-run once; a
 second red goes to the Architect.
@@ -373,7 +402,7 @@ read the resolution, scan the delta, and push once.
 **Landing.** Main requires linear history. The rollup branch holds the member
 merge commits, but it lands as ONE squash commit whose message lists every
 member PR and its reviewed commit; member commits do not land by id. The pin
-ask carries the head, member table, checks and gate result.
+ask carries the head, member table, checks and any remote run's result.
 
 **After the merge,** each owner session closes its member PRs with a pointer to
 the squash commit and moves its issues to Merged. Left-out members go to the
@@ -403,11 +432,9 @@ edit` after the PR exists, best-effort: a failure warns, and a PR with no
 `Refs #N` or a diff no crate owns prints the line naming what was skipped. A
 workstream is a **label**, never a milestone.
 
-Each of these steps retries once before it gives up. If a field is still
-missing after the retry, `tm pr open` exits 3 (`EXIT_PARTIAL`, #7869) rather
-than 0 — the PR itself was created, and the printed line names its number,
-URL, and the field(s) still missing, so finish them with `gh pr edit` instead
-of treating the run as failed.
+Each step retries once. A field still missing makes `tm pr open` exit 3
+(`EXIT_PARTIAL`, #7869): the PR exists, and the printed line names its number,
+URL and the missing field(s) to finish with `gh pr edit`.
 
 ```bash
 gh label create trusty-mpm \
@@ -431,41 +458,9 @@ trusty-mpm has no separate "workflow engine" a project configures at runtime. Th
 PM's phase/gate behavior comes from the bundled instruction package, and a
 project customizes it via named-section marker blocks in its root `CLAUDE.md`.
 This is implemented in `core/instruction_overrides.rs`,
-`core/instruction_pipeline.rs`, and `core/claude_md_sections.rs`.
-
-### The Safety Core (#8533)
-
-Every section is replaceable except a small safety core. The core is
-enumerated once in code, `core/instruction_safety_core.rs::SAFETY_CORE`; a test
-fails if this table and that list diverge.
-
-<!-- safety-core:start -->
-| Member | Section token | Kind |
-|---|---|---|
-| Memory & Instruction Sources | `CORE` | fixed section |
-| Customization Surface | `CORE` | fixed section |
-| Completion Standard | `CORE` | fixed section |
-| Detected project stack | `CORE` | generated block |
-| Memory protocol | `MEMORY` | pinned block |
-| Code search protocol | `SEARCH` | pinned block |
-| Agent selection | `AGENT-DELEGATION` | pinned block |
-| Agent roster | `AGENT-DELEGATION` | generated block |
-<!-- safety-core:end -->
-
-- A **fixed section** declines a marker naming it. The decline is logged and
-  reported, and the bundled text stays.
-- A **pinned block** survives an override of its section; the project's text
-  replaces the rest of that section.
-- A **generated block** is computed at launch; no override can author or
-  remove it.
-
-There is no other floor: the `is_floor()`/`instruction_floor.sha256` machinery
-was retired by #4286, being the appearance of a control rather than one a
-project-owned `CLAUDE.md` could enforce.
-
-At session start, `core/instruction_overrides.rs::resolve_pm_prompt` (reached via
-`build_system_prompt_for*`) composes the final prompt. It is not a file a user
-edits — it is composed fresh per launch.
+`core/instruction_pipeline.rs`, and `core/claude_md_sections.rs`. Every section
+is replaceable except a small safety core ("The Safety Core (#8533)" in
+`references/customizing.md`).
 
 ## Related Skills
 

@@ -111,6 +111,7 @@ pub(super) fn make_record(source_id: Option<&str>) -> SessionRecord {
         ephemeral: false,
         workspace_owned: false,
         source_id: source_id.map(String::from),
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -711,9 +712,11 @@ fn decommission_workspace_removed_reflects_ownership() {
         source_id: None,
         task: None,
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,
+        tmux_socket: None,
         injection_status: None,
         unresumable: false,
         stale_assets: false,
@@ -757,9 +760,11 @@ fn decommission_workspace_removed_reflects_ownership() {
         source_id: None,
         task: None,
         cwd: None,
+        conversation_lost: None,
         claude_session_id: None,
         deliverable_id: None,
         pane_id: None,
+        tmux_socket: None,
         injection_status: None,
         unresumable: false,
         stale_assets: false,
@@ -1728,4 +1733,19 @@ fn attach_cmd_names_the_records_workspace_socket_10101() {
         record_to_json(&r)["attach_cmd"],
         "tmux attach-session -t '=tmpm-test-session'"
     );
+}
+
+/// #14104: the wire summary names the record's tmux server. `null` is the
+/// default server; only an older daemon leaves the key out.
+#[test]
+fn a_managed_summary_names_its_tmux_server_14104() {
+    let mut r = make_record(None);
+    for (socket, want) in [
+        (None, serde_json::Value::Null),
+        (Some("/tmp/tmux-1/tm-ws-a"), "/tmp/tmux-1/tm-ws-a".into()),
+    ] {
+        r.tmux_socket = socket.map(PathBuf::from);
+        let json = serde_json::to_value(record_to_summary(&r)).unwrap();
+        assert_eq!(json.get("tmux_socket"), Some(&want), "{json}");
+    }
 }

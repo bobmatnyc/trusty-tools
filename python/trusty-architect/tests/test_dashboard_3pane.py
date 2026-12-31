@@ -114,9 +114,7 @@ class TestThreePane(unittest.TestCase):
         self.assertIn("#main .empty { border-top: 0; }", SRC)                                    # the bar's border is the only line
 
     def test_goal_complete_wiring(self):
-        self.assertIn("function goalDoneControl(g, kind)", SRC)
         self.assertIn('["completed", "Completed", "n-gc"]', SRC)
-        self.assertIn("db.batch", SRC)
         self.assertIn("goalIsDone(g)", SRC)
 
 

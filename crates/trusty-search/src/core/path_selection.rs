@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::core::chunk_id::{is_valid_suffix, ChunkIdShapes};
+use crate::core::chunk_id::{is_valid_suffix_of, ChunkIdShapes};
 use crate::core::store::path_match::matches_file;
 
 /// Stored file keys one batch removal selects (#10110).
@@ -54,9 +54,11 @@ impl PathSelection {
             Self::Prefix(prefixes) => prefixes.iter().any(|p| {
                 crate::core::store::path_match::matches_chunk_id(id, Some(p), &[], shapes)
             }),
-            Self::Files(files) => id
-                .match_indices(':')
-                .any(|(at, _)| files.contains(&id[..at]) && is_valid_suffix(&id[at..], shapes)),
+            Self::Files(files) => id.match_indices(':').any(|(at, _)| {
+                // #14263: the file decides whether an id needs an end line.
+                let (file, suffix) = id.split_at(at);
+                files.contains(file) && is_valid_suffix_of(file, suffix, shapes)
+            }),
         }
     }
 }

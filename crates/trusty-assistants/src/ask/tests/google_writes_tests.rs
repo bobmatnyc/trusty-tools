@@ -52,6 +52,7 @@ use crate::ask::tools::google_create::{
 use crate::ask::workspace_edit::WORKSPACE_EDIT_TOOL_NAME;
 use crate::assistants::AssistantHome;
 use crate::channels::accounts::ConfigAccountBinding;
+use crate::handoff::approval_gate::GateError;
 use crate::handoff::ledger::LockedJsonl;
 use crate::handoff::tests::TestGate;
 use crate::untrusted::TOOL_RESULT_FENCE;
@@ -624,6 +625,7 @@ async fn a_google_write_is_registered_only_where_a_row_names_it() {
         build_registry_bound(&home, &McpToolSet::default(), binding, turn, "ta-ask:test").registry
     };
     let new_tools = [
+        "gmail_archive",
         GMAIL_DRAFT_TOOL_NAME,
         DRIVE_CREATE_TOOL_NAME,
         WORKSPACE_EDIT_TOOL_NAME,
@@ -635,11 +637,15 @@ async fn a_google_write_is_registered_only_where_a_row_names_it() {
 
     set_rows(
         &home,
-        "gmail_draft = \"free\"\nworkspace_edit.append_doc = \"approve\"",
+        "gmail_draft = \"free\"\nworkspace_edit.append_doc = \"approve\"\ngmail_archive = \"approve\"",
     );
     let registry = build(bound_to("acct-a"));
     let names = tool_names(&registry);
-    for tool in [GMAIL_DRAFT_TOOL_NAME, WORKSPACE_EDIT_TOOL_NAME] {
+    for tool in [
+        "gmail_archive",
+        GMAIL_DRAFT_TOOL_NAME,
+        WORKSPACE_EDIT_TOOL_NAME,
+    ] {
         assert!(names.iter().any(|n| n == tool), "{tool}: {names:?}");
     }
     assert!(
@@ -913,6 +919,28 @@ async fn a_rebind_after_the_approve_check_sends_nothing() {
     assert!(matches!(step, Ok(ActionStep::Ran { .. })), "{step:?}");
     let accounts: Vec<String> = backend.calls().into_iter().map(|c| c.account).collect();
     assert_eq!(accounts, ["acct-a"]);
+}
+
+/// A stored write whose facts cannot be read (a draft with no recipient) is
+/// refused before the prompt; nothing runs and the action stays pending.
+#[tokio::test]
+async fn a_write_with_unreadable_facts_is_refused_before_the_prompt() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let id = "pa-00000000b4";
+    let args = json!({"subject": "No recipient"});
+    seed_proposal(&home, id, GMAIL_DRAFT_TOOL_NAME, args, Some("acct-a"));
+    let gate = TestGate::granted();
+    let runner = FakeRunner::bound(Some("acct-a"));
+    let out = approve_action_step(&home, id, true, &gate.gate(), &runner).await;
+    let source = match out {
+        Err(ActionError::NotApproved { source, .. }) => source,
+        other => panic!("{other:?}"),
+    };
+    assert!(matches!(source, GateError::Facts(_)), "{source:?}");
+    assert!(runner.seen().is_empty());
+    assert!(gate.asked().is_empty());
+    assert_eq!(stored_state(&home, id), ActionState::Pending);
 }
 
 /// #13317 ruling (b), fail closed on upgrade: a Google proposal with no
