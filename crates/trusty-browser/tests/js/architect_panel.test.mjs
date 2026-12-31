@@ -174,6 +174,9 @@ function fakeDom() {
   return {document, created, el:id => document.getElementById(id)};
 }
 const pageSource = await readFile(new URL("../../extension/architect_panel.js", import.meta.url), "utf8");
+// #14813: loaded first, as architect_panel.html does. Its questions get no answer here, so no message has a page;
+//   tests/extension/test_panel_page.mjs drives it.
+const attachedSource = await readFile(new URL("../../extension/architect_page.js", import.meta.url), "utf8");
 // `clock.now` is the page's Date.now(). `f` binds the page to a worker fixture: it reads that worker's storage,
 //   hears its writes and sends it every message but panel_status.
 // `onSend` answers panel_send and `onThread` panel_thread, or throws as a stopped worker does.
@@ -192,12 +195,15 @@ async function panelPage({data, state = "online", clock = {now:0}, f, onSend, on
     local.get = keys => f.chrome.storage.local.get(keys);
   }
   const chrome = {storage:{local, onChanged:{addListener(fn) { heard.push(fn); }}},
-    runtime:{sendMessage:async msg => { sent.push(plain(msg));
+    runtime:{sendMessage:async msg => {
+      if (["panel_page", "panel_pages"].includes(msg.type)) return null;
+      sent.push(plain(msg));
       if (onSend && msg.type === "panel_send") return onSend(plain(msg));
       if (onThread && msg.type === "panel_thread") return onThread();
       return msg.type === "panel_status" ? {ok:true, state} : f ? ask(f, plain(msg)) : {ok:true}; }}};
-  vm.runInNewContext(pageSource, {document:dom.document, chrome, Date:{now:() => clock.now}, ResizeObserver:class { observe() {} },
+  const context = vm.createContext({document:dom.document, chrome, Date:{now:() => clock.now}, ResizeObserver:class { observe() {} },
     setInterval:(fn, ms) => { intervals.push(ms); ticks.push(fn); return 0; }});
+  for (const source of [attachedSource, pageSource]) vm.runInContext(source, context);
   await settle();
   const tabs = () => dom.el("threads").children.map(li => li.children[0]);
   return {...dom, sent, intervals, tabs, tick:async () => { for (const fn of ticks) fn(); await settle(); },

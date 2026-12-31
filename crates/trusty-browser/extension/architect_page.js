@@ -1,0 +1,122 @@
+// #14813: the attached page in the Architect side panel: what the composer shows, and what became of it.
+// Why: the owner must see which page goes with a message before it goes, be able to take it off, and read why a page
+//   cannot go along. What is shown is what is sent.
+// What: follows the active tab of this panel's window. `attached()` is the page on screen, or null. `line(message)` is the
+//   state of a sent message's page. The worker (panel_page.js) reads the tab and the broker; this page reads neither.
+//   A title is page text: it goes through textContent, in its own isolated run, and the site stands on its own line.
+//   Loaded before architect_panel.js, whose `resized` and `renderMessages` it calls.
+// Test: tests/extension/test_panel_page.mjs.
+const AttachedPage = (() => {
+  const el = id => document.getElementById(id);
+  const RULE = "The Architect can use only this page, for 30 minutes at most and not after it changes.";
+  // `card`: why the page on screen cannot go along; `pages`: why no page can (panel_page.js).
+  const BLOCKED = {
+    no_tab:"This window shows no tab to attach.",
+    loading:"The page is still loading.",
+    restricted:"Chrome does not let extensions read this page.",
+    no_access:"Trusty Browser cannot read this page. On a website, select Connect in its popup.",
+    too_long:"The address of this page is too long.",
+    old:"Update Trusty Browser on this machine to attach pages.",
+    no_session:"No Architect session may open pages yet. Set architect_session in panel.json.",
+  };
+  const AGAIN = " To share it again, attach it to a new message.";
+  const ENDED = {
+    DocumentChanged:"The page changed, so the Architect cannot use it any more." + AGAIN,
+    TabNotFound:"The tab was closed, so the Architect cannot use this page any more.",
+    PageExpired:"The 30 minutes for this page are over." + AGAIN,
+    PageLinkLost:"Trusty Browser restarted, so the Architect cannot open this page any more." + AGAIN,
+    BrowserRestarted:"Chrome restarted, so the Architect cannot open this page any more." + AGAIN,
+    UserCancelled:"You cancelled the work on this page." + AGAIN,
+  };
+  const NOW = {
+    DocumentChanged:"The tab shows another page now, so the Architect cannot use this one.",
+    TabNotFound:ENDED.TabNotFound,
+  };
+  const WAITING = {
+    TabClaimed:"Another session is working in this tab, so the Architect cannot open the page yet.",
+    PermissionNeeded:"Trusty Browser has no access to this site. Select Connect in its popup.",
+  };
+  let card = null, pages = "unknown", removed = false, states = {}, window_ = null, asked = 0, drawn = "";
+  const host = origin => { try { return new URL(origin).host; } catch { return ""; } };
+  const usable = () => pages === "ready" && !removed && !!card?.page;
+  const attached = () => usable() ? card.page : null;
+
+  function draw() {
+    // Nothing is said before the broker told whether pages can go along, or before the tab was read.
+    const known = pages !== "unknown" && (pages !== "ready" || card !== null);
+    const why = pages !== "ready" ? BLOCKED[pages] : BLOCKED[card?.blocked];
+    const view = !known ? {} : why ? {title:"No page attached", note:why}
+      : removed ? {title:"No page attached", button:"Attach page"}
+      : {title:card.page.title || "Untitled page", site:host(card.page.origin), note:RULE, button:"Remove page"};
+    const next = JSON.stringify(view);
+    if (next === drawn) return;
+    drawn = next;
+    resized(() => {
+      el("page").hidden = !known;
+      el("page").className = view.site ? "attached" : "";
+      el("page-title").textContent = view.title ?? "";
+      el("page-title").title = view.site ? view.title : "";
+      el("page-site").textContent = view.site ?? "";
+      el("page-note").textContent = view.note ?? "";
+      const button = el("page-toggle");
+      button.hidden = !view.button;
+      button.ariaLabel = button.title = view.button ?? "Remove page";
+      button.textContent = view.button === "Attach page" ? view.button : view.button ? "\u00d7" : "";
+    });
+  }
+  const ask = message => chrome.runtime.sendMessage(message).catch(() => null);
+  // The page of the window's active tab; the answer of the last question counts.
+  async function refresh() {
+    const mine = ++asked;
+    window_ = (await chrome.windows.getCurrent()).id;
+    const reply = await ask({type:"panel_page", window:window_});
+    if (mine !== asked) return;
+    card = reply?.ok === true ? reply.card : {blocked:"no_tab"};
+    draw();
+  }
+  function show(next) {
+    asked++;
+    card = next;
+    draw();
+  }
+  // What the broker says about pages, on every poll and after a send. A broker that does not answer changes nothing.
+  async function poll() {
+    const reply = await ask({type:"panel_pages"});
+    if (reply?.ok !== true) return;
+    if (reply.pages !== "unknown") pages = reply.pages;
+    states = reply.states ?? {};
+    draw();
+    renderMessages(current());
+  }
+  // Test: `the panel says what became of a message's page`.
+  function line(message) {
+    if (typeof message.page !== "string") return null;
+    const row = states[message.page];
+    if (!row) return "Attached page: its link has ended.";
+    const name = "Attached page: " + (row.title || "Untitled page") + " (" + host(row.origin) + "). ";
+    if (row.state === "ended") return name + (ENDED[row.error] ?? "Its link has ended (" + row.error + ").");
+    if (row.now) return name + NOW[row.now];
+    if (row.state === "opened") return name + "The Architect opened it.";
+    if (row.state === "waiting") return name + (WAITING[row.error] ?? "The Architect has not opened it yet.");
+    return name + "Its state is unknown while the browser is not connected.";
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    el("page-toggle").addEventListener("click", () => { removed = !removed; draw(); });
+    const moved = window => { if (window === window_) void refresh().then(poll); };
+    // Asked again after a tab moved to another window: this panel can have moved with it.
+    const rewindowed = () => { void refresh().then(poll); };
+    chrome.tabs.onActivated.addListener(({windowId}) => moved(windowId));
+    chrome.tabs.onUpdated.addListener((_, info, tab) => {
+      if (!tab.active || tab.windowId !== window_) return;
+      // A page can change its title every second; only another address or a finished load asks the broker again.
+      if ("url" in info || info.status === "complete") moved(tab.windowId);
+      else if ("title" in info || "status" in info) void refresh();
+    });
+    chrome.tabs.onRemoved.addListener(() => { void poll(); });
+    chrome.tabs.onAttached.addListener(rewindowed);
+    chrome.tabs.onDetached.addListener(rewindowed);
+    void refresh();
+  });
+  return {attached, line, poll, show, window:() => window_};
+})();

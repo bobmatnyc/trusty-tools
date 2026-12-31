@@ -1,0 +1,223 @@
+// #14813: the page the Architect panel attaches to a message, in real Chromium with a temporary profile.
+// Why: which tab is in front, what Chrome reports of a route change and how the composer lays out cannot be shown on a
+//   fake browser.
+// What: opens the panel, tells it that a second window is its own (a tab of the panel would be the page in front of
+//   the window it is in), and answers its frames in the worker as the broker does. No native host is connected.
+//   With TB_SHOTS=DIR it also writes a picture of each composer state there.
+// Run: node --test crates/trusty-browser/tests/extension/test_panel_page.mjs
+import assert from "node:assert/strict";
+import {writeFile} from "node:fs/promises";
+import {join} from "node:path";
+import test from "node:test";
+import {sleep, withChromium} from "./lib/chromium.mjs";
+
+const PAGE = path => `<!doctype html><html lang="en"><title>${path === "/long" ? "Synthetic ".repeat(30) : "Synthetic " + path.slice(1)}</title>
+  <h1>${path}</h1></html>`;
+const SERVE = (req, res) => { res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"}); res.end(PAGE(req.url)); };
+// The broker's side: `asked` holds every frame; `rows` is what panel_pages lists; `old` refuses what an older one does.
+const BROKER = `() => {
+  globalThis.fake = {asked:[], rows:[], ready:true, old:false};
+  connection = {postMessage(frame) {
+    fake.asked.push(frame);
+    const answer = () => {
+      if (frame.op === "panel_status") return {ok:true, configured:true, architect_live:true};
+      if (frame.op === "panel_pages") return fake.old ? {ok:false, error:"InvalidOperation"} : {ok:true, ready:fake.ready, pages:fake.rows};
+      if (frame.op !== "owner_panel_send") return {ok:true};
+      const row_id = "row-" + fake.asked.length;
+      if (frame.page) fake.rows.push({row_id, state:"waiting", error:null});
+      return {ok:true, task_id:"pn-T01@1", row_id};
+    };
+    setTimeout(() => panel.response({id:frame.id, ...answer()}), 5);
+  }};
+  ready = true;
+}`;
+// A window with a tab for each address, the first in front; Chrome's own page is the last.
+const WINDOW = `async urls => {
+  const {id, tabs} = await chrome.windows.create({url:urls, focused:false});
+  for (const tab of tabs) for (let i = 0; i < 100 && (await chrome.tabs.get(tab.id)).status !== "complete"; i++) await new Promise(r => setTimeout(r, 50));
+  await chrome.tabs.update(tabs[0].id, {active:true});
+  return {id, tabs:tabs.map(t => t.id)};
+}`;
+const FRONT = "async tab => { await chrome.tabs.update(tab, {active:true}); }";
+const ROUTE = `async ({tab, to}) => { await chrome.scripting.executeScript({target:{tabId:tab}, world:"MAIN", args:[to],
+  func:to => { history.pushState({}, "", to); }}); }`;
+const FRAMES = "op => fake.asked.filter(f => f.op === op)";
+const VIEW = `() => {
+  const $ = id => document.getElementById(id), box = $("page"), button = $("page-toggle");
+  return {shown:!box.hidden, title:$("page-title").textContent, site:$("page-site").textContent, note:$("page-note").textContent,
+    button:button.hidden ? null : button.ariaLabel, text:$("text").value, notice:$("notice").textContent,
+    states:[...document.querySelectorAll(".page-state")].map(p => p.textContent), sent:document.querySelectorAll(".message").length,
+    canSend:!$("send").disabled};
+}`;
+async function until(page, what, ok) {
+  let view;
+  for (let i = 0; i < 100; i++) { view = await page.run(VIEW); if (ok(view)) return view; await sleep(50); }
+  assert.fail(what + ": " + JSON.stringify(view));
+}
+const titled = (page, title) => until(page, "never showed " + title, v => v.title === title);
+const type = (page, text) => page.run(`text => { document.getElementById("text").value = text; }`, text);
+const submit = page => page.run(`() => document.getElementById("composer").requestSubmit()`);
+const toggle = page => page.run(`() => document.getElementById("page-toggle").click()`);
+const ask = page => page.run("() => AttachedPage.poll()");
+
+// The panel of the window that holds `paths`; `more` is a second window.
+async function opened({run, openPage, url}, paths = ["one", "two"], more = null, width = 375) {
+  await run(BROKER);
+  const urls = list => list.map(path => path.includes(":") ? path : url + path);
+  const mine = await run(WINDOW, urls(paths)), other = more && await run(WINDOW, urls(more));
+  const page = await openPage("architect_panel.html", width, 700);
+  await page.onLoad(`chrome.windows.getCurrent = async () => ({id:${mine.id}});`);
+  await page.reload();
+  return {page, tabs:mine.tabs, other, run, url, host:new URL(url).host, frames:op => run(FRAMES, op)};
+}
+const chromium = (name, body, options) => test(name, {timeout:120000}, t =>
+  withChromium(t, null, body, {serve:SERVE, ...options}));
+
+chromium("the composer follows the tab in front of its own window, and what it shows is what is sent", async env => {
+  const {page, tabs, other, host, frames, url, run} = await opened(env, ["one", "two"], ["three", "four"]);
+  const first = await titled(page, "Synthetic one");
+  assert.deepEqual([first.site, first.button, first.canSend], [host, "Remove page", true]);
+  assert.match(first.note, /only this page, for 30 minutes/);
+  // A tab of another window does not change this composer.
+  await run(FRONT, other.tabs[1]);
+  await sleep(400);
+  assert.equal((await page.run(VIEW)).title, "Synthetic one");
+  await run(FRONT, tabs[1]);
+  await titled(page, "Synthetic two");
+  await type(page, "look at this");
+  await submit(page);
+  const after = await until(page, "the message shows no page", v => v.states.length === 1 && v.states[0].includes("not opened"));
+  assert.equal(after.states[0], `Attached page: Synthetic two (${host}). The Architect has not opened it yet.`);
+  const [frame] = await frames("owner_panel_send");
+  assert.deepEqual([frame.page.tab, frame.page.url, frame.page.title, frame.page.origin], [tabs[1], url + "two", "Synthetic two", new URL(url).origin]);
+  assert.deepEqual(Object.keys(frame).sort(), ["id", "op", "page", "text", "thread"]);
+});
+
+chromium("a page that changed before the send sends nothing", async env => {
+  const {page, tabs, frames, run} = await opened(env);
+  await titled(page, "Synthetic one");
+  // The panel hears of no change, as when the tab moves in the same moment as the click.
+  const stale = {tab:() => run(FRONT, tabs[1]), route:() => run(ROUTE, {tab:tabs[1], to:"/two/route"})};
+  await page.run(`() => { window.__ask = chrome.runtime.sendMessage; chrome.runtime.sendMessage = m =>
+    m.type === "panel_page" ? new Promise(() => {}) : __ask.call(chrome.runtime, m); }`);
+  for (const [what, change] of Object.entries(stale)) {
+    await change();
+    await sleep(300);
+    await type(page, "for the page shown, " + what);
+    await submit(page);
+    const view = await until(page, what + " was not refused", v => v.text !== "" && /shows another page now/.test(v.notice));
+    assert.deepEqual([view.title, view.text, view.sent], ["Synthetic two", "for the page shown, " + what, 0], what);
+    assert.equal((await frames("owner_panel_send")).length, 0, what);
+  }
+  // The owner has seen the page that is there now; the same text goes with it.
+  await submit(page);
+  await until(page, "the second send did not go", v => v.states.length === 1);
+  assert.match((await frames("owner_panel_send"))[0].page.url, /\/two\/route$/);
+});
+
+chromium("the owner takes the page off and puts it back", async env => {
+  const {page, tabs, frames, run} = await opened(env);
+  await titled(page, "Synthetic one");
+  await toggle(page);
+  const off = await page.run(VIEW);
+  assert.deepEqual([off.title, off.site, off.button], ["No page attached", "", "Attach page"]);
+  // Another tab does not put a page back by itself.
+  await run(FRONT, tabs[1]);
+  await sleep(400);
+  assert.equal((await page.run(VIEW)).title, "No page attached");
+  await type(page, "plain");
+  await submit(page);
+  await until(page, "the plain message was not sent", v => v.sent === 1 && v.canSend);
+  const [frame] = await frames("owner_panel_send");
+  assert.deepEqual(Object.keys(frame).sort(), ["id", "op", "text", "thread"]);
+  assert.deepEqual((await page.run(VIEW)).states, []);
+  await toggle(page);
+  assert.equal((await titled(page, "Synthetic two")).button, "Remove page");
+});
+
+chromium("the composer says why a page cannot be attached, and a plain message still goes", async env => {
+  const {page, tabs, frames, run} = await opened(env, ["one", "chrome://version/"]);
+  await titled(page, "Synthetic one");
+  await run(FRONT, tabs[1]);
+  const closed = await titled(page, "No page attached");
+  assert.deepEqual([closed.note, closed.button], ["Trusty Browser cannot read this page. On a website, select Connect in its popup.", null]);
+  await run(FRONT, tabs[0]);
+  await titled(page, "Synthetic one");
+  const cases = [["fake.ready = false", /No Architect session may open pages yet/], ["fake.old = true", /Update Trusty Browser/]];
+  for (const [change, note] of cases) {
+    await run(`() => { ${change}; }`);
+    await ask(page);
+    assert.match((await until(page, change, v => note.test(v.note))).title, /^No page attached$/);
+  }
+  await type(page, "plain");
+  await submit(page);
+  await until(page, "the plain message was not sent", v => v.sent === 1);
+  assert.equal("page" in (await frames("owner_panel_send"))[0], false, "an older broker gets the frame it knows");
+});
+
+chromium("the panel says what became of a message's page", async env => {
+  const {page, tabs, run} = await opened(env);
+  await titled(page, "Synthetic one");
+  await type(page, "look");
+  await submit(page);
+  const says = async (what, text) => { await ask(page); await until(page, what, v => v.states[0]?.includes(text)); };
+  const row = (state, error = null) => run(`([state, error]) => { Object.assign(fake.rows[0], {state, error}); }`, [state, error]);
+  await says("sent", "The Architect has not opened it yet.");
+  await row("waiting", "TabClaimed");
+  await says("claimed", "Another session is working in this tab");
+  await row("opened");
+  await says("opened", "The Architect opened it.");
+  // No poll: the panel hears of the route change itself.
+  await run(ROUTE, {tab:tabs[0], to:"/one/route"});
+  await until(page, "a route change was not told", v => v.states[0].includes("The tab shows another page now"));
+  await row("ended", "UserCancelled");
+  await says("cancelled", "You cancelled the work on this page.");
+  // The reason stays when the broker forgets the row.
+  await run("() => { fake.rows.length = 0; }");
+  await says("forgotten", "You cancelled the work on this page.");
+  await type(page, "again");
+  await submit(page);
+  await until(page, "the second message was not sent", v => v.states.length === 2 && v.canSend);
+  await run("async tab => { await chrome.tabs.remove(tab); }", tabs[0]);
+  await until(page, "a closed tab was not told", v => v.states[1].includes("The tab was closed"));
+  await run("() => { fake.rows.length = 0; }");
+  await ask(page);
+  await until(page, "a broker restart was not told", v => v.states[1].includes("Trusty Browser restarted"));
+});
+
+chromium("the attached page fits a narrow panel, in words a screen reader gets", async env => {
+  const {page, tabs, run} = await opened(env, ["one", "long", "chrome://version/"]);
+  await titled(page, "Synthetic one");
+  const shot = async name => {
+    if (!process.env.TB_SHOTS) return;
+    const {data} = await page.cdp("Page.captureScreenshot", {format:"png"});
+    await writeFile(join(process.env.TB_SHOTS, name + ".png"), Buffer.from(data, "base64"));
+  };
+  const fits = what => page.run(`() => {
+    const bad = [document.documentElement, document.body, ...document.querySelectorAll("#composer, #composer *")].filter(e => !e.closest("svg"))
+      .filter(e => e.getBoundingClientRect().right > innerWidth + 1 || (getComputedStyle(e).textOverflow !== "ellipsis" && e.clientWidth && e.scrollWidth > e.clientWidth + 1));
+    const rect = id => document.getElementById(id).getBoundingClientRect(), text = rect("text"), box = rect("page"), send = rect("send");
+    return {bad:bad.map(e => e.tagName + "#" + e.id), above:box.bottom <= text.top + 1, inView:send.bottom <= innerHeight, button:rect("page-toggle").height};
+  }`).then(seen => assert.deepEqual([seen.bad, seen.above, seen.inView], [[], true, true], what));
+  for (const width of [320, 375]) {
+    await page.cdp("Emulation.setDeviceMetricsOverride", {width, height:700, deviceScaleFactor:2, mobile:false});
+    await run(FRONT, tabs[0]);
+    await titled(page, "Synthetic one");
+    await fits("attached " + width);
+    if (width === 375) await shot("composer-attached");
+    const {nodes} = await page.cdp("Accessibility.getFullAXTree");
+    const named = (role, name) => nodes.some(n => !n.ignored && n.role?.value === role && n.name?.value === name);
+    assert.ok(named("group", "Attached page") && named("button", "Remove page"), "the group and its button have names");
+    await toggle(page);
+    await fits("removed " + width);
+    if (width === 375) await shot("composer-removed");
+    await toggle(page);
+    await run(FRONT, tabs[1]);
+    await until(page, "never showed the long title", v => v.title.length > 190);
+    await fits("long " + width);
+    await run(FRONT, tabs[2]);
+    await titled(page, "No page attached");
+    await fits("cannot attach " + width);
+    if (width === 375) await shot("composer-cannot-attach");
+  }
+});

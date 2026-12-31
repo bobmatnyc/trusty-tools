@@ -1,0 +1,191 @@
+// #14813: the page attached to an Architect panel message, worker side (extension/panel_page.js, panel_link.js).
+// Run: node --test crates/trusty-browser/tests/js/*.test.mjs
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import test from "node:test";
+import {codeFixture, plain, settle} from "./fixture.mjs";
+
+const ID = "jabfhcolknbbdajilgpficniedhcfahc";
+const PANEL = {id:ID, url:"chrome-extension://" + ID + "/architect_panel.html"};
+const ask = (f, msg, sender = PANEL) => new Promise((resolve, reject) => {
+  if (f.chrome.runtime.onMessage.fire(msg, sender, resolve) !== true) reject(new Error("not claimed"));
+}).then(plain);
+const ALPHA = {tab:7, document:"doc-7", url:"https://a.test/", origin:"https://a.test", title:"Alpha"};
+const sends = f => f.sent.filter(m => m.op === "owner_panel_send");
+// Two windows with two tabs each; 7 and 21 are the active ones.
+const WINDOWS = () => ({
+  7:{origin:"https://a.test", title:"Alpha", active:true}, 8:{origin:"https://b.test", title:"Beta", active:false},
+  21:{origin:"https://c.test", title:"Gamma", active:true, window:2}, 22:{origin:"https://d.test", title:"Delta", active:false, window:2},
+});
+const panel = async ({held = true, tabs = WINDOWS()} = {}) => {
+  const f = await codeFixture({tabs});
+  f.perms.held = held; // Set after the start, which drops a reach without a grant.
+  const {thread} = await ask(f, {type:"panel_thread"});
+  return {f, thread, messages:() => f.localStore.architect_panel.threads[0].messages};
+};
+async function answer(f, op, fields) {
+  await settle();
+  const frame = f.sent.findLast(m => m.op === op);
+  assert.ok(frame, op + " was sent");
+  await f.native.onMessage.fire({id:frame.id, ...fields});
+  await settle();
+  return plain(frame);
+}
+async function send(f, thread, page, window = 1, row = "row-1") {
+  const reply = ask(f, {type:"panel_send", thread, text:"look at this", page, window});
+  const frame = await answer(f, "owner_panel_send", {ok:true, task_id:"pn-T01@1", row_id:row});
+  return {frame, reply:await reply};
+}
+async function states(f, fields) {
+  const reply = ask(f, {type:"panel_pages"});
+  await answer(f, "panel_pages", fields);
+  return reply;
+}
+const listed = (...pages) => ({ok:true, ready:true, pages});
+
+test("the card is the active tab of the panel's own window", async () => {
+  const {f} = await panel();
+  assert.deepEqual(await ask(f, {type:"panel_page", window:1}), {ok:true, card:{page:ALPHA}});
+  assert.equal((await ask(f, {type:"panel_page", window:2})).card.page.tab, 21);
+  f.tabs.get(7).active = false;
+  f.tabs.get(8).active = true;
+  assert.equal((await ask(f, {type:"panel_page", window:1})).card.page.tab, 8);
+  assert.deepEqual((await ask(f, {type:"panel_page", window:3})).card, {blocked:"no_tab"});
+});
+
+test("a page that cannot be attached gives its reason and no address", async () => {
+  const cases = [
+    [{status:"loading"}, true, "loading"], [{origin:"chrome://settings"}, true, "restricted"], [{}, false, "no_access"],
+    [{url:"https://a.test/" + "x".repeat(8192)}, true, "too_long"], [{url:"https://a.test.evil/x"}, true, "restricted"],
+  ];
+  for (const [over, held, blocked] of cases) {
+    const tabs = WINDOWS();
+    Object.assign(tabs[7], over);
+    const {f} = await panel({held, tabs});
+    assert.deepEqual((await ask(f, {type:"panel_page", window:1})).card, {blocked}, blocked);
+  }
+});
+
+test("a send carries exactly the page shown, and only its row id is stored on disk", async () => {
+  const {f, thread, messages} = await panel();
+  f.tabs.get(7).title = "SYNTHETIC-TITLE " + "x".repeat(300);
+  f.tabs.get(7).url = "https://a.test/SYNTHETIC-PATH#part";
+  const {card} = await ask(f, {type:"panel_page", window:1});
+  assert.equal([...card.page.title].length, 200);
+  const {frame, reply} = await send(f, thread, card.page);
+  assert.deepEqual(frame, {id:frame.id, op:"owner_panel_send", thread, text:"look at this", page:card.page});
+  assert.equal(reply.ok, true);
+  assert.deepEqual([messages()[0].state, messages()[0].page], ["sent", "row-1"]);
+  assert.doesNotMatch(JSON.stringify([f.localStore, f.logs]), /SYNTHETIC/);
+});
+
+test("a message without a page has the frame of an older extension", async () => {
+  const {f, thread, messages} = await panel();
+  const reply = ask(f, {type:"panel_send", thread, text:"plain"});
+  const frame = await answer(f, "owner_panel_send", {ok:true, task_id:"pn-T01@1", row_id:"row-1"});
+  assert.deepEqual(Object.keys(frame).sort(), ["id", "op", "text", "thread"]);
+  assert.equal((await reply).ok, true);
+  assert.equal("page" in messages()[0], false);
+});
+
+test("a tab, document or address that is not the one shown sends and stores nothing", async () => {
+  const changes = {
+    "another tab":f => { f.tabs.get(7).active = false; f.tabs.get(8).active = true; },
+    "another document":f => { f.tabs.get(7).doc = "doc-7-b"; },
+    "a route of the same document":f => { f.tabs.get(7).url = "https://a.test/two"; },
+    "a fragment":f => { f.tabs.get(7).url = "https://a.test/#two"; },
+    "a page still loading":f => { f.tabs.get(7).status = "loading"; },
+    "a lost permission":f => { f.perms.held = false; },
+    "a closed window":f => { f.tabs.delete(7); f.tabs.delete(8); },
+  };
+  for (const [what, change] of Object.entries(changes)) {
+    const {f, thread, messages} = await panel();
+    change(f);
+    const reply = await ask(f, {type:"panel_send", thread, text:"look", page:ALPHA, window:1});
+    assert.deepEqual([reply.ok, reply.error], [false, "PageChanged"], what);
+    assert.deepEqual(reply.card, (await ask(f, {type:"panel_page", window:1})).card, what);
+    assert.deepEqual([sends(f).length, messages().length], [0, 0], what);
+  }
+  // The same page in the other window is not this window's.
+  const {f, thread} = await panel();
+  assert.equal((await ask(f, {type:"panel_send", thread, text:"look", page:ALPHA, window:2})).error, "PageChanged");
+  // A title alone may change: it names nothing.
+  f.tabs.get(7).title = "Alpha (1)";
+  assert.equal((await send(f, thread, ALPHA)).reply.ok, true);
+});
+
+test("a page of another shape is refused", async () => {
+  const {f, thread} = await panel();
+  for (const page of [{}, "x", {...ALPHA, html:"<p>"}, {...ALPHA, tab:"7"}, {...ALPHA, url:null}]) {
+    assert.equal((await ask(f, {type:"panel_send", thread, text:"look", page, window:1})).error, "InvalidRequest");
+  }
+  assert.equal((await ask(f, {type:"panel_send", thread, text:"look", page:ALPHA})).error, "InvalidRequest");
+  assert.equal(sends(f).length, 0);
+});
+
+test("the panel hears what became of each page", async () => {
+  const {f, thread} = await panel();
+  await send(f, thread, ALPHA);
+  const row = async fields => (await states(f, fields)).states["row-1"];
+  const waiting = listed({row_id:"row-1", state:"waiting", error:null});
+  assert.deepEqual(await row(waiting), {state:"waiting", error:null, now:null, title:"Alpha", origin:"https://a.test"});
+  // The tab moved on, came back, and is no longer in front: only the page counts.
+  f.tabs.get(7).url = "https://a.test/two";
+  assert.equal((await row(waiting)).now, "DocumentChanged");
+  delete f.tabs.get(7).url;
+  f.tabs.get(7).active = false;
+  assert.equal((await row(listed({row_id:"row-1", state:"opened", error:null}))).now, null);
+  // Not connected: what the broker said is unknown, and the link has not ended.
+  assert.equal((await row({ok:false, error:"NotConnected"})).state, null);
+  const tab = f.tabs.get(7);
+  f.tabs.delete(7);
+  assert.equal((await row(waiting)).now, "TabNotFound");
+  f.tabs.set(7, tab);
+  // The broker's own reason stands, and stays when the broker forgets the row.
+  assert.equal((await row(listed({row_id:"row-1", state:"ended", error:"UserCancelled"}))).error, "UserCancelled");
+  assert.deepEqual(await row(listed()), {state:"ended", error:"UserCancelled", now:null, title:"Alpha", origin:"https://a.test"});
+  assert.equal("url" in f.sessionStore.architect_pages["row-1"], false, "an ended link keeps no address");
+});
+
+test("a page the broker does not know has lost its link, and a page sent meanwhile has not", async () => {
+  const {f, thread} = await panel();
+  await send(f, thread, ALPHA);
+  const early = ask(f, {type:"panel_pages"});
+  await settle();
+  const question = f.sent.findLast(m => m.op === "panel_pages");
+  await send(f, thread, ALPHA, 1, "row-2");
+  await f.native.onMessage.fire({id:question.id, ...listed({row_id:"row-1", state:"waiting", error:null})});
+  assert.deepEqual(Object.keys((await early).states), ["row-1"]);
+  // The broker restarted: it knows neither.
+  const after = await states(f, listed());
+  assert.deepEqual(Object.values(after.states).map(s => s.error), ["PageLinkLost", "PageLinkLost"]);
+});
+
+test("a page past its 30 minutes reads as expired", async () => {
+  const {f, thread} = await panel();
+  await send(f, thread, ALPHA);
+  f.sessionStore.architect_pages["row-1"].at -= 31 * 60000;
+  assert.equal((await states(f, listed())).states["row-1"].error, "PageExpired");
+});
+
+test("whether a page can go along comes from the broker", async () => {
+  const {f} = await panel();
+  const cases = [[listed(), "ready"], [{ok:true, ready:false, pages:[]}, "no_session"],
+    [{ok:false, error:"InvalidOperation"}, "old"], [{ok:false, error:"Other"}, "unknown"]];
+  for (const [fields, pages] of cases) assert.equal((await states(f, fields)).pages, pages);
+});
+
+test("only the panel page may ask", async () => {
+  const {f} = await panel();
+  for (const url of ["https://a.test/", "chrome-extension://" + ID + "/setup.html"]) {
+    await assert.rejects(ask(f, {type:"panel_page", window:1}, {id:ID, url}), /not claimed/);
+  }
+});
+
+test("the page scripts build no markup and log nothing", async () => {
+  for (const file of ["architect_page.js", "panel_page.js"]) {
+    const text = await readFile(new URL("../../extension/" + file, import.meta.url), "utf8");
+    for (const banned of [/innerHTML/, /outerHTML/, /insertAdjacentHTML/, /\beval\s*\(/, /new Function/, /chrome\.debugger/,
+      /storage\.local/, /console\./]) assert.doesNotMatch(text, banned, file);
+  }
+});

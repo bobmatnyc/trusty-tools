@@ -34,6 +34,8 @@ const textSource = await readFile(new URL("../../extension/pages_text.js",import
 const cancelSource = await readFile(new URL("../../extension/cancel.js",import.meta.url),"utf8");
 // #14813: the checks of a lease on an attached page, which pages.js loads.
 const pinSource = await readFile(new URL("../../extension/pages_pin.js",import.meta.url),"utf8");
+// #14813: the page the panel attaches to a message.
+const panelPageSource = await readFile(new URL("../../extension/panel_page.js",import.meta.url),"utf8");
 // #13300: the Architect side panel's link to the broker.
 const panelSource = await readFile(new URL("../../extension/panel_link.js",import.meta.url),"utf8");
 // #12437: getManifest answers the real manifest, so the worker keeps exactly the host patterns it declares.
@@ -45,7 +47,7 @@ const scripts = {"pages.js":pagesSource, "pages_read.js":readSource, "emulation.
   "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource, "secret_text.js":secretTextSource,
   "cancel.js":cancelSource, "header_masks.js":masksSource, "headers.js":headersSource, "pages_text.js":textSource,
   "console_text.js":consoleTextSource, "console_read.js":consoleReadSource, "reload_gate.js":gateSource,
-  "pages_pin.js":pinSource};
+  "pages_pin.js":pinSource, "panel_page.js":panelPageSource};
 const loader = (ctx, patch) => (...files) => { for (const file of files) vm.runInContext(patch(file, scripts[file]), ctx); };
 const id = "jabfhcolknbbdajilgpficniedhcfahc";
 // #11356: every page_read frame carries its read controls.
@@ -198,7 +200,10 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
         for (const t of moved) t.group = id;
         return id;
       },
-      query:async q => { queries.push(q); return [...tabs].map(([tid, t], index) => ({id:tid, windowId:1, index, active:t.active})); },
+      query:async q => { queries.push(q); return [...tabs]
+        .map(([tid, t], index) => ({id:tid, windowId:t.window ?? 1, index, active:t.active, status:t.status || "complete"}))
+        // #14813: the panel asks for the active tab of one window.
+        .filter(t => q?.windowId === undefined || (t.windowId === q.windowId && (q.active === undefined || t.active === q.active))); },
       update:async (tab, {url, active}) => {
         const t = tabs.get(tab);
         if (!t) throw new Error("No tab");
@@ -241,6 +246,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       // #14813: `t.url` is the address the pin checks compare; the in-page guard answers `t.guard`.
       const result = func.name === "pagePin" ? {ok:t.url === args[0]}
         : func.name === "pageGuard" ? {ok:true, ...(args[0] === null ? {passed:t.passed ?? 3, stopped:0} : {}), ...t.guard?.(args[0])}
+        : func.name === "pageCard" ? [t.url ?? t.origin + "/", t.origin, t.title]
         : func.name === "pageProbe" ? [t.origin, t.title, undefined, t.visibility]
         : func.name === "pageInspect" ? t.readResult ?? {origin:t.origin, url:t.origin + "/secret-path?q=1", title:t.title,
           text:"private page text", elements:[{ref:"1.0", tag:"button", role:"button", name:"Go"}], truncated:false}

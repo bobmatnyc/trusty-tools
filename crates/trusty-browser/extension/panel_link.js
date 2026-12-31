@@ -9,7 +9,8 @@
 globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
   const KEY = "architect_panel", THREAD = /^[A-Za-z0-9._-]{1,64}$/, ERROR = /^[A-Za-z]{1,40}$/;
   const MAX_TEXT = 4000, REQUEST_MS = 10000, KEEP_MESSAGES = 500, KEEP_SEEN = 1000;
-  const PANEL_TYPES = ["panel_status", "panel_send", "panel_thread", "panel_select", "panel_read"];
+  const PANEL_TYPES = ["panel_status", "panel_send", "panel_thread", "panel_select", "panel_read",
+    "panel_page", "panel_pages"]; // #14813
   const pending = new Map();
   let serial = 0;
   const random = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("");
@@ -45,6 +46,7 @@ globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
     for (const [id, done] of [...pending]) { pending.delete(id); done({ok:false, error:"NotConnected"}); }
   }
 
+  const attached = TrustyPanelPage({request}); // #14813
   const wellFormed = data => !!data && Array.isArray(data.threads) && Array.isArray(data.seen);
   let chain = Promise.resolve();
   // Serialized read-modify-write of KEY; resolves with edit's result once the write landed, rejects if it failed.
@@ -114,10 +116,16 @@ globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
   // Why: a failed send must show its error, a sent one its task id.
   // What: checks thread and text as the broker does, stores the message as `sending`, sends `owner_panel_send`,
   //   then stores `sent` with the task id or `failed` with the error code.
+  //   #14813: `page` is the page the composer shows. It is checked against the window's active tab first; when that
+  //   changed, nothing is stored or sent and the answer carries the new card. A message without one is sent as before.
   // Test: `a send stores sending, then sent with its task id`, `each send error code is stored on the message`.
-  async function sendText({thread, text}) {
+  async function sendText({thread, text, page:shown = null, window = null}) {
     if (typeof thread !== "string" || !THREAD.test(thread) || typeof text !== "string" || !text.trim()
       || [...text].length > MAX_TEXT || control(text)) return {ok:false, error:"InvalidRequest"};
+    let page = null;
+    try { page = shown === null ? null : await attached.check(window, shown); } catch (error) {
+      return {ok:false, error:error.message, ...(error.card ? {card:error.card} : {})};
+    }
     const key = "m-" + random(8);
     const known = await change(data => {
       const t = data.threads.find(x => x.id === thread);
@@ -127,13 +135,16 @@ globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
       return true;
     });
     if (!known) return {ok:false, error:"UnknownThread"};
-    const result = await request({op:"owner_panel_send", thread, text});
+    const result = await request({op:"owner_panel_send", thread, text, ...(page ? {page} : {})});
     const sent = result?.ok === true && typeof result.task_id === "string";
     const error = sent ? null : ERROR.test(result?.error ?? "") ? result.error : "SendFailed";
+    // #14813: only the row id is stored with the message; the page itself is in memory (panel_page.js).
+    const row = sent && page && typeof result.row_id === "string" ? result.row_id : null;
+    if (row) await attached.sent(row, page);
     await change(data => {
       const m = data.threads.find(x => x.id === thread)?.messages.find(x => x.key === key);
       if (!m) return;
-      if (sent) Object.assign(m, {state:"sent", task_id:result.task_id});
+      if (sent) Object.assign(m, {state:"sent", task_id:result.task_id, ...(row ? {page:row} : {})});
       else Object.assign(m, {state:"failed", error});
     });
     return sent ? {ok:true, key, task_id:result.task_id} : {ok:false, key, error};
@@ -164,6 +175,9 @@ globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
     if (msg.type === "panel_thread") return {ok:true, thread:await change(data => data.selected = newThread(data).id)};
     if (msg.type === "panel_select" || msg.type === "panel_read") return view(msg);
     if (msg.type === "panel_send") return sendText(msg);
+    // #14813: the page of the panel's window, and what became of the pages sent before.
+    if (msg.type === "panel_page") return {ok:true, card:await attached.card(msg.window)};
+    if (msg.type === "panel_pages") return {ok:true, ...await attached.states()};
     return {ok:true, state:stateOf(await request({op:"panel_status"}))};
   }
   // The panel page may ask for status, threads and sends; the popup only for the Architect group.
