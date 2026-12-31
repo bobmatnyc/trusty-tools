@@ -16,7 +16,8 @@
 //! - `run` — [`run_daemon`], the `ta ask-daemon` body;
 //! - `status` — [`query_status`]: the build a running daemon reports (#13064);
 //! - `turn_timing` — the one `ask turn timing:` line per ask (#13441);
-//! - `activity` — the opt-in model and tool step lines of a turn (#14098).
+//! - `activity` — the opt-in model and tool step lines of a turn (#14098);
+//! - `log_rotation` — the daemon rotates its own stderr log (#12745).
 //!
 //! Wire protocol: one connection carries one ask. The client writes one
 //! newline-terminated [`AskRequest`] and keeps its write half OPEN; the daemon
@@ -34,6 +35,7 @@
 pub mod activity;
 mod backlog;
 mod client;
+mod log_rotation;
 mod run;
 mod server;
 mod status;
@@ -107,6 +109,15 @@ pub const OWNER_PROTOCOL_VERSION: u32 = 5;
 /// the question and say nothing of the files. At version 7 it refuses.
 /// Test: `tests::attachments_tests::files_need_their_protocol_a_session_and_a_plain_ask`.
 pub const ATTACHMENTS_PROTOCOL_VERSION: u32 = 7;
+
+/// The version a routine check's turn is sent at (#12800). Version 6 is the
+/// status request ([`STATUS_PROTOCOL_VERSION`]), 7 is attachments (#14330).
+///
+/// Why: a daemon of an older build reads the origin `check` as unknown and
+/// would run the turn with its read-only tools, a web search among them. At
+/// this version it refuses instead, and the check fails and is tried again.
+/// Test: `tests::origin_tests::a_check_turn_is_refused_by_an_older_daemon`.
+pub const CHECK_PROTOCOL_VERSION: u32 = 8;
 
 /// The oldest version this daemon accepts. A request without a kind is sent
 /// at this version, so a running daemon of an older build still answers it.
@@ -245,10 +256,16 @@ impl AskRequest {
     /// `owner_channel` is `Some(true)` and `protocol` is at least
     /// [`OWNER_PROTOCOL_VERSION`]; otherwise `origin` unchanged, so the flag
     /// on any other origin, below protocol 5, or `false` does nothing.
+    /// #14459: a [`AskKind::ShortcutResult`] ask is [`AskOrigin::Chat`] for
+    /// every origin and flag, so it reads only and is no owner turn.
     /// Test: `tests::origin_tests::chat_owner_request_at_protocol_5_is_accepted`,
     /// `tests::origin_tests::the_owner_flag_on_any_other_origin_is_ignored`,
     /// `tests::origin_tests::the_owner_flag_below_protocol_5_stays_chat_and_read_only`.
     pub fn channel_origin(&self) -> Option<AskOrigin> {
+        // #14459: the question carries a shortcut's output.
+        if self.kind == Some(AskKind::ShortcutResult) {
+            return Some(AskOrigin::Chat);
+        }
         let owner = self.owner_channel == Some(true) && self.protocol >= OWNER_PROTOCOL_VERSION;
         match self.origin {
             Some(AskOrigin::Chat) if owner => Some(AskOrigin::ChatOwner),
@@ -364,9 +381,19 @@ pub enum AskDaemonError {
     #[error("{0}")]
     Stopped(String),
 
+    /// #14124: the instance is reached only through the Architect relay; no
+    /// daemon is started or asked.
+    #[error("{}", crate::assistants::instance::RELAY_ONLY_REFUSAL)]
+    RelayOnly,
+
     /// The trusty-agents data directory could not be resolved.
     #[error("cannot resolve the trusty-agents data directory: {0}")]
     DataDir(String),
+
+    /// #14745: the instance's engine cannot be built (an undefined declared
+    /// AWS profile, an agent config that does not load); nothing is bound.
+    #[error("the ask engine for `{id}` cannot start, so nothing is served: {reason}")]
+    EngineStart { id: String, reason: String },
 
     /// The daemon could not bind its socket. Never retried unhardened.
     #[error("cannot bind the ask socket {}: {source}", socket.display())]

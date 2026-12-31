@@ -14,15 +14,15 @@ is a ``ThreadError`` 500. Thread ids match
 ``THREAD_RE`` before they are joined to a path. A thread's name starts as the
 start of its first message (``name_source: "first-message"``) and becomes the
 model's name once a reply carries one (``"model"``); a title the owner sets
-(``"manual"``, ``set_name``) is never replaced by a model name. Its project is set at
-creation from the assistant's default or ``Unsorted``, raised to a document
-root's name by the first root-bearing file (``"root"``), and set by the owner
-(``"manual"``); ``AUTO_RANK`` makes an automatic choice replace only a weaker
-automatic one, so a manual choice is never overridden.
+(``"manual"``, ``set_name``) is never replaced by a model name. A new thread
+is ``Unsorted``; #14797: the assistant's default and a document root's name
+are only suggestions (``thread_links.py``), and the project changes only by
+the owner's choice, accept or unlink, each change one ``project_history`` row.
 #12453 Part F: a finished turn may hold one ``request`` (``owner_requests.py``);
 answering or dismissing it changes the same thread file, and a summary's
 ``waiting`` counts the open ones. A turn still ``open`` at start is saved
-``interrupted`` and its request reopened (``_end_dead_turns``).
+``interrupted`` (``_end_dead_turns``); ``request_state.py`` holds what that
+does to a request, and #14459's claims.
 Test: ``test_threads.py``, ``test_requests.py``.
 
 All custom prototype code will be ported to Tauri and Rust.
@@ -43,25 +43,23 @@ import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from workspace import WorkspaceError, collapse
+import request_state
+import thread_links
+from request_state import ThreadError
+from workspace import collapse
 
 THREAD_RE = re.compile(r"^thr_[0-9a-f]{16}$")
 UNSORTED = "Unsorted"
 MAX_PROJECT = 80
 MAX_TITLE_START = 60
 MAX_TITLE = 200  # #12453: an owner-set thread title
-# #12617: automatic sources by strength; "manual" is not automatic and is never replaced by one.
-AUTO_RANK = {"unsorted": 0, "assistant-default": 1, "root": 2}
-SUMMARY_KEYS = ("id", "assistant", "name", "name_source", "project", "project_source", "parent", "origin",
-                "from_turn", "from_part", "created", "updated")
+# #14797: ``suggestion`` is None for a thread without one, a record from before #14797 included.
+SUMMARY_KEYS = ("id", "assistant", "name", "name_source", "project", "project_source", "suggestion", "parent",
+                "origin", "from_turn", "from_part", "created", "updated")
 # #12616: "Branch from here" on the owner's message, or on the assistant's turn (its reply, failed or not).
 BRANCH_PARTS = ("message", "reply")
 # #12617: a record missing one of these is a bad file; ``updated`` orders the list.
 REQUIRED_KEYS = ("name", "name_source", "project", "project_source", "created", "updated")
-
-
-class ThreadError(WorkspaceError):
-    """A thread request the store refuses; ``status`` is the HTTP code."""
 
 
 def check_thread_id(tid: Any) -> str:
@@ -143,27 +141,6 @@ def _turn(item: dict[str, Any], turn_id: Any) -> dict[str, Any]:
     return turn
 
 
-def _open_request(item: dict[str, Any], turn_id: Any, request_id: Any) -> dict[str, Any]:
-    """#12453 Part F: the ``open`` request a turn holds, by turn and request id; 404 or 409 otherwise.
-
-    Why: a request id may repeat in a thread; the turn id makes the target one request.
-    """
-    req = _turn(item, turn_id).get("request")
-    if not req or req.get("id") != request_id:
-        raise ThreadError(404, "unknown request")
-    if req.get("status") != "open":
-        raise ThreadError(409, f"request is {req.get('status')}, not open")
-    return req
-
-
-def _reopen(item: dict[str, Any], turn_id: str) -> None:
-    """#12453 Part F: the request ``turn_id`` answered goes back to its open form; the assistant never read it."""
-    for t in item["turns"]:
-        req = t.get("request") or {}
-        if req.get("status") == "answered" and req.get("answer_turn") == turn_id:
-            t["request"] = {k: req[k] for k in ("id", "question", "fields")} | {"status": "open"}
-
-
 class ThreadStore:
     """One assistant's threads, mirrored to one file each."""
 
@@ -196,8 +173,8 @@ class ThreadStore:
 
         Why: the turn table is in memory, so after a restart an answer turn
         still ``open`` can never stream, and its request would stay ``answered``.
-        What: each such turn becomes ``interrupted`` and reopens its request
-        (``_reopen``, as ``finish_turn`` does); the thread is then saved. A
+        What: each such turn becomes ``interrupted`` and its request is
+        ``request_state.lost``, as ``finish_turn`` does; the thread is then saved. A
         thread with no ``open`` turn is not rewritten. A failed save is logged
         and the repair is kept in memory only, so the request still shows open.
         Test: ``test_requests.RestartTests``.
@@ -207,7 +184,7 @@ class ThreadStore:
             return item
         for t in dead:
             t["state"] = "interrupted"
-            _reopen(item, t["turn_id"])
+            request_state.lost(item, t["turn_id"])
         try:
             self._save(item)
         except ThreadError as e:
@@ -246,13 +223,13 @@ class ThreadStore:
 
     def create(self, default_project: Optional[str] = None, parent: Optional[str] = None,
                origin: str = "owner", from_turn: Optional[str] = None, from_part: str = "reply") -> dict[str, Any]:
-        """A new thread, its project chosen with no input: the assistant default, else ``Unsorted``.
+        """A new ``Unsorted`` thread; #14797: the assistant's default is its first suggestion.
 
         Why: "New thread" and "Branch from here" never ask for a project (#12616, #12617).
         What: ``parent`` must be one of this assistant's threads; it is recorded with ``from_turn``.
         A branch with ``from_turn`` holds the parent's turns up to and including that turn
         (``branch_turns``); with no ``from_turn``, and for any other origin, the thread is empty.
-        Test: ``test_threads.ProjectTests.test_new_thread_takes_the_assistant_default_else_unsorted``,
+        Test: ``test_threads.ProjectTests.test_new_thread_is_unsorted_and_the_default_is_its_first_suggestion``,
         ``test_threads_view.ThreadRouteTests.test_branch_from_here_copies_the_transcript_up_to_that_message``.
         """
         if origin not in ("owner", "branch", "task"):
@@ -264,11 +241,12 @@ class ThreadStore:
         now = time.time()
         item = {
             "id": "thr_" + secrets.token_hex(8), "assistant": self.assistant, "name": "New thread",
-            "name_source": "new", "project": default_project or UNSORTED,
-            "project_source": "assistant-default" if default_project else "unsorted",
+            "name_source": "new", "project": UNSORTED, "project_source": "unsorted", "suggestion": None,
             "parent": None, "origin": origin, "from_turn": None, "from_part": None, "created": now, "updated": now,
             "turns": [],
         }
+        if default_project:  # #14797: a configured default is suggested, never linked
+            thread_links.suggest(item, default_project, "assistant-default")
         with self._lock:
             if parent is not None:
                 source = self._get(parent)
@@ -299,39 +277,37 @@ class ThreadStore:
     def get(self, tid: Any) -> dict[str, Any]:
         """The whole thread, turns included (a deep copy)."""
         with self._lock:
-            return json.loads(json.dumps(self._get(tid)))
+            item = json.loads(json.dumps(self._get(tid)))
+        item.setdefault("project_history", [])  # #14797: a record without one answers an empty history; the file is unchanged
+        for turn in item["turns"]:
+            if "request" in turn:
+                turn["request"] = request_state.view(turn["request"])  # #14459: no claim token leaves
+        return item
 
     def projects(self) -> list[str]:
         with self._lock:
             return sorted({t["project"] for t in self._items.values()})
 
-    def _auto_project(self, item: dict[str, Any], project: str, source: str) -> None:
-        """#12617: an automatic choice replaces only a weaker automatic one; never a manual one."""
-        current = item.get("project_source")
-        if current in AUTO_RANK and AUTO_RANK[source] > AUTO_RANK[current]:
-            item["project"], item["project_source"] = project, source
-
     def add_turn(self, tid: Any, turn_id: str, text: str, atts: list[dict[str, Any]],
-                 answers: Optional[tuple[str, str, dict[str, Any]]] = None) -> dict[str, Any]:
-        """Record the owner's message; the first one names the thread and a root file sets its project.
+                 answers: Optional[tuple] = None) -> dict[str, Any]:
+        """Record the owner's message; the first one names the thread and a root file suggests its project.
 
-        #12453 Part F: ``answers`` is ``(request turn id, request id, values)``. The
-        request must be ``open``; it becomes ``answered`` in the same write that
-        records this turn, so either both are kept or neither is.
+        #12453 Part F: ``answers`` is ``(request turn id, request id, values[, token])``,
+        applied by ``request_state.take`` in the same write that records this turn,
+        so either both are kept or neither is.
         Test: ``test_threads.StreamNameTests.test_first_message_names_the_thread_until_a_model_name``,
-        ``test_threads.ProjectTests.test_first_root_file_sets_the_project``,
+        ``test_threads.ProjectTests.test_first_root_file_suggests_the_project``,
         ``test_requests.AnswerRouteTests.test_an_answer_posts_one_owner_turn_and_marks_the_request``.
         """
         project = root_project(atts)  # #12617: refused before anything changes
         with self._lock:
             item = self._copy(tid)
             if answers is not None:  # #12453 Part F: checked under the lock, so two answers cannot both win
-                req = _open_request(item, answers[0], answers[1])
-                req.update(status="answered", values=answers[2], answer_turn=turn_id, answered_at=time.time())
+                request_state.take(_turn(item, answers[0]), answers[1], turn_id, *answers[2:])
             if not item["turns"] and item["name_source"] == "new":
                 item["name"], item["name_source"] = first_words(text, atts), "first-message"
-            if project:
-                self._auto_project(item, project, "root")
+            if project:  # #14797: inference suggests; it never links
+                thread_links.suggest(item, project, "root")
             item["turns"].append({"turn_id": turn_id, "text": text, "attachments": atts, "at": time.time(),
                                   "reply": "", "viz": None, "state": "open"})
             self._save(item)
@@ -378,7 +354,7 @@ class ThreadStore:
 
         ``extra`` carries the turn's work record (#12615) and is stored as given.
         A turn id the thread does not hold is a ``ThreadError`` 404, never a quiet no-op (#12617).
-        #12453 Part F: an answer turn that ends in any state but ``done`` reopens its request.
+        #12453 Part F: an answer turn that ends in any state but ``done`` is ``request_state.lost``.
         Test: ``test_threads.StreamNameTests.test_reply_without_a_name_keeps_the_current_name``,
         ``test_threads.SaveFailureTests.test_finishing_an_unknown_turn_is_an_error``,
         ``test_requests.LiveAnswerTests.test_a_failed_answer_turn_reopens_the_request``.
@@ -389,8 +365,8 @@ class ThreadStore:
             turn.update(reply=reply, state=state, **extra)
             if name and item.get("name_source") != "manual":  # #12453: the owner's title is kept
                 item["name"], item["name_source"] = name, "model"
-            if state != "done":  # #12453 Part F: the assistant never read the answer
-                _reopen(item, turn_id)
+            # #12453 Part F: any state but done means the assistant never read the answer
+            (request_state.read if state == "done" else request_state.lost)(item, turn_id)
             self._save(item)
 
     def dismiss_request(self, tid: Any, turn_id: Any, request_id: Any) -> dict[str, Any]:
@@ -400,10 +376,27 @@ class ThreadStore:
         """
         with self._lock:
             item = self._copy(tid)
-            req = _open_request(item, turn_id, request_id)
-            req.update(status="dismissed", dismissed_at=time.time())
+            req = request_state.dismiss(_turn(item, turn_id), request_id)
             self._save(item)
             return {"request": copy.deepcopy(req), "thread": self._summary(item)}
+
+    def claim_request(self, tid: Any, turn_id: Any, request_id: Any, device: Any) -> dict[str, Any]:
+        """#14459: ``{"token", "request"}`` for the one device that may run the shortcut."""
+        with self._lock:
+            item = self._copy(tid)
+            turn = _turn(item, turn_id)
+            token = request_state.claim(turn, request_id, device)
+            self._save(item)
+            return {"token": token, "request": request_state.view(copy.deepcopy(turn["request"]))}
+
+    def release_request(self, tid: Any, turn_id: Any, request_id: Any, token: Any, started: Any) -> dict[str, Any]:
+        """#14459: give a claim back; ``request_state.release`` holds the rule."""
+        with self._lock:
+            item = self._copy(tid)
+            turn = _turn(item, turn_id)
+            request_state.release(turn, request_id, token, started)
+            self._save(item)
+            return {"request": copy.deepcopy(turn["request"])}
 
     def delete(self, tid: Any) -> dict[str, str]:
         """#12453: retire one thread; its file is renamed ``.json.deleted``, so a restart never loads it.
@@ -428,7 +421,7 @@ class ThreadStore:
         """A copy of one turn's request, None when it has none; 404 for an unknown thread or turn."""
         with self._lock:
             turn = _turn(self._get(tid), turn_id)
-            return copy.deepcopy(turn.get("request"))
+            return request_state.view(copy.deepcopy(turn.get("request")))
 
     def set_name(self, tid: Any, name: Any) -> dict[str, Any]:
         """#12453: the owner's title, recorded as ``manual``; a later model name never replaces it.
@@ -446,14 +439,26 @@ class ThreadStore:
             return self._summary(item)
 
     def set_project(self, tid: Any, project: Any) -> dict[str, Any]:
-        """The owner's choice; recorded as ``manual`` and kept from then on.
+        """The owner's choice; recorded as ``manual`` and kept from then on, with one history row (#14797).
 
-        Test: ``test_threads.ProjectTests.test_manual_choice_survives_a_later_root_file``.
+        Test: ``test_threads.ProjectTests.test_manual_choice_survives_a_later_root_file``,
+        ``test_thread_links.LinkTests.test_change_and_unlink_each_add_one_history_row``.
         """
         choice = check_project(project)
         with self._lock:
             item = self._copy(tid)
-            item["project"], item["project_source"] = choice, "manual"
+            thread_links.link(item, choice, "manual", "manual")
             self._save(item)
+            return self._summary(item)
+
+    def project_action(self, tid: Any, action: str) -> dict[str, Any]:
+        """#14797: the owner's ``accept``, ``dismiss`` or ``unlink`` (``thread_links.act``); its summary.
+
+        Test: ``test_thread_links.LinkTests``.
+        """
+        with self._lock:
+            item = self._copy(tid)
+            if thread_links.act(item, action):  # #14797: a no-op unlink leaves the file as it is
+                self._save(item)
             return self._summary(item)
 

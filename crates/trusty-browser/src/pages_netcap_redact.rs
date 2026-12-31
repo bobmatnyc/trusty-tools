@@ -15,14 +15,15 @@
 //! `name_value_pairs_and_nested_json_strings_are_masked`,
 //! `non_json_bodies_are_skipped_by_the_broker_pass_alone` in `src/pages_netcap_tests.rs`.
 
+use crate::pages_netcap_masks::CaptureMasks;
 pub use crate::pages_netcap_names::header_denied;
-use crate::pages_netcap_names::{Class, class, plain};
-use crate::pages_netcap_scan::{json_mime, strip_xssi};
-pub use crate::pages_netcap_scan::{redact_url, scrub_text};
+use crate::pages_netcap_names::{Class, card_code, card_object, class_in, plain};
+pub use crate::pages_netcap_scan::scrub_text;
+use crate::pages_netcap_scan::{json_mime, run, strip_xssi, url_edits};
 use crate::pyjson::Json;
 use crate::refusal::Refusal;
-use std::borrow::Cow;
-use trusty_common::catchup::secret_scrub::scrub_secret_like;
+use crate::secret_text::{common, prefixed, uuid};
+use std::sync::Arc;
 
 /// What a redacted value is replaced with.
 pub const MASK: &str = "[REDACTED]";
@@ -51,9 +52,9 @@ const MAX_DEPTH: usize = 100;
 /// Raw body text longer than this is dropped as `too_large` before any scan (R2): twice the largest body.
 pub const SCAN_CAP: usize = 2 * crate::pages_netcap::MAX_BODY_BYTES as usize;
 /// How many JSON-in-a-string layers are parsed and masked (R4).
-const STRING_DEPTH: usize = 3;
+pub(crate) const STRING_DEPTH: usize = 3;
 /// Field names that name a pair object's secret, and the fields holding its value (R4, case-insensitive).
-const NAME_FIELDS: [&str; 9] = [
+pub(crate) const NAME_FIELDS: [&str; 9] = [
     "name", "key", "id", "field", "param", "setting", "label", "header", "k",
 ];
 const VALUE_FIELDS: [&str; 6] = ["value", "val", "v", "data", "text", "content"];
@@ -81,6 +82,8 @@ pub struct Limits {
     pub url_filter: Option<String>,
     /// `max_body_bytes`.
     pub max_body: usize,
+    /// #14102: the `page_headers` names and values this capture hides.
+    pub masks: Arc<CaptureMasks>,
 }
 
 /// Origin plus path of `url`, the part `url_filter` is matched against.
@@ -95,15 +98,16 @@ fn mask_one(v: &mut Json) -> u64 {
 }
 
 /// Is `value` under the name `name` a secret? Strong always; weak only as a non-[`plain`] string.
-fn secret_json(name: &str, value: &Json) -> bool {
-    match class(name) {
+/// #14496: `card` when the name sits directly in a card object.
+fn secret_json(name: &str, value: &Json, card: bool) -> bool {
+    match class_in(name, card) {
         Some(Class::Strong) => true,
         Some(Class::Weak) => value.as_str().is_some_and(|s| !plain(s)),
         None => false,
     }
 }
 
-fn lower_in(name: &str, set: &[&str]) -> bool {
+pub(crate) fn lower_in(name: &str, set: &[&str]) -> bool {
     set.iter().any(|f| name.eq_ignore_ascii_case(f))
 }
 
@@ -116,42 +120,54 @@ fn lower_in(name: &str, set: &[&str]) -> bool {
 /// name; in a 2-element array, the second element after a secret name. A
 /// string that parses as a JSON object or array is masked inside, up to
 /// `depth` layers, and re-serialized only when something was masked; any
-/// other string goes through [`scrub_text`]. GraphQL variables follow the
+/// other string but a UUID alone goes through [`scrub_text`]. GraphQL variables follow the
 /// same rules as any object.
 /// Test: `name_value_pairs_and_nested_json_strings_are_masked`, `a_hotel_payload_survives_byte_for_byte`.
 pub fn redact_json(value: &mut Json, depth: usize) -> u64 {
+    redact_in(value, depth, false)
+}
+
+/// [`redact_json`]; #14496: `card` when `value` is a card object ([`card_object`]), a list of
+/// them, or JSON text of either, which makes a bare `number` or `exp` directly in it a secret name.
+/// An object with a security code key of its own ([`card_code`]) is a card object too, in any key order.
+fn redact_in(value: &mut Json, depth: usize, card: bool) -> u64 {
     match value {
         Json::Object(pairs) => {
+            let card = card || pairs.iter().any(|(k, _)| card_code(k));
             let pair_name = pairs
                 .iter()
                 .filter(|(k, _)| lower_in(k, &NAME_FIELDS))
-                .find_map(|(_, v)| v.as_str().filter(|n| class(n).is_some()))
+                .find_map(|(_, v)| v.as_str().filter(|n| class_in(n, card).is_some()))
                 .map(str::to_owned);
             pairs
                 .iter_mut()
                 .map(|(k, v)| {
                     let beside = pair_name
                         .as_deref()
-                        .is_some_and(|n| lower_in(k, &VALUE_FIELDS) && secret_json(n, v));
-                    if secret_json(k, v) || beside {
+                        .is_some_and(|n| lower_in(k, &VALUE_FIELDS) && secret_json(n, v, card));
+                    if secret_json(k, v, card) || beside {
                         mask_one(v)
                     } else {
-                        redact_json(v, depth)
+                        redact_in(v, depth, card_object(k))
                     }
                 })
                 .sum()
         }
         Json::Array(items) => {
             if let [Json::Str(name), second] = items.as_mut_slice()
-                && secret_json(name, second)
+                && secret_json(name, second, card)
             {
                 return mask_one(second);
             }
-            items.iter_mut().map(|v| redact_json(v, depth)).sum()
+            items.iter_mut().map(|v| redact_in(v, depth, card)).sum()
         }
         Json::Str(s) => {
-            if let Some(hits) = nested(s, depth) {
+            if let Some(hits) = nested(s, depth, card) {
                 return hits;
+            }
+            // A UUID alone is an ID (R6).
+            if uuid(s.as_bytes()) {
+                return 0;
             }
             let (text, hits) = scrub_text(s);
             if hits > 0 {
@@ -164,7 +180,7 @@ pub fn redact_json(value: &mut Json, depth: usize) -> u64 {
 }
 
 /// A string holding a JSON object or array, masked inside (#13580 R4); `None` when it is not one.
-fn nested(s: &mut String, depth: usize) -> Option<u64> {
+fn nested(s: &mut String, depth: usize, card: bool) -> Option<u64> {
     if depth == 0 || !s.trim_start().starts_with(['{', '[']) {
         return None;
     }
@@ -172,11 +188,40 @@ fn nested(s: &mut String, depth: usize) -> Option<u64> {
     if too_deep(&parsed, 1) {
         return None;
     }
-    let hits = redact_json(&mut parsed, depth - 1);
+    let lost = u64::from(lossy(s, &parsed));
+    let hits = lost + redact_in(&mut parsed, depth - 1, card);
     if hits > 0 {
         *s = parsed.dumps(false).ok()?;
     }
     Some(hits)
+}
+
+/// Did parsing the valid JSON `text` to `parsed` drop a value? Of a repeated key only the last
+/// value is kept, so the text then holds one that no rule saw.
+///
+/// What: compares the colons outside the strings of `text`, one per member, with the members kept.
+/// Test: `the_shared_text_table_gives_the_listed_bodies_and_urls`.
+fn lossy(text: &str, parsed: &Json) -> bool {
+    fn kept(v: &Json) -> usize {
+        match v {
+            Json::Object(pairs) => pairs.iter().map(|(_, x)| 1 + kept(x)).sum(),
+            Json::Array(items) => items.iter().map(kept).sum(),
+            _ => 0,
+        }
+    }
+    let (mut members, mut quoted) = (0, false);
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        match b {
+            b'\\' if quoted => {
+                bytes.next();
+            }
+            b'"' => quoted = !quoted,
+            b':' if !quoted => members += 1,
+            _ => {}
+        }
+    }
+    members != kept(parsed)
 }
 
 fn too_deep(v: &Json, depth: usize) -> bool {
@@ -206,7 +251,7 @@ pub enum Body {
 /// over [`SCAN_CAP`] is `too_large` unscanned; it is parsed without an XSSI
 /// prefix (`unparsed` when it does not parse or nests past [`MAX_DEPTH`]),
 /// masked by [`redact_json`], kept byte-for-byte when nothing was masked and
-/// re-serialized otherwise, and `too_large` when the result exceeds `max`.
+/// parsing dropped nothing ([`lossy`]), re-serialized otherwise, and `too_large` when the result exceeds `max`.
 /// Test: `an_unparsed_json_body_is_dropped_by_the_broker_pass_alone`,
 /// `non_json_bodies_are_skipped_by_the_broker_pass_alone`,
 /// `a_json_body_over_the_cap_is_dropped_whole_after_masking`.
@@ -230,7 +275,8 @@ pub fn redact_body(
         Ok(parsed) if !too_deep(&parsed, 1) => parsed,
         _ => return Ok(Body::Skipped("unparsed")),
     };
-    let hits = redact_json(&mut parsed, STRING_DEPTH);
+    let lost = lossy(inner, &parsed);
+    let hits = redact_json(&mut parsed, STRING_DEPTH) + u64::from(lost);
     counts.body_keys += hits;
     let out = if hits == 0 {
         inner.to_owned()
@@ -252,19 +298,17 @@ fn refused() -> Refusal {
     Refusal::new("BrowserRefused")
 }
 
-/// A URL through [`redact_url`], then trusty-common's credential shapes anywhere in it.
+/// A URL through [`url_edits`], then every credential with a known prefix or form anywhere in it.
+/// Each masked place counts in `counts.query`.
 ///
-/// #13580 F2: a `ghp_`/`AKIA`/`sk-`/long-hex word in a path or under a plain query name.
-/// Test: `known_format_credentials_in_urls_are_masked`.
-fn url_field(url: &str, counts: &mut Counts) -> String {
-    let masked = redact_url(url, counts);
-    match scrub_secret_like(&masked) {
-        Cow::Borrowed(_) => masked,
-        Cow::Owned(scrubbed) => {
-            counts.query += 1;
-            scrubbed
-        }
-    }
+/// #13580 F2: a `ghp_`/`AKIA`/`sk_live_`/long-hex word in a path or under a plain query name.
+/// Test: `known_format_credentials_in_urls_are_masked`,
+/// `the_shared_text_table_gives_the_listed_bodies_and_urls`.
+pub(crate) fn redact_url(url: &str, counts: &mut Counts) -> String {
+    let (mut state, hits) = run(url, &[url_edits, prefixed, common]);
+    // A prefix can hold the name that `common` needs, so both ways are read (see `scrub_text`).
+    counts.query += hits + state.cover(&run(url, &[url_edits, common]).0);
+    state.out
 }
 
 /// A header object redacted: denied names masked, URL values' queries masked,
@@ -287,7 +331,7 @@ pub fn redact_headers(value: Option<&Json>, counts: &mut Counts) -> Result<Json,
             counts.headers += 1;
             MASK.to_owned()
         } else if URL_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
-            url_field(text, counts)
+            redact_url(text, counts)
         } else {
             let (scrubbed, hits) = scrub_text(text);
             counts.headers += hits;
@@ -392,7 +436,10 @@ fn body(
 /// through [`redact_headers`], both bodies through [`redact_body`],
 /// `body_skipped`, `body_truncated`, `encoded_bytes`,
 /// `started_ms`, `duration_ms` and `failed`. A wrong type is `BrowserRefused`.
-/// Test: `the_broker_pass_alone_strips_a_canary_from_every_place`,
+/// #14102: [`CaptureMasks::entry`] hides the active request headers
+/// before the rules here; it is the second check, after the extension's own.
+/// Test: `an_active_header_is_masked_in_every_place`,
+/// `the_broker_pass_alone_strips_a_canary_from_every_place`,
 /// `the_broker_drops_what_the_request_did_not_ask_for`, `a_redaction_error_leaves_no_file`.
 pub fn entry(
     raw: &Json,
@@ -413,6 +460,11 @@ pub fn entry(
     {
         return Ok(None);
     }
+    // #14102: before every other broker rule, so none here cuts a value and keeps its tail.
+    // The extension's rules ran earlier, so it must mask the values first (see `CaptureMasks`).
+    let masked = limits.masks.entry(raw, counts);
+    let raw = masked.as_ref().unwrap_or(raw);
+    let url = raw.get("url").and_then(Json::as_str).ok_or_else(refused)?;
     let target = raw.get("target").and_then(Json::as_str);
     let target = target.filter(|t| TARGETS.contains(t)).ok_or_else(refused)?;
     let method = short(raw.get("method"), 16, |b| {
@@ -467,7 +519,7 @@ pub fn entry(
         ("seq", Json::Int(i64::try_from(seq).unwrap_or(i64::MAX))),
         ("target", Json::from(target)),
         ("method", method),
-        ("url", Json::Str(url_field(url, counts))),
+        ("url", Json::Str(redact_url(url, counts))),
         (
             "resource_type",
             label(raw.get("resource_type"), 32, |b| b.is_ascii_alphanumeric())?,

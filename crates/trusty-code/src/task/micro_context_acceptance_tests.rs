@@ -137,7 +137,9 @@ async fn a_dropped_turn_takes_all_its_calls_and_results() {
     }
     let before = wire(&requests[2]);
     let after = wire(&requests[3]);
-    for gone in ["ALPHA1", "ALPHA2", "BRAVO1", "t1-", "t2-"] {
+    // The call ids are `t1-0` and so on. Matched with their opening quote,
+    // so a temp path holding `t1-` (`…tc-int1-…`) is not taken for one.
+    for gone in ["ALPHA1", "ALPHA2", "BRAVO1", "\"t1-", "\"t2-"] {
         assert!(before.contains(gone), "control: {gone} was sent");
         assert!(!after.contains(gone), "{gone} is still sent: {after}");
     }

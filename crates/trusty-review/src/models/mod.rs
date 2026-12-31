@@ -947,6 +947,17 @@ pub struct ReviewResult {
     /// deserialising as `false`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub infra_unavailable: bool,
+    /// #14413: `true` when this run did not review because a finished review of
+    /// the same head commit exists.
+    ///
+    /// Why: the webhook drain accepts such a delivery, and `error` is text for a
+    /// person. A run blocked by an unfinished review leaves this `false`.
+    /// What: set by the runner's dedup claim step. Omitted from the JSON when
+    /// `false`.
+    /// Test: `drain_ignores_a_duplicate_of_a_finished_review`,
+    /// `drain_retries_a_duplicate_of_an_unfinished_review`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub duplicate_of_finished: bool,
     /// True if this is a dry run (no GitHub comment posted).
     pub dry_run: bool,
     /// True if the review comment was posted to GitHub.
@@ -1038,6 +1049,7 @@ impl ReviewResult {
             latency_ms: 0,
             status: ReviewStatus::Completed,
             infra_unavailable: false,
+            duplicate_of_finished: false,
             dry_run: true,
             posted: false,
             timestamp: chrono_now(),

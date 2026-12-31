@@ -191,7 +191,8 @@ impl GworkspaceReader {
 impl MailReader for GworkspaceReader {
     async fn read(&self, account: &str, id: &str) -> Result<ProviderMessage, String> {
         let name = composed_name(GWORKSPACE_SERVER, READ_MESSAGE_TOOL);
-        let args = json!({ "account": account, "message_id": id });
+        // #14446: the parser reads Gmail's own JSON, not the decoded text.
+        let args = json!({ "account": account, "message_id": id, "raw": true });
         match self.inner.dispatch(&name, args).await {
             ToolResult::Success { text, .. } => serde_json::from_str::<Value>(&text)
                 .ok()

@@ -42,17 +42,17 @@ def node(js):
 
 def page(body, view=None, records=()):
     """`body` after the page's own goal functions, with `goals` the store's docs and `ledger` the last GET /api/il answer."""
-    names = ("allGoalsEff", "goalsNow", "kindOf", "effRank", "goalsOf", "parkedGoals", "byRank", "paintLedgerLine", "renderBareGoal", "goalRows")
+    names = ("allGoalsEff", "goalsNow", "kindOf", "goalsOf", "parkedGoals", "byRank", "paintLedgerLine", "renderBareGoal", "goalRows")
     return node("\n".join([
         FAKE, "N.prototype.replaceChildren = function (...cs) { this.children = cs; this._t = ''; };",
-        "const SESSION = false; let ledgerSeen = null; const optimisticRank = new Map(), optimisticKind = new Map(), optimisticGoalPark = new Map(), refRows = new Map();",
+        "const SESSION = false; let ledgerSeen = null; const refRows = new Map();",
         "let goals = %s, ledger = { state: 'ok', view: %s, error: '' };" % (json.dumps(list(records)), json.dumps(view)),
         *[region(n) for n in ("park", "goalPark", "goalDone", "goalLedger", "factory")], *[fn_src(SRC, n) for n in names],
-        *[const(n) for n in ("ledgerGoals", "ledgerKey", "setAside", "shownRank", "goalJumpText", "sessionGoals")], body]))
+        *[const(n) for n in ("ledgerGoals", "ledgerKey", "setAside", "goalJumpText", "sessionGoals")], body]))
 
 
 def test_every_rule_has_a_case():
-    assert {c["name"][0] for c in CASES if c["name"][1] == "_"} == set("abcdefgijk")   # h is a change over time: its own test
+    assert {c["name"][0] for c in CASES if c["name"][1] == "_"} == set("abcdefgijklm")   # h is a change over time: its own test
 
 
 @each_case
@@ -68,8 +68,9 @@ def test_the_page_maps_the_goals_by_the_rules(case):
     want = case["want"]
     assert (got["state"], [[g[k] for k in il_check.SHOWN] for g in got["goals"]]) == (want["state"], want["shown"])
     assert {g["id"]: g["record"] for g in got["goals"] if g["record"]} == want["record"]
-    assert {g["id"]: g["clash"] for g in got["goals"] if g["clash"]} == want["clash"]
+    assert {g["id"]: g.get("part") for g in got["goals"] if g.get("part")} == want["part"]
     assert {a["id"]: a["by"] for a in got["apart"]} == want["apart"]
+    assert [a["id"] for a in got["apart"] if a.get("parked")] == want["parked"]
 
 
 def case(name):
@@ -87,12 +88,16 @@ def test_a_shown_goal_has_the_ledger_s_values_and_the_record_s_sessions_brief_an
 
 
 @needs_node
-def test_a_clash_shows_both_goals_marked_and_with_no_field_of_the_record():
-    got = page("""const rows = goalRows(allGoalsEff(), "directed");
-        console.log(JSON.stringify([allGoalsEff().map((g) => [g.id, g.clash, g.sessions || null, g.brief || null, g.kind || null]), rows.map((r) => r.textContent)]));
-        function bindOpen() {} function idTitle(id, t) { return el("span", "", id + " " + t); } function addKV(kv, k, v) { kv.append(k + ": " + txt(v)); }""", *case("d_"))
-    assert got[0] == [["ab-G05", "G05", None, None, None], ["ab-G06", "G05", None, None, None]]
-    assert all("clash: another goal also points to G05" in t for t in got[1])
+def test_the_other_goals_on_a_record_link_to_the_main_goal_and_have_no_controls():
+    got = page(ROW + fn_src(SRC, "renderGoal") + """
+        const went = [], gotoRef = (id) => went.push(id);
+        const rows = goalRows(allGoalsEff(), "standing"), link = rows[1].find((n) => n.tagName === "button");
+        link.forEach((b) => b.listeners.click({ preventDefault() {} }));
+        console.log(JSON.stringify([allGoalsEff().map((g) => [g.id, g.part, g.sessions || null, g.brief || null, g.kind || null]),
+          link.map((b) => b.textContent), went, rows.map((r) => r.textContent.includes("clash")), rows.map((r) => r.find((n) => n.tagName === "b").length)]));""", *case("d_of"))
+    assert got[0] == [["G05", None, ["tm-one"], "alpha/docs/notes/x.md", "standing"], ["ab-G06", "G05", None, None, None]]
+    assert got[1:4] == [["part of G05"], ["G05"], [False, False]]
+    assert got[4][0] > 0 and got[4][1] == 0   # the main goal keeps its controls
 
 
 @needs_node
@@ -100,7 +105,7 @@ def test_done_and_active_are_the_ledger_s_in_the_list_and_at_the_session():
     body = """const ids = (l) => l.map((g) => g.id), s = { id: "S01", name: "tm-one" };
         console.log(JSON.stringify([ids(goalsOf("standing")), ids(allGoalsEff().filter(goalIsDone)), sessionGoals(s).map(goalJumpText), ids(goalsServing(s, allGoalsEff()))]));"""
     assert page(body, *case("g_done")) == [[], ["G05"], ["G05 · ledger ab-G05 (complete)"], []]
-    assert page(body, *case("g_active")) == [["G05", "G06"], [], ["G05 · ledger ab-G05", "G06 · ledger ab-G06"], ["G05", "G06"]]
+    assert page(body, *case("g_active")) == [["G05"], [], ["G05 · ledger ab-G05"], ["G05"]]   # G06's record is removed: not paired
 
 
 @needs_node
@@ -109,10 +114,9 @@ def test_h_a_rank_the_ledger_gets_later_is_shown_without_a_reload():
     later = json.loads(json.dumps(view))
     later["sessions"][0]["goals"][0]["rank"] = 4
     body = """const rank = () => goalsOf("standing").map((g) => g.rank), out = [rank()];
-        optimisticRank.set("G05", 1); out.push(rank());                      // what the move buttons leave behind
         ledger = { state: "ok", view: %s, error: "" }; out.push(rank());     // what window.onLedgers does with the next answer
         console.log(JSON.stringify(out));""" % json.dumps(later)
-    assert page(body, view, records) == [[2], [2], [4]]
+    assert page(body, view, records) == [[2], [4]]
 
 
 def test_h_the_page_hands_every_ledger_answer_to_the_goals_section():
@@ -122,7 +126,7 @@ def test_h_the_page_hands_every_ledger_answer_to_the_goals_section():
 
 
 @needs_node
-def test_a_park_asked_for_on_the_page_moves_no_goal_until_the_ledger_has_it():
+def test_a_park_only_the_record_has_moves_no_goal_until_the_ledger_has_it():
     view, records = case("a_")
     records = [dict(records[0], parked={"until": None, "at": "2026-01-01T00:00:00Z", "by": "x", "choice": "owner"})]
     body = "console.log(JSON.stringify([goalsOf('standing').length, parkedGoals().length]));"
@@ -136,7 +140,7 @@ def test_a_park_asked_for_on_the_page_moves_no_goal_until_the_ledger_has_it():
 def test_a_goal_without_a_record_gets_no_controls_and_is_not_offered_to_them():
     got = page("console.log(JSON.stringify([allGoalsEff().map((g) => [g.id, g.bare]), goalsOf('standing').concat(goalsOf('directed')).map((g) => g.id)]));", *case("i_a_goal"))
     assert got == [[["G05", False], ["ab-G07", True]], ["G05"]]
-    assert "button" not in fn_src(SRC, "renderBareGoal")
+    assert fn_src(SRC, "renderBareGoal").count('el("button"') == 1   # the "part of" link, and no control
 
 
 @needs_node
@@ -204,9 +208,9 @@ ROW = """Object.defineProperty(N.prototype, "childNodes", { get() { return this.
     const effort = null, tunes = [], priorities = [], sessionRows = new Map(), optimisticTune = new Set();
     function pendingRemoval() { return null; } function bindOpen() {} function idTitle(id, t) { return el("span", "", id + " " + t); }
     function clampBias() { return 0; } function effortSummary() { return el("i"); } function tunePending() { return false; } function briefDoc() { return false; }
-    function goalStatusLine() { return ""; } function effortDetailRows() { return []; } function utc(v) { return txt(v); } function canReorder() { return false; }
+    function goalStatusLine() { return ""; } function effortDetailRows() { return []; } function utc(v) { return txt(v); }
     function addKV(kv, k, v) { const d = new N("dd"); kv.append(d); return d; }
-    function tuneControl() { return el("b"); } function goalDoneControl() { return null; } function briefControl() {} function overflowControl() { return el("b"); }
+    function tuneControl() { return el("b"); } function briefControl() {} function overflowControl() { return el("b"); }
 """
 
 
@@ -277,3 +281,18 @@ def test_a_ledger_change_redraws_the_graph_and_the_treemap(name):
 def test_the_projects_view_says_when_a_tmux_server_could_not_be_read():
     assert 'data.sources.fleet === "missing"' in SRC
     assert '(unread ? "A tmux server could not be read, so a live session may be missing here. " : "")' in SRC
+
+
+@needs_node
+def test_a_parked_record_without_a_ledger_goal_is_on_the_parked_tab_and_says_so():
+    view, records = case("m_")
+    got = page(ROW + fn_src(SRC, "renderGoal") + const("apartRest") + """
+        const rows = goalRows(parkedGoals(), "standing");
+        console.log(JSON.stringify([parkedGoals().map((g) => g.id), apartRest().map((g) => g.id),
+          rows.map((r) => r.find((n) => n.tagName === "span" && /chip/.test(n.className)).map((n) => n.textContent)),
+          rows.map((r) => [/ gparked/.test(r.className), r.find((n) => n.tagName === "b").length])]));""", view, records)
+    assert got[0] == ["G08", "G0c", "G0d"] and got[1] == ["G09", "G0e"]
+    assert [[c for c in chips if "parked" in c or c == "not in the ledger"] for chips in got[2]] == [
+        ["not in the ledger", "parked"], ["not in the ledger", "parked until unparked"], ["not in the ledger", "parked"]]
+    assert got[3] == [[True, 1]] * 3   # dimmed; the only control left is the menu, no effort buttons
+    assert "const apartL = lg ? apartRest() : [];" in fn_src(SRC, "renderGoals")

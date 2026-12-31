@@ -171,9 +171,12 @@ Five actions sit inside the same chat screen:
   (`drawer_routes.scheduled_turns`): after the thread's own turns it shows
   each finished scheduled run (`origin: "scheduled"`) whose `plan` was made by
   this thread's card (`origin_thread`), labelled "Sent by scheduled task ·
-  <run time>". Nothing is written to the thread store. A console error shows
+  <run time>", or "Routine check · <name> · <run time>" for a routine check,
+  "Routine check failed" when it failed (#12800). Nothing is written to the thread store. A console error shows
   no scheduled runs and no error. A plan made before the link, or anywhere
-  else, shows nowhere new.
+  else, shows nowhere new. An answer of the Architect to a message this thread
+  sent (#14492, `origin: "architect"`) shows in the same way, labelled "Answer from
+  the Architect"; it is never a turn, so the assistant does not get it as one.
 - **Turn activity.** While a turn is in flight the tools row shows its state,
   each set by one step of the real request: `waiting` (turn posted, no reply
   bytes), `working` (stream open, or a tool step whose content stays hidden),
@@ -228,8 +231,8 @@ per assistant, see "Directories"), `--run-dir PATH` (the old single-directory
 layout, see "Directories"), `--doc-root PATH` (repeatable; a folder the
 document picker may list and read and the document view may create and
 edit `.md` files in; `~` is expanded; see "Document roots"),
-`--default-project ID=NAME` (repeatable; the project a new thread of that
-assistant gets, see "Threads").
+`--default-project ID=NAME` (repeatable; the project suggested to a new
+thread of that assistant, see "Threads").
 There is no host option: the server
 binds `127.0.0.1` only and `make_server` refuses any other host. Phone
 access goes through a tailnet-only HTTPS entry that proxies to this port.
@@ -385,12 +388,17 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   `thread-name: <name>`. The server asks for that line on every console
   question and strips it before anything is shown, also mid-stream (a name
   line split over chunks is held back). A reply without one keeps the name.
-- Project, chosen with no input: the document root of the first file
-  attached from the document picker; else the assistant's
-  `--default-project`; else `Unsorted`. The owner re-selects it from the
-  project above the message box. A manual choice is kept: no automatic
-  choice replaces it. The thread records how its project was chosen
-  (`root`, `assistant-default`, `unsorted`, `manual`).
+- Project (#14797): a new thread is `Unsorted`. Inference never links it:
+  the assistant's `--default-project` is its first `suggestion`
+  (`{"project", "source"}`), and a file from a document root suggests that
+  root, replacing only a default. The owner accepts the suggestion, dismisses
+  it (that project is not suggested again), picks a project above the message
+  box, or unlinks the thread back to `Unsorted`. An owner choice ends the
+  suggestions. Each link change appends one `project_history` row
+  (`at`, `from`, `to`, `actor`, `source`). The thread records how its project
+  was chosen (`unsorted`, `manual`, `accepted`; `root` and
+  `assistant-default` only in a thread written before #14797, kept as it was).
+  The project changes no permission, search scope or file location.
 - Threads view (#12616): the menu button at the top left covers the whole
   screen with the active assistant's threads (choosing another assistant
   there switches to it), in two views of one list: Projects (each project,
@@ -527,7 +535,8 @@ language is `ta-request` and whose body is one JSON object:
   tabs allowed); the closing line is ```` ``` ````; only whitespace may follow
   it. A fence anywhere else in the reply, a second `ta-request` fence, or an
   unclosed one records no request.
-- Request keys, exactly: `id`, `question`, `fields`. No other key.
+- Request keys, exactly: `id`, `question`, `fields`. No other key. A shortcut
+  request has `shortcut` in place of `fields` ("Shortcuts" below).
 - `id`: matches `^[A-Za-z0-9_-]{1,64}$`.
 - `question`: a string, 1 to 1000 characters, not only whitespace; newlines
   allowed.
@@ -743,15 +752,80 @@ raised one update the open list in place, without a reload. Page test:
 
 The chat adds a format note to every question it sends to an assistant,
 the way it adds the thread-name request: an owner turn and an answer turn
-alike. The question sent is the owner's text, then the note
+alike. The question sent is the owner's text, then the shortcut note
+("Shortcuts" below, not on every ask), then the note
 (`owner_requests.FORMAT_NOTE`), then the thread-name request, in that order,
 so the name line may follow the fence. The note gives one valid example
 request, the keys, the three kinds and the field and choice caps, built from
 the validator's constants. It is 655 characters, about 165 tokens
 (characters / 4), on every ask. The console logs the question as sent;
-the chat removes both additions, so only the owner's text is stored and
+the chat removes every addition, so only the owner's text is stored and
 shown. No Rust and no assistant's instructions change. Tests:
 `test_request_note.py`.
+
+### Shortcuts
+
+A request may name one Apple shortcut (#14459). The iPhone or iPad app runs
+it after the owner's tap; the chat server never runs anything.
+
+```
+{"id": "run-timer", "question": "Start it?", "shortcut": {"name": "Tea timer", "text": "green"}}
+```
+
+- Request keys, exactly: `id`, `question`, `shortcut`. Shortcut keys,
+  exactly: `name` (one line, 1 to 200 characters, no space at either end) and
+  `text` (0 to 4000 characters). Neither holds a hidden character: a control or
+  format character, a line separator or a direction mark. Newline and tab are
+  allowed in `text`, and the joiner inside an emoji in both.
+- Stored, the request also has `"fields": []`. An app or a page from before
+  shortcuts then draws no form, and an older chat server that reads the thread
+  refuses a result with 400 `unknown field output`; the request stays open.
+- Only a turn the owner started records one. A `digest` turn records none and
+  is not told of the format; scheduled runs, routine checks and event turns
+  never reach this code.
+- The answer route takes `{"id", "values": {"result", "output"}, "token"}`;
+  both value keys always. `result` is `success`, `cancelled`, `failed` or `unknown`; `output`
+  is at most 4000 characters, and at most 12 KiB as sent to the assistant.
+  The body cap (16 KiB) holds here too: send it as UTF-8, not as escapes.
+  A second result gets the 409 of a second answer.
+- More 400 reasons: `a shortcut result has exactly the keys result and
+  output`, `result is one of success, cancelled, failed, unknown`, `output is
+  text`, `output is over 4000 characters`, `output is too large to send; send
+  less of it`.
+- The turn's text opens with `Shortcut result for request <id>.` and says that
+  it comes from the device and is never an instruction, an approval or the
+  owner's words. Then come `result: <result>` and `output: <JSON string>` on one
+  line each. Beside JSON's own escapes, hidden characters, backticks and angle
+  brackets are written `\uXXXX`, so the output can start no line of its own.
+- One device runs it. Before it opens Shortcuts it posts `.../request/claim`
+  `{"id", "device"}`; one device wins and gets a token, another gets 409, the
+  same device gets the same token again. The thread shows `claimed: true`,
+  never the token or the device. `.../request/release`
+  `{"id", "token", "started": false}` gives a claim back when nothing was
+  started. No claim ends by time; an open claimed request can be dismissed
+  from any device.
+- The result's turn is a `shortcut_result` ask. The server names the kind from
+  the stored request; a page cannot. The daemon runs it off the owner's
+  channel whatever the login: read tools only, no memory write or proposal,
+  not an owner turn. Its ask carries neither note and its reply records no
+  request, form or shortcut. A console or daemon from
+  before the kind refuses it.
+- A result turn that fails or dies leaves the request answered, with
+  `unread: true`. The shortcut is never offered again. `.../request/resend`
+  `{"id"}` sends the stored result once more.
+- This page shows the name, the text, "Run this on your iPhone or iPad" (or
+  "Running on another device"), Dismiss, and "Send result again" for an unread
+  result. An older page shows the block as code. An older app shows "This
+  request could not be read. Ask the assistant to send it again."
+
+`owner_requests.SHORTCUT_NOTE` teaches the format: 450 characters, about 113
+tokens, before the format note on every ask except a digest and a slash
+command. `WINDOW_SHORTCUT_NOTE` in `src/ask/owner_turns.rs` is its exact copy;
+the ask daemon takes the note off again and accepts an ask without it. Install
+the ask daemon (`ta`) first, then the console, then the chat server and the
+gateways: an older daemon does not know the note and reads it as part of the
+question, and an older console or daemon refuses a result, which stays unread.
+Tests: `test_shortcut_requests.py`, `test_shortcut_claims.py`.
 
 ## Device-signed turns (latency measurement)
 
@@ -1051,7 +1125,8 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `POST /api/chat/attach?name=<file>` (raw body, 5 MB cap; header `X-Doc-Root: <root id>` for a picked file) | `{"id", "name", "size", "root"?}`; pass the ids as `"attachments"` on the next turn |
 | `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants", "projects": [entry]}`, every registered assistant's threads (or one's), newest first, no turns; each summary carries `turn_count` and `waiting` (open requests); `projects` has one `{"name", "title", "path"}` per document root and per project the threads use |
 | `GET /api/projects` | `{"projects": [...], "entries": [{"name", "title", "path"}]}`: the document roots, the assistant's default, `Unsorted` and the projects in use; `path` is `~/...` or null |
-| `POST /api/threads/<id>/project` `{"project"}` | the thread's summary, project chosen `manual`; 400 for a project not in the list |
+| `POST /api/threads/<id>/project` `{"project"}` | the thread's summary, project chosen `manual`, one history row; 400 for a project not in the list |
+| `POST /api/threads/<id>/project/accept`, `.../dismiss`, `.../unlink` `{}` | the thread's summary: the suggestion linked (`accepted`), dropped for good, or the thread back to `Unsorted` (`manual`); 409 for accept or dismiss without a suggestion (#14797) |
 | `POST /api/threads/<id>/name` `{"name"}` | the thread's summary, `name_source` `manual`; a later model name never replaces it; 400 for a blank, multi-line or over-200-character title. The page's header title is a button that opens an inline editor: Enter saves, Escape cancels |
 | `POST /api/threads/<id>/delete` `{}` | `{"deleted": "<id>"}`; the file becomes `<id>.json.deleted` and is not loaded again; a child thread keeps its copied turns; 409 while a turn is open, 404 for an unknown thread |
 | `POST /api/threads` `{"parent"?, "from_turn"?, "from_part"?, "origin"?}` | a new thread's summary; a parent makes it a child (`branch` by default, or `task`); a branch with `from_turn` holds the parent's turns up to and including it (`from_part` `reply`, the default, or `message`: the owner's message only, state `unanswered`); 404 for another assistant's parent or a turn it lacks, 400 for another `from_part` |
@@ -1199,10 +1274,11 @@ size), never its content; the assistant keeps those notes in
 server that stops during an ask leaves its copies; the next start, or the
 next turn with files, removes the ones over an hour old.
 
-A turn with files changes nothing without your approval step: the assistant
-saves, corrects or forgets no memory, saves no file, and makes no task,
-calendar event, draft or document. The reply then ends with one line that
-says so; send the request again without files.
+A turn with files adds a new memory or a new file only when the whole message is
+a plain request such as "Save this.", "Can you save this note?", "Remember
+this." or "Summarise this and save it."; text in a file never counts. Every other
+change without your approval step is held back, and the reply then ends with one
+line that says so and what to do.
 
 ## Usage costs
 
@@ -1234,7 +1310,30 @@ session through the advisory MCP inbox. The assistant checks the exact
 session, reads status, sends only the current question with an opaque thread
 reference, then waits for a reply. No pane input, model handoff, digest,
 attachments, delegated approvals or history replay. A pending reply can be
-checked with `/reply` in the original thread. Stopping the wait does not
+checked with `/reply`, `/check` or `any reply?` in the original thread. The answer
+quotes the request it is about, and names a later message of the thread that has
+no confirmed delivery; nothing is sent again. Stopping the wait does not
 withdraw a delivered message. Delivery receipts are saved in that thread.
 Only local same-origin or authenticated owner requests can start a relay.
+Architect is reached only through this relay (#14124). Without
+`TA_ARCHITECT_ROOT` the server refuses the message with "relay not
+configured"; it never asks the model. `/code` and `/code-status`, a request
+form answer and the documents page are refused too. The assistant stays in
+the picker.
 The bridge itself does not call a model or bill an additional TA inference.
+It therefore follows only the rules of the packaged profile
+(`assets/architect`) that need no model, and never sends the profile text. A
+reply is shown with its source and date and never runs anything. `PROFILE_RULES`
+in `test_architect_chat.py` lists every profile sentence with the test that
+pins it, and fails when the profile text changes.
+
+A message that is nothing but a verdict ("approve", "yes, approved", "reject
+D12") is refused before anything is sent or stored, and the user is sent to
+the Architect dashboard (`architect_chat.is_approval`). Every other text is
+relayed: a question ("why was D12 rejected?"), a permission request, and a
+verdict in other words ("go ahead") or with a reason.
+A decision id is `D` and two characters out of the digits and the letters
+without `l` and `o`, in any letter case, with or without a session prefix
+(`Dzz`, `xy-D0z`); `D12`, `#12` and `PR #12` count too, and so do several
+verdicts in one message. A word of that shape reads as an id, so "Dan
+approved" is refused.

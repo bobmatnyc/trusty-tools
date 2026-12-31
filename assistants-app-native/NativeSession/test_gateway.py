@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from http.server import ThreadingHTTPServer
 
 import gateway
-from gateway import (SIGN_IN_CAP, Gateway, administer_device, hold, local_console_port, sign_in_clocks,
+from gateway import (CONTACTS_LIMIT, SIGN_IN_CAP, Gateway, administer_device, hold, local_console_port, sign_in_clocks,
                      within_cap, workspace_target)
 
 Client = http.client.HTTPConnection
@@ -42,6 +42,9 @@ class SessionRequests(unittest.TestCase):
         stub = patch("gateway.http.client.HTTPConnection")
         self.upstream = stub.start()
         self.addCleanup(stub.stop)
+        peer = patch("upstream_peer.trusted", return_value=True)  # #14093: test_upstream_peer uses the real check
+        peer.start()
+        self.addCleanup(peer.stop)
         reply = self.upstream.return_value.getresponse.return_value
         reply.status = 200
         reply.getheader.return_value = "application/json"
@@ -206,6 +209,55 @@ class SessionRequests(unittest.TestCase):
             self.assertEqual(self.request("POST", path, {}, payload), 404)
             self.upstream.assert_not_called()
 
+    def test_contacts_reach_only_the_local_console_from_the_owner_on_this_mac(self):
+        """#14462: a paired phone's grant, an unsigned call, another origin and other paths are refused."""
+        base = "/api/console/assistants/settings/contacts/"
+        body = b'{"contacts":[]}' + b" " * (CONTACTS_LIMIT - 15)
+        origin = "http://127.0.0.1:12345"
+
+        def call(path, content=body, method="POST", **more):
+            headers = dict(self.headers(method, path, content), **{"Origin": origin, **more})
+            return self.request(method, path, {k: v for k, v in headers.items() if v}, content)
+
+        with patch("gateway.local_console_port", return_value=12345):
+            for verb in ("state", "preview", "apply", "undo"):
+                self.assertEqual(call(base + verb, b"{}"), 404, "not the owner's own session")
+            self.server.owner_admin = True
+            self.assertEqual(self.request("POST", base + "preview", {"Origin": origin}, b"{}"), 401)
+            for other in (None, "https://example.test", "http://127.0.0.1:12346"):
+                self.assertEqual(call(base + "apply", b"{}", Origin=other), 403)
+            for tail in ("", "preview/", "delete", "apply/x", "../projects"):
+                self.assertEqual(call(base + tail, b"{}"), 404, tail)
+            for method in ("GET", "PUT", "PATCH"):
+                self.assertEqual(call(base + "preview", b"", method), 404, method)
+            self.upstream.assert_not_called()
+            for verb in ("state", "preview", "apply", "undo"):
+                self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                self.assertEqual(call(base + verb), 200, "8 MiB")
+                sent = self.upstream.return_value.request.call_args
+                self.assertEqual((sent.args, sent.kwargs["body"]), (("POST", base + verb), body))
+                self.assertEqual(sent.kwargs["headers"]["Origin"], origin)
+                self.assertNotIn("X-TA-Owner-Token", sent.kwargs["headers"])
+                self.assertEqual(self.upstream.call_args.args, ("127.0.0.1", 12345))
+
+    def test_a_too_large_list_of_contacts_is_refused_unread(self):
+        self.server.owner_admin = True
+        for tail, length in (("settings/contacts/preview", CONTACTS_LIMIT + 1), ("settings/projects", 65537)):
+            headers = {"Content-Length": str(length)}
+            self.assertEqual(self.request("POST", "/api/console/assistants/" + tail, headers), 413, tail)
+        self.upstream.assert_not_called()
+
+    def test_contacts_from_another_address_are_refused(self):
+        handler = Gateway.__new__(Gateway)
+        handler.command = "POST"
+        handler.path = "/api/console/assistants/settings/contacts/preview"
+        handler.client_address = ("192.0.2.100", 1111)
+        handler.server = self.server
+        self.server.owner_admin = True
+        with patch.object(handler, "send_error") as refused:
+            handler.forward()
+            refused.assert_called_once_with(404)
+
     def test_configuration_routes_exclude_remote_and_arbitrary_writes(self):
         for method, tail in [("GET", "settings/projects"), ("POST", "settings/projects"),
                              ("PATCH", "settings/projects"), ("PATCH", "writer/hooks"), ("GET", "writer/hooks"), ("GET", "writer/memory"),
@@ -228,11 +280,56 @@ class SessionRequests(unittest.TestCase):
     def test_unavailable_settings_do_not_reach_console_even_for_owner(self):
         self.server.owner_admin = True
         for route in ("instructions", "instructions/suggest", "channels", "connectors",
-                      "assistant-skills", "memory", "media/share"):
+                      "assistant-skills", "media/share"):
             path = "/api/console/assistants/writer/" + route
             for method in ("GET", "POST", "PUT", "PATCH"):
                 with self.subTest(route=route, method=method):
                     self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
+        self.upstream.assert_not_called()
+
+    def test_owner_reads_memory_list_and_one_drawer_from_the_console(self):
+        # #14672: the two memory reads reach the verified local console unchanged, as GETs without a body.
+        self.server.owner_admin = True
+        with patch("gateway.local_console_port", return_value=12345):
+            for tail in ("writer/memory", "writer/memory/7b0c1f2e-0000-4000-8000-000000000001",
+                         "writer/memory/7B0C1F2E-0000-4000-8000-00000000000A"):
+                with self.subTest(tail=tail):
+                    path = "/api/console/assistants/" + tail
+                    self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                    self.assertEqual(self.request("GET", path, self.headers("GET", path)), 200)
+                    self.assertEqual(self.upstream.call_args.args, ("127.0.0.1", 12345))
+                    sent = self.upstream.return_value.request.call_args
+                    self.assertEqual(sent.args, ("GET", path))
+                    self.assertIsNone(sent.kwargs["body"])
+                    self.assertEqual(sent.kwargs["headers"].get("Origin"), "http://127.0.0.1:12345")
+                    self.assertNotIn("X-TA-Owner-Token", sent.kwargs["headers"])
+
+    def test_every_other_memory_verb_stays_denied(self):
+        # #14672: no write, no other shape of drawer ID, no query and no nested path reaches the console.
+        drawer = "7b0c1f2e-0000-4000-8000-000000000001"
+        self.server.owner_admin = True
+        with patch("gateway.local_console_port", return_value=12345):
+            for tail in ("memory", "memory/" + drawer):
+                path = "/api/console/assistants/writer/" + tail
+                for method in ("POST", "PUT", "PATCH"):
+                    with self.subTest(method=method, tail=tail):
+                        headers = self.headers(method, path, b"{}")
+                        headers["Origin"] = "http://127.0.0.1:12345"
+                        self.assertEqual(self.request(method, path, headers, b"{}"), 404)
+            for tail in ("writer/memory/", "writer/memory/" + drawer + "/content", "writer/memory/" + drawer + "/",
+                         "writer/memory/not-a-drawer", "writer/memory/" + drawer[:-1], "writer/memory/" + drawer + "0",
+                         "writer/memory/7b0c1f2e000040008000000000000001", "writer/memory?limit=1",
+                         "writer/memory/search", "writer/memory/../project", "settings/memory", "writer/memories"):
+                with self.subTest(tail=tail):
+                    path = "/api/console/assistants/" + tail
+                    self.assertEqual(self.request("GET", path, self.headers("GET", path)), 404)
+        self.upstream.assert_not_called()
+
+    def test_memory_reads_need_the_local_signed_owner(self):
+        # #14672: like every console route, a session without the owner flag reads no memory.
+        for tail in ("writer/memory", "writer/memory/7b0c1f2e-0000-4000-8000-000000000001"):
+            path = "/api/console/assistants/" + tail
+            self.assertEqual(self.request("GET", path, self.headers("GET", path)), 404)
         self.upstream.assert_not_called()
 
     def test_console_discovery_requires_advertised_ipv4_loopback(self):
@@ -258,11 +355,23 @@ class SessionRequests(unittest.TestCase):
         tid = "thr_0123456789abcdef"
         for method, tail, body in [("GET", "projects", b""), ("POST", f"threads/{tid}/project", b'{"project":"notes"}'),
                                    ("POST", f"threads/{tid}/feedback", b'{"turn_id":"turn_1","feedback":"up"}'),
-                                   ("POST", f"threads/{tid}/delete", b"{}")]:
+                                   ("POST", f"threads/{tid}/delete", b"{}"),
+                                   # #14797: the owner accepts, dismisses or removes a thread's project
+                                   *(("POST", f"threads/{tid}/project/{action}", b"{}") for action in ("accept", "dismiss", "unlink"))]:
             path = "/api/assistants/assistant/" + tail
             self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
             self.assertEqual(self.request(method, path, {}, body), 401)
             self.assertEqual(self.request(method, path, self.headers(method, path, body), body), 200)
+
+    def test_paths_near_a_project_action_stay_refused(self):
+        # See #14797: only the three project actions are forwarded, spelled exactly.
+        base = "/api/assistants/izzie/threads/thr_0123456789abcdef/project/"
+        self.server.owner_admin = True
+        for path in (base + "acceptx", base + "accept/x", base + "remove", base, base + "accept?x=1", base + "%61ccept",
+                     base.replace("thr_0123456789abcdef", "..") + "accept"):
+            with self.subTest(path=path):
+                self.assertEqual(self.request("POST", path, self.headers("POST", path, b"{}"), b"{}"), 404)
+        self.upstream.return_value.request.assert_not_called()
 
     def test_a_question_is_answered_or_dismissed_by_a_signed_post_only(self):
         # See #14331: the same signature, owner token and body cap as the other thread posts.
@@ -272,7 +381,9 @@ class SessionRequests(unittest.TestCase):
             proof.write_text("a" * 40)
             proof.chmod(0o600)
             self.server.mac_owner_file = proof
-            for path, body in ((turn + "answer", b'{"id":"pick","values":{"slot":"pm"}}'), (turn + "dismiss", b'{"id":"pick"}')):
+            # See #14459: a shortcut's result, at its largest, passes unchanged through the same rule.
+            result = '{"id":"run","values":{"result":"unknown","output":"%s"}}' % ("\U0001f9ea" * 4000)
+            for path, body in ((turn + "answer", b'{"id":"pick","values":{"slot":"pm"}}'), (turn + "answer", result.encode()), (turn + "dismiss", b'{"id":"pick"}')):
                 self.upstream.return_value.request.reset_mock()
                 self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
                 self.server.owner_admin = True
@@ -392,7 +503,8 @@ class SessionRequests(unittest.TestCase):
 
     def test_pairing_request_schema_rejects_unrecognized_options(self):
         for operation, body in [("status", b'{"cmd":"invite"}'), ("invite", b'{"origin":"https://wrong.invalid"}'),
-                                ("approve", b'{"id":"--help"}'), ("workspace", b'{}'),
+                                ("approve", b'{"id":"--help"}'), ("workspace", b'{}'), ("okg", b'{}'),
+                                ("okg", b'{"id":"' + b'1' * 64 + b'","assistant":"writer","enabled":1}'),
                                 ("workspace", b'{"id":"' + b'1' * 64 + b'","enabled":"false"}')]:
             with self.subTest(operation=operation), self.assertRaises(ValueError):
                 administer_device(operation, body)

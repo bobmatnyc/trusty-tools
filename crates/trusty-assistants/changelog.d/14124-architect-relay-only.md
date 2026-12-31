@@ -1,0 +1,2 @@
+Fixed
+- The assistant `architect` is reached only through the Architect relay. `ta ask`, `/code` and `/code-status`, MCP `chat` and `post_decision`, scheduled plan posts, the documents page and request-form answers refuse it with a clear error before any model call. A chat server without `TA_ARCHITECT_ROOT` refuses its messages with "relay not configured" instead of asking the model. Every other assistant is unchanged (#14124).

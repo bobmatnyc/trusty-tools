@@ -148,11 +148,16 @@ impl AskEngine {
     /// Why: #12453 M24 — the prompt names an MCP tool, such as
     /// `memory_recall`, only when the turn holds it.
     /// What: [`AskEngine::mcp_tools`]'s set (loaded once, then shared), as
-    /// its diagnostics list the loaded tools.
+    /// its diagnostics list the loaded tools. #14751: `local_only` is the
+    /// ask's own resolved value ([`AskEngine::mcp_tools_for`]).
     /// Test: `super::tests::event_turn_tools_tests::a_home_without_trusty_memory_shows_no_palace_passage`.
-    pub(super) async fn loaded_mcp(&self, project_root: &Path) -> Result<Vec<String>, AskError> {
+    pub(super) async fn loaded_mcp(
+        &self,
+        project_root: &Path,
+        local_only: bool,
+    ) -> Result<Vec<String>, AskError> {
         Ok(self
-            .mcp_tools(project_root)
+            .mcp_tools_for(project_root, local_only)
             .await?
             .diagnostics()
             .tools
@@ -199,6 +204,12 @@ impl AskEngine {
         cancel: Arc<AtomicBool>,
         clock: &Arc<AskClock>,
     ) -> Result<AskOutcome, AskError> {
+        // #12800: a check turn's text is a stranger's; it gets no tool at all.
+        if self.origin == Some(super::AskOrigin::Check) {
+            return self
+                .ask_check(thread, question, instructions, limits, cancel, clock)
+                .await;
+        }
         // #12453 M48: the thread history read is this path's pre-model memory read.
         clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=thread");
         let recall_started = clock.elapsed_ms();
@@ -223,7 +234,9 @@ impl AskEngine {
         // #12453: the turn is open, so a load error is not returned here:
         // `run_turns` below meets it again and settles the turn failed; this
         // prompt then names no MCP tool.
-        let loaded = step_timing::timed("mcp_load", self.loaded_mcp(project_root)).await;
+        // #14751: the mode from this ask's one `config.toml` read.
+        let loaded = self.loaded_mcp(project_root, limits.local_only);
+        let loaded = step_timing::timed("mcp_load", loaded).await;
         let loaded = loaded.unwrap_or_default();
         // #13525: the turn's kind cuts the prompt as it cuts the registry.
         let mut system = super::prompt::turn_prompt_for(
@@ -272,12 +285,16 @@ impl AskEngine {
                 let answer = step_timing::sync("writing_flow", || {
                     writing_flow::settled(&answer, &text, &turn.calls, &self.home, &session)
                 });
+                // #13309: after every guard, so no answer gets two corrections.
+                let answer = self.source_noted(answer, &text, &turn);
                 // See #12453: an unread pending action fails the turn.
                 let saved = save_markdown::saved_names(&turn.calls);
                 let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
                 step_timing::timed("pending_action", pending)
                     .await
                     .map(|answer| {
+                        // #14492: as in a plain ask.
+                        let answer = self.architect_receipt(answer, &text, &turn.calls);
                         // #13525: the settled answer's drafts, over this turn's sources.
                         let drafts = step_timing::sync("reply_drafts", || {
                             reply_drafts::for_answer(&answer, &turn.calls)
@@ -344,8 +361,12 @@ impl AskEngine {
         let answer = step_timing::sync("writing_flow", || {
             writing_flow::settled(&answer, question, &turn.calls, &self.home, &session)
         });
+        // #13309: after every guard, so no answer gets two corrections.
+        let answer = self.source_noted(answer, question, turn);
         let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
         let answer = step_timing::timed("pending_action", pending).await?;
+        // #14492: after every other settle step, so none of them edits it.
+        let answer = self.architect_receipt(answer, question, &turn.calls);
         Ok((answer, slack))
     }
 
@@ -495,7 +516,7 @@ impl AskEngine {
         turn: owner_turns::AskTurn,
         calls: &[ToolCallRecord],
     ) -> Result<String, AskError> {
-        // #13152: settled first, so a "forget all of them" proposal shows below.
+        // #13152: settled first, so the question about a forget shows below.
         let answer = memory_forget::settle(answer, &self.home, &turn, calls).await;
         // See #12453: fail closed; the owner never approves an unseen action.
         let home = self.home.path().to_path_buf();

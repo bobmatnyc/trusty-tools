@@ -2,8 +2,9 @@
 
 Welcome to the documentation for **trusty-tools**, a unified Rust workspace that
 consolidates the entire trusty-* AI tooling ecosystem — shared libraries,
-daemon/MCP servers, the MPM orchestration platform, and supporting tools, all
-co-located under one Cargo workspace.
+daemon/MCP servers, the
+[MPM orchestration platform](https://trustytools.dev/tools/trusty-mpm#mpm--multi-agent-project-manager),
+and supporting tools, all co-located under one Cargo workspace.
 
 This book is built from the `docs/` tree. Product documentation may use a
 `docs/<product>/` index, while lightweight packages can rely on their in-crate

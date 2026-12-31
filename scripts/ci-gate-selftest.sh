@@ -416,6 +416,42 @@ assert_eq "pull_request is path-filtered to the harness" "1" \
 assert_eq "pull_request filter includes the workflow itself" "1" \
   "$(printf '%s\n' "$vm_pr" | grep -c '^      - ".github/workflows/vmtest-harness.yml"$')"
 
+# ---------------------------------------------------------------------------
+# #14750: ci.yml starts no run on a base change, so a retarget must leave the PR
+# unmergeable until CI runs against main. That holds while every required
+# context comes from a workflow whose pull_request trigger is `branches: [main]`
+# (no result from another base can exist at the head) and only ci.yml makes
+# `CI gate`. The names mirror branch protection's required contexts on main.
+# CI_WF_DIR lets a mutation proof point this section at a scratch copy.
+echo
+echo "retarget leaves no required result from another base (#14750):"
+wf_dir="${CI_WF_DIR:-.github/workflows}"
+while IFS= read -r ctx; do
+  defs="$(grep -lxF -e "    name: ${ctx}" -e "    name: \"${ctx}\"" "$wf_dir"/*.yml | sort | tr '\n' ' ')"
+  assert_eq "a workflow defines \"${ctx}\"" "yes" "$([ -n "$defs" ] && echo yes || echo no)"
+  for wf in $defs; do
+    assert_eq "$(basename "$wf"): pull_request is branches: [main] only" "    branches: [main]" \
+      "$(sed -n '/^  pull_request:$/,/^  [a-z_]*:$/p' "$wf" | grep -E '^    branches:')"
+    assert_eq "$(basename "$wf"): no pull_request_target" "0" "$(grep -c 'pull_request_target' "$wf")"
+  done
+done <<'EOF'
+500-line file-size cap
+PR version bump vs crates.io (issue #4421)
+Doc-comment pointer lint (Why/What/Test)
+No leaked AI-generation / tool-call artifacts
+tm-capabilities generated-skill drift check
+CI gate
+Architect bundle PR is current with main
+Architect bundle history/provenance check
+EOF
+assert_eq "only ci.yml makes a CI gate check run" "${wf_dir}/ci.yml " \
+  "$(grep -lE '^ +name: "?CI gate"?$' "$wf_dir"/*.yml | sort | tr '\n' ' ')"
+bc="${wf_dir}/ci-base-change.yml"
+assert_eq "ci-base-change.yml has no permissions" "1" "$(grep -cx 'permissions: {}' "$bc")"
+assert_eq "ci-base-change.yml runs only on a base change" "1" \
+  "$(grep -cxF '    if: github.event.changes.base != null' "$bc")"
+assert_eq "ci-base-change.yml checks out no code" "0" "$(grep -c 'actions/checkout' "$bc")"
+
 echo
 if [ "$FAILURES" -gt 0 ]; then
   echo "ci-gate-selftest: ${FAILURES}/${CASES} case(s) FAILED"

@@ -5,6 +5,7 @@ struct DesktopView: View {
     let openSettings: () -> Void
     /// Each thread's composer owns one; tests supply a silent one.
     var makeDialogueMicrophone: @MainActor () -> DesktopDictation = { DesktopDictation() }
+    var dictations = ThreadDictations()
     @AppStorage("conversationTextStep") private var textStep = 0
     @State private var voiceMuted = false
     @State private var queuedVoice: (key: ThreadKey, text: String)?
@@ -15,7 +16,6 @@ struct DesktopView: View {
     @State private var editorOpen = false
     @AppStorage("desktop.sidebarVisible") private var sidebarVisible = true
     @AppStorage("desktop.threadOrder") private var order = ThreadOrder.modified
-    @State private var showUsage = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let sidebarWidth: CGFloat = 265
     private let accent = Foundry.accent
@@ -37,8 +37,8 @@ struct DesktopView: View {
         }
         .task { await store.loadDirectory() }
         .task(id: store.busy) { await store.monitorRequests() }
-        .task(id: store.selection) {
-            if let key = store.selection { await store.load(key) }
+        .task(id: store.reading) { // #13125: also after a lost stream
+            if let key = store.selection { await store.follow(key) }
         }
         .overlay(alignment: .top) {
             if let problem = store.directoryError {
@@ -69,23 +69,13 @@ struct DesktopView: View {
                 .help("Switch assistant")
             }
             ToolbarItem {
-                Button { showUsage = true } label: { Image(systemName: "dollarsign.circle") }
-                    .help("Usage costs").accessibilityLabel("Usage costs")
-            }
-            ToolbarItem {
                 Button {
                     if let id = store.activeAssistant { Task { await store.create(id) } }
                 } label: { Label("New thread", systemImage: "square.and.pencil") }
                 .help("New thread").disabled(store.creating || store.activeAssistant == nil)
             }
             ToolbarItem(placement: .primaryAction) {
-                Button(action: openSettings) {
-                    Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
-                        .frame(width: 28, height: 28).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Settings").accessibilityIdentifier("desktop.settings")
-                .help("Settings (⌘,)")
+                SettingsGear(avatar: store.userAvatar, open: openSettings)
             }
             ToolbarItem(placement: .navigation) {
                 Button {
@@ -100,8 +90,8 @@ struct DesktopView: View {
                 .keyboardShortcut("s", modifiers: [.control, .command])
             }
         }
-        .focusedSceneValue(\.openTrustySettings, showUsage ? nil : openSettings)
-        .sheet(isPresented: $showUsage) { DesktopUsage(api: store.api) }
+        .task(id: store.directoryError == nil) { await store.loadUserName() } // runs again after a reconnect
+        .focusedSceneValue(\.openTrustySettings, openSettings)
         .onChange(of: handsFree) { _, enabled in
             wakeOnly = enabled
             if !enabled { keepQueuedVoice(); speech.stop() }
@@ -242,7 +232,9 @@ struct DesktopView: View {
                                         dictatingThread = nil
                                     }
                                 },
+                                dictationShown: { dictations.keep($0, for: thread.key, shown: $1) },
                                 selection: store.draftBox.selection(thread.key), expanded: $editorOpen,
+                                dictation: dictations[thread.key] ?? DesktopDictation(),
                                 dialogueMicrophone: makeDialogueMicrophone())
                 .id(thread.key)
                 .modifier(DesktopChatColumn(fills: editorOpen)).padding(.bottom, editorOpen ? 0 : 24)
@@ -312,7 +304,7 @@ private struct ThreadTitle: View {
     }
 }
 
-private struct Transcript: View {
+struct Transcript: View {
     let messages: [Message]
     let store: ChatStore
     let key: ThreadKey
@@ -338,6 +330,8 @@ private struct Transcript: View {
                         Group {
                             if message.fromUser {
                                 Text(verbatim: message.text)
+                            } else if let label = message.posted {
+                                PostedMessage(label: label, message: message) { DesktopReplyText(text: $0, streaming: false) }
                             } else {
                                 let streaming = store.isStreaming(message, in: key)
                                 ReplyBody(message: message, streaming: streaming, store: store, key: key) {
@@ -393,7 +387,7 @@ private struct Transcript: View {
                     .id(message.id)
                 }
                 if LiveActivityRow.atEnd(messages, store: store, key: key) { LiveActivityRow(store: store, key: key) }
-            }.modifier(DesktopChatColumn()).padding(.vertical, 32)
+            }.environment(\.replyTextSize, pointSize).modifier(DesktopChatColumn()).padding(.vertical, 32)
         }
         .onChange(of: messages.last?.text) { _, _ in
             guard autoRead, store.selection == key, let reply = messages.last,
@@ -417,28 +411,11 @@ private struct Transcript: View {
 private struct DesktopReplyText: View {
     let text: String
     let streaming: Bool
-    @State private var formatted: AttributedString?
-
-    var body: some View {
-        Group {
-            if let formatted, !streaming { Text(formatted) }
-            else { Text(verbatim: text) }
-        }
-        .task(id: streaming ? nil : text) {
-            formatted = nil
-            guard !streaming else { return }
-            let source = text
-            let rendered = await Task.detached { DesktopReply.formatted(source) }.value
-            if !Task.isCancelled { formatted = rendered }
-        }
-    }
+    var body: some View { ReplyTextView(text: text, streaming: streaming) }
 }
 
 enum DesktopReply {
-    static func formatted(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-    }
+    static func formatted(_ text: String) -> AttributedString { ReplyInline.formatted(text) }
 }
 
 private struct ConversationTextCommands: Commands {

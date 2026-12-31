@@ -14,7 +14,7 @@
 //! Test: All live tests are marked `#[ignore]` so the normal `cargo test` run
 //! stays fast. Run with:
 //! ```bash
-//! TRUSTY_SEARCH_BENCH_SOCKET=<sandbox dir>/data/trusty-search.sock \
+//! TRUSTY_SEARCH_BENCH_SOCKET=<sandbox dir>/data/trusty-search/trusty-search.sock \
 //! TRUSTY_SEARCH_BENCH_INDEX=<index id> \
 //! TRUSTY_SEARCH_TEST_CORPUS_ROOT=<marked corpus copy> \
 //! cargo test -p trusty-search --test baseline_trusty_tools -- --include-ignored --nocapture
@@ -22,7 +22,7 @@
 //!
 //! # Prerequisites
 //! 1. A sandbox daemon from `scripts/sandbox_search_daemon.sh`. Its socket is
-//!    `<dir>/data/trusty-search.sock`; name it in `TRUSTY_SEARCH_BENCH_SOCKET`.
+//!    `<dir>/data/trusty-search/trusty-search.sock`; name it in `TRUSTY_SEARCH_BENCH_SOCKET`.
 //!    There is no default, and the live install's socket is refused.
 //! 2. A disposable corpus copy without `.git`, marked
 //!    `.trusty-search-test-corpus`, named in `TRUSTY_SEARCH_TEST_CORPUS_ROOT`.

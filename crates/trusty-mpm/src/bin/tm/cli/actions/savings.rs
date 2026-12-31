@@ -30,7 +30,8 @@ pub(crate) enum SavingsAction {
     /// `<day>.dropped` marker exists gets its own line naming the dry-run
     /// opportunity rows dropped and their share of the day; savings totals are
     /// not affected. `--by subagent` groups by the subagent the hook event
-    /// named; older rows and `compress` rows carry no name and are `unknown`.
+    /// or the `compress` row names; a row with no name, as every older one, is
+    /// `unknown`.
     Status {
         /// How to group each day's rows.
         #[arg(long, value_enum, default_value_t = SavingsGroupArg::Tool)]
@@ -82,10 +83,21 @@ pub(crate) enum SavingsRecordKind {
         #[arg(long)]
         returned_tokens: u64,
         /// Input price of the session's model, USD per million tokens.
+        ///
+        /// Default: the price of the model `--session-id` runs, from the
+        /// sources the divert and compress rows use. A model with no known
+        /// price, or an unreadable model record, is an error and writes
+        /// nothing.
+        // #13629: the reader knows neither the model nor its price.
         #[arg(long)]
-        input_per_million: f64,
-        /// Which source named that model.
-        #[arg(long, default_value = "")]
+        input_per_million: Option<f64>,
+        /// Which source named the model `--input-per-million` prices.
+        ///
+        /// Refused without `--input-per-million`: the row then names the
+        /// source the resolver used (env, statusline or config-fallback).
+        // #13629: clap ignores the default value here, so only a given flag
+        // needs the price.
+        #[arg(long, default_value = "", requires = "input_per_million")]
         model_source: String,
         /// The token counts are estimates, not tokenizer counts.
         #[arg(long)]

@@ -21,9 +21,9 @@ use trusty_common::uds::{UdsSecurityError, bind_singleton_hardened, peer_uid};
 use super::backlog::{accept_queued, admit_queued, drain_backlog};
 use super::turn_timing::{TurnOutcome, TurnTiming};
 use super::{
-    ATTACHMENTS_PROTOCOL_VERSION, AskDaemonError, AskReply, AskRequest, FILES_PROTOCOL_VERSION,
-    MAX_LINE_BYTES, MIN_PROTOCOL_VERSION, OWNER_PROTOCOL_VERSION, OwnedSocketPath, ReplyErrorKind,
-    ReplyOutcome, activity,
+    ATTACHMENTS_PROTOCOL_VERSION, AskDaemonError, AskReply, AskRequest, CHECK_PROTOCOL_VERSION,
+    FILES_PROTOCOL_VERSION, MAX_LINE_BYTES, MIN_PROTOCOL_VERSION, OWNER_PROTOCOL_VERSION,
+    OwnedSocketPath, ReplyErrorKind, ReplyOutcome, activity,
 };
 use crate::ask::ask_timing::recording_first_model_event;
 use crate::ask::{AskEngine, AskError, AskOutcome, ReplyDraft, SharedMcp, step_timing};
@@ -505,14 +505,16 @@ fn parse_request(line: &str) -> Result<AskRequest, (ReplyErrorKind, String)> {
     let spoken = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(OWNER_PROTOCOL_VERSION);
     // #14330: 7 (attachments); 6 is the status request, answered before this.
     let files = u64::from(ATTACHMENTS_PROTOCOL_VERSION);
-    if !theirs.is_some_and(|v| spoken.contains(&v) || v == files) {
+    // #12800: and 8, a routine check's turn.
+    let check = u64::from(CHECK_PROTOCOL_VERSION);
+    if !theirs.is_some_and(|v| spoken.contains(&v) || v == files || v == check) {
         let theirs = theirs.map_or_else(|| "none".to_string(), |v| v.to_string());
         return Err((
             ReplyErrorKind::ProtocolMismatch,
             format!(
                 "the client speaks protocol {theirs}, this daemon speaks \
-                 {MIN_PROTOCOL_VERSION} to {OWNER_PROTOCOL_VERSION} and \
-                 {ATTACHMENTS_PROTOCOL_VERSION}"
+                 {MIN_PROTOCOL_VERSION} to {OWNER_PROTOCOL_VERSION}, \
+                 {ATTACHMENTS_PROTOCOL_VERSION} and {CHECK_PROTOCOL_VERSION}"
             ),
         ));
     }

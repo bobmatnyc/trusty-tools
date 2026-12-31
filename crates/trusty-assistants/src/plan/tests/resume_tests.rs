@@ -197,6 +197,8 @@ async fn a_late_resume_without_its_skipped_record_never_runs() {
                 id: id.clone(),
                 at: due() + late,
                 next_run: Some(due()),
+                edit: None,
+                check_run: None,
             };
             store.apply_many(|_| Ok(vec![half])).await.expect("half");
             let now = due() + tick_late;
@@ -229,6 +231,8 @@ async fn resuming_a_stuck_once_plan_repairs_it() {
             id: id.clone(),
             at: due() + TimeDelta::hours(1),
             next_run: None,
+            edit: None,
+            check_run: None,
         };
         store.apply_many(|_| Ok(vec![old])).await.expect("old line");
         let at = due() + late;

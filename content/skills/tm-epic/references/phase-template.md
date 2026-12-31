@@ -7,7 +7,8 @@ regardless of where it runs in the order.
 Filed with `--parent <epic#>` so it is a native sub-issue, with a type label
 from the six-value set (`bug`, `enhancement`, `refactor`, `chore`,
 `documentation`, `epic`) naming the kind of work the phase does, the component
-label(s), `ws/<session>`, the parent's milestone, and the project.
+label(s), `ws/<session>`, the parent's milestone, and the project. A `bug` phase
+never inherits a feature milestone (`tm-ticketing`, "Choosing the milestone").
 
 The five headings below are the bounded exception `tm-ticketing` grants a phase
 body ("What a Ticket Says", bounded-exceptions table). The exception buys

@@ -93,6 +93,10 @@ class GatewayHarness(unittest.TestCase):
         self.owner_file = Path(folder.name) / "owner-token"
         self.owner_file.write_text(OWNER_TOKEN + "\n")
         self.owner_file.chmod(0o600)
+        # #14093: this fake upstream runs in the test process; test_upstream_peer uses the real check.
+        peer = patch("upstream_peer.trusted", return_value=True)
+        peer.start()
+        self.addCleanup(peer.stop)
         self.backend = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
         self.backend.release = threading.Event()
         self.serve(self.backend)
@@ -289,7 +293,7 @@ class MobilePairing(GatewayHarness):
     def test_pairing_admin_absent_for_approved_remote_phone(self):
         self.enroll()
         session = self.unlock()
-        for operation in ("status", "invite", "approve", "revoke", "workspace"):
+        for operation in ("status", "invite", "approve", "revoke", "workspace", "okg"):
             path = "/api/paired-devices/" + operation
             self.assertEqual(self.request("POST", path, {}, self.headers(session, path, "POST", b"{}"))[0], 404)
 
@@ -317,6 +321,26 @@ class MobilePairing(GatewayHarness):
             self.assertEqual(self.request("POST", path, headers=headers)[0], 204)
             self.assertEqual(self.request("POST", path, headers=headers)[0], 409)
             prepare.assert_called_once()
+
+    def test_speech_controls_need_a_signed_current_session(self):
+        path = "/api/speech/controls"
+        known = {"pace": [0.8, 1.2], "pause_ms": [0, 1000], "tone": ["today", "warm", "calm", "cheerful", "serious"]}
+        self.assertEqual(self.request("GET", path), (401, None))
+        self.enroll()
+        session = self.unlock()
+        self.assertEqual(self.request("GET", path, headers={"X-TA-Session": session}), (401, None))
+        elsewhere = self.headers(session, "/api/threads")
+        self.assertEqual(self.request("GET", path, headers=elsewhere), (401, None))
+        headers = self.headers(session, path)
+        with patch("marin_speech.start_worker") as start:
+            self.assertEqual(self.request("GET", path, headers=headers), (200, known))
+            start.assert_not_called()
+        self.assertEqual(self.request("GET", path, headers=headers), (409, None))
+        self.assertEqual(self.request("GET", path, {}, self.headers(session, path, body=b"{}")), (400, None))
+        for method in ("POST", "PUT", "PATCH"):
+            self.assertEqual(self.request(method, path, headers=self.headers(session, path, method)), (404, None))
+        self.assertTrue(self.store.revoke(fingerprint(self.key)))
+        self.assertEqual(self.request("GET", path, headers=self.headers(session, path)), (401, None))
 
     def test_expiry_and_unavailable_private_endpoints(self):
         token = self.store.invite("https://example.test")["token"]
@@ -414,6 +438,12 @@ class SignInCap(GatewayHarness):
             self.assertEqual(self.request("POST", path, text, self.headers(session, path, "POST", body))[0], 401)
         self.assertEqual(errors.getvalue(),
                          "speech ended: reason=session_ended status=401 ms=0 characters=0 frames=0 audio_bytes=0\n")
+
+    def test_speech_controls_are_refused_after_the_session_ended(self):
+        session, path = self.unlock(), "/api/speech/controls"
+        self.assertEqual(self.request("GET", path, headers=self.headers(session, path))[0], 200)
+        self.clock.advance(SIGN_IN_CAP)
+        self.assertEqual(self.request("GET", path, headers=self.headers(session, path)), (401, None))
 
     def test_wall_clock_set_back_still_trips_cap(self):
         session = self.unlock()

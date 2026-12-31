@@ -27,8 +27,9 @@
 //! |---|---|
 //! | rows whose newest saved 34 %, averaging 29 % | `💸34%/29%` |
 //! | one row, saving 34 % | `💸34%/34%` |
-//! | zero fold for this session id, but a sibling id on the same managed session has rows (#7617) | that sibling's figures |
-//! | zero fold across every sibling, or no denominator at all (every row predates #7179's `tokens_before`) | `💸—` |
+//! | zero fold for this session id and the Bash rewrite off (#14766) | `💸off` |
+//! | zero fold for this session id, but a sibling id on the same managed session has a row from the last 12 h (#7617, #14766) | that sibling's figures |
+//! | zero fold across every current sibling, or no denominator at all (every row predates #7179's `tokens_before`) | `💸—` |
 //!
 //! #7617 replaced "nothing at all" in that last row with an explicit empty
 //! state. The segment had gone dark twice, and the second time was not a defect
@@ -67,8 +68,10 @@
 
 use std::path::{Path, PathBuf};
 
+use chrono::{DateTime, Utc};
 use trusty_mpm::core::savings::{
-    SavingsTotal, fold_session_per_call, mean_percent, savings_log_in, session_row_percents,
+    SavingsTotal, fold_session_per_call, last_per_call_ts, mean_percent, savings_log_in,
+    session_row_percents,
 };
 
 /// Fold the ledger for `session_id` and render the segment, or omit it.
@@ -87,7 +90,15 @@ pub(crate) fn savings_segment_probe(session_id: &str) -> Option<String> {
     let root = savings_root()?;
     // #7617: the siblings come from the framework root too, so a restart's new
     // session id still folds the managed session's earlier rows.
-    savings_segment_at_in(&root, &savings_log_in(&root), session_id)
+    // #14766: the hook's own rewrite predicate and the wall clock are read here
+    // only, so the render below is testable without either.
+    savings_segment_in(
+        &root,
+        &savings_log_in(&root),
+        session_id,
+        crate::commands::hook_bash_decision::bash_rewrite_enabled(),
+        Utc::now(),
+    )
 }
 
 /// [`savings_segment_probe`] against an explicit ledger path.
@@ -115,6 +126,24 @@ pub(crate) fn savings_segment_at(ledger: &Path, session_id: &str) -> Option<Stri
 /// (Plain span, not an intra-doc link: that ledger-only form is `#[cfg(test)]`
 /// since #7617, so it does not exist in a `cargo doc` build.)
 ///
+/// What: [`savings_segment_in`] with the rewrite on and the wall clock, which
+/// is the render every test that predates #14766 asserts on. Its fixtures stamp
+/// rows with `now_ts`, so they sit inside [`LINKED_ROW_MAX_AGE`].
+/// Test: `savings_segment_folds_a_sibling_session_id`,
+/// `savings_segment_renders_the_empty_state_on_a_zero_fold`,
+/// `savings_segment_prefers_this_sessions_own_rows`.
+// #14766: test-only since the probe calls `savings_segment_in` directly.
+#[cfg(test)]
+pub(crate) fn savings_segment_at_in(
+    framework_root: &Path,
+    ledger: &Path,
+    session_id: &str,
+) -> Option<String> {
+    savings_segment_in(framework_root, ledger, session_id, true, Utc::now())
+}
+
+/// Render the segment for `session_id`, given the rewrite state and the time.
+///
 /// Why (#7617): the segment vanished twice, and the second disappearance was
 /// not a defect in the fold at all — Claude Code had minted a new `session_id`
 /// after a relaunch and a `/login` switch, three in one evening for one managed
@@ -130,6 +159,13 @@ pub(crate) fn savings_segment_at(ledger: &Path, session_id: &str) -> Option<Stri
 /// that has rows; on a zero after that, returns [`EMPTY_STATE`]. Both rendered
 /// figures then come from the folded id's own rows (#8063).
 ///
+/// #14766 adds two rules for a session with no rows of its own. With
+/// `rewrite_on` false (the hook's `bash_rewrite_enabled`) it renders
+/// [`OFF_STATE`]: nothing writes a `compress` row then, so a sibling's figure
+/// would describe another run. With the rewrite on, a sibling counts only when
+/// its newest per-call row is at most [`LINKED_ROW_MAX_AGE`] older than `now`.
+/// This session's own rows have no age limit and render as before.
+///
 /// FAIL-OPEN: an absent or unreadable ledger, an absent link store, and an
 /// unlinked session all fold to zero and render [`EMPTY_STATE`] — a mark that
 /// claims no number. Nothing here writes, and no reading is ever substituted
@@ -138,16 +174,30 @@ pub(crate) fn savings_segment_at(ledger: &Path, session_id: &str) -> Option<Stri
 /// `savings_segment_renders_the_empty_state_on_a_zero_fold`,
 /// `savings_segment_prefers_this_sessions_own_rows`,
 /// `an_instruction_compression_row_alone_renders_the_empty_state`,
-/// `one_compress_row_moves_the_segment`.
-pub(crate) fn savings_segment_at_in(
+/// `one_compress_row_moves_the_segment`,
+/// `rewrite_off_with_no_own_rows_renders_off`,
+/// `a_linked_session_with_only_stale_rows_shows_no_percent`,
+/// `a_linked_session_with_a_row_inside_the_age_limit_still_folds`.
+pub(crate) fn savings_segment_in(
     framework_root: &Path,
     ledger: &Path,
     session_id: &str,
+    rewrite_on: bool,
+    now: DateTime<Utc>,
 ) -> Option<String> {
+    if session_id.trim().is_empty() {
+        // #14766: no id yet, so no session to call off; the rewrite state is
+        // not read for it.
+        return Some(EMPTY_STATE.to_string());
+    }
     let mut folded_id = session_id.to_string();
     // #7867: per-call techniques only — an instruction-fold row is a launch-time
     // measurement and no longer moves this figure.
     let mut total = fold_session_per_call(ledger, session_id);
+    if total.is_zero() && !rewrite_on {
+        // #14766: rewrite off and no own rows — say off, never a borrowed figure.
+        return Some(OFF_STATE.to_string());
+    }
     if total.is_zero() {
         // #7617: a restart minted a new id; the managed session's earlier ids
         // still carry its rows.
@@ -155,6 +205,11 @@ pub(crate) fn savings_segment_at_in(
             trusty_mpm::core::session_links::linked_claude_ids(framework_root, session_id)
         {
             if sibling == session_id {
+                continue;
+            }
+            // #14766: a sibling whose newest row predates the current run is
+            // not this run's figure.
+            if !row_is_current(last_per_call_ts(ledger, &sibling).as_deref(), now) {
                 continue;
             }
             let candidate = fold_session_per_call(ledger, &sibling);
@@ -180,6 +235,36 @@ pub(crate) fn savings_segment_at_in(
 /// silently". An em dash claims nothing, takes one cell, and is visibly
 /// different from both a percentage and an absent segment.
 pub(crate) const EMPTY_STATE: &str = "\u{1f4b8}\u{2014}";
+
+/// What the segment shows when the Bash rewrite is off and this session has no
+/// rows (#14766).
+///
+/// Why: `💸—` did not say why no figure exists; with the rewrite off (the
+/// default since #13829) no `compress` row is written, and `off` says so.
+/// Test: `rewrite_off_with_no_own_rows_renders_off`.
+pub(crate) const OFF_STATE: &str = "\u{1f4b8}off";
+
+/// How old a linked session's newest row may be and still show (#14766).
+///
+/// Why: a link file and the statusline payload carry no session start time,
+/// so "the current run" is an age cap on the row. A linked id exists to bridge
+/// a restart in the same working stretch (#7617: three ids in one evening);
+/// 12 hours covers that and drops a previous day's figure — the reported pane
+/// showed rows 82 days old.
+/// Test: `a_linked_session_with_only_stale_rows_shows_no_percent`,
+/// `a_linked_session_with_a_row_inside_the_age_limit_still_folds`.
+pub(crate) const LINKED_ROW_MAX_AGE: chrono::TimeDelta = chrono::TimeDelta::hours(12);
+
+/// Whether a row stamped `ts` is at most [`LINKED_ROW_MAX_AGE`] older than `now`.
+///
+/// What: `false` for no timestamp or one that does not parse as RFC 3339, so an
+/// unreadable stamp shows no figure. A stamp after `now` (clock skew) counts.
+/// Test: `a_linked_session_with_only_stale_rows_shows_no_percent`,
+/// `a_linked_session_with_a_row_inside_the_age_limit_still_folds`.
+fn row_is_current(ts: Option<&str>, now: DateTime<Utc>) -> bool {
+    ts.and_then(|ts| DateTime::parse_from_rfc3339(ts).ok())
+        .is_some_and(|ts| now - ts.with_timezone(&Utc) <= LINKED_ROW_MAX_AGE)
+}
 
 /// Remember what only the `statusLine` payload knows: the session's model and
 /// the path to its own transcript.

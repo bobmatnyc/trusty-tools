@@ -141,12 +141,12 @@ pub struct TranscriptRecord {
     pub turns: Vec<TurnRecord>,
     pub usage: TokenUsage,
     pub cost_usd: Option<f64>,
-    /// (#13775) Some call of a micro run reported no token counts, so the
-    /// counts in `usage` are only a part. Left out of the JSON when `false`.
+    /// (#13775) Some call reported no token counts (#14139: in any mode), so
+    /// the counts in `usage` are only a part. Left out of the JSON when `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tokens_unknown: bool,
-    /// (#13793) Failed calls of the session's micro runs that may have been
-    /// charged. They are not in `turns`, and one leaves every total unknown.
+    /// (#13793) Failed calls of the session's runs (#14139: in every mode) that
+    /// may have been charged. They are not in `turns`, and one leaves every total unknown.
     /// Left out of the JSON when 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub uncertain_calls: u32,

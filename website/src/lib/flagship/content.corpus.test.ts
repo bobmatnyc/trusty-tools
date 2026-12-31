@@ -14,6 +14,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { findRepoRoot, readRepoFile } from '../docs/repo';
 import { clearDocSiteCache } from '../docs/site';
+import { MPM_DEFINITION_HREF } from '../site';
 import { TOOLS } from '../tools';
 import { buildFlagshipContent, clearFlagshipContentCache } from './content';
 
@@ -78,6 +79,29 @@ describe('the real flagship corpus', () => {
 	/** The included file's own `/docs` page title must not survive the include. */
 	it('drops the included file’s h1, leaving the hero as the only page title', () => {
 		expect(built.get('trusty-mpm')?.html).not.toContain('<h1');
+	});
+
+	/**
+	 * `MPM_DEFINITION_HREF` is typed by hand, and the articles and docs repeat it,
+	 * so a reworded heading must fail here and not ship a link to nowhere.
+	 */
+	it('defines MPM first on the trusty-mpm page, at the anchor the site links to', () => {
+		const [route, id] = MPM_DEFINITION_HREF.split('#');
+		expect(route).toBe('/tools/trusty-mpm');
+		const html = built.get('trusty-mpm')?.html ?? '';
+		const first = /<h2\b[^>]*\bid="([^"]*)"[^>]*>([^<]*)<\/h2>/.exec(html);
+		expect(first?.[1]).toBe(id);
+		expect(first?.[2]).toBe('MPM — Multi-Agent Project Manager');
+	});
+
+	it.each([
+		'website/src/content/articles/using-chatgpt-with-the-architect.md',
+		'website/src/content/articles/the-architect.md',
+		'docs/intro.md',
+		'docs/trusty-mpm/README.md'
+	])('%s links its first prominent MPM mention, once, to that anchor', (source) => {
+		const text = readRepoFile(findRepoRoot(), source);
+		expect(text.split(`${MPM_DEFINITION_HREF})`)).toHaveLength(2);
 	});
 
 	it('rewrites root-relative links to real site routes', () => {

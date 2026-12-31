@@ -125,14 +125,15 @@
           }
         },
         {
-          "description": "Optional scope preset. \"readonly\" requests only openid, userinfo.email, gmail.readonly, drive.readonly and documents.readonly; \"readonly-calendar\" requests those five plus calendar.readonly (Calendar list and free/busy reads). On either preset write tools fail with an error naming the missing scope. Requires a \"profile\" other than the default \"gworkspace-mcp\", which keeps its full-scope token. Omit for the full default scope set. Any other value is refused.",
+          "description": "Optional scope preset. \"readonly\" requests only openid, userinfo.email, gmail.readonly, drive.readonly and documents.readonly; \"readonly-calendar\" requests those five plus calendar.readonly (Calendar list and free/busy reads). On either read-only preset write tools fail with an error naming the missing scope. \"personal\" requests the full default set without gmail.settings.basic, so Gmail filter and settings tools fail at Google. Requires a \"profile\" other than the default \"gworkspace-mcp\", which keeps its full-scope token. Omit for the full default scope set. Any other value is refused.",
           "name": "scopes",
           "required": false,
           "schema": {
-            "description": "Optional scope preset. \"readonly\" requests only openid, userinfo.email, gmail.readonly, drive.readonly and documents.readonly; \"readonly-calendar\" requests those five plus calendar.readonly (Calendar list and free/busy reads). On either preset write tools fail with an error naming the missing scope. Requires a \"profile\" other than the default \"gworkspace-mcp\", which keeps its full-scope token. Omit for the full default scope set. Any other value is refused.",
+            "description": "Optional scope preset. \"readonly\" requests only openid, userinfo.email, gmail.readonly, drive.readonly and documents.readonly; \"readonly-calendar\" requests those five plus calendar.readonly (Calendar list and free/busy reads). On either read-only preset write tools fail with an error naming the missing scope. \"personal\" requests the full default set without gmail.settings.basic, so Gmail filter and settings tools fail at Google. Requires a \"profile\" other than the default \"gworkspace-mcp\", which keeps its full-scope token. Omit for the full default scope set. Any other value is refused.",
             "enum": [
               "readonly",
-              "readonly-calendar"
+              "readonly-calendar",
+              "personal"
             ],
             "type": "string"
           }
@@ -527,7 +528,7 @@
       ]
     },
     {
-      "description": "Fetch the full content of a Gmail message by ID.",
+      "description": "Fetch one Gmail message by ID: headers, labels, decoded text (plain, else HTML) and a list of attachments.",
       "name": "get_gmail_message_content",
       "params": [
         {
@@ -545,6 +546,15 @@
           "required": true,
           "schema": {
             "type": "string"
+          }
+        },
+        {
+          "description": "If true, return Gmail's own JSON with the body parts still base64. For programs that parse it.",
+          "name": "raw",
+          "required": false,
+          "schema": {
+            "description": "If true, return Gmail's own JSON with the body parts still base64. For programs that parse it.",
+            "type": "boolean"
           }
         }
       ],

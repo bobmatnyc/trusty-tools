@@ -4,7 +4,9 @@
 	import { page } from '$app/state';
 	import { inject, pageview } from '@vercel/analytics';
 	import '../app.css';
+	import { watchDownloads } from '$lib/analytics/downloads';
 	import SiteHeader from '$lib/components/SiteHeader.svelte';
+	import SiteBackdrop from '$lib/components/SiteBackdrop.svelte';
 	import SiteFooter from '$lib/components/SiteFooter.svelte';
 	import { SITE_URL } from '$lib/site';
 
@@ -62,6 +64,9 @@
 	afterNavigate(({ to }) => {
 		if (to?.route.id) pageview({ route: to.route.id, path: to.url.pathname });
 	});
+
+	// The root layout stays mounted across navigations, so this runs once.
+	$effect(() => watchDownloads(document));
 </script>
 
 <svelte:head>
@@ -77,6 +82,9 @@
 >
 	Skip to content
 </a>
+
+<!-- The docs reader is the one layout wider than the 68rem content column. -->
+<SiteBackdrop column={page.route.id?.startsWith('/docs') ? '86rem' : '68rem'} />
 
 <div class="flex min-h-screen flex-col">
 	<SiteHeader />

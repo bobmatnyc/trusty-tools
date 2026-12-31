@@ -189,6 +189,7 @@ mod tests {
                 cost_saved_usd: 0.02,
                 basis: "fixture".to_string(),
                 model_source: "statusline".to_string(),
+                ..SavingsRow::default()
             },
         )
         .expect("append row");

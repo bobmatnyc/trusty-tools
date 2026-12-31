@@ -8,6 +8,8 @@
 //! A brief ([`AskKind::Brief`]) uses `brief_model` first, e.g.
 //! `brief_model = "bedrock/us.anthropic.claude-opus-5-5"` (#12453).
 //! A `lemonade/<id>` model needs `base_url`, checked here (#12453 M1.4).
+//! `local_only = true` holds both models and `base_url` to this machine
+//! ([`super::local_only::check`], #14751).
 //! Test: `super::tests::config_tests` — the whole module.
 
 use std::path::Path;
@@ -53,6 +55,11 @@ pub enum AskKind {
     /// #13525: a thread digest that may draft replies: the everyday model,
     /// and no send, draft-creating or handoff tool for any origin.
     Digest,
+    /// #14459: the turn that reports a shortcut's result. Its text is the
+    /// shortcut's output, so the daemon runs it off the owner's channel
+    /// (`daemon::AskRequest::channel_origin`), whatever origin it names.
+    #[serde(rename = "shortcut_result")]
+    ShortcutResult,
 }
 
 impl AskKind {
@@ -62,6 +69,7 @@ impl AskKind {
             Self::Ask => "ask",
             Self::Brief => "brief",
             Self::Digest => "digest",
+            Self::ShortcutResult => "shortcut_result",
         }
     }
 }
@@ -99,6 +107,10 @@ pub struct AskSettings {
     // #12453 M1.4: per assistant; never read from a process-wide variable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    /// Answer only from a model runtime on this machine; absent is off.
+    // #14751: opt-in; see `super::local_only`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_only: Option<bool>,
 }
 
 /// The resolved settings one ask runs with.
@@ -118,6 +130,8 @@ pub struct AskLimits {
     /// The validated `[ask] base_url`, without a trailing slash; `Some` only
     /// when `model` is a `lemonade/` model (#12453 M1.4).
     pub base_url: Option<String>,
+    /// #14751: `[ask] local_only` is on and passed [`super::local_only::check`].
+    pub local_only: bool,
 }
 
 impl AskSettings {
@@ -140,11 +154,14 @@ impl AskSettings {
     /// What: a brief takes `brief_model`, then `model`, then
     /// [`FALLBACK_MODEL`]; a plain ask never reads `brief_model`.
     /// `base_url` is checked by [`super::lemonade::check_base_url`] against
-    /// both model keys, and carried only for a `lemonade/` model.
+    /// both model keys, and carried only for a `lemonade/` model. #14751:
+    /// [`super::local_only::check`] runs first, before any default is chosen.
     /// Test: `super::tests::config_tests::a_brief_uses_brief_model_and_falls_back_to_model`,
     /// `super::tests::config_tests::a_plain_ask_ignores_brief_model`,
     /// `super::tests::lemonade_tests::base_url_is_carried_only_for_a_lemonade_model`.
     pub fn resolve_for(&self, config_path: &Path, kind: AskKind) -> Result<AskLimits, AskError> {
+        // #14751: refused before the cloud default below can be chosen.
+        let local_only = super::local_only::check(self, config_path)?;
         let set = |m: &Option<String>| {
             m.as_deref()
                 .map(str::trim)
@@ -155,7 +172,7 @@ impl AskSettings {
         let brief = match kind {
             AskKind::Brief => set(&self.brief_model),
             // #13525: a digest runs on the everyday model.
-            AskKind::Ask | AskKind::Digest => None,
+            AskKind::Ask | AskKind::Digest | AskKind::ShortcutResult => None,
         };
         let model = brief
             .or_else(|| set(&self.model))
@@ -183,6 +200,7 @@ impl AskSettings {
             max_replay_turns: self.max_replay_turns.unwrap_or(DEFAULT_MAX_REPLAY_TURNS),
             max_replay_chars: self.max_replay_chars.unwrap_or(DEFAULT_MAX_REPLAY_CHARS),
             base_url,
+            local_only,
         })
     }
 }

@@ -44,7 +44,7 @@ struct AssetsWorkspace: View {
     let openCanvas: (WorkspaceFile) -> Void
     let close: () -> Void
 
-    @State private var tab = AssetTab.assistants
+    @State private var tab = AssetTab.first
     @State private var showAccount = false
     @State private var editingAssistant: String?
     @State private var editingSection: AssistantSection?
@@ -85,9 +85,9 @@ struct AssetsWorkspace: View {
     var body: some View {
         Group {
             if showAccount {
-                WorkspaceSettings(store: store, close: { showAccount = false }, lock: lock)
+                WorkspaceSettings(store: store, close: { showAccount = false })
             } else if let editingSection, let name = editingAssistant {
-                LocalAssistantPage(name: name, page: editingSection) { self.editingSection = nil }
+                LocalAssistantPage(api: store.api, name: name, page: editingSection) { self.editingSection = nil }
             } else if let filing {
                 ThreadProjectPicker(store: store, item: filing) { self.filing = nil }
             } else if creatingProject {
@@ -133,6 +133,15 @@ struct AssetsWorkspace: View {
     }
 
     #if os(macOS)
+    /// Threads and Media are browsers, not settings.
+    private var tabScope: SettingScope? {
+        switch tab {
+        case .assistants: selectedName.map(SettingScope.assistant)
+        case .projects: .project
+        case .threads, .media: nil
+        }
+    }
+
     private var settingsSidebar: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button(action: close) { Label("Back to chat", systemImage: "chevron.backward") }
@@ -157,18 +166,23 @@ struct AssetsWorkspace: View {
                 Label("Account & devices", systemImage: "person.crop.circle")
             }.buttonStyle(.plain).padding(.vertical, 7)
             Button(action: lock) { Label("Lock session", systemImage: "lock") }
+                .help("Lock the session on this Mac")
                 .buttonStyle(.plain).foregroundStyle(Foundry.secondary)
         }.padding(20).frame(width: 218).background(Foundry.raised)
     }
 
     private var assistantSettings: some View {
-        VStack(spacing: 0) {
-            if let name = selectedName {
-                Picker("Assistant", selection: Binding(get: { name }, set: { editingAssistant = $0 })) {
-                    ForEach(store.assistants.sorted(), id: \.self) { Text($0).tag($0) }
-                }.padding(.horizontal, 22).padding(.vertical, 12)
-            }
+        // #14672: every assistant in a list, as on iPhone, not a picker that shows only one.
+        HStack(spacing: 0) {
+            AssistantDirectoryList(state: .of(assistants: store.assistants, loaded: store.loaded, error: store.directoryError),
+                                   selected: selectedName, threads: store.threads,
+                                   select: { editingAssistant = $0 }, retry: { revision += 1 }).frame(width: 210)
+            Divider()
             ScrollView {
+                if let selectedName {
+                    Text(selectedName).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 22).padding(.vertical, 12)
+                }
                 VStack(spacing: 1) {
                     ForEach(AssistantSection.available) { section in
                         Button {
@@ -184,7 +198,7 @@ struct AssetsWorkspace: View {
                     }
                 }.background(Foundry.border).clipShape(RoundedRectangle(cornerRadius: 12))
                     .padding(.horizontal, 22).padding(.bottom, 16)
-                if selectedName == nil && store.loaded { Text("No assistant available.") }
+                    .opacity(selectedName == nil ? 0 : 1).accessibilityHidden(selectedName == nil)
             }
         }
     }
@@ -205,7 +219,10 @@ struct AssetsWorkspace: View {
         VStack(spacing: 0) {
             #if os(macOS)
             HStack {
-                Text(tab.rawValue).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tab.rawValue).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                    if let tabScope { Text(tabScope.label).font(.callout).foregroundStyle(Foundry.secondary).lineLimit(1) }
+                }
                 Spacer()
                 Button { revision += 1 } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.plain).accessibilityLabel("Refresh settings")
@@ -222,11 +239,11 @@ struct AssetsWorkspace: View {
                         .buttonStyle(.borderless).accessibilityLabel("Back to chat")
                     Spacer()
                     Button { revision += 1 } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(.borderless).accessibilityLabel("Refresh configuration")
+                        .buttonStyle(.borderless).accessibilityLabel("Refresh")
                 }
-                Text("Settings").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                Picker("Configuration", selection: $tab) {
-                    ForEach(AssetTab.allCases) { Text($0.rawValue).tag($0) }
+                Text("Threads and files").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                Picker("Show", selection: $tab) {
+                    ForEach(AssetTab.browsers) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).labelsHidden()
                 searchBox
             }.padding(.horizontal, 18).padding(.vertical, 12)
@@ -276,7 +293,8 @@ struct AssetsWorkspace: View {
                              icon: "person.crop.circle", disclosure: true)
                 }.buttonStyle(.plain).listRowBackground(Foundry.card)
             }
-        }.assetList().overlay { emptyState(items.isEmpty, loading: !store.loaded, title: "No assistants") }
+        // #14672: a failed read shows its banner, never "No assistants".
+        }.assetList().overlay { emptyState(items.isEmpty && store.directoryError == nil, loading: !store.loaded, title: "No assistants") }
     }
 
     private var projectsView: some View {

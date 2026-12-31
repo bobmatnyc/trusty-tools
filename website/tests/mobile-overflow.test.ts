@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chromium, type Browser } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 
 import { whatsNewSections } from '../src/lib/changelog/site';
 
@@ -553,6 +553,94 @@ describe('the client app runs on the production build', () => {
 			// `window.vaq`, the queue `@vercel/analytics` fills before it loads.
 			const paths = state.queue.filter(([kind]) => kind === 'pageview').map(([, e]) => e?.path);
 			expect(paths, JSON.stringify(state.queue)).toEqual(['/', '/docs']);
+		} finally {
+			await page.close();
+		}
+	});
+});
+
+/**
+ * Why: `src/lib/analytics/downloads.test.ts` has no router and no built page.
+ * Here SvelteKit prevents the default on the ZIP link and loads the file
+ * itself, and the link sits in rendered markdown.
+ * What: the Google hosts are blocked, so every `gtag` call stays in
+ * `window.dataLayer`, and the `tool_download` calls are read from there.
+ */
+const PLUGIN_ARTICLE = '/articles/using-chatgpt-with-the-architect';
+const PLUGIN_LINK = 'a[href="/downloads/architect-communication-0.1.0.zip"]';
+
+async function openWithoutGoogle(refuse: boolean): Promise<Page> {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+	await page.route(/googletagmanager\.com|google-analytics\.com/, (route) => route.abort());
+	if (refuse) {
+		await page.addInitScript(() =>
+			Object.defineProperty(navigator, 'globalPrivacyControl', { value: true })
+		);
+	}
+	return page;
+}
+
+function downloadEvents(page: Page): Promise<Record<string, string>[]> {
+	return page.evaluate(() => {
+		const { dataLayer } = window as unknown as { dataLayer: ArrayLike<unknown>[] };
+		return dataLayer
+			.map((call) => Array.from(call))
+			.filter(([command, name]) => command === 'event' && name === 'tool_download')
+			.map(([, , fields]) => fields as Record<string, string>);
+	});
+}
+
+describe('download events on the production build', () => {
+	it('sends one tool_download per click, by mouse, keyboard and middle button', async () => {
+		const page = await openWithoutGoogle(false);
+		try {
+			await page.goto(`${baseUrl}/?token=SECRET`, { waitUntil: 'networkidle' });
+			await page.evaluate(() => ((window as unknown as { __noReload: boolean }).__noReload = true));
+			await page.click(`main a[href="${PLUGIN_ARTICLE}"]`);
+			await page.waitForURL(baseUrl + PLUGIN_ARTICLE);
+			const link = page.locator(PLUGIN_LINK);
+
+			const [file] = await Promise.all([page.waitForEvent('download'), link.click()]);
+			expect(file.suggestedFilename()).toBe('architect-communication-0.1.0.zip');
+			expect(await downloadEvents(page)).toEqual([
+				{
+					download_file: 'architect-communication-0.1.0.zip',
+					tool: 'architect-communication',
+					version: '0.1.0',
+					source_page: PLUGIN_ARTICLE,
+					cta: 'Download Architect Communication 0.1.0 (ZIP)',
+					page_location: baseUrl + PLUGIN_ARTICLE,
+					page_referrer: ''
+				}
+			]);
+
+			await Promise.all([page.waitForEvent('download'), link.press('Enter')]);
+			expect(await downloadEvents(page)).toHaveLength(2);
+			await link.click({ button: 'middle' });
+			await expect.poll(async () => (await downloadEvents(page)).length).toBe(3);
+
+			// A visit to the install page and a copied command add nothing.
+			await page.click('header nav[aria-label="Main"]:not(details nav) a[href="/"]');
+			await page.waitForURL(`${baseUrl}/`);
+			await page.click('main a[href="/install"]');
+			await page.waitForURL(`${baseUrl}/install`);
+			await page.locator('main button[aria-label^="Copy"]:visible').first().click();
+			expect(await downloadEvents(page)).toHaveLength(3);
+			const noReload = await page.evaluate(
+				() => (window as unknown as { __noReload?: boolean }).__noReload
+			);
+			expect(noReload, 'the walk was client-side').toBe(true);
+		} finally {
+			await page.close();
+		}
+	});
+
+	it('sends no tool_download under Global Privacy Control, and still downloads', async () => {
+		const page = await openWithoutGoogle(true);
+		try {
+			await page.goto(baseUrl + PLUGIN_ARTICLE, { waitUntil: 'networkidle' });
+			await Promise.all([page.waitForEvent('download'), page.click(PLUGIN_LINK)]);
+			expect(await downloadEvents(page)).toEqual([]);
 		} finally {
 			await page.close();
 		}

@@ -30,6 +30,8 @@ pub mod facts_records;
 pub mod provider_facts;
 // #13772: the transaction state the provider facts carry.
 mod transactions;
+// #14391: the sent-mail import reads HTML mails the same way.
+pub(crate) use transactions::html_text;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -37,6 +39,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use crate::ask::tools::approved_write::named_item::NamedItem;
 
 /// Mail tools whose every call adds or removes message labels; archive is
 /// removing `INBOX`. Named here so the class table and the screen share one
@@ -108,6 +112,10 @@ pub struct FactsCheck {
     /// owner in the proposal, the review and the Touch ID text.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shown: BTreeMap<String, Shown>,
+    /// The event or task a calendar or task write names only by its id, as
+    /// code read it; for display only. `None` for an archive or a label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<NamedItem>,
 }
 
 /// The source the ask path uses today: no code builds message facts yet, so
@@ -558,5 +566,6 @@ fn facts_check(evaluated: Vec<(String, Option<Evaluated>)>) -> Option<FactsCheck
         account: account?,
         digests,
         shown,
+        item: None,
     })
 }

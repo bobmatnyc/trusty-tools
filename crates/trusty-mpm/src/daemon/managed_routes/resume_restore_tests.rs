@@ -153,13 +153,20 @@ pub(super) async fn decommission(
 
 /// Run `SessionManager::resume_auto` with the daemon's own relauncher
 /// installed, capturing every log line. Answers the outcome and the lines.
+///
+/// #14185: [`crate::test_support::enable_event_capture`] keeps a process-wide
+/// subscriber registered, so a parallel test that reaches a callsite first
+/// cannot cache it as `never`. A full buffer fails the test, because it may
+/// have evicted lines.
 async fn auto_resume_logged(
     state: &Arc<DaemonState>,
     id: &ManagedSessionId,
 ) -> (Result<(), String>, Vec<String>) {
     super::auto_relaunch::install_auto_relauncher(state).await;
     let mgr = state.session_manager().await;
-    let buffer = trusty_common::log_buffer::LogBuffer::new(256);
+    crate::test_support::enable_event_capture();
+    const CAPACITY: usize = 4096;
+    let buffer = trusty_common::log_buffer::LogBuffer::new(CAPACITY);
     let subscriber = tracing_subscriber::registry().with(
         trusty_common::log_buffer::LogBufferLayer::new(buffer.clone()),
     );
@@ -168,7 +175,14 @@ async fn auto_resume_logged(
         .await
         .expect("resume_auto must finish inside the budget");
     drop(guard);
-    (got.map(drop).map_err(|e| e.to_string()), buffer.tail(256))
+    assert!(
+        buffer.len() < CAPACITY,
+        "the log buffer filled, so lines may have been evicted"
+    );
+    (
+        got.map(drop).map_err(|e| e.to_string()),
+        buffer.tail(CAPACITY),
+    )
 }
 
 /// #10989 F3: decommission parks the index; the operator resume of a session
@@ -280,6 +294,51 @@ async fn a_failed_unpark_on_auto_resume_is_warned_and_the_launch_still_runs() {
     assert!(
         warned.is_some_and(|l| l.contains("project=widget")),
         "the failed unpark's WARN must name the project: {lines:#?}"
+    );
+}
+
+/// Why: #14185 — a promised reindex must be visible and must not read as a
+/// failed or a finished restore.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_promised_reindex_is_warned_and_never_reads_as_restored_14185() {
+    use crate::session_manager::index_restore::tests::unpark_without_reindex;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (state, id) = bound_session(dir.path()).await;
+    let parked: Parked = Arc::default();
+    let _decommission_rig = decommission(&state, &id, &parked).await;
+    let loading = serde_json::json!({ "error": "index_loading", "reindex_deferred": true });
+    let search = rig(unpark_without_reindex(503, loading), healthy_memory()).await;
+    let mgr = state.session_manager().await;
+    let _ = mgr.index_restore_socket.set(search.search_socket());
+
+    let (_, lines) = auto_resume_logged(&state, &id).await;
+
+    // The product result, read without tracing.
+    let kept = mgr.index_warning(&id);
+    assert!(
+        kept.as_deref()
+            .is_some_and(|w| w.contains("widget-idx") && w.contains("owes its reindex")),
+        "the promise must be kept as the session's index warning: {kept:?}"
+    );
+    // Control for the negative assertion below: the resume's own DEBUG line
+    // was captured in this run.
+    assert!(
+        lines.iter().any(|l| l.contains("session store saved")),
+        "capture dropped the resume's own lines: {lines:#?}"
+    );
+    let warned = lines
+        .iter()
+        .find(|l| l.contains("widget-idx") && l.contains("owes its reindex"));
+    assert!(
+        warned.is_some_and(|l| l.contains("WARN")),
+        "the promise must be logged at WARN: {lines:#?}"
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l.contains("widget-idx") && l.contains("restored")),
+        "a promised reindex read as a restore: {lines:#?}"
     );
 }
 

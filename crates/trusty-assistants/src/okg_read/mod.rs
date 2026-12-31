@@ -1,4 +1,4 @@
-//! `ta okg types|list|suggest|search|neighbours`: read one assistant's
+//! `ta okg types|list|suggest|search|neighbours|show`: read one assistant's
 //! knowledge tree (#14392).
 //!
 //! Why: nothing outside a model turn could browse an assistant's OKG. The
@@ -8,12 +8,13 @@
 //! [`trusty_okf::bundle::tree::read_tree`]: no write, no lock, no index, no
 //! daemon, no model call. A home or tree that is a link is refused, so no
 //! other assistant's tree is reachable. The queries live in [`query`], the
-//! links in [`links`], paging in [`page`], the command line in [`cli`].
+//! links in [`links`], one whole entry in [`show`], paging in [`page`], the
+//! size limits in [`size`], the command line in [`cli`].
 //! Every answer is an [`Answer`], the versioned JSON contract, and carries
 //! the count of files it left out.
 //! Test: `super::okg_read::tests`, `tests/okg_read_cli.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::Serialize;
@@ -25,11 +26,14 @@ use trusty_okf::format::search_fold::fold_search;
 
 use crate::assistants::home::OKG_DIR;
 use crate::assistants::{AssistantHome, AssistantInstanceId};
+use size::{MAX_FIELD, MAX_LISTED, clip};
 
 pub(crate) mod cli;
 mod links;
 mod page;
 mod query;
+mod show;
+mod size;
 #[cfg(test)]
 mod tests;
 
@@ -42,6 +46,26 @@ pub(crate) const EXIT_REFUSED: u8 = 2;
 
 /// The type shown for an entry whose file names none.
 const UNTYPED: &str = "untyped";
+
+/// What sort of refusal or failure an [`OkgReadError`] is; `error.kind` in
+/// the JSON.
+///
+/// Why: a caller must act on it without reading the message.
+/// Test: `tests::every_refusal_has_its_kind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RefusalKind {
+    /// No such assistant or entry.
+    NotFound,
+    /// The text is no id, and more than one entry has it as its name.
+    Ambiguous,
+    /// The cursor is not of this request, or the tree changed since.
+    Changed,
+    /// An argument that can never be right.
+    InvalidInput,
+    /// It is there and cannot be read.
+    Unreadable,
+}
 
 /// Why an OKG read failed. No message names another assistant or its tree.
 #[derive(Debug, thiserror::Error)]
@@ -56,6 +80,12 @@ pub(crate) enum OkgReadError {
     InvalidId(String),
     #[error("no entry {0:?} in this assistant's OKG")]
     UnknownEntry(String),
+    #[error("no entry has the id {0:?}, and {1} entries have that name; use an id `list` prints")]
+    AmbiguousName(String, usize),
+    #[error("the file of entry {0:?} is damaged, too large or unreadable")]
+    UnreadableEntry(String),
+    #[error("the answer is over 1 MiB; ask for a smaller page")]
+    TooLarge,
     #[error("the query holds no letter or digit")]
     EmptyQuery,
     #[error("the cursor does not fit this request or the tree changed; start again without it")]
@@ -67,7 +97,22 @@ pub(crate) enum OkgReadError {
 impl OkgReadError {
     /// Whether the request was refused, as opposed to a failed read.
     pub(crate) fn is_refusal(&self) -> bool {
-        !matches!(self, OkgReadError::Read(_))
+        !matches!(self, OkgReadError::Read(_) | OkgReadError::TooLarge)
+    }
+
+    /// Test: `tests::every_refusal_has_its_kind`.
+    pub(crate) fn kind(&self) -> RefusalKind {
+        match self {
+            Self::UnknownInstance(_) | Self::UnknownEntry(_) => RefusalKind::NotFound,
+            Self::AmbiguousName(..) => RefusalKind::Ambiguous,
+            Self::StaleCursor => RefusalKind::Changed,
+            Self::InvalidInstance(_) | Self::InvalidId(_) | Self::EmptyQuery => {
+                RefusalKind::InvalidInput
+            }
+            Self::NotOwnTree(_) | Self::UnreadableEntry(_) | Self::TooLarge | Self::Read(_) => {
+                RefusalKind::Unreadable
+            }
+        }
     }
 }
 
@@ -99,7 +144,10 @@ pub(crate) struct Entry {
     pub title: String,
     #[serde(rename = "type")]
     pub kind: String,
+    /// The first [`MAX_LISTED`] sources.
     pub sources: Vec<Source>,
+    /// How many sources the entry has in all.
+    pub sources_total: usize,
 }
 
 /// What one answer left out: files that could not be shown, per reason.
@@ -136,6 +184,8 @@ struct Node {
     aliases: Vec<String>,
     description: String,
     body: String,
+    /// The front matter as the file has it.
+    front: Value,
     /// `(label, link target)`, sorted, without repeats.
     edges: Vec<(String, String)>,
 }
@@ -146,6 +196,8 @@ pub(crate) struct Okg {
     instance: String,
     /// Sorted by id.
     nodes: Vec<Node>,
+    /// Ids of files that are there and could not be read.
+    unread: BTreeSet<String>,
     skipped: Skipped,
 }
 
@@ -174,6 +226,7 @@ impl Okg {
         Ok(Self {
             instance: name,
             nodes: tree.entries.into_iter().map(Node::from).collect(),
+            unread: tree.unread,
             skipped: Skipped {
                 total: tree.skipped.values().sum(),
                 reasons: tree.skipped,
@@ -199,18 +252,28 @@ impl From<TreeEntry> for Node {
         let description = text("description")
             .and_then(|_| summarise(&entity))
             .unwrap_or_default();
+        let mut aliases = strings(entity.frontmatter.get("aliases"));
+        let shown = clip(&title, MAX_FIELD);
+        if shown != title {
+            // A link still finds the entry by its whole title.
+            aliases.push(title.clone());
+        }
+        let kind = text("type").unwrap_or_else(|| UNTYPED.to_string());
+        let (sources, sources_total) = sources(&entity.frontmatter);
         Node {
             folded: fold_search(&title),
             entry: Entry {
                 id: id.as_str().to_string(),
-                title,
-                kind: text("type").unwrap_or_else(|| UNTYPED.to_string()),
-                sources: sources(&entity.frontmatter),
+                title: shown,
+                kind: clip(&kind, MAX_FIELD),
+                sources,
+                sources_total,
             },
-            aliases: strings(entity.frontmatter.get("aliases")),
+            aliases,
             description,
             edges: found,
             body: entity.body,
+            front: entity.frontmatter,
         }
     }
 }
@@ -231,10 +294,13 @@ fn strings(value: Option<&Value>) -> Vec<String> {
 }
 
 /// The provenance keys an ingest writes, then the entry's own `sources`
-/// list, whose items are a plain string or a mapping with `resource`.
-/// Test: `tests::an_entry_names_its_sources`.
-fn sources(front: &Value) -> Vec<Source> {
-    let text = |key: &str| front.get(key).and_then(Value::as_str).map(str::to_string);
+/// list, whose items are a plain string or a mapping with `resource`: the
+/// first [`MAX_LISTED`] of them and how many there are.
+/// Test: `tests::an_entry_names_its_sources`,
+/// `tests::sources_and_candidates_are_capped_with_their_total`.
+fn sources(front: &Value) -> (Vec<Source>, usize) {
+    let cut = |s: &str| clip(s, MAX_FIELD);
+    let text = |key: &str| front.get(key).and_then(Value::as_str).map(cut);
     let ingest = Source {
         source_id: text("source_id"),
         kind: text("source_kind"),
@@ -252,12 +318,15 @@ fn sources(front: &Value) -> Vec<Source> {
         Some(one) => std::slice::from_ref(one),
         None => &[],
     };
-    out.extend(listed.iter().filter_map(|item| {
-        let resource = item.as_str().or_else(|| item.get("resource")?.as_str())?;
-        Some(Source {
-            resource: Some(resource.to_string()),
-            ..Source::default()
-        })
+    let named: Vec<&str> = listed
+        .iter()
+        .filter_map(|item| item.as_str().or_else(|| item.get("resource")?.as_str()))
+        .collect();
+    let total = out.len() + named.len();
+    let room = MAX_LISTED - out.len();
+    out.extend(named.into_iter().take(room).map(|resource| Source {
+        resource: Some(cut(resource)),
+        ..Source::default()
     }));
-    out
+    (out, total)
 }

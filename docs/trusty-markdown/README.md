@@ -7,7 +7,7 @@ stdio server for agents. Issue: [#13950](https://github.com/bobmatnyc/trusty-too
 
 See also the [crate README](../../crates/trusty-markdown/README.md) for the
 full behavior, and the [roadmap](../roadmap/trusty-markdown.md) for what is
-shipped and what is next.
+shipped.
 
 ## Formats
 
@@ -34,6 +34,9 @@ separate `trusty-summarizer-convert` process, run through a process pool with
 a time limit and an output-size limit. A parser crash or hang fails one
 document and leaves the caller running. A missing worker fails those formats
 with `worker_missing`; CSV, JSON and text still convert.
+
+An HTML page nested deeper than the 1,024 levels the converter reads fails
+with `depth_limit` instead of converting with the deep text missing.
 
 The worker is found from `--worker`, then `$TRUSTY_SUMMARIZER_CONVERT`, then
 beside the executable, then `PATH`.
@@ -66,16 +69,13 @@ trusty-markdown mcp --root /path/to/docs [--root /other/dir]
 
 ## Install
 
-The crates.io release is pending
-([#13970](https://github.com/bobmatnyc/trusty-tools/issues/13970)); there is
-no published version yet. Build from a checkout:
-
 ```
-cargo build --release -p trusty-markdown
+cargo install --locked trusty-markdown trusty-summarizer-convert
 ```
 
-The worker formats also need a built `trusty-summarizer-convert` on one of
-the paths above.
+This installs the converter and the matching worker side by side; it needs
+Rust 1.94 or later. After an upgrade, install both again and restart running
+MCP sessions.
 
 ## Compared with MarkItDown
 

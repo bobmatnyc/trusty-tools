@@ -175,6 +175,26 @@ private final class RefusingTransport: URLProtocol, @unchecked Sendable {
         }
     }
 
+    /// The editor that fits its text is for the iPhone and iPad; here the size does not depend on the text.
+    func testTheOpenEditorKeepsItsSizeWhateverTheTextIs() async throws {
+        XCTAssertEqual(ComposerStage.openSize(resting: CGSize(width: 700, height: 48), window: CGSize(width: 960, height: 650)), CGSize(width: 944, height: 380))
+        XCTAssertEqual(ComposerStage.openSize(resting: CGSize(width: 700, height: 48), window: CGSize(width: 1600, height: 1000)), CGSize(width: 1100, height: 550))
+        var heights: [CGFloat] = []
+        for text in ["", String(repeating: "A synthetic line\n", count: 60)] {
+            store.drafts[one] = ""
+            try await mount()
+            let resting = try field()
+            click(CGPoint(x: resting.minX + 40, y: resting.midY))
+            try await settle()
+            store.drafts[one] = text
+            try await settle()
+            heights.append(try field().height)
+            window.orderOut(nil)
+        }
+        XCTAssertEqual(heights[0], heights[1])
+        XCTAssertGreaterThan(heights[0], 200)
+    }
+
     func testAFailedSendClosesTheEditorAndKeepsTheDraftAndThreadsKeepTheirOwn() async throws {
         store.drafts[one] = "Keep these words"
         store.drafts[two] = "Other words"

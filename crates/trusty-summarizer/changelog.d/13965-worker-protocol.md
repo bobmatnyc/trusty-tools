@@ -1,3 +1,0 @@
-Changed
-
-- The converter worker protocol stays at `PROTOCOL` 1, under a written additive-field rule (`worker::proto`, "Versioning"). The worker's hello now lists the outputs it serves (`"outputs":["plain","markdown"]`); a host asking for Markdown refuses, at the hello and before any document is sent, a worker that does not list it, such as a 0.2.2 worker, which ignores the `output` field and would answer plain text. A plain host, the summarizer CLI, still uses a 0.2.2 worker, and cached conversions keep their converter names. A bump to 2 was rejected because it would refuse 0.2.2 workers for plain text and rename every cached conversion with no change to plain output (#13965)

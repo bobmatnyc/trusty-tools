@@ -51,10 +51,10 @@ pub(crate) async fn fetch_output(
     lines: u32,
     summarize: bool,
 ) -> anyhow::Result<serde_json::Value> {
-    use trusty_mpm::client::{TargetMatch, classify_target};
+    use trusty_mpm::client::{TargetMatch, classify_target, shared_name_refusal};
 
-    // #9162: not `resolve_managed_match`, which swallows a list error as `None`
-    // and would send the request down the project path to a false "not found".
+    // #9162: a list error is an error here, never `None`: a swallowed one would
+    // send the request down the project path to a false "not found".
     let managed = daemon.list_managed_sessions().await.map_err(|e| {
         anyhow::anyhow!("could not list managed sessions to resolve '{id_or_name}': {e}")
     })?;
@@ -64,6 +64,10 @@ pub(crate) async fn fetch_output(
     let path = match classify_target(&managed, id_or_name) {
         TargetMatch::Found(m) => format!("/api/v1/sessions/managed/{}/output", m.id),
         TargetMatch::Ambiguous(all) => {
+            // #14104: several live sessions hold this exact name; read neither.
+            if let Some(why) = shared_name_refusal(&all, id_or_name) {
+                anyhow::bail!("{why}");
+            }
             let names: Vec<&str> = all.iter().map(|m| m.name.as_str()).collect();
             ambiguous = Some(names.join(", "));
             format!("/sessions/{id_or_name}/output")

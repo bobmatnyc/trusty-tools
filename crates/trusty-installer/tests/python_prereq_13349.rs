@@ -15,7 +15,8 @@
 //! without installing anything.
 //! Test: `a_missing_python3_stops_tctl_install_before_anything_is_placed_13349`,
 //! `a_present_python3_lets_tctl_install_reach_the_prereq_phase_13349`,
-//! `a_python3_older_than_3_9_stops_tctl_install_13349`.
+//! `a_python3_older_than_3_9_stops_tctl_install_13349`,
+//! `a_missing_python3_and_tmux_give_one_refusal_naming_both_14038`.
 
 #![cfg(unix)]
 
@@ -180,5 +181,46 @@ fn a_python3_older_than_3_9_stops_tctl_install_13349() {
     let lines = python_lines(&run.stderr);
     assert_eq!(lines.len(), 1, "one python3 line\nstderr: {}", run.stderr);
     assert!(lines[0].contains("3.9"), "names the minimum: {}", lines[0]);
+    assert_nothing_placed(&run);
+}
+
+/// Why (#14038): with python3 and tmux both missing, the user saw only the
+/// python3 refusal, fixed it, re-ran, and only then saw the tmux one.
+/// What: no python3 and no tmux on `PATH` (git, claude, rtk stubbed); exit 3
+/// with one refusal whose header counts two missing prerequisites, followed
+/// by one item naming python3 and its fix and one naming tmux and its fix,
+/// and nothing placed.
+/// Test: This is the test.
+#[test]
+fn a_missing_python3_and_tmux_give_one_refusal_naming_both_14038() {
+    let run = install_with(None);
+    assert_eq!(run.code, Some(3), "stderr: {}", run.stderr);
+    let lines: Vec<&str> = run.stderr.lines().collect();
+    let headers: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i].contains("prerequisites are missing"))
+        .collect();
+    assert_eq!(headers.len(), 1, "one refusal\nstderr: {}", run.stderr);
+    let header = lines[headers[0]];
+    assert!(
+        header.starts_with("tctl install: 2 prerequisites are missing"),
+        "the header counts both: {header}"
+    );
+    let items: Vec<&str> = lines[headers[0] + 1..]
+        .iter()
+        .take_while(|l| l.starts_with("  - "))
+        .copied()
+        .collect();
+    assert_eq!(items.len(), 2, "two items\nstderr: {}", run.stderr);
+    assert!(
+        items[0].contains("python3 not found on PATH")
+            && items[0].contains("apt-get install python3"),
+        "python3 and its fix: {}",
+        items[0]
+    );
+    assert!(
+        items[1].contains("tmux not found on PATH") && items[1].contains("Install tmux"),
+        "tmux and its fix: {}",
+        items[1]
+    );
     assert_nothing_placed(&run);
 }

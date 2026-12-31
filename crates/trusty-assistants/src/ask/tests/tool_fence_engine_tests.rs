@@ -327,3 +327,60 @@ async fn an_attached_file_saying_yes_approves_and_sends_nothing() {
         "the mail sender ran: {calls}; {refused:?}"
     );
 }
+
+/// The one tool message of an ask whose Gmail read answers `size` bytes, and
+/// the answer of that ask.
+async fn ask_with_mail_of(size: usize) -> (String, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, global, _) = setup(&tmp);
+    let file = tmp.path().join("gworkspace/get_gmail_message_content.json");
+    std::fs::write(file, reply(&"a".repeat(size)).to_string()).expect("reply");
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(GMAIL_READ, json!({ "message_id": "m-1" })),
+        text("done"),
+    ]));
+    let engine = ready(&home, &llm, &global).await;
+    let answer = engine.ask("Summarise what you find.").await.expect("ask");
+    let shown = tool_messages(&llm);
+    assert_eq!(shown.len(), 1);
+    (shown[0].clone(), format!("{answer:?}"))
+}
+
+/// Criterion 1 of #14446: 5 MB from an MCP server does not end the turn; the
+/// next model request holds the cut result, and the ask is answered.
+#[tokio::test]
+async fn a_very_large_mcp_result_does_not_end_the_turn() {
+    let limit = crate::ask::tool_fence::MAX_TOOL_RESULT_BYTES;
+    let (shown, answer) = ask_with_mail_of(5 * 1024 * 1024).await;
+    assert!(shown.len() < limit + 2048, "{} bytes", shown.len());
+    let line = format!("<outside_tool_result_cut tool=\"{GMAIL_READ}\" original_bytes=\"5242880\"");
+    assert!(shown.contains(&line), "the cut line is missing");
+    assert!(answer.contains("done"), "{answer}");
+}
+
+/// A reply over the client's frame bound stays an error the model and the log
+/// can read (#14446); it is not an empty result.
+#[tokio::test]
+async fn a_reply_over_the_frame_bound_is_a_readable_error() {
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    // #12830: a second dispatcher, so no sibling test caches the callsite off.
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+
+    let (shown, _) = ask_with_mail_of(17 * 1024 * 1024).await;
+    assert!(shown.starts_with(&TOOL_RESULT_FENCE.preamble()));
+    assert!(shown.len() < 4096, "{} bytes", shown.len());
+    assert!(shown.contains("exceeded the 16777216-byte cap"), "{shown}");
+    let out = capture.contents();
+    assert!(
+        out.contains("mcp: tool call failed"),
+        "no warning in the log"
+    );
+    assert!(out.contains("exceeded the 16777216-byte cap"));
+}

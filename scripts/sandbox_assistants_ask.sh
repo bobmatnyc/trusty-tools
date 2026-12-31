@@ -80,6 +80,12 @@
 #   appends aws_config=warn,
 #   aws_smithy_runtime=warn,aws_sdk_bedrockruntime=warn,aws_runtime=warn to
 #   RUST_LOG and prints no other AWS value.
+#   --aws-config FILE --aws-credentials FILE (#14745, both or neither; with or
+#   without --aws-profile): AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE
+#   name exactly these files, and the real ~/.aws paths are not passed. Refused
+#   when either is missing, or when either holds a [default] or
+#   [profile default] section, an [sso-session] section, an sso_* key or
+#   credential_process, so the child reaches only the profiles in the files.
 #   OpenRouter opt-in: TCODE_OPENROUTER_BASE_URL and OPENROUTER_API_KEY are
 #   forwarded by name, only when the caller exported them non-empty; an unset
 #   one stays unset. No value is written in this script, and the --dry-run and
@@ -139,6 +145,7 @@
 # Usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR]
 #            [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale]
 #            [--aws-profile NAME --aws-region REGION]
+#            [--aws-config FILE --aws-credentials FILE]
 #            [--provider-key KEY] [--ingest PATH]
 #            [--memory-daemon [--memory-bin PATH]] [--dry-run]
 #            INSTANCE QUESTION
@@ -158,6 +165,8 @@
 #   --aws-profile NAME  with --aws-region REGION (both or neither): pass them
 #                  plus AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE
 #                  (paths to the real ~/.aws files) to the child; see above
+#   --aws-config FILE  with --aws-credentials FILE: point the two AWS file
+#                  variables at these files instead; see above
 #   --provider-key KEY  forward OPENROUTER_API_KEY read from the vault key with
 #                  the bare name KEY through `tm secrets exec`; see above
 #   --ingest PATH  ingest the file PATH into the sandbox's own OKG first
@@ -207,7 +216,7 @@ usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
   echo "  --bin defaults to the build lease's \$CARGO_TARGET_DIR/debug/ta; OPENROUTER_API_KEY and TCODE_OPENROUTER_BASE_URL are forwarded by name when exported (values never printed)" >&2
   echo "  --provider-key KEY takes a bare key name of the current checkout's vault, for example OPENROUTER_API_KEY; not a secret:// reference or a <vault>/<key> path" >&2
-  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--provider-key KEY] [--ingest PATH] [--memory-daemon [--memory-bin PATH]] [--dry-run] INSTANCE QUESTION" >&2
+  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--aws-config FILE --aws-credentials FILE] [--provider-key KEY] [--ingest PATH] [--memory-daemon [--memory-bin PATH]] [--dry-run] INSTANCE QUESTION" >&2
   echo "       scripts/sandbox_assistants_ask.sh --plan-tick [--bin PATH] [--dir DIR] [--role personal|cto] [--allow-stale] [--dry-run] INSTANCE" >&2
   exit 2
 }
@@ -284,6 +293,8 @@ DRY_RUN=0
 ALLOW_STALE=0
 AWS_PROFILE_OPT=""
 AWS_REGION_OPT=""
+AWS_CONFIG_OPT=""
+AWS_CREDS_OPT=""
 PROVIDER_KEY_REF=""
 INGEST_PATH=""
 # See #12453 R2: opt-in isolated trusty-memory.
@@ -301,6 +312,8 @@ while [ "$#" -gt 0 ]; do
     --config-dir) [ "$#" -ge 2 ] || usage; SIP_CONFIG="$2"; shift 2 ;;
     --aws-profile) [ "$#" -ge 2 ] || usage; AWS_PROFILE_OPT="$2"; shift 2 ;;
     --aws-region) [ "$#" -ge 2 ] || usage; AWS_REGION_OPT="$2"; shift 2 ;;
+    --aws-config) [ "$#" -ge 2 ] || usage; AWS_CONFIG_OPT="$2"; shift 2 ;;
+    --aws-credentials) [ "$#" -ge 2 ] || usage; AWS_CREDS_OPT="$2"; shift 2 ;;
     --provider-key) [ "$#" -ge 2 ] || usage; PROVIDER_KEY_REF="$2"; shift 2 ;;
     --ingest) [ "$#" -ge 2 ] || usage; INGEST_PATH="$2"; shift 2 ;;
     --memory-daemon) MEMORY_DAEMON=1; shift ;;
@@ -319,7 +332,7 @@ done
 # #12836: --plan-tick asks nothing, so it takes no QUESTION.
 if [ "$PLAN_TICK" -eq 1 ]; then
   [ "${#POSITIONAL[@]}" -eq 1 ] || usage
-  [ "$WARM$MCP_STUBS$MEMORY_DAEMON" = 000 ] && [ -z "$RUNNER_OTHER$AWS_PROFILE_OPT$AWS_REGION_OPT$PROVIDER_KEY_REF$INGEST_PATH$MEMORY_BIN$SIP_PROJECTS$SIP_CONFIG" ] \
+  [ "$WARM$MCP_STUBS$MEMORY_DAEMON" = 000 ] && [ -z "$RUNNER_OTHER$AWS_PROFILE_OPT$AWS_REGION_OPT$AWS_CONFIG_OPT$AWS_CREDS_OPT$PROVIDER_KEY_REF$INGEST_PATH$MEMORY_BIN$SIP_PROJECTS$SIP_CONFIG" ] \
     || die "--plan-tick combines only with --bin, --dir, --role, --allow-stale and --dry-run"
   POSITIONAL+=("")
 fi
@@ -333,6 +346,34 @@ if [ -n "$AWS_PROFILE_OPT$AWS_REGION_OPT" ]; then
   [ -n "$AWS_PROFILE_OPT" ] && [ -n "$AWS_REGION_OPT" ] || die "--aws-profile and --aws-region go together"
   case "$AWS_PROFILE_OPT" in *[!A-Za-z0-9._-]*) die "--aws-profile must be [A-Za-z0-9._-]" ;; esac
   case "$AWS_REGION_OPT" in *[!a-z0-9-]*) die "--aws-region must be [a-z0-9-]" ;; esac
+fi
+# #14745: refuse an AWS file with a default profile, SSO or credential_process.
+check_aws_file() {
+  local line name
+  [ -f "$2" ] && [ -r "$2" ] || die "$1: no readable file $2"
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    case "$line" in
+      '['*)
+        name="${line#\[}"
+        name="${name%%\]*}"
+        name="${name#"${name%%[![:space:]]*}"}"
+        name="${name%"${name##*[![:space:]]}"}"
+        case "$name" in
+          default|'profile default') die "$1: $2 has a [$name] section" ;;
+          sso-session*) die "$1: $2 has an [sso-session] section" ;;
+        esac ;;
+      sso_*|credential_process*) die "$1: $2 sets ${line%%[ =]*}" ;;
+    esac
+  done < "$2"
+}
+if [ -n "$AWS_CONFIG_OPT$AWS_CREDS_OPT" ]; then
+  [ -n "$AWS_CONFIG_OPT" ] && [ -n "$AWS_CREDS_OPT" ] || die "--aws-config and --aws-credentials go together"
+  # The child runs from <dir>/home, so a relative path is made absolute here.
+  case "$AWS_CONFIG_OPT" in /*) ;; *) AWS_CONFIG_OPT="$CALLER_CWD/$AWS_CONFIG_OPT" ;; esac
+  case "$AWS_CREDS_OPT" in /*) ;; *) AWS_CREDS_OPT="$CALLER_CWD/$AWS_CREDS_OPT" ;; esac
+  check_aws_file --aws-config "$AWS_CONFIG_OPT"
+  check_aws_file --aws-credentials "$AWS_CREDS_OPT"
 fi
 # #13322: one provider key by key name; only the name is ever printed.
 PROVIDER_KEY_NAME=OPENROUTER_API_KEY
@@ -447,7 +488,7 @@ ENV_WORDS=("HOME=$SANDBOX/home" "PATH=$SANDBOX_PATH" "TRUSTY_SANDBOX=1"
   "TRUSTY_MEMORY_SOCKET=$MEMORY_SOCKET")
 for name in $FORWARDED; do
   # #12832: with the AWS switch on, RUST_LOG is rebuilt below.
-  [ -z "$AWS_PROFILE_OPT" ] || [ "$name" != RUST_LOG ] || continue
+  [ -z "$AWS_PROFILE_OPT$AWS_CONFIG_OPT" ] || [ "$name" != RUST_LOG ] || continue
   if [ "${EXPORTED#* "$name" }" != "$EXPORTED" ]; then
     ENV_WORDS+=("$name=${!name}")
   fi
@@ -460,20 +501,26 @@ for name in $FORWARDED_SECRET; do
   fi
 done
 # #12832: the profile and region, plus the two ~/.aws file paths (by reference).
-if [ -n "$AWS_PROFILE_OPT" ]; then
-  AWS_CFG="$REAL_HOME/.aws/config"
-  [ -f "$AWS_CFG" ] || die "--aws-profile: no $AWS_CFG to point AWS_CONFIG_FILE at"
-  AWS_CREDS="$REAL_HOME/.aws/credentials"
-  [ -f "$AWS_CREDS" ] || die "--aws-profile: no $AWS_CREDS to point AWS_SHARED_CREDENTIALS_FILE at"
+if [ -n "$AWS_PROFILE_OPT$AWS_CONFIG_OPT" ]; then
+  if [ -n "$AWS_CONFIG_OPT" ]; then
+    # #14745: the caller's files, already checked; never the real ~/.aws.
+    AWS_CFG="$AWS_CONFIG_OPT"
+    AWS_CREDS="$AWS_CREDS_OPT"
+  else
+    AWS_CFG="$REAL_HOME/.aws/config"
+    [ -f "$AWS_CFG" ] || die "--aws-profile: no $AWS_CFG to point AWS_CONFIG_FILE at"
+    AWS_CREDS="$REAL_HOME/.aws/credentials"
+    [ -f "$AWS_CREDS" ] || die "--aws-profile: no $AWS_CREDS to point AWS_SHARED_CREDENTIALS_FILE at"
+  fi
   AWS_LOGS="aws_config=warn,aws_smithy_runtime=warn,aws_sdk_bedrockruntime=warn,aws_runtime=warn"
   if [ "${EXPORTED#* RUST_LOG }" != "$EXPORTED" ] && [ -n "${RUST_LOG:-}" ]; then
     ENV_WORDS+=("RUST_LOG=$RUST_LOG,$AWS_LOGS")
   else
     ENV_WORDS+=("RUST_LOG=$AWS_LOGS")
   fi
-  ENV_WORDS+=("AWS_PROFILE=$AWS_PROFILE_OPT" "AWS_REGION=$AWS_REGION_OPT"
-    "AWS_DEFAULT_REGION=$AWS_REGION_OPT" "AWS_CONFIG_FILE=$AWS_CFG"
-    "AWS_SHARED_CREDENTIALS_FILE=$AWS_CREDS")
+  [ -z "$AWS_PROFILE_OPT" ] || ENV_WORDS+=("AWS_PROFILE=$AWS_PROFILE_OPT"
+    "AWS_REGION=$AWS_REGION_OPT" "AWS_DEFAULT_REGION=$AWS_REGION_OPT")
+  ENV_WORDS+=("AWS_CONFIG_FILE=$AWS_CFG" "AWS_SHARED_CREDENTIALS_FILE=$AWS_CREDS")
 fi
 # #12655: the record mock's log is the launcher's to place.
 RECORD_LOG=""

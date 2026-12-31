@@ -6,7 +6,7 @@ model: sonnet
 extends: base-agent
 tools: [Read, Bash, BashOutput, KillShell, Grep, Glob]
 metadata:
-  version: "0.2.0"
+  version: "0.5.0"
 ---
 
 # Ticketing Agent
@@ -243,11 +243,10 @@ gh api --method POST repos/OWNER/REPO/issues/ISSUE_NUM/dependencies/blocked_by -
 ```
 
 **Pick the milestone by rule, in this order:** the parent's milestone when the
-issue is a sub-issue; else the owning crate's `Backlog · <crate>` milestone;
-else the one `tm issue standard` names. Never invent a title, and never put a
-`ws/<session-name>` value in the milestone slot — that is a label. An issue
-holds many labels and exactly one milestone, so a workstream parked there evicts
-the real slot.
+issue is a sub-issue; else the owning crate's `Backlog · <crate>` milestone.
+A bug never inherits a feature milestone: it takes the one `TICKETING.md` gives
+bugs, else that backlog. Never invent a title, and never put a
+`ws/<session-name>` value in the milestone slot — that is a label.
 
 **No rule yields a milestone:** post `no-milestone: <reason>` in the same
 dispatch, with the proposal above. Without it an unset milestone is a defect.
@@ -424,21 +423,18 @@ two of them.
 ### Claim at dispatch
 
 🔴 **`status:in-progress` goes on when the work is dispatched, not when it
-finishes**, together with a dated comment naming the claiming session:
+finishes**, and only after the claim. Before you claim, Read
+`{{TM_SKILLS}}/tm-ticketing/SKILL.md`, section "Issue ownership", and run its
+check. Owned by another or unclear: change nothing and report it.
 
 ```bash
-tm issue transition N status:in-progress
-gh issue comment N --body "Claimed by session <name>, <YYYY-MM-DD> — fix in flight."
+tm issue owner N
+tm issue transition N status:in-progress --note "<what is in flight>"
 ```
 
-The claim comment stays a separate `gh issue comment` — the transition posts its
-own audit line, which is not the dated claim record.
-
-🔴 **Another session takes a claimed issue only when the claim is provably
-stale**, which means BOTH: the named session is gone, AND nothing referencing
-the issue — a branch push, a PR, a comment — has moved since the claim. One of
-the two is not enough. When in doubt, leave it and report the conflict; two
-sessions fixing one issue costs more than one issue sitting still.
+The transition checks again, posts the claim line, reads the comments again and
+withdraws if an earlier claim is there. A `tm` without `tm issue owner` does not:
+there, run the list by hand and post the claim line with `gh issue comment` first.
 
 ### Advances are event-driven, never swept
 
@@ -452,7 +448,7 @@ event owes the label pass immediately.** Nothing sweeps for stale labels later.
 | Live verification evidence in hand | `tm issue transition N status:tested` |
 | Live verification FAILED and a follow-up fix PR is open | `tm issue transition N status:coded` |
 | Closing, with that evidence | `tm issue transition N closed --note "<evidence>"` |
-| Claim released — the session is gone and nothing moved | `tm issue transition N open` |
+| Claim ended and no other valid claim or handoff remains ("Issue ownership") | `tm issue transition N open` |
 
 ### The close bar
 

@@ -124,8 +124,8 @@ def _constant(name):
     raise ValueError("Not JSON: " + name)
 
 
-def read_json(port, path, limit, origin=None):
-    """GET one fixed local path; returns (status, object). No redirect is followed.
+def read_json(port, path, limit, origin=None, body=None):
+    """GET one fixed local path, or POST ``body`` to it; returns (status, object). No redirect is followed.
 
     ValueError for more than ``limit`` bytes, for bytes that are not JSON, or for JSON that is
     not an object.
@@ -133,8 +133,10 @@ def read_json(port, path, limit, origin=None):
     headers = {"Accept": "application/json"}
     if origin is not None:
         headers["Origin"] = origin
+    if body is not None:
+        headers["Content-Type"] = "application/json"
     with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=UPSTREAM_TIMEOUT)) as conn:
-        conn.request("GET", path, headers=headers)
+        conn.request("GET" if body is None else "POST", path, body, headers)
         reply = conn.getresponse()
         raw = reply.read(limit + 1)
         if len(raw) > limit:
@@ -174,13 +176,12 @@ def own_address(headers):
         rf"(127\.0\.0\.1|localhost|([a-z0-9-]+\.)+{FUNNEL_DOMAIN})(:[0-9]{{1,5}})?", hosts[0].lower()) is not None
 
 
-def serve(handler):
-    """Answer one matched request on ``mobile_gateway.MobileGateway``.
+def admit(handler, limit):
+    """The body of a request that may be answered; None when a refusal was sent (#14392: shared with okg_reads).
 
-    What: 401, 409 as the other signed routes; 403 for another Host or any Origin; 400 or 413
-    for a body the route does not take. The session is checked again after the upstream read,
-    so a phone revoked meanwhile gets no data.
-    Test: ``test_phone_reads.RefusalTests``, ``test_phone_reads.UpstreamTests``.
+    What: 401, 409 as the other signed routes; 403 for another Host or any Origin; 413 for a body
+    over ``limit``; 400 for one without a plain length, or for any body when ``limit`` is 0.
+    Test: ``test_phone_reads.RefusalTests``, ``test_okg_reads.RefusalTests``.
     """
     # http.server folds a leading "//" into "/"; only the exact path that was sent is a route.
     if handler.requestline.split()[1] != handler.path:
@@ -191,30 +192,26 @@ def serve(handler):
     if not own_address(handler.headers):
         handler.log_fail = "origin"
         return handler.send_error(403)
-    usage = handler.path == USAGE_PATH
     length = handler.headers.get("Content-Length", "0")
     if handler.headers.get("Transfer-Encoding") or not re.fullmatch(r"[0-9]{1,9}", length):
         handler.log_fail = "size"
         return handler.send_error(400)
-    if int(length) > (REQUEST_LIMIT if usage else 0):
+    if int(length) > limit:
         handler.log_fail = "size"
-        return handler.send_error(413 if usage else 400)
+        return handler.send_error(413 if limit else 400)
     body = handler.rfile.read(int(length))
     try:
         status = handler.authenticate(body)
     except (TypeError, ValueError, gateway.InvalidSignature):
         status = 401
-    if status != 200:
-        return handler.send_error(status)
-    try:
-        zone = requested_zone(body) if usage else None
-    except ValueError:
-        return handler.send_error(400)
-    status, result = answer(handler.upstream_port, handler.path, zone)
+    return body if status == 200 else handler.send_error(status)
+
+
+def reply(handler, status, data):
+    """Send one JSON answer. The session is checked again here, so a phone revoked meanwhile gets no data."""
     if not handler.may_deliver():
         handler.log_fail = "expired"
-        status, result = 401, {"error": "This session has ended.", "kind": "session"}
-    data = json.dumps(result).encode()
+        status, data = 401, json.dumps({"error": "This session has ended.", "kind": "session"}).encode()
     with contextlib.suppress(OSError):  # a revoked or closed connection takes no answer
         handler.send_response(status)
         handler.send_header("Content-Type", "application/json")
@@ -222,3 +219,21 @@ def serve(handler):
         handler.send_header("Content-Length", str(len(data)))
         handler.end_headers()
         handler.wfile.write(data)
+
+
+def serve(handler):
+    """Answer one matched request on ``mobile_gateway.MobileGateway``.
+
+    What: the refusals of ``admit``, 400 for a body that names no time zone, else the answer.
+    Test: ``test_phone_reads.RefusalTests``, ``test_phone_reads.UpstreamTests``.
+    """
+    usage = handler.path == USAGE_PATH
+    body = admit(handler, REQUEST_LIMIT if usage else 0)
+    if body is None:
+        return
+    try:
+        zone = requested_zone(body) if usage else None
+    except ValueError:
+        return handler.send_error(400)
+    status, result = answer(handler.upstream_port, handler.path, zone)
+    reply(handler, status, json.dumps(result).encode())

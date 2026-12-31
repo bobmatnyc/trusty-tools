@@ -8,13 +8,16 @@
 //   background tab drawing, so it cannot reproduce this. The worker opens streamed_fallback.html in a new
 //   background tab, checks the tab is hidden and still shows the fallback a second after load, then runs
 //   page_read through TrustyPages.commands, as the native port drives it. The read must return the table, and
-//   the tab must stay in the background.
+//   the tab must stay in the background. On a slow host the forced frame can outlast its 2 s bound; the read
+//   then refuses NotPainted, reason timed_out, and the test reads again until it answers (`paintedRead`)
+//   (#12440: CI on macOS returned the fallback text once when the read still answered ok). No reply may be ok
+//   with the fallback, and a failure prints every reply.
 // Run: node --test crates/trusty-browser/tests/extension/test_streamed_read.mjs
 // Test: `a background tab's read returns the streamed content, not the fallback`.
 import assert from "node:assert/strict";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
-import {OPEN, withChromium} from "./lib/chromium.mjs";
+import {OPEN, paintedRead, withChromium} from "./lib/chromium.mjs";
 
 const FIXTURE = fileURLToPath(new URL("fixtures/streamed_fallback.html", import.meta.url));
 
@@ -34,11 +37,14 @@ test("a background tab's read returns the streamed content, not the fallback", {
     // The harness must reproduce the bug's conditions, or the read below proves nothing.
     assert.equal(opened.visibility, "hidden", "the harness could not open a background tab");
     assert.match(opened.text, /Loading…/, "the swap ran without a frame forced; the harness reproduces nothing");
-    const {reply, visibility, active} = await run(READ, opened.tab);
-    assert.equal(reply.ok, true, JSON.stringify(reply));
-    assert.match(reply.result.text, /Admin role/, JSON.stringify(reply.result.text));
-    assert.doesNotMatch(reply.result.text, /Loading…/);
-    assert.equal(reply.result.unpainted, undefined);
+    // Condition-based: read again only while the read refuses NotPainted for a frame that outlasted its bound.
+    const {seen, replies, all} = await paintedRead(run, READ, opened.tab);
+    const {reply, visibility, active} = seen;
+    for (const r of replies) assert.ok(r.ok === true || r.error === "NotPainted", all);
+    assert.equal(reply.ok, true, all);
+    assert.match(reply.result.text, /Admin role/, all);
+    assert.doesNotMatch(reply.result.text, /Loading…/, all);
+    assert.equal(reply.result.unpainted, undefined, all);
     // The read never brought the tab to the front.
     assert.equal(visibility, "hidden");
     assert.ok(!active.includes(opened.tab), JSON.stringify(active));

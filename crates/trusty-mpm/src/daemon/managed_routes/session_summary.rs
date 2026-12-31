@@ -98,6 +98,11 @@ pub struct SessionSummary {
     /// landed yet, or for legacy records predating the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_session_id: Option<String>,
+    /// #14511: why the last relaunch started a new conversation instead of
+    /// resuming the earlier one; omitted when it did not.
+    /// Test: `a_relaunch_without_a_stored_id_says_so_14511`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_lost: Option<String>,
     /// The Deliverable this session is working on, if bound (DOC-35 §10.6,
     /// #2379; additive — absent for legacy records and sessions with no link).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,6 +118,11 @@ pub struct SessionSummary {
     /// or process-env-var match alone is provably insufficient).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane_id: Option<String>,
+    /// The socket of the tmux server this session runs on (#14104); mirrors
+    /// `SessionRecord::tmux_socket`. `null` is the default server. Never
+    /// skipped, so a client can tell it from an older daemon's missing key.
+    /// Test: `a_managed_summary_names_its_tmux_server_14104` in `super::tests`.
+    pub tmux_socket: Option<std::path::PathBuf>,
     /// Delivery status of the turnkey `--task` pane injection, if injection
     /// was ever attempted for this session (additive; #2364).
     ///
@@ -257,10 +267,13 @@ pub struct SessionSummary {
     /// What: `Some(<reason>)` exactly when the record's `stop_cause` is
     /// `ResumeFlapping` — the string comes from
     /// [`crate::session_manager::SessionRecord::auto_resume_park_reason`], the
-    /// single place the wording lives. `None` for every other record, and
+    /// single place the wording lives, or `EndedInError`, with
+    /// [`crate::session_manager::SessionRecord::ended_in_error_reason`]
+    /// (#13833). `None` for every other record, and
     /// omitted from the JSON entirely so an older consumer sees no change.
     /// Test: `summary_carries_the_resume_park_reason` in
-    /// `session_manager::resume_breaker_tests`.
+    /// `session_manager::resume_breaker_tests`;
+    /// `summary_says_a_run_ended_in_error` in `stop_cause_tests.rs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_resume_parked: Option<String>,
     /// The record's fleet role (#8942), so a listing can pin and tag the

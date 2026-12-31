@@ -18,7 +18,7 @@ use std::path::Path;
 
 use super::super::{DryRunSender, LiveReads};
 use super::args::{Args, HELP_BODY, PROG, USAGE, parse};
-use super::gates::{il_gates, pane_gates};
+use super::gates::{BEFORE_CLEAR, il_gates, pane_gates};
 use super::pane::send_line;
 use super::steps::{
     check_snapshot, digests_since, registry, resume_line, turn_of, verify_clear, verify_resume,
@@ -113,7 +113,7 @@ fn failed_lines(g: &[super::gates::Gate]) -> Vec<String> {
 }
 
 /// `cycle(a)`: `(exit code, row)`; a [`Fail::Cycle`] is logged in the row,
-/// a [`Fail::Fatal`] is returned.
+/// a [`Fail::Fatal`] is returned, after [`log_fatal_clear`].
 fn cycle(cx: &Cx<'_>, a: &Args) -> Result<(i32, Json), String> {
     let start = cx.now();
     let mut rec = Json::Obj(vec![
@@ -139,7 +139,31 @@ fn cycle(cx: &Cx<'_>, a: &Args) -> Result<(i32, Json), String> {
             rec.set("error", Json::Str(msg));
             Ok((code, rec))
         }
-        Err(Fail::Fatal(text)) => Err(text),
+        Err(Fail::Fatal(text)) => {
+            log_fatal_clear(cx, a, &mut rec, start, &text);
+            Err(text)
+        }
+    }
+}
+
+/// #13289: departure: a live cycle that crashes at or after the `clear` step
+/// leaves its row, so gate 7 counts the clear (the script logs none).
+///
+/// What: appends `rec` with exit 1 and the error; a crash at a step in
+/// [`BEFORE_CLEAR`] or in a dry run logs nothing. A failed append is a
+/// warning, so the caller still returns the crash itself.
+/// Test: `gate7_counts_a_clear_whose_cycle_crashed`,
+/// `a_crash_before_the_clear_leaves_no_row`,
+/// `a_failed_row_append_keeps_the_crash_error`.
+fn log_fatal_clear(cx: &Cx<'_>, a: &Args, rec: &mut Json, start: f64, text: &str) {
+    if !a.live || BEFORE_CLEAR.contains(&rec.s("step")) {
+        return;
+    }
+    rec.set("exit", Json::Int(1));
+    rec.set("error", Json::Str(text.to_owned()));
+    rec.set("seconds", Json::Int((cx.now() - start).trunc() as i64));
+    if let Err(Fail::Fatal(e) | Fail::Cycle(e, _)) = super::append(&cx.p.jsonl, &dumps(rec)) {
+        cx.warn(&format!("the row of this clear is not logged: {e}"));
     }
 }
 

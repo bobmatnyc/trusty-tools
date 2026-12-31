@@ -37,6 +37,38 @@ extension ChatStore {
         guard let request = self.request(turn, in: key), request.status == .open, !settling.contains(turn) else { return nil }
         let values = request.complete(answers)
         if let gap = request.gap(in: values) { return gap.label + " is required" }
+        return await post(request, of: turn, in: key, values: values) { try await $0.answer(key, turn: turn, request: request.id, values: values) }
+    }
+
+    /// #14459: a shortcut's result, from the device that holds the claim.
+    func answerShortcut(_ turn: String, in key: ThreadKey, result: OwnerShortcut.Result, output: String, token: String) async -> String? {
+        guard let request = self.request(turn, in: key), request.shortcut != nil, request.status == .open, !settling.contains(turn) else { return nil }
+        let values: [String: OwnerRequest.Value] = ["result": .text(result.rawValue), "output": .text(output)]
+        return await post(request, of: turn, in: key, values: values) {
+            try await $0.answer(key, turn: turn, request: request.id, values: values, token: token)
+        }
+    }
+
+    /// #14459: the server holds the result, and the assistant did not read it. The shortcut itself does not run again.
+    func resendResult(_ turn: String, in key: ThreadKey) async -> String? {
+        guard let request = self.request(turn, in: key), request.unread == true, let values = request.values, !settling.contains(turn) else { return nil }
+        return await post(request, of: turn, in: key, values: values) { try await $0.resend(key, turn: turn, request: request.id) }
+    }
+
+    /// #14459: the server took the result, and its turn never streamed, as after a lock. The assistant reads it only then.
+    func readResult(_ turn: String, in key: ThreadKey) async -> String? {
+        guard let request = self.request(turn, in: key), request.shortcut != nil, request.status == .answered, request.unread != true,
+              let posted = request.answerTurn, let values = request.values, !settling.contains(turn), !busy.contains(key),
+              messages[key]?.contains(where: { $0.replyTurnID == posted }) == false,
+              let thread = threads.first(where: { $0.key == key }) else { return nil }
+        messages[key]?.removeAll { $0.id == posted + ".user" || $0.id == posted + ".status" } // The stream writes both again.
+        return await post(request, of: turn, in: key, values: values, takesBack: false) { _ in
+            ChatAPI.Receipt(turn_id: posted, thread: thread, request: SavedRequest(request))
+        }
+    }
+
+    private func post(_ request: OwnerRequest, of turn: String, in key: ThreadKey, values: [String: OwnerRequest.Value],
+                      takesBack: Bool = true, by submit: @escaping @MainActor (ChatAPI) async throws -> ChatAPI.Receipt) async -> String? {
         guard !busy.contains(key), !editingThreads.contains(key) else {
             return "Not sent: the assistant is busy. Send the answer when its reply ends."
         }
@@ -44,7 +76,7 @@ extension ChatStore {
         defer { settling.remove(turn) }
         let taken = PostedTurn()
         await send(key, voiceText: request.answerText(values), posting: { [self] in
-            let receipt = try await api.answer(key, turn: turn, request: request.id, values: values)
+            let receipt = try await submit(api)
             taken.id = receipt.turn_id
             setRequest(receipt.request?.value ?? request.settled(.answered, values: values), of: turn, in: key)
             return receipt
@@ -55,14 +87,15 @@ extension ChatStore {
             let known = await syncRequests(key)
             if Self.wasDecided(reason) { return Self.decidedElsewhere }
             // The server may have taken the answer, and only its receipt got lost.
-            guard self.request(turn, in: key)?.status == .open else { return nil }
+            let now = self.request(turn, in: key)
+            guard now?.status == .open || now?.unread == true else { return nil }
             return known ? "Not sent: " + reason : Self.unconfirmed(reason)
         }
         guard latestCompletedTurn[key] != posted else { return nil }
         // The assistant reads an answer only when its turn streams, so a turn that never opened is
         // taken back, which opens the question again. An opened stream is left alone.
         let opened = openedStream[key] == posted
-        if !opened { _ = try? await api.stop(posted, in: key) }
+        if !opened, takesBack { _ = try? await api.stop(posted, in: key) }
         await syncRequests(key)
         return self.request(turn, in: key)?.status == .open ? (opened ? Self.answerCut : Self.answerLost) : nil
     }

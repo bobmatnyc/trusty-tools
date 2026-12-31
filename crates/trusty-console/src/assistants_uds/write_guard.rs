@@ -9,7 +9,7 @@
 //! What: [`require_same_origin`] guards the ask POST; [`require_plan_writer`]
 //! guards plan create, delete, pause and resume, and the configuration writes;
 //! [`require_owner_access`] guards every configuration route, reads included,
-//! and the turn and handoff histories.
+//! the turn and handoff histories, and the plan list (#12800).
 //! Both take their decision from [`owner_rule`].
 //! Test: `tests/assistants_ask.rs`, `tests/assistants_plans.rs`,
 //! `plan_writer_tests.rs`, `config_access_tests.rs`.
@@ -138,9 +138,15 @@ fn owner_rule(guard: &PlanWriteGuard, req: &Request) -> Result<(), Refused> {
 /// `config_access_tests::a_read_without_the_header_or_an_origin_is_refused`.
 fn is_page_read(req: &Request) -> bool {
     let mut values = req.headers().get_all(PAGE_READ_HEADER).iter();
-    values.next().is_some_and(|v| v == "1")
-        && values.next().is_none()
-        && req.extensions().get::<ServedOverHttps>().is_none()
+    values.next().is_some_and(|v| v == "1") && values.next().is_none() && is_direct(req)
+}
+
+/// Whether nothing stands between the client and this listener: neither the
+/// https serve front nor a [`PROXY_HEADERS`] header.
+/// Test: `config_access_tests::a_proxied_read_needs_an_origin`,
+/// `contacts_routes_tests::only_this_mac_reaches_the_contacts`.
+pub(super) fn is_direct(req: &Request) -> bool {
+    req.extensions().get::<ServedOverHttps>().is_none()
         && !PROXY_HEADERS.iter().any(|h| req.headers().contains_key(*h))
 }
 
@@ -152,9 +158,9 @@ fn is_page_read(req: &Request) -> bool {
 /// ([`is_page_read`]). A present `Origin` always decides, and the header never
 /// counts on the tailnet. A refusal is one fixed `403` before the handler
 /// runs, so it says nothing about the instance and `ta` never starts. It is a
-/// layer over the whole configuration router and on the `turns` and `handoffs`
-/// routes; a write also passes [`require_plan_writer`], which takes no page
-/// header.
+/// layer over the whole configuration router and on the `turns`, `handoffs`
+/// and plan-list routes; a write also passes [`require_plan_writer`], which
+/// takes no page header.
 /// Test: `config_access_tests.rs`.
 pub(super) async fn require_owner_access(
     State(guard): State<PlanWriteGuard>,

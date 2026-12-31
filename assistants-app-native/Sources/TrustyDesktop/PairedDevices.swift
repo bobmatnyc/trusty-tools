@@ -1,10 +1,40 @@
 import SwiftUI
 import CoreImage.CIFilterBuiltins
 
-private struct MobileDevice: Decodable, Identifiable, Sendable {
+struct MobileDevice: Decodable, Identifiable, Sendable {
     let id: String
     let fingerprint: String
     let workspace: Bool?
+    /// #14438: the assistants whose knowledge it may read. An older gateway does not send it; its one switch for all is not shown.
+    let okg_assistants: [String]?
+
+    struct Access: Equatable, Identifiable {
+        let name: String
+        let operation: String
+        var assistant: String?
+        let on: Bool
+        var note: String?
+        var id: String { operation + "/" + (assistant ?? "") }
+    }
+
+    /// #14438: an older gateway may still have its one switch for all on, and it can't be turned off from here.
+    var warning: String? {
+        okg_assistants == nil ? "The mobile gateway on this Mac needs an update. Until then, this device may be able to read what every assistant knows." : nil
+    }
+
+    /// The switches of this device: only what the gateway sends. A name that is on is shown also when no assistant has it any more.
+    func access(_ assistants: [String]) -> [Access] {
+        let files = workspace.map { Access(name: "Read and edit workspace files", operation: "workspace", on: $0) }
+        guard let okg_assistants else { return [files].compactMap(\.self) }
+        let names = assistants.filter(ChatAPI.offersOKG)
+        return [files].compactMap(\.self) + (names + okg_assistants.filter { !names.contains($0) }).map {
+            // #14438: the switch belongs to the name. An empty list is one that is not read yet.
+            let gone = !names.contains($0) && !assistants.isEmpty
+            return Access(name: "Read knowledge (OKG): \($0)", operation: "okg", assistant: $0, on: okg_assistants.contains($0),
+                          note: gone ? "No assistant has this name now. This device could read a new assistant with this name."
+                              : "This device can browse and open what \($0) knows, including text from your messages and files.")
+        }
+    }
 
     var displayFingerprint: String {
         stride(from: 0, to: min(fingerprint.count, 16), by: 4)
@@ -13,7 +43,7 @@ private struct MobileDevice: Decodable, Identifiable, Sendable {
     }
 }
 
-private struct MobileStatus: Decodable, Sendable {
+struct MobileStatus: Decodable, Sendable {
     let devices: [MobileDevice]
     let pending: [MobileDevice]
 }
@@ -23,16 +53,17 @@ private struct MobileInvite: Decodable, Sendable {
     let expires: TimeInterval
 }
 
-private extension ChatAPI {
-    func pairingRequest(_ operation: String, id: String? = nil, enabled: Bool? = nil) async throws -> Data {
+extension ChatAPI {
+    func pairingRequest(_ operation: String, id: String? = nil, assistant: String? = nil, enabled: Bool? = nil) async throws -> Data {
         struct Fields: Encodable {
             let id: String?
+            let assistant: String?
             let enabled: Bool?
         }
         var request = URLRequest(url: session.base.appending(path: "paired-devices/\(operation)"),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 125)
         request.httpMethod = "POST"
-        request.httpBody = try JSONEncoder().encode(Fields(id: id, enabled: enabled))
+        request.httpBody = try JSONEncoder().encode(Fields(id: id, assistant: assistant, enabled: enabled))
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let (data, response) = try await session.transport.data(for: session.signed(request))
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
@@ -44,6 +75,7 @@ private extension ChatAPI {
 
 struct PairedDevicesView: View {
     let api: ChatAPI
+    let assistants: [String]
     let dismiss: () -> Void
     @State private var devices: [MobileDevice] = []
     @State private var pending: [MobileDevice] = []
@@ -57,7 +89,10 @@ struct PairedDevicesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Paired Devices").font(.title2.bold())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Paired Devices").font(.title2.bold())
+                    Text(SettingScope.thisMac.label).font(.callout).foregroundStyle(Foundry.secondary)
+                }
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
             }
@@ -94,13 +129,23 @@ struct PairedDevicesView: View {
                         Text("Paired devices").font(.headline)
                         ForEach(devices) { device in
                             row(device) {
-                                if let workspace = device.workspace {
-                                    Toggle("Read and edit workspace files", isOn: Binding(
-                                        get: { workspace },
-                                        set: { enabled in
-                                            operate { _ = try await api.pairingRequest("workspace", id: device.id, enabled: enabled) }
+                                VStack(alignment: .trailing, spacing: 6) {
+                                    ForEach(device.access(assistants)) { access in
+                                        Toggle(access.name, isOn: Binding(
+                                            get: { access.on },
+                                            set: { enabled in
+                                                operate { _ = try await api.pairingRequest(access.operation, id: device.id, assistant: access.assistant, enabled: enabled) }
+                                            }
+                                        )).toggleStyle(.switch)
+                                        if let note = access.note {
+                                            Text(note).font(.callout).foregroundStyle(Foundry.secondary)
+                                                .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
                                         }
-                                    )).toggleStyle(.switch)
+                                    }
+                                    if let warning = device.warning {
+                                        Label(warning, systemImage: "exclamationmark.triangle").font(.callout)
+                                            .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                                    }
                                 }
                                 Button("Revoke…") { revokeTarget = device }
                             }

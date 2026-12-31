@@ -461,8 +461,12 @@ attribute to the new build. The target is the old line in
    --list` and `version` must match `old-cargo-install.txt` and
    `old-health.json`; `pid` and `build_id` differ, because both are new.
 4. Resume stopped sessions (7.3).
-5. `sessions.json` needs no restore. The old build ignores the `tmux_server`
-   field (the record types set no `deny_unknown_fields`). The copy in
+5. `sessions.json` needs no restore. The old build ignores the `tmux_server`,
+   `stop_completed` and `stop_ended_in_error` fields (the record types set no
+   `deny_unknown_fields`). A finished `tcode` run is stored as
+   `"stop_cause":"deliberate"` with `"stop_completed":true`, and one that ended
+   in error with `"stop_ended_in_error":true` instead, so an older build reads
+   either as deliberately stopped and does not run it again (#13833). The copy in
    `sessions-before.json` is for a corrupt store only; stop the daemon before
    you put it back.
 

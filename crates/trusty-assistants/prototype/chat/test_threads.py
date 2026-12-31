@@ -209,21 +209,25 @@ class ProjectTests(ChatCase):
         self.assertEqual(self.call(path)[0], 404)
         self.assertEqual(self.call("/api/assistants/mock-a/threads/" + child["id"])[1]["turns"][0]["text"], "fixture")
 
-    def test_new_thread_takes_the_assistant_default_else_unsorted(self) -> None:
+    def test_new_thread_is_unsorted_and_the_default_is_its_first_suggestion(self) -> None:
+        # #14797: a configured default is a suggestion, never a link
         self.restart({"mock-a": "Planning"})
         a = self.turn("mock-a", "hello")["thread"]
         b = self.turn("mock-b", "hello")["thread"]
-        self.assertEqual((a["project"], a["project_source"]), ("Planning", "assistant-default"))
-        self.assertEqual((b["project"], b["project_source"]), ("Unsorted", "unsorted"))
+        self.assertEqual((a["project"], a["project_source"]), ("Unsorted", "unsorted"))
+        self.assertEqual(a["suggestion"], {"project": "Planning", "source": "assistant-default"})
+        self.assertEqual((b["project"], b["project_source"], b["suggestion"]), ("Unsorted", "unsorted", None))
 
-    def test_first_root_file_sets_the_project(self) -> None:
+    def test_first_root_file_suggests_the_project(self) -> None:
+        # #14797: a document-root file suggests its root and leaves the thread unlinked
         self.restart({"mock-a": "Planning"})
         upload = self.attach("mock-a", "upload.txt")
         d = self.turn("mock-a", "see this", atts=[upload])
-        self.assertEqual(d["thread"]["project"], "Planning")  # an upload has no root
+        self.assertEqual(d["thread"]["suggestion"]["project"], "Planning")  # an upload has no root
         picked = self.attach("mock-a", "plan.md", root="0")
         d = self.turn("mock-a", "and this", thread=d["thread"]["id"], atts=[picked])
-        self.assertEqual((d["thread"]["project"], d["thread"]["project_source"]), ("notes", "root"))
+        self.assertEqual((d["thread"]["project"], d["thread"]["project_source"]), ("Unsorted", "unsorted"))
+        self.assertEqual(d["thread"]["suggestion"], {"project": "notes", "source": "root"})
         status, _ = self.call("/api/assistants/mock-a/chat/attach?name=x.md", raw=b"x", headers={"X-Doc-Root": "7"})
         self.assertEqual(status, 400)
 

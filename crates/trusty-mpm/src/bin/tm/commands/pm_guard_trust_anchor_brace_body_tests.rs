@@ -1428,3 +1428,27 @@ fn many_brace_arguments_stay_in_the_work_budget_14108() {
         assert!(left, "{shown}");
     }
 }
+
+/// The verdict of `command` run from working directory `cwd`.
+fn bash_in(fx: &Fixture, cwd: &Path, command: &str) -> Option<String> {
+    let mut call = payload(fx, "Bash", json!({ "command": command }));
+    call["cwd"] = json!(cwd.display().to_string());
+    evaluate(&call, &pm_env(fx), MpmConfig::default)
+}
+
+/// 🔴 REGRESSION (#14108 input 5): `repeat 2 { tee config.toml; . ./x.sh }`.
+/// From the anchor directory the trust-anchor rule refuses it.
+#[test]
+fn a_write_before_a_source_in_a_brace_loop_is_denied_14108() {
+    // #14108: input 5 from a project directory (#13972 order in a brace body)
+    // is the issue's open criterion; its fix and tests come in their own PR.
+    let fx = fixture();
+    let looped = "repeat 2 { tee config.toml; . ./x.sh }";
+    let anchor_dir = fx.anchor.parent().expect("anchor parent");
+    let at_anchor = bash_in(&fx, anchor_dir, looped)
+        .unwrap_or_else(|| panic!("allowed in the anchor directory: {looped}"));
+    assert!(
+        at_anchor.starts_with("Trust-anchor write denied"),
+        "{looped}: {at_anchor}"
+    );
+}

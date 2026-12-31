@@ -196,6 +196,7 @@ fn renders_for_a_synthetic_fold() -> bool {
         tokens_before: 4_000,
         cost_saved_usd: 0.01,
         rows: 1,
+        ..Default::default()
     }
     .percent_saved(None)
     .is_some()

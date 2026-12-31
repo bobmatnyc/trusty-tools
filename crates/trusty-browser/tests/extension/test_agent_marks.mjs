@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
-import {OPEN, withChromium} from "./lib/chromium.mjs";
+import {OPEN, paintedRead, withChromium} from "./lib/chromium.mjs";
 
 const FIXTURE = fileURLToPath(new URL("fixtures/background_click.html", import.meta.url));
 
@@ -35,9 +35,10 @@ const RAW = `async tab => {
 test("the agent's opened tab is grouped and its marks pass clicks through and stay out of screenshots", {timeout:90000}, t =>
   withChromium(t, FIXTURE, async ({run, url}) => {
     const {tab} = await run(OPEN, url);
-    const read = await run(OP, {op:"page_read", tab, document:null, scope_ref:null, max_chars:50000,
-      viewport_only:false, include_text:false});
-    assert.equal(read.reply.ok, true, JSON.stringify(read.reply));
+    // #12440: a slow forced frame refuses NotPainted timed_out; read again, bounded (`paintedRead`).
+    const {seen:read, all} = await paintedRead(run, OP, {op:"page_read", tab, document:null, scope_ref:null,
+      max_chars:50000, viewport_only:false, include_text:false});
+    assert.equal(read.reply.ok, true, all);
     const document = read.reply.result.document;
     const button = read.reply.result.elements.find(e => e.name === "Next photo")?.ref;
     assert.ok(button, JSON.stringify(read.reply.result.elements));
@@ -59,9 +60,20 @@ test("the agent's opened tab is grouped and its marks pass clicks through and st
 
     const host = await run(`async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => {
       const el = document.documentElement.lastElementChild, css = getComputedStyle(el);
-      return {tag:el.localName, pointer:css.pointerEvents, border:css.borderTopWidth, open:el.shadowRoot !== null};
+      return {tag:el.localName, pointer:css.pointerEvents, border:css.borderTopWidth, glow:css.boxShadow, open:el.shadowRoot !== null};
     }}))[0].result`, tab);
-    assert.deepEqual(host, {tag:"div", pointer:"none", border:"3px", open:false});
+    assert.deepEqual(host, {tag:"div", pointer:"none", border:"3px", glow:"rgba(183, 65, 14, 0.55) 0px 0px 28px 6px inset", open:false});
+
+    // The glow and the banner move nothing: the page has the same boxes and scroll size with and without them.
+    const BOXES = `async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => {
+      const boxes = [...document.body.querySelectorAll("*")].map(e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; });
+      return {boxes, scroll:[document.documentElement.scrollWidth, document.documentElement.scrollHeight]};
+    }}))[0].result`;
+    const lit = await run(BOXES, tab);
+    await run(`async tab => { await TrustyControlIndicator.conceal(tab, (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => 0}))[0].documentId, true); }`, tab);
+    const dark = await run(BOXES, tab);
+    await run(`async tab => { await TrustyControlIndicator.conceal(tab, (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => 0}))[0].documentId, false); }`, tab);
+    assert.deepEqual(lit, dark, "the marks shift the page's layout");
 
     const click = await run(OP, {op:"page_click", tab, document, ref:button, dialog:"dismiss"});
     assert.equal(click.reply.ok, true, JSON.stringify(click.reply));

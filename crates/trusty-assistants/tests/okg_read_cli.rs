@@ -1,4 +1,4 @@
-//! `ta okg types|list|suggest|search|neighbours` against the built binary
+//! `ta okg types|list|suggest|search|neighbours|show` against the built binary
 //! (#14392).
 //!
 //! Why: the verbs must write nothing anywhere under the user's home, start
@@ -58,19 +58,20 @@ fn snapshot(root: &Path) -> BTreeMap<String, (u64, std::time::SystemTime)> {
 }
 
 /// Why (#14392): read-only is a promise about the whole home, not one folder.
-/// What: all five verbs, as text and as JSON, leave every path as it was and
+/// What: all six verbs, as text and as JSON, leave every path as it was and
 /// show only the named instance.
 /// Test: itself.
 #[test]
 fn the_read_verbs_answer_and_write_nothing() {
     let home = fixture();
     let before = snapshot(home.path());
-    let calls: [&[&str]; 5] = [
+    let calls: [&[&str]; 6] = [
         &["types", "alpha"],
         &["list", "alpha", "--type", "Note"],
         &["suggest", "alpha", "sha"],
         &["search", "alpha", "words"],
         &["neighbours", "alpha", "notes/shared"],
+        &["show", "alpha", "notes/shared"],
     ];
     for call in calls {
         let text = okg(&home, call);
@@ -85,7 +86,8 @@ fn the_read_verbs_answer_and_write_nothing() {
         assert_eq!(answer["version"], 1);
         assert_eq!(answer["command"], call[0]);
         assert_eq!(answer["instance"], "alpha");
-        assert!(answer["total"].as_u64().is_some_and(|n| n > 0), "{answer}");
+        let list = answer.get("links").unwrap_or(&answer);
+        assert!(list["total"].as_u64().is_some_and(|n| n > 0), "{answer}");
         assert!(answer["next_cursor"].is_null());
         assert_eq!(answer["skipped"]["total"], 0);
     }
@@ -117,4 +119,37 @@ fn a_refused_request_exits_2_and_names_no_other_instance() {
             "{stderr}"
         );
     }
+}
+
+/// Why (#14392): a caller must tell refusals apart by `error.kind`, also when
+/// the command line itself is refused.
+/// What: with `--json` stdout is one JSON object, stderr keeps its line and
+/// the exit code stays 2. `--json` after `--` is text, not the flag.
+/// Test: itself.
+#[test]
+fn a_json_refusal_names_its_kind() {
+    let home = fixture();
+    let calls: [(&[&str], &str); 6] = [
+        (&["show", "alpha", "notes/absent", "--json"], "not_found"),
+        (&["list", "gamma", "--json"], "not_found"),
+        (&["list", "alpha", "--json", "--cursor", "1.x"], "changed"),
+        (&["search", "alpha", "--json", "--", "-"], "invalid_input"),
+        (
+            &["list", "alpha", "--json", "--limit", "0"],
+            "invalid_input",
+        ),
+        (&["show", "alpha", "--json"], "invalid_input"),
+    ];
+    for (call, kind) in calls {
+        let out = okg(&home, call);
+        assert_eq!(out.status.code(), Some(2), "{call:?}");
+        assert!(!out.stderr.is_empty(), "{call:?}");
+        let answer: Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+        assert_eq!(answer["error"]["kind"], kind, "{call:?}: {answer}");
+        assert_eq!(answer["version"], 1);
+        assert!(answer["error"]["message"].is_string());
+    }
+    let out = okg(&home, &["list", "alpha", "--limit", "0", "--", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
 }

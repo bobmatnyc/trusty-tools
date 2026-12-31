@@ -20,8 +20,8 @@
   group within 10 s + 10 s + 5 s, inside ExitTimeOut 30. The tick lock
   prevents overlap.
   PATH: /opt/homebrew/bin (python3, jq if brewed), /usr/local/bin,
-  /usr/bin (jq, nc, ps, awk, git, pmset, memory_pressure), /usr/sbin (sysctl,
-  lsof), /bin (launchctl). ~/.cargo/bin is left out on purpose: a dir ahead of
+  /usr/bin (jq, perl, awk, git, pmset, memory_pressure), /usr/sbin (sysctl,
+  lsof), /bin (launchctl, ps). ~/.cargo/bin is left out on purpose: a dir ahead of
   /usr/bin could shadow a system tool. R3 prefixes it (R3_BIN_DIR) for its own
   command only, where trusty-memory and trusty-search live.
   StandardOut/ErrorPath is a small separate file; the script writes

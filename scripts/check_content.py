@@ -70,6 +70,7 @@ except ModuleNotFoundError:  # Python < 3.11 has no stdlib TOML reader.
     sys.exit(2)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+REQUIRE_FULL = Path(__file__).resolve().parent / "lib/require_full.sh"
 MANIFEST_REL = "content/manifest.toml"
 PACKAGER_REL = "scripts/package_content.sh"
 CLASSES = ("instructions", "agents", "skills")
@@ -538,6 +539,9 @@ def main():
     pub.add_argument("--require-private-names", action="store_true")  # #12444: strict names lane
     pub.add_argument("paths", nargs="*")
     args = parser.parse_args()
+    root = Path(args.cmd == "public-leaks" and os.environ.get("PUBLIC_LEAK_ROOT") or REPO_ROOT)
+    if subprocess.run(["bash", str(REQUIRE_FULL), str(root)]).returncode != 0:  # #14249
+        sys.exit(2)
     try:
         if args.cmd == "tree":
             cmd_tree(REPO_ROOT, args.expect_version)
@@ -548,7 +552,6 @@ def main():
         elif args.cmd == "public-leaks":
             import public_leaks  # same directory; lazy so the other modes need only this file
 
-            root = Path(os.environ.get("PUBLIC_LEAK_ROOT") or REPO_ROOT)
             public_leaks.run(root, load_leak_rules, leak_findings, Fail, args.paths, args.update_baseline,
                              args.require_private_names)
         else:

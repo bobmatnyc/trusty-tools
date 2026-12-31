@@ -389,6 +389,9 @@ pub struct SessionManager {
     /// #12339: the PR lookup the open-PR removal gate asks. Unset in
     /// production; see `worktree_open_pr_gate.rs`.
     pub(crate) pr_state_probe: std::sync::OnceLock<super::worktree_open_pr_gate::PrStateProbe>,
+    /// #14185: why a session's last restore left its index not refreshed; see
+    /// `index_restore.rs`.
+    pub(crate) index_warnings: std::sync::Mutex<HashMap<ManagedSessionId, String>>,
     /// #10989: a test's trusty-search stand-in for the post-start restore.
     #[cfg(test)]
     pub(crate) index_restore_socket: std::sync::OnceLock<PathBuf>,
@@ -442,6 +445,7 @@ impl SessionManager {
             removal_recorder: std::sync::OnceLock::new(),
             inject_recorder: std::sync::OnceLock::new(),
             pr_state_probe: std::sync::OnceLock::new(),
+            index_warnings: Default::default(),
             #[cfg(test)]
             index_restore_socket: std::sync::OnceLock::new(),
         })
@@ -934,7 +938,10 @@ impl SessionManager {
         // #6568: unless relaunching it has already been tried and has already
         // failed to change anything K times in a row — see
         // `SessionManager::runtime_exit_stop_cause` in `resume_breaker.rs`.
-        record.stop_cause = Some(self.runtime_exit_stop_cause(id, &record.tmux_name).await);
+        // #13833: a run that reported its own end keeps that cause.
+        if !record.stop_cause.is_some_and(|c| c.is_run_end()) {
+            record.stop_cause = Some(self.runtime_exit_stop_cause(id, &record.tmux_name).await);
+        }
         guard.upsert(record.clone()).await?;
         drop(guard);
         // #7087: Active -> Stopped leaves the active-project set, exactly as
@@ -1164,6 +1171,7 @@ impl SessionManager {
         // longer describes it — a later crash must be auto-resumable even if
         // this resume followed a deliberate stop.
         record.stop_cause = None;
+        record.conversation.ended = false; // #14511: about to run again
         self.store.write().await.upsert(record.clone()).await?;
         // #7087: Stopped/Errored -> Active re-enters the active-project set.
         self.bump_residency_generation();

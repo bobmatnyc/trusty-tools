@@ -136,7 +136,6 @@ scripts/test_dashboard_doc_links.py	tests/test_dashboard_doc_links.py
 scripts/test_dashboard_factory_goal.py	tests/test_dashboard_factory_goal.py
 scripts/test_dashboard_feedback.py	tests/test_dashboard_feedback.py
 scripts/test_dashboard_files.py	tests/test_dashboard_files.py
-scripts/test_dashboard_goal_done.py	tests/test_dashboard_goal_done.py
 scripts/test_dashboard_goal_park.py	tests/test_dashboard_goal_park.py
 scripts/test_dashboard_goalprogress.py	tests/test_dashboard_goalprogress.py
 # hand-scrubbed (#10571, the prototype copy carries an instance name or path): scripts/test_dashboard_harness.py	tests/test_dashboard_harness.py

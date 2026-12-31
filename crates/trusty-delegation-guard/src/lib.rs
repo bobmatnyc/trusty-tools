@@ -68,6 +68,9 @@ mod project;
 pub mod redact;
 #[cfg(feature = "types")]
 mod verdict;
+// #13954: Kani proof harnesses; built only by `cargo kani` (scripts/kani_prove.sh).
+#[cfg(all(kani, feature = "types"))]
+mod verdict_proofs;
 
 #[cfg(feature = "types")]
 pub use capture::{CaptureInput, RawIds};

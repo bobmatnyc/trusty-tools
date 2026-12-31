@@ -15,6 +15,8 @@
 #     identity (--tag <crate>-vX.Y.Z, or --crate C --version X.Y.Z):
 #     (i) the branch matches RELEASE_BRANCH_RE;
 #     (ii) `git show <commit>:crates/<crate>/Cargo.toml` [package] version == X.Y.Z;
+#          a crate outside crates/ is read from the directory
+#          scripts/lib/crate_lookup.sh gives for it (#14506);
 #     (iii) the commit IS the tip of that branch.
 #   Fails closed on everything else: unresolvable commit, failed fetch, missing
 #   <remote>/main, no identity, unreadable Cargo.toml, no qualifying branch.
@@ -60,6 +62,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n "${target}" ]] || usage
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$repo" || exit 2 # #14249
 # #11706: a release SHA is a hex commit id, and only narrows the --at-tip rule.
 if [[ -n "${release_sha}" ]]; then
   [[ "${at_tip}" -eq 1 && "${release_sha}" =~ ^[0-9a-fA-F]{7,40}$ ]] || usage
@@ -131,6 +134,16 @@ ctx="'${target}' (${sha}); checked ${checked[*]} (D96, #10388)"
 [[ "${crate}" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || fail "(ii) crate '${crate}' is not a crate name: ${ctx}."
 
 manifest="crates/${crate}/Cargo.toml"
+if ! g cat-file -e "${sha}:${manifest}" 2>/dev/null; then
+  # shellcheck source=lib/crate_lookup.sh
+  . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/crate_lookup.sh"
+  lookup_rc=0
+  dir="$(crate_release_dir "$(g rev-parse --show-toplevel)" "${crate}")" || lookup_rc=$?
+  [[ "${lookup_rc}" -ne 2 ]] || fail "(ii) the directory of crate '${crate}' is undecided: ${ctx}."
+  if [[ "${lookup_rc}" -eq 0 ]] && crate_is_standalone "${dir}"; then
+    manifest="${dir}/Cargo.toml"
+  fi
+fi
 toml="$(g show "${sha}:${manifest}" 2>/dev/null)" \
   || fail "(ii) cannot read ${manifest} at ${sha} (missing crate directory?): ${ctx}."
 # First `version = "..."` inside the [package] table.

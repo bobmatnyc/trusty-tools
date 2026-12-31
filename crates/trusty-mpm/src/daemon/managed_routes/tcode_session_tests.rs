@@ -3,7 +3,8 @@
 //!
 //! Why: the post-launch check looks for a `claude` process, so it must give no
 //! verdict on a `tcode-micro` run, and keep the one it gives plain `tcode`; and
-//! a `tcode-micro` request is one-shot, so no live session may answer it.
+//! a `tcode-micro` request is one-shot, so no live session may answer it, and
+//! a live micro session answers no other request (#13832).
 //! What: drives the real `spawn_managed`, `resume_managed` and `resume_sweep`,
 //! and the MCP and HTTP spawn entry points, over a driver whose panes are live
 //! and never run `claude`, with a fake
@@ -489,6 +490,44 @@ async fn a_micro_request_starts_a_new_session_beside_any_live_session() {
     }
 }
 
+/// #13832: a micro run that finished leaves its record `Active`, with the cause
+/// `Completed`, until the reaper's next pass. A request that arrives then, with
+/// no runtime or for `tcode-micro`, gets its own new session, and the finished
+/// run is left as it was.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_request_beside_a_finished_micro_run_starts_a_new_session() {
+    let completed = Some(crate::session_manager::StopCause::Completed);
+    for site in [Site::OnMain, Site::Worktree, Site::LocalOnly] {
+        for (requested, runtime) in [
+            (None, RuntimeKind::ClaudeCode),
+            (Some("tcode-micro"), RuntimeKind::TcodeMicro),
+        ] {
+            let case = format!("{site:?} {requested:?}");
+            let fx = Fixture::new(site).await;
+            let mut finished = fx.live_session(RuntimeKind::TcodeMicro).await;
+            finished.stop_cause = completed;
+            let mgr = fx.state.session_manager().await;
+            let seeded = mgr.store.write().await.upsert(finished.clone()).await;
+            seeded.expect("seed the finish");
+
+            let got = fx
+                .spawn(requested, false, matches!(site, Site::Worktree))
+                .await
+                .unwrap_or_else(|e| panic!("{case}: {e}"));
+
+            assert_ne!(got.id, finished.id, "{case}: the task was dropped");
+            assert_eq!(got.runtime, runtime, "{case}");
+            assert!(got.task.starts_with(NEW_TASK), "{case}: {}", got.task);
+            assert_eq!(fx.records().await.len(), 2, "{case}: one new session");
+            fx.assert_running(&finished.id, OLD_TASK).await;
+            let after = mgr.get(&finished.id).await.expect("record");
+            assert_eq!(after.stop_cause, completed, "{case}");
+        }
+    }
+}
+
 /// #13775: MCP `session_new` always sends `force_new: false`. A micro request
 /// through it, from a project with a live Claude Code PM session, starts a new
 /// micro session.
@@ -684,15 +723,53 @@ async fn a_micro_record_is_ephemeral_by_default() {
     }
 }
 
-/// Control: a request for any other runtime still reconnects to whatever
-/// session is live, whichever runtime that has (#1707).
+/// A request with no runtime, at every site, is not answered by a live micro
+/// session (#13832). Alone, the micro session is skipped and a new Claude Code
+/// session starts; beside a live Claude Code session, that one answers. The
+/// micro session keeps its task either way.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_request_with_no_runtime_is_not_answered_by_a_live_micro_session() {
+    for site in [Site::OnMain, Site::Worktree, Site::LocalOnly] {
+        for beside in [None, Some(RuntimeKind::ClaudeCode)] {
+            let fx = Fixture::new(site).await;
+            let micro = fx.live_session(RuntimeKind::TcodeMicro).await;
+            let other = match beside {
+                Some(runtime) => Some(fx.live_session(runtime).await),
+                None => None,
+            };
+
+            let got = fx
+                .spawn(None, false, matches!(site, Site::Worktree))
+                .await
+                .unwrap_or_else(|e| panic!("{site:?} {beside:?}: {e}"));
+
+            assert_ne!(
+                got.id, micro.id,
+                "{site:?} {beside:?}: got the micro session"
+            );
+            assert_eq!(got.runtime, RuntimeKind::ClaudeCode, "{site:?} {beside:?}");
+            if let Some(other) = &other {
+                assert_eq!(got.id, other.id, "{site:?}: the live session answers");
+            }
+            // Beside a live session nothing new starts; alone, exactly one does.
+            assert_eq!(fx.records().await.len(), 2, "{site:?} {beside:?}");
+            fx.assert_running(&micro.id, OLD_TASK).await;
+        }
+    }
+}
+
+/// Control: a request for any runtime but `tcode-micro` still reconnects to
+/// whatever non-micro session is live, whichever runtime that has (#1707).
 /// Test: itself.
 #[tokio::test]
 #[serial_test::serial]
 async fn other_runtimes_still_reconnect_to_any_live_session() {
     for site in [Site::OnMain, Site::Worktree, Site::LocalOnly] {
         for (requested, live) in [
-            (None, RuntimeKind::TcodeMicro),
+            // #13832: was `TcodeMicro`; a micro session answers no other request.
+            (None, RuntimeKind::Tcode),
             (Some("claude-code"), RuntimeKind::Tcode),
             (Some("tcode"), RuntimeKind::ClaudeCode),
         ] {

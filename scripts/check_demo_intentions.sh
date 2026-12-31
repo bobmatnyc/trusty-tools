@@ -24,6 +24,7 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 cd "$ROOT"
 ALLOW="${DEMO_INTENTION_PATHS:-scripts/demo-intention-paths.txt}"
 

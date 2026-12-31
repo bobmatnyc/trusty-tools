@@ -14,15 +14,18 @@ separate process, so a parser crash or hang costs one file.
 
 Install it next to the CLI, so the CLI finds the worker beside itself:
 
-This crate is not on crates.io yet, and crates.io does not yet carry the
-trusty-summarizer version it needs
-([#13966](https://github.com/bobmatnyc/trusty-tools/issues/13966)). Until
-then, install both from a checkout, at the repository root:
+```sh
+cargo install --locked trusty-summarizer trusty-summarizer-convert
+```
+
+With [trusty-markdown](https://crates.io/crates/trusty-markdown):
 
 ```sh
-cargo install --locked --path crates/trusty-summarizer
-cargo install --locked --path workers/summarizer-convert
+cargo install --locked trusty-markdown trusty-summarizer-convert
 ```
+
+The worker must match the program that starts it: after an upgrade, install
+both again, and restart running MCP sessions.
 
 The CLI also finds the worker through `convert.worker` in its config,
 `$TRUSTY_SUMMARIZER_CONVERT`, or `PATH`. `trusty-summarizer worker` reports
@@ -34,15 +37,10 @@ time.
 
 ### Publish order
 
-The worker depends on `trusty-summarizer = "0.3"`, which resolves only once
-trusty-summarizer 0.3.0 is on crates.io. Publish in this order:
-
-1. trusty-summarizer 0.3.0
-2. trusty-summarizer-convert (this crate)
-3. trusty-markdown
-
-Until step 1, `cargo publish --dry-run` here fails with "failed to select a
-version for the requirement `trusty-summarizer = "^0.3"`" (#13966).
+The crates publish in this order: trusty-mcp 0.2.6, trusty-summarizer 0.3.0,
+`trusty-summarizer-convert`, then trusty-markdown 0.6.0.
+This crate and trusty-markdown depend on `trusty-summarizer = "0.3"`, and
+trusty-markdown also on `trusty-mcp = "0.2.6"`.
 
 ## Toolchain
 
@@ -73,7 +71,7 @@ status 1 before its hello. The hello names the converter build, the protocol
 version and the outputs served:
 
 ```json
-{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w1","protocol":1,"outputs":["plain","markdown"]}
+{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w2","protocol":2,"outputs":["plain","markdown"]}
 ```
 
 The wire format, and the rule for changing it, live in trusty-summarizer's
@@ -81,6 +79,15 @@ The wire format, and the rule for changing it, live in trusty-summarizer's
 name differs from its own, so install the worker and the CLI from matching
 releases. `trusty-summarizer-convert --version` prints the version and
 exits without reading stdin.
+
+HTML nested deeper than the 1,024 levels the converter reads gets an error
+answer of kind `depth_limit` that names the limit, for plain text and
+Markdown. This includes HTML and EPUB attachments of an EML file and PDF text
+that contains tags
+([#14378](https://github.com/bobmatnyc/trusty-tools/issues/14378)). Without
+it the converter drops the deep text silently. The report comes from the
+converter's own `tracing` event; a build whose converter does not send it
+answers every HTML, EML and PDF document with an error of kind `depth_unknown`.
 
 Markdown from HTML calls Xberg's `convert_html_to_markdown` instead of its
 `extract`, because in 1.3.10 `extract` turns head metadata and some

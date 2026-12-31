@@ -51,7 +51,8 @@ impl SessionManager {
     /// `an_empty_listing_settles_only_with_a_dead_server_process_13708`,
     /// `a_starting_session_is_never_settled_as_dead_13708`,
     /// `a_session_renamed_in_tmux_is_never_settled_as_dead_13708`,
-    /// `a_record_changed_during_the_probe_is_not_written_13708`.
+    /// `a_record_changed_during_the_probe_is_not_written_13708`,
+    /// `settling_a_finished_run_after_a_server_loss_keeps_completed`.
     pub(crate) async fn settle_tmux_gone(
         &self,
         id: &ManagedSessionId,
@@ -98,7 +99,10 @@ impl SessionManager {
         }
         record.state = ManagedSessionState::Stopped;
         record.stop_cause = Some(cause);
-        store.upsert(record.clone()).await?;
+        // #13833: the store keeps a run's own end against
+        // `Unexpected`; answer with what it holds.
+        store.upsert(record).await?;
+        let record = store.cached_get(id)?;
         drop(store);
         self.bump_residency_generation();
         // The reaper's two arms: `stop_with_cause` retires the channel taint on

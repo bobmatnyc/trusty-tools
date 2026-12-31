@@ -12,11 +12,14 @@
    * `secs`), `hourly`, `daily`, `weekly`, `monthly` on day N, or the first of
    * each month (`monthly` day 1). A create or an action reloads the list; a
    * create also clears the form. A failure shows `errorLines` in the page. A
+   * #12800: a plan with a check also shows `PlanCheck.svelte`: where it looks,
+   * how the last look ended, and Edit for its interval and labels. A
    * list answer for an instance no longer selected is dropped. Every plan
    * string renders as text.
    * Test: `src/Plans.test.js`.
    */
   import { untrack } from 'svelte';
+  import PlanCheck from './PlanCheck.svelte';
   import { createApi, errorLines } from './lib/api.js';
 
   let { api = createApi(), instance = '' } = $props();
@@ -172,17 +175,19 @@
     }
   }
 
-  /** Run `pausePlan`, `resumePlan` or `deletePlan` on one plan, then reload. */
-  async function act(planId, method) {
+  /** Run `pausePlan`, `resumePlan`, `editPlan` or `deletePlan` on one plan, then reload. */
+  async function act(planId, method, body) {
     const id = instance;
     acting = planId;
     confirming = '';
     actionError = null;
     try {
-      await api[method](id, planId);
+      await api[method](id, planId, body);
       if (instance === id) await load(id);
+      return true;
     } catch (err) {
       if (instance === id) actionError = errorLines(err);
+      return false;
     } finally {
       acting = '';
     }
@@ -225,6 +230,9 @@
                   <td>
                     <div class="title" data-testid="plan-title">{text(plan.title)}</div>
                     <div class="text text-muted text-xs" data-testid="plan-instruction-text">{plan.instruction ?? ''}</div>
+                    {#if plan.check}
+                      <PlanCheck {plan} busy={acting !== ''} save={(body) => act(plan.id, 'editPlan', body)} />
+                    {/if}
                   </td>
                   <td class="text-mono text-xs" data-testid="plan-next">{text(plan.next_run_local)}</td>
                   <td data-testid="plan-cadence">{text(plan.cadence)}</td>

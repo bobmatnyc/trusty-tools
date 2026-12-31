@@ -59,8 +59,11 @@ cargo install --git https://github.com/bobmatnyc/trusty-tools --tag trusty-code-
 
 ### With Homebrew (planned — not yet available)
 
+Homebrew refuses to load a formula from a third-party tap until you trust it.
+
 ```bash
 brew tap bobmatnyc/trusty
+brew trust --formula bobmatnyc/trusty/trusty-code
 brew install trusty-code
 ```
 

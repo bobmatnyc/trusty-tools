@@ -21,6 +21,7 @@
 # Exit: 0 clean, 1 an embed leaves its crate or cannot be read, 2 usage / no sources.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 [ "$#" -gt 0 ] || set -- crates/trusty-console
 exec python3 -I - "$ROOT" "$@" <<'PY'
 import os, re, sys

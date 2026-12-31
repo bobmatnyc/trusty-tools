@@ -267,6 +267,8 @@ async fn a_rescan_keeps_the_chunks_of_an_absent_additional_root() {
         assert!(!ids.is_empty(), "setup: gone.rs must hold chunks");
         fx.files.record(PathBuf::from("gone.rs"), ids).await;
     }
+    // #14284: an empty primary root would prove no deletion.
+    std::fs::write(fx.table[0].canonical().join("stays.rs"), CONTENT).expect("write");
     std::fs::remove_dir_all(&fx.extra).expect("unmount the additional root");
 
     let stats = reconcile_with_policy(&fx.id, &fx.table, &fx.indexer, &fx.files, None)

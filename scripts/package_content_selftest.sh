@@ -220,7 +220,8 @@ expect_refusal "symlink in a class" "$TMP_ROOT/link" "$TMP_ROOT/out-link"
 # Two table rows with one destination put one path in the bundle twice (#8378).
 # No source tree can do that: a nested destination's directory is skipped by its
 # parent's walk. So run a copy of the packer whose table repeats `agents`.
-mkdir -p "$TMP_ROOT/dup-packer/scripts"
+mkdir -p "$TMP_ROOT/dup-packer/scripts/lib"
+cp "$SCRIPT_DIR/lib/require_full.sh" "$TMP_ROOT/dup-packer/scripts/lib/"
 awk '{ print } /^agents=/ { print }' "$PACKER" > "$TMP_ROOT/dup-packer/scripts/package_content.sh"
 chmod +x "$TMP_ROOT/dup-packer/scripts/package_content.sh"
 new_tree "$TMP_ROOT/dup"

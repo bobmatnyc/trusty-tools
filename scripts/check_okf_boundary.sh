@@ -65,6 +65,7 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 cd "$REPO_ROOT"
 
 CRATE_DIR="${OKF_CRATE_DIR:-crates/trusty-okf}"

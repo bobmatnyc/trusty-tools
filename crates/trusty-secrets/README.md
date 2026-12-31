@@ -73,8 +73,9 @@ directory with a `.git` entry.
 
 A checkout with no `origin` remote names its identity in its own
 `.git/config`: `git config --local trusty.secrets.repo <owner>/<repo>`. Only
-the local value counts, never a global or system one, and an `origin`
-remote always wins. With neither, the call fails and the error names this
+the local value counts, never a global or system one, and the checkout's own
+`origin` remote always wins. An `origin` in global or system git settings is
+not used. With neither, the call fails and the error names this
 command.
 
 A `secrets.vault` override in the tracked `.trusty-tools/trusty-secrets.yaml`
@@ -112,16 +113,25 @@ digit or `_`.
 A caller that only names keys can depend on `api` alone:
 
 ```toml
-trusty-secrets = { version = "0.1", default-features = false, features = ["api"] }
+trusty-secrets = { version = "0.9.5", default-features = false, features = ["api"] }
 ```
 
 ## Install
 
 ```bash
-cargo install trusty-secrets --version 0.1.0 --locked
+cargo install trusty-secrets --version 0.9.5 --locked
 ```
 
 This installs the `trusty-secrets` binary.
+
+Requirement: git 2.26 or later, to read a project's `origin`.
+
+An install does not stop a server that is already running. That server keeps
+answering with the old version. It exits after 60 seconds with no answered
+request. Each answered request starts the 60 seconds again. An open
+connection, an unexpired exec or unlock grant, or a running `migrate` also
+keeps it running. `SIGTERM` stops it, and its grants end with it. The next
+call after it exits starts a new server.
 
 ## The on-demand server
 

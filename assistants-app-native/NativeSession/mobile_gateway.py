@@ -33,6 +33,9 @@ from gateway import (
 )
 import access_log
 import marin_speech
+import marin_usage
+import okg_reads
+import okg_switch
 import phone_reads
 # #13125: session rules live in mobile_sessions.py, shared with the prototype gateway.
 from mobile_sessions import NONCE, Sessions
@@ -303,6 +306,21 @@ class MobileGateway(access_log.AccessLogged, Gateway):
                 self.headers.get("X-TA-Session", ""), workspace=bool(workspace_route.fullmatch(self.path))
             )
 
+    def marin_device(self):
+        """#14837: the paired device a Marin conversation is bound to, the fingerprint of the session's key."""
+        with self.server.sessions.lock:
+            row = self.server.sessions.sessions.get(self.headers.get("X-TA-Session", ""))
+        return fingerprint(row["key"]) if row else ""
+
+    def authenticate_empty(self):
+        """The status of a signed request that carries no body: 200, or the refusal to send."""
+        if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
+            return 400
+        try:
+            return self.authenticate(b"")
+        except (TypeError, ValueError, InvalidSignature):
+            return 401
+
     def mobile(self):
         # #14306: no dot segment is ever forwarded; the route patterns alone admit "..".
         if not {".", ".."}.isdisjoint(self.path.split("/")):
@@ -313,13 +331,22 @@ class MobileGateway(access_log.AccessLogged, Gateway):
         # #14339: the phone's read-only settings; Gateway.forward keeps its own for the Mac.
         if phone_reads.matches(self.command, self.path):
             return phone_reads.serve(self)
+        # #14392: the phone's reads of a knowledge tree.
+        if okg_reads.matches(self.command, self.path):
+            return okg_reads.serve(self)
+        if self.command == "GET" and self.path == "/api/speech/controls":
+            status = self.authenticate_empty()
+            return marin_speech.send_controls(self) if status == 200 else self.send_error(status)
+        if marin_usage.matches(self.command, self.path):  # #14837: Marin use today and this month
+            return marin_usage.serve(self)
+        conversation = marin_usage.conversation_route(self.command, self.path)
+        if conversation:  # #14837: the start and the end of a Marin conversation
+            return marin_usage.serve_conversation(self, conversation[1])
         if self.command == "POST" and self.path == "/api/speech/prepare":
-            if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
-                return self.send_error(400)
-            try:
-                status = self.authenticate(b"")
-            except (TypeError, ValueError, InvalidSignature):
-                status = 401
+            # #14837: not a conversation, and never refused for the limit. It opens the worker's realtime
+            # connection and sends no response.create; the provider bills only responses, so an unused connection
+            # costs nothing. The speech request that takes it counts its own use.
+            status = self.authenticate_empty()
             if status != 200:
                 return self.send_error(status)
             try:
@@ -331,12 +358,7 @@ class MobileGateway(access_log.AccessLogged, Gateway):
             return
         warm = re.fullmatch(r"/api/assistants/([a-zA-Z0-9_-]{1,64})/runner/warm", self.path)
         if self.command == "POST" and warm:
-            if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
-                return self.send_error(400)
-            try:
-                status = self.authenticate(b"")
-            except (TypeError, ValueError, InvalidSignature):
-                status = 401
+            status = self.authenticate_empty()
             if status != 200:
                 return self.send_error(status)
             ready = warm_runner(warm[1])
@@ -411,6 +433,7 @@ class MobileServer(ThreadingHTTPServer):
         # #14306: the owner token beside the device store; Gateway.forward adds it for a signed
         # phone write. Never set owner_admin here: that flag opens the Mac-only admin routes.
         self.phone_owner_file = store.path.parent / "owner-token"
+        self.marin_usage = marin_usage.Ledger(store.path.parent)  # #14837: shared with the Mac gateway
         self.connections = {}
         self.connection_lock = threading.Lock()
         super().__init__(("127.0.0.1", port), MobileGateway)
@@ -472,9 +495,12 @@ def main():
     for cmd in ("approve", "revoke"):
         commands.add_parser(cmd).add_argument("id")
     commands.add_parser("log").add_argument("--since", default="24h", help="90s, 15m, 24h or 7d")
-    capability = commands.add_parser("workspace")
-    capability.add_argument("id")
-    capability.add_argument("mode", choices=["on", "off"])
+    for name in ("workspace", "okg"):  # #14392: okg opens a knowledge tree to one device
+        capability = commands.add_parser(name)
+        capability.add_argument("id")
+        if name == "okg":
+            capability.add_argument("assistant")  # #14438: one switch per device and assistant
+        capability.add_argument("mode", choices=["on", "off"])
     args = cli.parse_args()
     if args.cmd == "log":
         try:
@@ -493,12 +519,15 @@ def main():
     elif args.cmd == "pending":
         result = store.pending()
     elif args.cmd == "devices":
-        result = store.devices()
+        result = okg_switch.mark(store, store.devices())
     elif args.cmd == "status":
-        result = {"devices": store.devices(), "pending": store.pending()}
+        result = {"devices": okg_switch.mark(store, store.devices()), "pending": store.pending()}
     elif args.cmd == "workspace":
         store.set_workspace(args.id, args.mode == "on")
         result = {"id": args.id, "workspace": args.mode == "on"}
+    elif args.cmd == "okg":
+        okg_switch.turn(store, args.id, args.assistant, args.mode == "on")
+        result = {"id": args.id, "assistant": args.assistant, "okg": args.mode == "on"}
     elif args.cmd == "revoke":
         if not store.revoke(args.id):
             cli.exit(1, "Device is not enrolled.\n")

@@ -10,6 +10,10 @@
 //! Test: this file IS the test.
 #![cfg(unix)]
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 // #14069: the fake `ta` and `call` moved to `support/settings_ta.rs`.
 #[path = "support/settings_ta.rs"]
 mod settings_ta;

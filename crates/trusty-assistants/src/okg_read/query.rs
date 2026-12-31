@@ -11,6 +11,7 @@ use serde::Serialize;
 use trusty_okf::format::search_fold::{fold_search, fold_search_char};
 
 use super::page::{Page, answer};
+use super::size::{MAX_FIELD, clip};
 use super::{Answer, Entry, Node, Okg, OkgReadError};
 use crate::ask::okg_docs::{has_term, term_starts, terms};
 
@@ -190,8 +191,10 @@ fn passage_of(node: &Node, wanted: &[String]) -> Option<Passage> {
 /// What: folds `text` with a map back to its own offsets, takes the first
 /// term position with the most distinct terms within [`WINDOW`], and returns
 /// that term as written with the text on both sides, line breaks as spaces.
+/// The marks on its last letter belong to it, so it is cut at [`MAX_FIELD`].
 /// Test: `super::tests::search_shows_the_passage_around_the_hit`,
-/// `super::tests::a_passage_keeps_the_text_as_written`.
+/// `super::tests::a_passage_keeps_the_text_as_written`,
+/// `super::tests::a_hit_with_many_marks_does_not_block_the_pages`.
 fn passage(field: Field, text: &str, wanted: &[String]) -> Option<Passage> {
     let mut folded = String::with_capacity(text.len());
     // For each folded byte, the offset in `text` of the character it is from.
@@ -236,7 +239,7 @@ fn passage(field: Field, text: &str, wanted: &[String]) -> Option<Passage> {
     Some(Passage {
         field,
         before: one_line(&text[from..start]).trim_start().to_string(),
-        hit: one_line(&text[start..end]),
+        hit: clip(&one_line(&text[start..end]), MAX_FIELD),
         after: one_line(&after).trim_end().to_string(),
     })
 }

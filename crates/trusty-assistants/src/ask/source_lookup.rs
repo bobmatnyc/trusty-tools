@@ -51,6 +51,7 @@ use super::okg_docs;
 use super::okg_search::OKG_SEARCH_TOOL_NAME;
 use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
 use super::save_markdown::SAVE_MARKDOWN_TOOL_NAME;
+use super::source_tools::reads_nothing;
 
 /// The tool call id the source lookup carries in the transcript.
 const LOOKUP_CALL_ID: &str = "engine-read-source";
@@ -155,7 +156,7 @@ pub fn builds_title(question: &str, title: &str) -> bool {
         .filter_map(|verbs| verbs.find(request))
         .filter(|verb| verb.start() == 0 && !verb.as_str().contains(char::is_whitespace))
         .any(|verb| {
-            let rest = okg_docs::sentence_of(&request[verb.end()..]);
+            let rest = okg_docs::sentence_of(&request[verb.end()..], title);
             let words = |s: &str| format!(" {} ", okg_docs::normalize(s));
             words(rest).contains(&words(title))
         })
@@ -352,6 +353,8 @@ pub fn settle<'a>(
             c.name == SAVE_MARKDOWN_TOOL_NAME
                 // #12832 (F4): the engine's saved-file read is not the model's work.
                 || (c.ok
+                    // #13773: a computation is no work from a source.
+                    && !reads_nothing(&c.name)
                     && c.name != OKG_SEARCH_TOOL_NAME
                     && c.name != READ_SAVED_MARKDOWN_TOOL_NAME)
         });

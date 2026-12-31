@@ -471,15 +471,16 @@ impl DaemonClient {
     ///
     /// Why: the dashboard's `x` key and the `/kill` command stop a session.
     /// What: sends a DELETE to the session endpoint; returns `Ok(true)` when the
-    /// session existed, `Ok(false)` on a 404, `Err` on transport failure.
-    /// Test: covered by the executor's kill test.
+    /// session existed, `Ok(false)` on a 404, `Err` on transport failure. Any
+    /// other status is an `Err` with the daemon's reason (#14104).
+    /// Test: covered by the executor's kill tests.
     pub async fn kill_session(&self, id: &str) -> anyhow::Result<bool> {
         let url = format!("/sessions/{id}");
         let resp = self.delete(&url).send().await?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(false);
         }
-        resp.error_for_status()?;
+        error::response_or_body_error(resp).await?;
         Ok(true)
     }
 

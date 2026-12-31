@@ -186,6 +186,7 @@ fn wake_rulings_name_real_divergences() -> TestResult {
     assert_eq!(
         names,
         [
+            "still_in_box_after_enter",
             "empty_box_after_typing",
             "message_plus_extra_text",
             "draft_then_message_left_draft",

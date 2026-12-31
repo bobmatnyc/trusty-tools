@@ -15,6 +15,7 @@ use trusty_okf::bundle::paths::fold_key;
 use trusty_okf::format::ConceptId;
 
 use super::page::{Page, answer};
+use super::size::{MAX_FIELD, MAX_LISTED, clip};
 use super::{Answer, Entry, Node, Okg, OkgReadError, slug};
 
 /// Seen from the entry asked about.
@@ -48,8 +49,10 @@ pub(crate) struct Neighbour {
     /// The entry at the other end; `null` for an outgoing link that is
     /// ambiguous or unresolved.
     pub entry: Option<Entry>,
-    /// Every entry an ambiguous link fits; else empty.
+    /// The first [`MAX_LISTED`] entries an ambiguous link fits; else empty.
     pub candidates: Vec<Entry>,
+    /// How many entries an ambiguous link fits in all; else 0.
+    pub candidates_total: usize,
 }
 
 /// Every name in one tree, to the positions of its entries.
@@ -100,6 +103,26 @@ fn position(nodes: &[Node], id: &str) -> Option<usize> {
 }
 
 impl Okg {
+    /// The position of the entry `id`, or why there is none.
+    ///
+    /// What: only an id is accepted. A name that several entries have is
+    /// refused as ambiguous, one that a single entry has as not found.
+    /// Test: `super::tests::an_id_outside_the_tree_is_refused`,
+    /// `super::tests::every_refusal_has_its_kind`.
+    pub(super) fn find(&self, id: &str) -> Result<usize, OkgReadError> {
+        ConceptId::parse(id).map_err(|_| OkgReadError::InvalidId(id.to_string()))?;
+        if let Some(at) = position(&self.nodes, id) {
+            return Ok(at);
+        }
+        if self.unread.contains(id) {
+            return Err(OkgReadError::UnreadableEntry(id.to_string()));
+        }
+        match Names::of(&self.nodes).fits(id).len() {
+            0 | 1 => Err(OkgReadError::UnknownEntry(id.to_string())),
+            n => Err(OkgReadError::AmbiguousName(id.to_string(), n)),
+        }
+    }
+
     /// The relations of the entry `id`, outgoing first, then by label, link
     /// text and the other entry's id.
     ///
@@ -110,9 +133,7 @@ impl Okg {
         id: &str,
         page: &Page,
     ) -> Result<Answer<Neighbour>, OkgReadError> {
-        ConceptId::parse(id).map_err(|_| OkgReadError::InvalidId(id.to_string()))?;
-        let focus =
-            position(&self.nodes, id).ok_or_else(|| OkgReadError::UnknownEntry(id.to_string()))?;
+        let focus = self.find(id)?;
         let names = Names::of(&self.nodes);
         // (direction, label, link, holder, fits)
         let mut found: Vec<(Direction, &str, &str, usize, Vec<usize>)> = Vec::new();
@@ -144,18 +165,24 @@ impl Okg {
                     _ => LinkState::Ambiguous,
                 };
                 Neighbour {
-                    label: label.to_string(),
+                    label: clip(label, MAX_FIELD),
                     direction: *direction,
                     state,
-                    link: link.to_string(),
+                    link: clip(link, MAX_FIELD),
                     entry: match (direction, state) {
                         (Direction::In, _) => Some(entry(*at)),
                         (Direction::Out, LinkState::Resolved) => fits.first().map(|f| entry(*f)),
                         _ => None,
                     },
                     candidates: match state {
-                        LinkState::Ambiguous => fits.iter().map(|f| entry(*f)).collect(),
+                        LinkState::Ambiguous => {
+                            fits.iter().take(MAX_LISTED).map(|f| entry(*f)).collect()
+                        }
                         _ => Vec::new(),
+                    },
+                    candidates_total: match state {
+                        LinkState::Ambiguous => fits.len(),
+                        _ => 0,
                     },
                 }
             },
