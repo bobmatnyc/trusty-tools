@@ -15,9 +15,14 @@ const PAGE = readFileSync(new URL("fixtures/attached_guard.html", import.meta.ur
 // The page of another site logs into its own title; `/new` is a new document of the same site.
 const OTHER = `<!doctype html><title>other</title><body style="margin:0"><button style="width:100vw;height:100vh">B</button>
   <script>const log = []; for (const type of ["mousedown", "mouseup", "click"]) addEventListener(type, () => log.push(type), true);</script>`;
+// `/told` is a page of another site that tells the server of each press; `told` counts them.
+const TELLS = `<!doctype html><body style="margin:0;height:100vh"><script>
+  for (const type of ["pointerdown", "mousedown", "mouseup", "click"]) addEventListener(type, () => fetch("/press"), true);</script>`;
+let told = 0;
 const SERVE = (req, res) => {
+  if (req.url === "/press") told++;
   res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"});
-  res.end(req.headers.host.startsWith("localhost") || req.url === "/new" ? OTHER : PAGE);
+  res.end(req.url === "/told" ? TELLS : req.headers.host.startsWith("localhost") || req.url === "/new" ? OTHER : PAGE);
 };
 const chromium = (name, body) => test(name, {timeout:120000}, t => withChromium(t, null, body, {serve:SERVE, prelude:PRELUDE}));
 
@@ -35,7 +40,7 @@ const IN_PAGE = `async ({tab, what, args}) => (await chrome.scripting.executeScr
     if (what === "log") return [...log];
     if (what === "text") return $(args[0]).value ?? $(args[0]).textContent;
     if (what === "checked") return $("check").checked;
-    return (await ({go, dialog, cover, framed})[what](...args)) ?? null;
+    return (await ({go, dialog, cover, framed, nested})[what](...args)) ?? null;
   }}))[0].result`;
 // Sets the guard by hand, as `guarded` does, at `point`.
 const GUARD = `async ({tab, url, point}) => (await chrome.scripting.executeScript({target:{tabId:tab},
@@ -303,6 +308,54 @@ for (const kind of [...TURNED, ...STRAIGHT]) {
     assert.deepEqual(await clicks(), [...(STRAIGHT.includes(kind) ? ["click in /two"] : []), "click save /two"]);
   });
 }
+
+// The other site tells of a press a moment later; `settled` waits until no more comes for a second.
+async function settled() {
+  for (let before = -1; before !== told;) { before = told; await sleep(1000); }
+}
+const REFUSED = ["NotAllowedOnAttachedPage", "cross_origin_frame"];
+// Clicks on a grid over a frame of this site that holds a frame of another site, `into` it in the way `nested` names.
+async function grid(p, {url, press}, kind, into) {
+  const points = await p.page("nested", kind, into, url.replace("127.0.0.1", "localhost") + "told");
+  assert.ok(points.length > 20, "points on the frame: " + points.length);
+  // The owner's own clicks show that the grid meets the other site's frame and that its presses are counted.
+  told = 0;
+  for (let i = 0; i < 5 && !told; i++) {
+    for (const point of points) await press(p.pin.url, point);
+    await settled();
+  }
+  assert.ok(told > 0, "the owner's click reaches the other site");
+  told = 0;
+  const replies = [];
+  for (const point of points) replies.push(await p.at(point));
+  await settled();
+  return {pressed:told, replies};
+}
+for (const [kind, into] of [["rot30", "page"], ["mirror", "page"], ["skew", "page"], ["rot180", "page"], ["mirror", "deeper"],
+  ["outer frame", "page"], ["mirror", "open"], ["mirror", "closed"], ["mirror", "embed"]]) {
+  chromium("a frame of another site in a turned frame gets no press: " + kind + ", " + into, async ({run, press, url}) => {
+    const {pressed, replies} = await grid(await attached({run, url}), {url, press}, kind, into);
+    const others = replies.filter(got => got.error !== REFUSED[0] || got.cause !== REFUSED[1]);
+    assert.deepEqual([pressed, others.length], [0, 0], `of ${replies.length} clicks, first other reply: ${JSON.stringify(others[0])}`);
+  });
+}
+
+chromium("a frame of another site in a closed shadow root gets no press", async ({run, press, url}) => {
+  const {pressed, replies} = await grid(await attached({run, url}), {url, press}, "in a closed root", "page");
+  const refused = replies.filter(got => got.error === REFUSED[0] && got.cause === REFUSED[1]).length;
+  assert.equal(pressed, 0);
+  assert.ok(refused > 0 && replies.every(got => got.ok || got.error === REFUSED[0]), JSON.stringify(replies));
+  assert.ok(refused < replies.length, "beside it the click is ok");
+});
+
+chromium("a turned frame that holds only frames of its own site is clicked", async ({run, url}) => {
+  const p = await attached({run, url});
+  for (const into of ["page", "deeper", "open", "closed"]) {
+    await p.page("nested", "rot30", into, url + "new");
+    const got = await p.at(IN_FRAMED);
+    assert.equal(got.ok, true, into + ": " + JSON.stringify(got));
+  }
+});
 
 chromium("the box around a turned frame is not the frame: beside it the owner's click arrives", async ({run, press, url}) => {
   const p = await attached({run, url});

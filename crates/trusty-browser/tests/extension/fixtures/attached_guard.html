@@ -113,6 +113,31 @@
       button.id = "in";
       button.textContent = "In";
       watch(button);
+      inner = frame;
+    }
+    // Puts a frame with `src` into the frame of `framed(kind)`, off its centre: in its page, two frames `deeper`, in an
+    //   `open` or `closed` shadow root, or as an `embed`. Gives a grid of points on the outer frame.
+    let inner = null;
+    function nested(kind, into, src) {
+      framed(kind);
+      const doc = inner.contentDocument, points = [];
+      const outer = doc.defaultView.parent === window ? inner : doc.defaultView.parent.frameElement, box = outer.getBoundingClientRect();
+      let root = doc.body;
+      const add = (tag, css) => {
+        const el = root.ownerDocument.createElement(tag);
+        el.style.cssText = "position:absolute;border:0;" + css;
+        root.append(el);
+        return el;
+      };
+      if (into === "deeper") for (let i = 0; i < 2; i++) root = add("iframe", "left:5px;top:5px;width:200px;height:130px").contentDocument.body;
+      if (["open", "closed"].includes(into)) root = add("div", "left:0;top:0").attachShadow({mode:into});
+      const far = add(into === "embed" ? "embed" : "iframe", "left:20px;top:15px;width:110px;height:60px");
+      for (let i = 0; i < 9; i++) for (let j = 0; j < 9; j++) {
+        const x = Math.round(box.left + box.width * (i + .5) / 9), y = Math.round(box.top + box.height * (j + .5) / 9);
+        const hit = document.elementFromPoint(x, y);
+        if (hit === outer || hit?.className === "turned") points.push({x, y});
+      }
+      return new Promise(done => { far.onload = () => setTimeout(done, 500, points); far.src = src; });
     }
     // A frame over everything, of this site or another, with a button that fills it.
     function cover(src) {

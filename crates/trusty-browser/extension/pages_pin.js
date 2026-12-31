@@ -81,14 +81,23 @@ globalThis.TrustyPin = (() => {
       if (around.some(([x, y]) => atPoint(frame.getRootNode(), at.x + x, at.y + y) === frame)) turned.add(view);
       return turned.has(view) ? {unsure:true} : null;
     };
+    // Whether a frame of another site is anywhere under `tree`, in frames and shadow roots too. An `embed` or `fencedframe`
+    //   does not tell what it shows, so it counts as one.
+    const foreign = tree => [...tree.querySelectorAll("*")].some(el => {
+      if (["embed","fencedframe"].includes(el.localName)) return true;
+      if (el.contentWindow && (!el.contentDocument || foreign(el.contentDocument))) return true;
+      const root = rootOf(el);
+      return !!root && foreign(root);
+    });
     let at = pointIn(window), hit = atPoint(document, at.x, at.y);
     for (let depth = 0; hit && depth < 32; depth++) {
-      const inner = atPoint(hit.shadowRoot, at.x, at.y);
+      const inner = atPoint(rootOf(hit), at.x, at.y);
       if (inner && inner !== hit) { hit = inner; continue; }
       if (!("contentWindow" in hit)) break;
       let doc = null;
       try { doc = hit.contentDocument; } catch { /* another site */ }
-      if (!doc) return {error:"FrameUnreachable"};
+      // In a turned frame the point cannot be placed, so a frame of another site anywhere in it refuses the click.
+      if (!doc || (!upright(hit) && foreign(doc))) return {error:"FrameUnreachable"};
       at = inside(hit, at);
       hit = atPoint(doc, at.x, at.y);
     }
