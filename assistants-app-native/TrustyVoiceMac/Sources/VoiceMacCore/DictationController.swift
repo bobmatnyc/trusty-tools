@@ -89,7 +89,7 @@ public enum Phase: Equatable, Sendable {
 
     // Mini and Full; see DictationController+Views.swift.
     public internal(set) var viewMode: ViewMode
-    public internal(set) var section = FullSection.dictation
+    public internal(set) var section: FullSection
     public internal(set) var isViewOpen = true
     /// Full is open, but in the Dock, hidden or on another Space.
     public internal(set) var isFullAway = false
@@ -183,6 +183,7 @@ public enum Phase: Equatable, Sendable {
         shortcut = ports.store.shortcut
         engine = ports.store.engine
         viewMode = ports.store.viewMode
+        section = ports.store.section
         clearness = FaceGlass.allowed(ports.store.clearness)
         showsClashNote = !ports.store.clashNoteAnswered && ports.store.shortcut == .optionW
         isAccessibilityMissing = !ports.permissions.accessibility

@@ -3,21 +3,6 @@ import Foundation
 /// Mini is the round face, Full the window.
 public enum ViewMode: String, Sendable { case mini, full }
 
-/// What Full shows. The names of the parts are here so that the menu and the window agree.
-public enum FullSection: String, CaseIterable, Sendable {
-    case dictation, file, history, words, beta
-
-    public var name: String {
-        switch self {
-        case .dictation: "Voice Typing"
-        case .file: "Sound File"
-        case .history: "Past Transcriptions"
-        case .words: "Words"
-        case .beta: "Beta"
-        }
-    }
-}
-
 /// The one large button of both views.
 /// The small buttons of the face that open a panel; the number is their place in `FaceLayout`.
 public enum PanelButton: Int, Sendable { case engine = 0, shortcut = 1, history = 3 }
@@ -143,11 +128,20 @@ extension DictationController {
 
     /// Opens Full there.
     public func show(_ section: FullSection) {
-        self.section = section
+        choose(section)
         switchView(to: .full)
     }
 
-    public func choose(_ section: FullSection) { self.section = section }
+    /// Only what Full shows. A dictation, a meeting and a conversation go on.
+    public func choose(_ section: FullSection) {
+        self.section = section
+        ports.store.section = section
+    }
+
+    /// The mode for the View menu, or nil while its lines are off: Full is not seen, or a question or the file panel is open.
+    public var menuSection: FullSection? {
+        isFullVisible && shownQuitQuestion == nil && !isChoosingFile ? section : nil
+    }
 
     /// A dictation goes on; the menu, the shortcut and an event bring a view back.
     public func closeView() {
