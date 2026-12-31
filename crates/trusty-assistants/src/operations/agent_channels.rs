@@ -389,12 +389,37 @@ pub(crate) async fn read(name: &str) -> Result<Value, Error> {
 /// reuses the id wins — its own record is the one it asked for.
 /// Test: `agent_channels_revision_preserves_bindings_and_rejects_stale_write`,
 /// `an_inert_overlay_is_reported_and_survives_a_whole_list_save`.
-// #14066: `settings::channels` is the owner's caller; a turn goes through `write_from_turn`.
-pub(crate) async fn write_at(
+async fn write_at(dirs: &[PathBuf], name: &str, update: Update) -> Result<(usize, usize), Error> {
+    let saved = write_saved(dirs, name, update).await?;
+    Ok((saved.before, saved.after))
+}
+
+/// What one committed [`write_saved`] wrote, read from the write itself.
+///
+/// Why (#14066): a caller that re-reads the file after the commit can turn a
+/// save that landed into an error; this is the view of the write, taken under
+/// its lock.
+pub(crate) struct Saved {
+    /// On-disk record counts before and after, as [`write_at`] returns.
+    pub before: usize,
+    pub after: usize,
+    /// The text written; its SHA-256 is the new revision.
+    pub raw: String,
+    /// The client's bindings, as a later [`load_at_with`] returns them.
+    pub bindings: Vec<Binding>,
+    /// The ids of the inert overlays carried through.
+    pub inert_overlays: Vec<String>,
+}
+
+/// [`write_at`], answering with what it wrote.
+///
+/// Test: `crate::settings::channels::tests::a_committed_save_answers_from_what_it_wrote`.
+// See #14066: `settings::channels` calls this; a model turn calls `write_from_turn`.
+pub(crate) async fn write_saved(
     dirs: &[PathBuf],
     name: &str,
     update: Update,
-) -> Result<(usize, usize), Error> {
+) -> Result<Saved, Error> {
     let _guard = super::AGENT_CONFIG_WRITE_LOCK.lock().await;
     let (manifest, _) = resolve_agent_paths(dirs, name)
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "Assistant not found"))?;
@@ -424,10 +449,14 @@ pub(crate) async fn write_at(
     // They are NOT revalidated: an inert overlay resolves against no global, so
     // `validate_in` would refuse the very record this is preserving.
     let inert = inert_overlays_at(dirs, name, &globals).await?;
-    let mut to_write = update.bindings;
-    for overlay in &inert {
+    let bindings = update.bindings;
+    let mut to_write = bindings.clone();
+    let mut carried = Vec::new();
+    let on_disk = stored.len() + inert.len();
+    for overlay in inert {
         if ids.insert(overlay.id.clone()) {
-            to_write.push(overlay.clone());
+            carried.push(overlay.id.clone());
+            to_write.push(overlay);
         }
     }
     // #12453 M25: the owner's accounts table is carried through a bindings save.
@@ -439,7 +468,13 @@ pub(crate) async fn write_at(
     agent_listeners::atomic_write(&path, &bytes)
         .await
         .map_err(internal)?;
-    Ok((stored.len() + inert.len(), to_write.len()))
+    Ok(Saved {
+        before: on_disk,
+        after: to_write.len(),
+        raw: String::from_utf8_lossy(&bytes).into_owned(),
+        bindings,
+        inert_overlays: carried,
+    })
 }
 async fn bound(name: &str, id: &str, send: bool) -> Result<Binding, Error> {
     let (_, _, bindings) = load_at(&crate::agents::agents_dir_candidates(), name).await?;

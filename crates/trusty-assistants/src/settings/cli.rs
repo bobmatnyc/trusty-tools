@@ -39,7 +39,7 @@ pub const SETTINGS_USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " settings channels get --assistant <id>\n  ",
     env!("TA_BIN_NAME"),
-    " settings channels set --assistant <id> --revision <rev> --bindings <json array>\n  ",
+    " settings channels set --assistant <id> --revision <rev> < bindings.json (a JSON array on stdin)\n  ",
     env!("TA_BIN_NAME"),
     " settings memory list --assistant <id>\n  ",
     env!("TA_BIN_NAME"),

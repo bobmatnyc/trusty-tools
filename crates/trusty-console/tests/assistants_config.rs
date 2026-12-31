@@ -373,13 +373,18 @@ async fn settings_profile_is_never_read_as_an_instance_id() {
 
 const CHANNELS: &str = "/api/console/assistants/izzie/channels";
 
-/// #14066: the channels read and save run `ta settings channels get|set`,
-/// the save with the revision and the bindings as one JSON array.
+/// A responder that keeps its stdin as the `stdin` note, then prints `answer`.
+fn respond_keeping_stdin(answer: &Value) -> String {
+    format!("{{ cat; echo; }} > \"$d/stdin\"\n{}", respond(answer))
+}
+
+/// #14066: the channels read and save run `ta settings channels get|set`;
+/// the save passes the revision as an argument and the bindings on stdin.
 #[tokio::test]
 async fn channels_get_and_put_run_their_ta_verbs() {
     let view = json!({"instance": "izzie", "revision": "c1", "entries": [],
                       "bindings": [], "inert_overlays": []});
-    let case = Case::new(&["izzie"], &respond(&view));
+    let case = Case::new(&["izzie"], &respond_keeping_stdin(&view));
     let (status, body) = call(case.state(), "GET", CHANNELS, None, Some(PAGE)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, view);
@@ -395,7 +400,6 @@ async fn channels_get_and_put_run_their_ta_verbs() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let bindings = bindings.to_string();
     assert_eq!(
         case.calls(),
         vec![
@@ -408,10 +412,41 @@ async fn channels_get_and_put_run_their_ta_verbs() {
                 "izzie",
                 "--revision",
                 "c1",
-                "--bindings",
-                &bindings,
             ]),
         ]
+    );
+    assert_eq!(case.note("stdin"), Some(bindings.to_string()));
+}
+
+/// #14066 critic HIGH: a list near the largest `ta` validates (~7.8 MB) is
+/// served by the get and saved back unchanged by the put, on stdin.
+#[tokio::test]
+async fn a_near_limit_list_the_get_serves_saves_back() {
+    let long = "a".repeat(243_000);
+    let bindings: Vec<Value> = (0..32)
+        .map(|n| {
+            json!({"id": format!("c{n}"), "name": format!("C{n}"), "provider": "slack",
+                   "target": "C123456", "enabled": true, "instructions": long})
+        })
+        .collect();
+    let view = json!({"instance": "izzie", "revision": "c1", "entries": [],
+                      "bindings": bindings, "inert_overlays": []});
+    let case = Case::new(&["izzie"], &respond_keeping_stdin(&view));
+    let (status, served) = call(case.state(), "GET", CHANNELS, None, Some(PAGE)).await;
+    assert_eq!(status, StatusCode::OK);
+    let request = json!({"revision": served["revision"], "bindings": served["bindings"]});
+    let request = request.to_string();
+    assert!(
+        request.len() > 7_700_000,
+        "near the limit: {}",
+        request.len()
+    );
+    let (status, body) = call(case.state(), "PUT", CHANNELS, Some(&request), Some(SELF)).await;
+    assert_eq!(status, StatusCode::OK, "{}", body["error"]);
+    assert_eq!(case.note("stdin"), Some(served["bindings"].to_string()));
+    assert!(
+        case.calls()[1].iter().all(|arg| arg.len() < 1024),
+        "no binding is passed as an argument"
     );
 }
 
