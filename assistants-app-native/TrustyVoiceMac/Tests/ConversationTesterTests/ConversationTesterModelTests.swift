@@ -12,7 +12,7 @@ private final class FakeTalk: Talk, @unchecked Sendable {
         var calls: [String] = []
         var texts: [String] = []
         var holdsStart = false, holdsClose = false
-        var output = VoiceOutput()
+        var speaker = VoiceOutput()
         var refusal: ConversationError?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -33,8 +33,8 @@ private final class FakeTalk: Talk, @unchecked Sendable {
     func holdStart(_ isHeld: Bool) { state.withLock { $0.holdsStart = isHeld } }
     func holdClose(_ isHeld: Bool) { state.withLock { $0.holdsClose = isHeld } }
 
-    var output: VoiceOutput { state.withLock { $0.output } }
-    func setOutput(_ output: VoiceOutput) { state.withLock { $0.output = output } }
+    var output: VoiceOutput { state.withLock { $0.speaker } }
+    func setOutput(_ output: VoiceOutput) { state.withLock { $0.speaker = output } }
     func refuse(_ error: ConversationError?) { state.withLock { $0.refusal = error } }
 
     func start() async throws -> AsyncStream<ConversationEvent> {
