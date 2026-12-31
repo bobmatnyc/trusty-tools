@@ -65,8 +65,8 @@ rsvg-convert -w 1024 -h 1024 ../Artwork/trusty-voice.svg \
 - New words replace an answer that has not begun to play. It stays as text with the line "Not spoken, because you went on.
   An action already started for it is not undone." Only the answer to your newest turn is spoken. Nothing is cancelled on
   the Mac. A noise or a card does not replace an answer.
-- A turn that is "yes", or "yes" and one more word, does not replace an answer that has not begun to play: the answer
-  is spoken, and the turn becomes a card with "Not sent: said before the question".
+- A turn that is "yes", or "yes" and one more word, or a decline with the key of a proposal, does not replace an answer
+  that has not begun to play: the answer is spoken, and the turn becomes a card with "Not sent: said before the question".
 - A tap on Send stops an answer that the voice already has. An answer that is still awaited is spoken first.
 - Stop gives up on a missing answer at once, and the app does it after 5 minutes (`ConversationModel.answerLimit`). The
   task of the `ReplySource` is cancelled, and an answer that comes later is ignored.
@@ -157,8 +157,9 @@ category, or one that leaves no input, does not set it.
   app leaves the screen, it locks at once and asks iOS for up to 3 s to send the cancel. Without a connection, or if iOS
   gives less time, the assistant can work on. Lock does not cancel: the answer is then in
   Trusty Assistants.
-- **Approvals:** spoken approval is off. The app does not send a turn that is "yes", or "yes" and one more word, and
-  Send does not change that. Approve actions in Trusty Assistants or on the Mac.
+- **Approvals:** spoken approval is off. The app does not send a turn that is "yes", or "yes" and one more word. Nor does
+  it send "decline", "cancel" or "no" with the key of a proposal, such as "no pa-3f9c0a12be"; "no thanks" is sent.
+  Send does not change that. Approve or decline actions in Trusty Assistants or on the Mac.
 
 ## Meeting recordings
 

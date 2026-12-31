@@ -83,7 +83,7 @@ final class AppModel {
         self.init(dictation: Dictation(recognizer: recognizer),
                   conversation: VoiceConversation(recognizer: recognizer, speech: voice ?? apple,
                                                   turnSilence: ConversationModel.turnSilence,
-                                                  keepsReply: { SpokenApproval.matches($0) }),
+                                                  keepsReply: { HeldTurn.matches($0) }),
                   replies: replies, voice: voice,
                   meeting: MeetingModel(service: MeetingRecorder(store: store), store: store, player: FilePlayer()),
                   route: AudioRoute(), language: SpeechLanguage.name(of: locale))

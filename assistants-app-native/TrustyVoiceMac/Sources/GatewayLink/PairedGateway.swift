@@ -140,8 +140,7 @@ enum ApprovalGuard: Sendable {
         }
     }
 
-    /// `AssistantLink.ask` has the rules: one post at most, one turn at a time, a cancel also at the assistant, no short "yes".
-    /// A decline is held here, because the iPhone app sends it.
+    /// `AssistantLink.ask` has the rules: one post at most, one turn at a time, a cancel also at the assistant, no short "yes" and no decline.
     /// #14811: this is the only call of `ask` in this app.
     func reply(to text: String, guardedBy approvalGuard: ApprovalGuard) -> AsyncThrowingStream<String, any Error> {
         let (stream, output) = AsyncThrowingStream.makeStream(of: String.self, throwing: (any Error).self)
@@ -150,7 +149,6 @@ enum ApprovalGuard: Sendable {
         let work = Task {
             defer { turns[id] = nil }
             do {
-                guard !SpokenDecline.matches(text) else { throw LinkError.approval }
                 _ = try await link.ask(text, marked: approvalGuard == .server, growing: output)
                 output.finish()
             } catch {

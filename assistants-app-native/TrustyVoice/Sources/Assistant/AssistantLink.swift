@@ -270,10 +270,10 @@ final class AssistantLink {
     /// the assistant on the Mac. One turn at a time: the next one waits, also while the one before it is cancelled.
     /// `growing` gets the answer so far each time it grows.
     /// #14811: `marked` marks the turn as spoken, so the assistant takes no approval from it. A Mac that does not confirm the
-    /// mark gets a cancel and no stream. Without it only `SpokenApproval` stands between a spoken "yes" and an action, so it
+    /// mark gets a cancel and no stream. Without it only `HeldTurn` stands between a spoken "yes" and an action, so it
     /// has no default value. The iPhone app does not mark its turns yet.
     func ask(_ text: String, marked: Bool, growing: AsyncThrowingStream<String, any Error>.Continuation? = nil) async throws -> String {
-        guard !SpokenApproval.matches(text) else { throw LinkError.approval }
+        guard !HeldTurn.matches(text) else { throw LinkError.approval }
         guard let session else { throw notConnected }
         let id = UUID()
         let task = Task {

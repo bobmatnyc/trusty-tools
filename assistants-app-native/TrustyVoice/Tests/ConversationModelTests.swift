@@ -298,7 +298,9 @@ struct ConversationModelTests {
         let conversation = try #require(AppModel(locale: Locale(identifier: "en-US"), replies: replies).conversation.service as? VoiceConversation)
         #expect(conversation.turnSilence == ConversationModel.turnSilence)
         #expect(conversation.keepsReply("Yes."), "a turn that is not sent leaves the answer alone")
+        #expect(conversation.keepsReply("No pa-3f9c0a12be."))
         #expect(!conversation.keepsReply("Yes, and also milk"))
+        #expect(!conversation.keepsReply("No thanks."))
         #expect(ConversationModel.turnSilence > VoiceConversation.defaultTurnSilence)
         #expect(ConversationModel.turnSilence <= .milliseconds(2_500), "the limit that the package names")
     }

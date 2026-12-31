@@ -19,7 +19,7 @@ struct Draft: Identifiable, Equatable {
     var wasTapped = false
 
     var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    /// The `refusal` of a turn that `SpokenApproval` matches and that came before the answer.
+    /// The `refusal` of a turn that `HeldTurn` matches and that came before the answer.
     static let saidEarly = "Not sent: said before the question"
     /// Whether nothing speaks against sending it without a tap.
     var isCertain: Bool { isComplete && !mayBeEcho && !repeatsReply && canSend }
@@ -50,7 +50,7 @@ struct Message: Identifiable, Equatable {
 /// whether listening ends. It also ends when the pairing does, and after an answer whose voice found the session ended.
 /// New speech replaces an answer that has not begun to play: it is shown and not spoken. The next turn still leaves
 /// only after that answer, because the Mac would run both turns and could take them in the other order.
-/// A `SpokenApproval` before that answer is no reply to it: it becomes a card and replaces nothing. The package follows
+/// A `HeldTurn` before that answer is no reply to it: it becomes a card and replaces nothing. The package follows
 /// the same rule (`keepsReply`), because it ends a reply before the app sees the words.
 /// A run may first wait for the wake phrase. One tap starts one wait: after the end of the wait, or of the
 /// conversation that follows it, the microphone stays closed until the next tap.
@@ -371,7 +371,7 @@ final class ConversationModel {
             liveText = ""
             var draft = Draft(text: turn.text, mayBeEcho: turn.mayBeEcho, repeatsReply: turn.repeatsReply,
                               isComplete: turn.isComplete)
-            if awaitsAnswer, SpokenApproval.matches(turn.text) {
+            if awaitsAnswer, HeldTurn.matches(turn.text) {
                 draft.refusal = Draft.saidEarly
                 hold(draft)
                 return

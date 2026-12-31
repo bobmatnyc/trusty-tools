@@ -490,6 +490,36 @@ struct AssistantTurnTests {
         #expect(await rig.failure("Yes.") == .approval)
         #expect(rig.mac.count("/api/assistants") == 0)
     }
+
+    @Test(arguments: HeldTurnTests.declines)
+    func aSpokenDeclineIsNotSent(text: String) async throws {
+        let rig = try await Rig.paired()
+        #expect(await rig.failure(text) == .approval)
+        #expect(rig.mac.count("/api/assistants") == 0 && rig.mac.count(FakeMac.turnPath) == 0)
+    }
+
+    @Test func anOrdinaryNoIsSent() async throws {
+        let rig = try await Rig.paired()
+        for text in HeldTurnTests.ordinaryNos { #expect(await rig.failure(text) == nil, "\(text)") }
+        let sent = try rig.mac.requests.filter { $0.path == FakeMac.turnPath }
+            .map { try JSONDecoder().decode([String: String].self, from: $0.body)["text"] }
+        #expect(sent == HeldTurnTests.ordinaryNos)
+    }
+}
+
+/// #14855: the forms that `reply_key` in crates/trusty-assistants/src/handoff/decline.rs takes: one of three words in any
+/// case, the key of a proposal, and "." or "!" at the end.
+struct HeldTurnTests {
+    static let declines = ["decline pa-3f9c0a12be", "Cancel pa-3f9c0a12be.", " NO  PA-3F9C0A12BE !", "no\u{00A0}k-1", "decline k-pending",
+                           "No 7b1c2a60-9f4e-4d0a-8c55-0e6f1d2a3b4c!", "cancel \n fix-login"]
+    static let ordinaryNos = ["no", "No.", "no thanks", "No thanks!", "no, thanks", "cancel that", "Cancel it.", "cancel", "decline",
+                              "no that's", "no no", "No, cancel the fix-login task.", "not pa-3f9c0a12be"]
+
+    @Test(arguments: declines + ["yes", "Yes wa-0123456789."])
+    func aYesAndADeclineAreHeld(text: String) { #expect(HeldTurn.matches(text)) }
+
+    @Test(arguments: ordinaryNos + ["", "yes, go on"])
+    func otherTextsPass(text: String) { #expect(!HeldTurn.matches(text)) }
 }
 
 struct SpokenApprovalTests {
@@ -504,7 +534,7 @@ struct SpokenApprovalTests {
 struct AssistantRepliesTests {
     @Test func theRefusalsSayWhereToGoOn() {
         #expect(LinkError.unpaired.localizedDescription.hasPrefix("No Mac is paired, so Conversation does not listen."))
-        #expect(LinkError.approval.localizedDescription.hasPrefix("This app does not approve actions."))
+        #expect(LinkError.approval.localizedDescription.hasPrefix("This app does not approve or decline actions. Do that in Trusty Assistants or on your Mac."))
     }
 
     @Test func theNoticeAndTheAnswersFollowTheLink() async throws {
