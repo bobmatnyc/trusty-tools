@@ -3,7 +3,7 @@ import Observation
 import TrustyVoiceKit
 
 // #14807: what the conversation needs from the assistant. The view and the model know only this file; the target
-// GatewayLink has the real connection. The shape of `SpokenTurn` is `PanelModelTurn` of Trusty Assistants, because
+// GatewayLink has the real connection. The shape of `AssistantTurn` is `PanelModelTurn` of Trusty Assistants, because
 // both move to TrustyVoiceKit later.
 
 /// Why: the rules of a conversation are tried without a gateway.
@@ -11,7 +11,7 @@ import TrustyVoiceKit
 /// so far each time it grows, as Markdown, and finishes, or throws a `LinkProblem`. Ending the reading (a cancelled
 /// task) cancels the turn. The text is posted at most once.
 /// Test: `GatewayTurnTests`
-@MainActor public protocol SpokenTurn: AnyObject, Sendable {
+@MainActor public protocol AssistantTurn: AnyObject, Sendable {
     func reply(to text: String) -> AsyncThrowingStream<String, any Error>
     /// True when a running turn can be cancelled, so speech over it ends the stale answer.
     var cancelsRunningTurn: Bool { get }
@@ -23,7 +23,7 @@ import TrustyVoiceKit
 /// What: this app as a paired device. All properties are observable. Only `pair` and `unlock` ask for Touch ID.
 /// Each step clears `problem` or sets it.
 /// Test: `GatewayPairingTests`
-@MainActor public protocol ConversationLink: SpokenTurn, Observable {
+@MainActor public protocol ConversationLink: AssistantTurn, Observable {
     var state: LinkState { get }
     /// Why the last step failed, or what is not certain after a cancelled turn.
     var problem: LinkProblem? { get }
@@ -97,7 +97,7 @@ public struct LinkProblem: LocalizedError, Equatable, Sendable {
 /// What: the sentences for the pairing, for the view.
 /// Test: `theTextsNameTheAccessAndTheWayBack`
 public enum PairingText {
-    public static let access = "Pairing makes Trusty Voice a device of its own, like a paired iPhone. A paired device can read and change your conversations in Trusty Assistants, send messages to your assistants, and ask for the Marin voice. Trusty Voice uses this only to start one new conversation with your default assistant, to send your turns, to read and cancel its answers, and to get their sound. Its key stays in the Secure Enclave of this Mac and works only with Touch ID."
+    public static let access = "Pairing makes Trusty Voice a device of its own, like a paired iPhone. A paired device can read and change your conversations in Trusty Assistants, send messages to your assistants, and ask for the Marin voice. Files of a workspace and the knowledge of an assistant need a switch of their own in Paired Devices. Trusty Voice uses this only to start one new conversation with your default assistant, to send your turns, to read and cancel its answers, and to get their sound. Its key stays in the Secure Enclave of this Mac and works only with Touch ID."
     public static let revoke = "To end the access, open Paired Devices in Trusty Assistants and choose Revoke. Remove Pairing here deletes only the key of Trusty Voice on this Mac; the pairings of Trusty Assistants and of your iPhone stay."
     public static let compare = "Approve in Paired Devices in Trusty Assistants, only if it shows the same characters."
     public static let noTouchID = "Touch ID cannot be used on this Mac now, and Trusty Voice pairs and connects with Touch ID only. Open the lid, or set up Touch ID in System Settings, Touch ID & Password. After too many wrong tries, lock this Mac and unlock it with the password. Then try again."
