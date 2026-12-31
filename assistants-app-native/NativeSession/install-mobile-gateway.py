@@ -52,6 +52,42 @@ def run(*args):
     return subprocess.check_output(args, text=True)
 
 
+# #14837: bootout returns before launchd removes the job; a bootstrap in that window fails with EIO (5).
+GONE_WAIT_S = 20
+NOT_FOUND = 113  # launchctl print: no such service
+
+
+def launchctl(*args):
+    """Run launchctl; on failure exit non-zero with the job, the status and its stderr tail."""
+    result = subprocess.run(["launchctl", *map(str, args)], capture_output=True, text=True)
+    if result.returncode != 0:
+        tail = " | ".join(result.stderr.strip().splitlines()[-3:])
+        raise SystemExit(f"launchctl {args[0]} {DOMAIN}/{LABEL} failed with status {result.returncode}: {tail}")
+    return result.stdout
+
+
+def job_loaded():
+    """True while `launchctl print` finds the job, False once it reports 113; any other status exits."""
+    result = subprocess.run(["launchctl", "print", f"{DOMAIN}/{LABEL}"], capture_output=True, text=True)
+    if result.returncode == NOT_FOUND:
+        return False
+    if result.returncode != 0:
+        tail = " | ".join(result.stderr.strip().splitlines()[-3:])
+        raise SystemExit(f"launchctl print {DOMAIN}/{LABEL} failed with status {result.returncode}, "
+                         f"which does not mean the job is gone: {tail}")
+    return True
+
+
+def wait_until_gone():
+    """Poll until launchd has removed the job, at most GONE_WAIT_S seconds; then exit, never signalling it."""
+    deadline = time.monotonic() + GONE_WAIT_S
+    while job_loaded():
+        if time.monotonic() >= deadline:
+            raise SystemExit(f"{DOMAIN}/{LABEL} is still loaded {GONE_WAIT_S} s after bootout; not bootstrapping. "
+                             "Check it with launchctl print and run the installer again.")
+        time.sleep(0.25)
+
+
 def main():
     os.umask(0o077)
     dns = json.loads(run("tailscale", "status", "--json"))["Self"]["DNSName"].rstrip(".")
@@ -81,15 +117,14 @@ def main():
                  # marin_speech runs tm from the repository that holds this app.
                  "EnvironmentVariables": {"TRUSTY_TOOLS_REPO": str(ROOT.parent)}}
         (stage / "agent.plist").write_bytes(plistlib.dumps(agent))
-        loaded = subprocess.run(["launchctl", "print", f"{DOMAIN}/{LABEL}"],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-        if loaded:
-            run("launchctl", "bootout", f"{DOMAIN}/{LABEL}")
+        if job_loaded():
+            launchctl("bootout", f"{DOMAIN}/{LABEL}")
+            wait_until_gone()  # #14837: bootstrap only once print reports 113
         for name in [*files, "origin.txt"]:
             os.replace(stage / name, RUNTIME / name)
         AGENT.parent.mkdir(parents=True, exist_ok=True)
         os.replace(stage / "agent.plist", AGENT)
-    run("launchctl", "bootstrap", DOMAIN, AGENT)
+    launchctl("bootstrap", DOMAIN, AGENT)  # #14837: a failure exits with the stderr tail
     for _ in range(40):
         info = run("launchctl", "print", f"{DOMAIN}/{LABEL}")
         pid = next((line.strip()[6:] for line in info.splitlines() if line.strip().startswith("pid = ")), "")
