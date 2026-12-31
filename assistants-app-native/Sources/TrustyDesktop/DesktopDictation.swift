@@ -2,15 +2,17 @@ import SwiftUI
 import AppKit
 import AVFoundation
 import Speech
-import Accelerate
 import os
 
 @MainActor @Observable
 class DesktopDictation {
     private(set) var capturing = false
-    private(set) var active = false
+    /// The microphone is on, or Apple's last result is awaited.
+    private(set) var listening = false
+    /// Also while the words of a finished recording are still being made.
+    var active: Bool { queue.busy }
     /// #14218: switched on, and no sound has arrived yet.
-    var starting: Bool { active && !capturing && !finishing }
+    var starting: Bool { listening && !capturing && !finishing }
     private(set) var issue: String?
     private(set) var inputHint: String?
     @ObservationIgnored private var hintTask: Task<Void, Never>?
@@ -51,11 +53,34 @@ class DesktopDictation {
     /// #13703: receives the words however dictation ends; the composer puts them in the message box.
     @ObservationIgnored private var onWords: ((String) -> Void)?
     @ObservationIgnored private var finishing = false
-    /// Runs once, after the last words are delivered.
-    @ObservationIgnored private var onFinished: (() -> Void)?
+    /// Every recording of this box, its words and the message that waits for them.
+    @ObservationIgnored let queue = DictationQueue()
+
+    // #14631: dictation with a speech model. The hands-free conversation never uses it.
+    @ObservationIgnored let model: (any SpeechModel)?
+    @ObservationIgnored var limits = DictationLimits()
+    /// Hears a recording again when the model has failed.
+    @ObservationIgnored var appleWords: ModelRecognition.Recognize = { try await AppleRecording.words(in: $0) }
+    private var chosen: DictationEngine?
+    /// The engine of this dictation, or of the next one.
+    var speechEngine: DictationEngine { chosen ?? DictationEngine.choose(for: model) }
+    /// The microphone is off and the model still makes the text.
+    var recognizing: Bool { active && !listening }
+    /// Not nil in a dictation with the model.
+    @ObservationIgnored private var collector: SampleCollector?
+    @ObservationIgnored private var watch: Task<Void, Never>?
+    @ObservationIgnored private var recordingNote: String?
+    private static let log = Logger(subsystem: LocalIdentifiers.service("voice"), category: "dictation")
+
+    init(model: (any SpeechModel)? = SpeechModels.builtIn) { self.model = model }
+
+    /// Loads a model that is on this Mac. Never downloads one.
+    func prepareModel() {
+        if let model, model.state == .released { model.prepare() }
+    }
 
     func toggle(keep: @escaping (String) -> Void) {
-        if active {
+        if listening {
             finishManualInput()
             return
         }
@@ -65,7 +90,8 @@ class DesktopDictation {
         Task {
             let speech = await Self.authorizeSpeech()
             guard generation == id else { return }
-            guard speech == .authorized else {
+            // The model needs no such permission; Apple does, when it must stand in.
+            guard speech == .authorized || collector != nil else {
                 fail("Allow Speech Recognition for Trusty Assistants in System Settings to dictate.")
                 return
             }
@@ -82,14 +108,24 @@ class DesktopDictation {
     }
 
     func beginMessage(keep: @escaping (String) -> Void) {
-        cancel()
-        onWords = keep
-        active = true
+        finishNow()
+        reset()
+        prepareModel()
+        let choice = DictationEngine.choose(for: model)
+        chosen = choice
+        if choice.usesModel { collector = SampleCollector(limit: limits.recording) }
+        Self.log.info("\(choice.logLine, privacy: .public)")
+        onWords = { [weak self] words in
+            self?.editor?.commitMarkedText()
+            keep(words)
+        }
+        queue.open()
+        listening = true
         issue = nil
     }
 
     func receiveManual(_ text: String?, final: Bool) {
-        guard active else { return }
+        guard listening else { return }
         if let text, !text.isEmpty {
             manualPartial = text
             inputHint = nil
@@ -117,9 +153,10 @@ class DesktopDictation {
     }
 
     func finishManualInput() {
-        guard active, !finishing else { return }
+        guard listening, !finishing else { return }
         finishing = true
         manualTimeout?.cancel()
+        if let collector, let model { return recognize(collector, with: model) }
         finishDialogueAudio()
         manualTimeout = Task {
             // #14218: a late last result still counts; it ends the wait as soon as it comes.
@@ -128,82 +165,71 @@ class DesktopDictation {
         }
     }
 
-    /// Ends dictation as `finishManualInput` does, then runs `done`; at once when dictation is off (#13703).
+    /// Ends dictation as `finishManualInput` does, then runs `done`; at once when no words are awaited (#13703).
     /// A repeated call during the wait adds nothing.
     func finish(then done: @escaping () -> Void) {
-        guard active else { done(); return }
-        onFinished = done
+        guard active else {
+            queue.clearNotes()
+            done()
+            return
+        }
+        queue.send(within: limits.sending, done)
         finishManualInput()
     }
 
-    /// Ends dictation at once with the words heard so far. Does nothing when dictation is off.
-    func finishNow() {
-        guard active else { return }
-        let text = (manualSegments + [manualPartial]).filter { !$0.isEmpty }.joined(separator: " ")
-        let deliver = onWords, done = onFinished
-        cancel()
-        if !text.isEmpty { deliver?(text) }
-        done?()
+    /// Hands the recording to the model; the 1.2 s for Apple's last result do not apply (#14631).
+    private func recognize(_ collector: SampleCollector, with model: any SpeechModel) {
+        let heard = recentVoice != nil, deliver = onWords
+        releaseMicrophone()
+        let (samples, complete) = collector.take()
+        let reached = recordingNote
+        reset()
+        let recognition = ModelRecognition(model: model, apple: appleWords, limit: limits.recognition)
+        guard !samples.isEmpty else { return queue.close("", deliver: nil) }
+        queue.close({
+            let (words, note) = await recognition.outcome(of: samples, heard: heard)
+            let unread = complete ? nil : "A part of the recording could not be read. Please check the text."
+            let notes = [reached, unread, note].compactMap { $0 }
+            return (words, notes.isEmpty ? nil : notes.joined(separator: " "))
+        }, deliver: deliver)
     }
 
-    // These callbacks may run on Speech or realtime audio queues.
+    /// The level ends a recording after a pause, as partial words do for Apple; so does its longest length.
+    private func watchRecording(_ collector: SampleCollector) {
+        watch?.cancel()
+        watch = Task { [weak self] in
+            var silence = SilenceStop()
+            while true {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                guard let self else { return }
+                if recentVoice != nil, inputHint != nil { inputHint = nil }
+                if collector.isFull { recordingNote = limits.recordingNote }
+                if collector.isFull || silence.ended(voice: recentVoice, now: .now) { return finishManualInput() }
+            }
+        }
+    }
+
+    /// Ends dictation at once with the words heard so far. Does nothing when dictation is off.
+    /// With the model the words follow when they are ready, also after the view is gone.
+    func finishNow() {
+        guard listening else { return }
+        if collector != nil { return finishManualInput() }
+        let text = (manualSegments + [manualPartial]).filter { !$0.isEmpty }.joined(separator: " ")
+        let deliver = onWords
+        reset()
+        queue.close(text, deliver: deliver)
+    }
+
+    // The callback may run on a Speech queue.
     private nonisolated static func authorizeSpeech() async -> SFSpeechRecognizerAuthorizationStatus {
         await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
         }
     }
 
-    private nonisolated static func tap(_ route: OSAllocatedUnfairLock<SFSpeechAudioBufferRecognitionRequest>,
-                                        monoFormat: AVAudioFormat, processedInput: Bool, echo: PlaybackEchoReference?, envelope: OSAllocatedUnfairLock<WaveformHistory>, activity: OSAllocatedUnfairLock<MicrophoneSample>) -> AVAudioNodeTapBlock {
-        { buffer, time in
-            guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { return }
-            var source = channels[0]
-            if !processedInput && buffer.format.channelCount > 1 {
-                // Raw interfaces can carry the mic on a channel other than the first.
-                // VoiceProcessingIO also exports reference channels; never select those.
-                var strongest: Float = -1
-                for channel in 0..<Int(buffer.format.channelCount) {
-                    let signal = buffer.format.isInterleaved ? channels[0] + channel : channels[channel]
-                    var power: Float = 0
-                    vDSP_svesq(signal, vDSP_Stride(buffer.stride), &power, vDSP_Length(buffer.frameLength))
-                    if power > strongest { strongest = power; source = signal }
-                }
-            }
-            // VoiceProcessingIO can expose extra channels on macOS. Transcribe the
-            // same microphone samples that drive the input level and endpoint detector.
-            let voice: AVAudioPCMBuffer
-            let reference = echo?.recentSamples(at: time)
-            if buffer.format.channelCount == 1 && reference == nil {
-                voice = buffer
-            } else {
-                guard let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength),
-                      let target = mono.floatChannelData?[0] else { return }
-                mono.frameLength = buffer.frameLength
-                if buffer.stride == 1 {
-                    target.update(from: source, count: Int(buffer.frameLength))
-                } else {
-                    for i in 0..<Int(buffer.frameLength) { target[i] = source[i * buffer.stride] }
-                }
-                voice = mono
-            }
-            if let reference { PlaybackEchoReference.attenuate(voice, reference: reference) }
-            guard let samples = voice.floatChannelData?[0] else { return }
-            var rms: Float = 0
-            vDSP_rmsqv(samples, 1, &rms, vDSP_Length(buffer.frameLength))
-            let level = rms
-            let now = ContinuousClock.now
-            activity.withLock { $0.record(level, at: now) }
-            envelope.withLockUnchecked {
-                $0.record(samples, count: Int(voice.frameLength), sampleRate: voice.format.sampleRate, at: now)
-            }
-            route.withLockUnchecked { request in
-                request.append(voice)
-            }
-        }
-    }
-
     private func startAudio() async throws {
-        guard let recognizer = SFSpeechRecognizer(), recognizer.isAvailable else {
+        let recognizer = collector == nil ? SFSpeechRecognizer() : nil
+        guard collector != nil || recognizer?.isAvailable == true else {
             throw ChatError("Speech recognition is unavailable for the current language.")
         }
         try await startCapture(recognizer, localOnly: false) { [weak self] text, _, final, problem in
@@ -211,10 +237,10 @@ class DesktopDictation {
             if let problem, !self.finishing { self.fail(problem); return }
             self.receiveManual(text, final: final || problem != nil)
         }
-        if active, !requestHasWords, let deviceName = inputOnly?.deviceName ?? directInput?.deviceName {
+        if listening, !requestHasWords, let deviceName = inputOnly?.deviceName ?? directInput?.deviceName {
             hintTask = Task {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard active, capturing, !requestHasWords else { return }
+                guard listening, capturing, !requestHasWords, collector == nil || recentVoice == nil else { return }
                 inputHint = "Listening on \(deviceName)…"
             }
         }
@@ -254,7 +280,7 @@ class DesktopDictation {
         }
     }
 
-    private func startCapture(_ recognizer: SFSpeechRecognizer, localOnly: Bool,
+    private func startCapture(_ recognizer: SFSpeechRecognizer?, localOnly: Bool,
                               update: @escaping @MainActor (String?, String?, Bool, String?) -> Void) async throws {
         let graph = localOnly ? dialogueGraph : nil
         enum Route { case duplex, captureSession, direct }
@@ -314,7 +340,7 @@ class DesktopDictation {
         input.start()
     }
 
-    private func capture(_ recognizer: SFSpeechRecognizer, localOnly: Bool, graph: DialogueAudioGraph?,
+    private func capture(_ recognizer: SFSpeechRecognizer?, localOnly: Bool, graph: DialogueAudioGraph?,
                          update: @escaping @MainActor (String?, String?, Bool, String?) -> Void) throws {
         let engine = try graph?.acquire(capture: true) ?? AVAudioEngine()
         var installed = false
@@ -334,19 +360,26 @@ class DesktopDictation {
         }
     }
 
-    func recognitionInput(recognizer: SFSpeechRecognizer, format: AVAudioFormat, localOnly: Bool, processedInput: Bool = true,
+    /// Without a recognizer the samples go to the model's recording (#14631).
+    func recognitionInput(recognizer: SFSpeechRecognizer?, format: AVAudioFormat, localOnly: Bool, processedInput: Bool = true,
                           update: @escaping @MainActor (String?, String?, Bool, String?) -> Void) throws -> AVAudioNodeTapBlock {
         guard format.commonFormat == .pcmFormatFloat32,
               let mono = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1) else {
             throw ChatError("The microphone input format is unavailable.")
         }
         inputLevel = OSAllocatedUnfairLock(initialState: MicrophoneSample())
+        guard let recognizer else {
+            guard let collector else { throw ChatError("Speech recognition is unavailable.") }
+            requestHasWords = false
+            watchRecording(collector)
+            return MicrophoneTap.block({ collector.add($0) }, monoFormat: mono, processedInput: processedInput, echo: nil, envelope: envelope, activity: inputLevel)
+        }
         let request = makeRequest(for: recognizer, localOnly: localOnly)
         self.recognizer = recognizer
         inputOpen = true
         let route = OSAllocatedUnfairLock(uncheckedState: request)
         recognize(request, route: route, recognizer: recognizer, localOnly: localOnly, id: generation, update: update)
-        return Self.tap(route, monoFormat: mono, processedInput: processedInput, echo: localOnly && processedInput ? dialogueGraph?.echo : nil, envelope: envelope, activity: inputLevel)
+        return MicrophoneTap.block({ voice in route.withLockUnchecked { $0.append(voice) } }, monoFormat: mono, processedInput: processedInput, echo: localOnly && processedInput ? dialogueGraph?.echo : nil, envelope: envelope, activity: inputLevel)
     }
 
     private func makeRequest(for recognizer: SFSpeechRecognizer, localOnly: Bool) -> SFSpeechAudioBufferRecognitionRequest {
@@ -402,9 +435,13 @@ class DesktopDictation {
         }
     }
 
-    private func fail(_ message: String) {
-        finishNow()
-        cancel()
+    /// The dictation could not start or go on.
+    func fail(_ message: String) {
+        if collector == nil { finishNow() }
+        else { // The microphone did not start, so nothing was heard. Earlier recordings go on.
+            reset()
+            queue.close("", deliver: nil)
+        }
         issue = message
     }
 
@@ -429,7 +466,14 @@ class DesktopDictation {
         self.engine = nil
     }
 
+    /// Ends everything; no words are delivered, also none of an earlier recording.
     func cancel() {
+        reset()
+        queue.drop()
+    }
+
+    /// Ends the listening. The caller closes the recording in the queue.
+    private func reset() {
         generation = UUID()
         hypothesisEnd = nil
         alternatives = []
@@ -441,12 +485,16 @@ class DesktopDictation {
         recognizer = nil
         request = nil
         onWords = nil
-        onFinished = nil
         manualTimeout?.cancel()
         manualTimeout = nil
         manualPartial = ""
         manualSegments.removeAll()
-        active = false
+        watch?.cancel()
+        watch = nil
+        collector = nil
+        recordingNote = nil
+        chosen = nil
+        listening = false
         finishing = false
     }
 }

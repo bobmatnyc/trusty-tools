@@ -472,21 +472,28 @@ fn store_consent(
 /// requires every one of its six scopes, so a grant missing
 /// `calendar.readonly` is refused (#13118). An absent or blank `scope` is
 /// refused: the real grant is then unknown, and an empty recorded set reads
-/// as a full profile to the read-only guard.
+/// as a full profile to the read-only guard. `Personal` gets the same checks:
+/// no extra scope (so `gmail.settings.basic` is never stored), every scope
+/// present, and no blank grant (#14744).
 /// Test: `broader_readonly_grant_is_refused_and_store_unchanged`,
+/// `personal_grant_with_settings_basic_is_refused_and_store_unchanged`,
+/// `personal_grant_missing_a_scope_is_refused_and_store_unchanged`,
+/// `absent_scope_personal_grant_is_refused`, `exact_personal_grant_is_stored`,
 /// `readonly_calendar_grant_missing_calendar_is_refused_and_store_unchanged`,
 /// `readonly_calendar_write_grant_is_refused_and_store_unchanged`,
 /// `exact_readonly_grant_is_stored`, `absent_scope_readonly_grant_is_refused`,
 /// `empty_scope_readonly_grant_is_refused`.
 fn check_granted_scopes(preset: ScopePreset, granted: Option<&str>) -> Result<()> {
-    if !preset.is_read_only() {
+    // #14744: every narrowed preset is checked, not only the read-only ones.
+    if !preset.is_narrowed() {
         return Ok(());
     }
+    let kind = preset.label();
     // #10873: fail closed when Google names no granted scope.
     let Some(granted) = granted.filter(|g| !g.trim().is_empty()) else {
         return Err(anyhow!(
-            "read-only consent refused: Google returned no granted scopes, so the \
-             grant cannot be checked against the read-only preset. Nothing was stored."
+            "{kind} consent refused: Google returned no granted scopes, so the \
+             grant cannot be checked against the {kind} preset. Nothing was stored."
         ));
     };
     let allowed = preset.scopes();
@@ -496,14 +503,15 @@ fn check_granted_scopes(preset: ScopePreset, granted: Option<&str>) -> Result<()
         .collect();
     if !extra.is_empty() {
         return Err(anyhow!(
-            "read-only consent refused: Google granted scopes outside the read-only preset: {}. \
+            "{kind} consent refused: Google granted scopes outside the {kind} preset: {}. \
              Nothing was stored; revoke the app's access in your Google account and retry.",
             extra.join(", ")
         ));
     }
     // #13118: the calendar preset is useless without calendar.readonly, so a
     // consent that unticked it (or any other scope) is refused, not stored.
-    if preset == ScopePreset::ReadOnlyCalendar {
+    // #14744: the personal preset must be granted exactly its scopes too.
+    if preset.requires_every_scope() {
         let have: Vec<&str> = granted.split_whitespace().collect();
         let missing: Vec<&str> = allowed
             .iter()
@@ -512,8 +520,9 @@ fn check_granted_scopes(preset: ScopePreset, granted: Option<&str>) -> Result<()
             .collect();
         if !missing.is_empty() {
             return Err(anyhow!(
-                "read-only consent refused: Google did not grant scopes the readonly-calendar \
+                "{kind} consent refused: Google did not grant scopes the {} \
                  preset needs: {}. Nothing was stored; tick every requested permission and retry.",
+                preset.name(),
                 missing.join(", ")
             ));
         }
@@ -527,19 +536,24 @@ fn check_granted_scopes(preset: ScopePreset, granted: Option<&str>) -> Result<()
 ///
 /// Why: A read-only consent to [`DEFAULT_PROFILE`] would replace its
 /// full-scope token, which Python tools share (#10873).
-/// What: `Full` behaves as [`effective_profile`]. A read-only preset needs a
+/// What: `Full` behaves as [`effective_profile`]. Any other preset (read-only
+/// or `personal`, #14744) needs a
 /// non-blank `override_name` that, trimmed, is not [`DEFAULT_PROFILE`];
 /// otherwise it errors and asks for another profile.
 /// Test: `readonly_without_profile_is_refused`,
 /// `readonly_calendar_without_profile_is_refused`,
+/// `personal_without_profile_is_refused`,
 /// `add_account_readonly_without_profile_keeps_default_token`.
 pub fn consent_profile(override_name: Option<&str>, preset: ScopePreset) -> Result<String> {
     let explicit = override_name.is_some_and(|n| !n.trim().is_empty());
     let profile = effective_profile(override_name);
     // #10873: an explicit default profile is refused too, not only an absent one.
-    if preset.is_read_only() && (!explicit || profile == DEFAULT_PROFILE) {
+    // #14744: `personal` is narrower than the default too, so it may not fall
+    // back to (and downgrade) the default profile's token.
+    if preset.is_narrowed() && (!explicit || profile == DEFAULT_PROFILE) {
+        let kind = preset.label();
         return Err(anyhow!(
-            "a read-only consent needs its own profile: pass --profile <name> other \
+            "a {kind} consent needs its own profile: pass --profile <name> other \
              than '{DEFAULT_PROFILE}' (add_account: \"profile\"), so the default \
              profile keeps its full-scope token"
         ));

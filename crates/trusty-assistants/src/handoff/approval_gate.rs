@@ -53,6 +53,9 @@ pub enum GateError {
     /// The approval key could not be read or made.
     #[error("the approval key could not be read: {0}; nothing was approved")]
     Key(String),
+    /// The facts the prompt must name could not be read.
+    #[error("the action could not be shown: {0}; nothing was approved")]
+    Facts(String),
     /// The nonce or the seal failed.
     #[error("the approval proof could not be sealed: {0}; nothing was approved")]
     Seal(#[from] ProofError),

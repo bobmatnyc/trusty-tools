@@ -129,12 +129,55 @@ fn popup(state: &Path, home: &Path, op: &str) -> Value {
     reply
 }
 
+/// Page data of a console read: page text, a secret and an address. None may reach a process's stderr (#11213 F4).
+const PAGE: [&str; 3] = ["CANARY-PAGE-TEXT", "CANARY-hunter2", "canary-host.example"];
+
+/// What the worker answers to the `n`th console read: a good result, then each way to fail.
+fn console_answer(n: usize, cmd: &Value) -> Value {
+    let text = format!("{} token={} https://{}/x", PAGE[0], PAGE[1], PAGE[2]);
+    let place = json!({"url": format!("https://{}/app.js", PAGE[2]), "line": 1, "column": 1});
+    let good = json!({"document": "doc-1", "reloaded": false, "stopped": "window", "frames_attached": false,
+        "workers_attached": false, "texts_cut": 0, "frame_origins": [],
+        "counts": {"script_errors": 1, "console": 1, "failed_requests": 1},
+        "not_read": {"frames": 0, "workers": 0, "contexts": 0},
+        "script_errors": [{"level": "error", "text": text, "source": place, "stack": [place], "before_call": false}],
+        "console": [{"level": "log", "text": text, "source": null, "stack": [], "before_call": false}],
+        "failed_requests": [{"method": "GET", "url": place["url"], "status": 500, "error": null}]});
+    let mut odd = good.clone();
+    odd["headers"] = json!(text);
+    let mut wrong = good.clone();
+    wrong["console"][0]["level"] = json!(text);
+    let failed = |error: &str| {
+        json!({"id": cmd["id"], "ok": false, "error": error, "tab": 7, "reason": text,
+            "cause": text, "next": text, "site": text, "exception": text})
+    };
+    let ok = |result: Value| json!({"id": cmd["id"], "ok": true, "email": cmd["email"], "result": result, "tab": cmd["tab"]});
+    match n {
+        0 => ok(good),
+        1 => ok(odd),
+        2 => ok(wrong),
+        3 => failed("DebuggerBusy"),
+        4 => failed("BrowserTooOld"),
+        5 => failed(&text),
+        _ => json!({"id": cmd["id"], "ok": false, "error": "BrowserDisconnected",
+            "reason": "debugger_detached", "site": "console.detach", "exception": text}),
+    }
+}
+const CONSOLE_READS: usize = 7;
+const OP_CONSOLE: &str = "page_console_read";
+
 /// The fake extension worker: answers every broker command until the host closes.
 fn fake_worker(mut stdin: ChildStdin, rx: Receiver<Value>) -> JoinHandle<Vec<String>> {
     std::thread::spawn(move || {
-        let mut ops = Vec::new();
+        let mut ops: Vec<String> = Vec::new();
         while let Ok(cmd) = rx.recv() {
             let op = cmd["op"].as_str().unwrap_or_default().to_owned();
+            if op == "page_console_read" {
+                let n = ops.iter().filter(|o| **o == op).count();
+                write_frame(&mut stdin, &console_answer(n, &cmd));
+                ops.push(op);
+                continue;
+            }
             let result = match op.as_str() {
                 "page_tab" => json!({"access": true, "document": "doc-1",
                     "origin": "https://example.test", "title": "Example"}),
@@ -225,6 +268,12 @@ fn private_tree() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (root, state, home)
 }
 
+/// A file in `root` for a child's stderr, and its path.
+fn stderr_file(root: &Path, name: &str) -> (Stdio, PathBuf) {
+    let path = root.join(name);
+    (fs::File::create(&path).expect("stderr file").into(), path)
+}
+
 fn sockets(state: &Path) -> Vec<String> {
     use std::os::unix::fs::FileTypeExt;
     fs::read_dir(state)
@@ -237,7 +286,9 @@ fn sockets(state: &Path) -> Vec<String> {
 
 #[test]
 fn smoke_serve_pair_connect_page_op_shutdown() {
-    let (_root, state, home) = private_tree();
+    let (root, state, home) = private_tree();
+    let (serve_err, serve_log) = stderr_file(root.path(), "serve.err");
+    let (mcp_err, mcp_log) = stderr_file(root.path(), "mcp.err");
     let mut kids = Children::default();
 
     // 1. serve, argv exactly as launchd runs it so the host's broker pin passes.
@@ -248,7 +299,7 @@ fn smoke_serve_pair_connect_page_op_shutdown() {
         .stdin(Stdio::null())
         .stdout(Stdio::null());
     env_for(&mut cmd, &home);
-    cmd.env("TRUSTY_BROWSER_TEST_SEAMS", "1");
+    cmd.env("TRUSTY_BROWSER_TEST_SEAMS", "1").stderr(serve_err);
     kids.0.push(cmd.spawn().expect("spawn serve"));
     let start = Instant::now();
     while sockets(&state).len() < 4 {
@@ -297,6 +348,7 @@ fn smoke_serve_pair_connect_page_op_shutdown() {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
     env_for(&mut cmd, &home);
+    cmd.stderr(mcp_err);
     let mut child = cmd.spawn().expect("spawn mcp");
     let stdin = child.stdin.take().expect("stdin");
     let stdout = child.stdout.take().expect("stdout");
@@ -381,6 +433,28 @@ fn smoke_serve_pair_connect_page_op_shutdown() {
     let closed: Value = serde_json::from_str(&closed).expect("close json");
     assert_eq!(closed["closed"], json!(true), "{closed}");
 
+    // #11213 F4: console reads that work and that fail in each way.
+    let mut lease = json!({"lease": lease["lease"]});
+    let console = mcp.tool("browser_console_read", lease.clone());
+    assert!(
+        console.contains(PAGE[0]) && !console.contains(PAGE[1]),
+        "{console}"
+    );
+    for n in 1..CONSOLE_READS {
+        if n == CONSOLE_READS - 1 {
+            // The unknown error ended the lease.
+            let again = mcp.tool("browser_select", json!({"tab": 7}));
+            let again: Value = serde_json::from_str(&again).expect("select json");
+            lease = json!({"lease": again["lease"]});
+        }
+        let args = json!({"name": "browser_console_read", "arguments": lease});
+        let got = mcp.call("tools/call", args).to_string();
+        assert!(
+            got.contains(r#"\"ok\":false"#) || got.contains(r#""isError":true"#),
+            "{n}: {got}"
+        );
+    }
+
     // 6. clean shutdown: MCP on EOF, broker on SIGTERM, worker host on broker loss.
     let Mcp {
         mut child, stdin, ..
@@ -397,9 +471,10 @@ fn smoke_serve_pair_connect_page_op_shutdown() {
     let status = wait_exit(&mut kids.0[1], "worker native-host");
     assert!(status.success(), "worker native-host exited {status}");
     let mut ops = worker.join().expect("worker thread");
-    // #12983: the select and the open name the tab; the clear at the session's end races the broker's own end.
+    // #12983: the two selects (#11213 adds the second) and the open name the tab; the clear at the session's end races
+    // the broker's own end.
     let marks = ops.iter().filter(|op| *op == "tab_mark").count();
-    assert!((2..=3).contains(&marks), "{ops:?}");
+    assert!((3..=4).contains(&marks), "{ops:?}");
     ops.retain(|op| op != "tab_mark");
     assert_eq!(
         ops,
@@ -412,7 +487,29 @@ fn smoke_serve_pair_connect_page_op_shutdown() {
             "page_open_tab",
             "page_close_tab"
         ]
+        .into_iter()
+        .chain([OP_CONSOLE; CONSOLE_READS - 1])
+        .chain(["page_tab", OP_CONSOLE])
+        .collect::<Vec<_>>()
     );
+    let logged = fs::read_to_string(&serve_log).expect("serve stderr");
+    assert!(
+        logged.contains("TEST SEAMS"),
+        "the broker's stderr was not captured: {logged:?}"
+    );
+    let audit = fs::read_to_string(state.join("audit.jsonl")).expect("audit");
+    // One line when a read is let in and one for its outcome.
+    let lines = audit.matches(OP_CONSOLE).count();
+    assert_eq!(lines, 2 * CONSOLE_READS, "{audit}");
+    for text in [
+        &logged,
+        &fs::read_to_string(&mcp_log).expect("mcp stderr"),
+        &audit,
+    ] {
+        for page in PAGE {
+            assert!(!text.contains(page), "{page}: {text}");
+        }
+    }
 
     assert_eq!(sockets(&state), Vec::<String>::new(), "leaked sockets");
     for c in &mut kids.0 {

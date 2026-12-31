@@ -12,6 +12,10 @@
 //! dashboard depends on.
 //! Test: this file IS the test.
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 use std::path::{Path, PathBuf};
 
 use axum::body::Body;

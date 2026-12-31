@@ -566,12 +566,16 @@ mod tests {
             assert!(files.contains(&expected), "{expected:?} missing: {files:?}");
         }
         assert!(files.contains(&planted), "{planted:?} missing: {files:?}");
-        if let Some(real_home) = dirs::home_dir() {
-            assert!(
-                files.iter().all(|f| !f.starts_with(&real_home)),
-                "a result lies under the real home {real_home:?}: {files:?}"
-            );
-        }
+        // #14708: the exact list, not "nothing under the real home": the temp
+        // home itself lies under the real one when `TMPDIR` does. Any file a
+        // walk of the real home adds still fails here.
+        let mut expected = vec![
+            planted,
+            project.join(".claude").join("settings.json"),
+            project.join(".claude").join("settings.local.json"),
+        ];
+        expected.sort();
+        assert_eq!(files, expected, "only the temp home and the project");
         // Deduplicated and ordered, so one project can never be repaired twice
         // in one run.
         let mut sorted = files.clone();

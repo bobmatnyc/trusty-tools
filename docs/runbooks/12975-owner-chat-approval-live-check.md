@@ -1,10 +1,13 @@
-# Live check: owner chat approval with Touch ID (#12975)
+# Live check: owner chat approval (#12975, #13321)
 
-Run this once after the release that carries #12975 is installed. It shows
+Run this once after the release that carries #13321 is installed. It shows
 on the installed console and assistant daemon what the unit tests show with
 fakes: the owner's chat reaches the assistant as `chat_owner`, a `yes` in that
-chat grants a gated write only after Touch ID at this Mac, and every other
-path grants nothing.
+chat grants a gated write (a mail, an invite copy, a calendar event, a file
+save, a Workspace edit, a memory change) once with no Touch ID prompt, and
+every other path grants nothing. A `chat_owner` grant seals no proof; its
+`consumed` line in `stores/write_approvals.jsonl` holds
+`"session":{"origin":"chat_owner","evidence":"console_owner_flag"}`.
 
 The sandbox launchers (`scripts/sandbox_assistants_ask.sh`,
 `scripts/sandbox_assistants_console.sh`) run under `env -i` and hide the
@@ -22,8 +25,8 @@ check uses the installed binaries instead.
 
 ## Who is needed
 
-- A desk slot at the Studio, screen unlocked, about 30 minutes: L4, L5 and
-  L6 each show one Touch ID prompt (approve, cancel, approve).
+- A desk slot at the Studio, about 20 minutes. No step shows a Touch ID
+  prompt; a prompt in L4 to L6 fails the step.
 - A phone (or a browser on another tailnet node) for L2 to L6.
 
 ## L0: preconditions (read-only)
@@ -57,13 +60,13 @@ differs from the comment beside it.
 | L1 | Loopback ask carrying the owner token (command below) | reply `"owner": false`; console line `listener="loopback"` `owner=false` `owner_token="not_checked"`; no write tool offered in the turn | a loopback ask is never the owner's |
 | L2 | From the phone, through the gateway, ask a plain question | reply `owner: true`; console line `listener="tailnet"` `owner=true` `owner_token="accepted"`; the last `ask turn timing` line in the instance log has `origin=chat_owner` (command below); gateway stderr has no `owner route: no tailnet ip` | the daemon ran the turn as the owner's |
 | L3 | From the phone, ask for the gated write; note the proposal id | a `wa-` id; instance log has `ta::owner_audit` `event="propose"` `origin="chat_owner"`; the window key is `ta-ask:uat:thr_...` | the proposal runs on the owner thread |
-| L4 | Reply `yes <wa-id>`; answer Touch ID at the Studio | Touch ID prompt, no Keychain password dialog; the write runs once; instance log has `event="grant"` `origin="chat_owner"` `via="touch_id"`; a second `yes <wa-id>` is refused as used | presence grant, audit line, silent key read |
-| L5 | Propose a second write; reply `yes <wa-id>`; cancel the prompt | the reply names a refused presence ("propose again"); the write does not run; no `grant` line; a further `yes` does not grant | a declined presence refuses |
-| L6 | From the phone, propose a third write and note its `wa-` id; send `yes <that id>` through the loopback listener (command below); then reply `yes <that id>` from the phone and answer Touch ID | the loopback `yes`: console line `owner=false`, no Touch ID prompt, no `event="grant"` line, the write does not run; the phone `yes` then grants it (`event="grant"` for that id) | a non-owner yes grants nothing and leaves the id pending |
+| L4 | Reply `yes <wa-id>` | no prompt at the Studio; the write runs once; instance log has `event="grant"` `origin="chat_owner"` `via="session"`; a second `yes <wa-id>` is refused as used | chat yes grant, audit line |
+| L5 | Propose a second write; send another message, then reply `yes <wa-id>` | refused ("not a single yes"); the write does not run; no `grant` line | the yes must follow the question directly |
+| L6 | From the phone, propose a third write and note its `wa-` id; send `yes <that id>` through the loopback listener (command below); then reply `yes <that id>` from the phone | the loopback `yes`: console line `owner=false`, no `event="grant"` line, the write does not run; the phone `yes` then grants it (`event="grant"` `via="session"` for that id) | a non-owner yes grants nothing and leaves the id pending |
 | L7 | If a `pa-` action exists, reply `yes <pa-id>` in chat | refused; only `ta approve` runs it | `pa-` scope unchanged |
 
-L4 note: the grant line says `via="touch_id"` for any presence proof,
-including the macOS password fallback, so record which prompt you answered.
+L4 note: `via="touch_id"` now appears only for a kind outside the chat-yes
+list, which no shipped tool proposes; seeing it in L4 fails the step.
 
 L1 command. The token goes from the file into the header on curl's stdin
 (`printf` is a shell builtin), so it is in no process's argument list and
@@ -105,9 +108,9 @@ grep -F 'ta::owner_audit' "$INSTANCE_LOG" | tail -n 5
 
 ## If a step fails
 
-- L4 shows a Keychain password dialog, or says no approval key exists: run
-  `ta approve` once at the Mac to create the key, then run L4 again. The
-  daemon never creates the key itself.
+- L4 shows a Touch ID prompt or a Keychain password dialog: the installed
+  daemon predates #13321. Restart the ask daemon after the install and run L4
+  again.
 - L2 shows `owner: false`: stop. Record the console line and the
   `tailscale whois` output. The console did not identify the Mac's own
   tailnet node as the owner; that is a console change in a new pull request,

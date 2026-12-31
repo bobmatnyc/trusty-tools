@@ -15,8 +15,10 @@ import unicodedata
 
 sys.dont_write_bytecode = True  # the worker runs inside the signed Mac app
 sys.path.append(str(Path(__file__).resolve().parent))  # the worker runs this file with -I
+from speech_pauses import ABBREVIATIONS, pause_parts, without_quotes  # noqa: E402, F401
 from spoken_numbers import (AMOUNT, CLOCK, MONEY, ORDINAL, ORDINALS, OUTSIDE, PLAIN, TENS, UNITS,  # noqa: E402, F401
                             cardinals, number_phrases, simple_pieces, spoken_number, with_unit)
+from marin_usage import UsageTally, add_usage, admit, count_use, drained  # noqa: E402 - #14837
 
 MODEL = "gpt-realtime-2.1-mini"
 REPO = Path.home() / "trusty-mpm-projects/bobmatnyc/trusty-tools"
@@ -25,6 +27,22 @@ SPEECH_KEY = "OPENAI_API_KEY=OPENAI.OPENAI-TRUSTY-ASSISTANTS-SPEECH"
 UNAVAILABLE = "Marin is unavailable. Try again shortly."
 INTERRUPTED = "Marin’s audio stream was interrupted. Try reading the reply again."
 PART_UNSPOKEN = "Marin left out part of this reply. Read it in the chat."
+BAD_CONTROLS = "Unknown or invalid voice setting."
+INSTRUCTIONS = "Speak exactly the supplied text, from its first word to its last."
+# The voice controls of a speech request. The app sends a name; the sentence for it is fixed here.
+TONES = {
+    "today": "",
+    "warm": " Use a warm and friendly voice.",
+    "calm": " Use a calm and quiet voice.",
+    "cheerful": " Use a bright and cheerful voice.",
+    "serious": " Use a serious and factual voice.",
+}
+PACE = (0.8, 1.2)  # in steps of 0.05; 1.0 is today's speech
+# From the provider's API reference, Realtime client events, `session.update`:
+# https://platform.openai.com/docs/api-reference/realtime-client-events/session/update
+# It does not name MODEL for this field; a check with the real provider must confirm it.
+SPEED_FIELD = ("session", "audio", "output", "speed")
+PAUSES = (0, 250, 500, 750, 1000)  # milliseconds of silence between sentences
 
 
 # Synthesis ended without matching audio; `reason` is its log code.
@@ -181,17 +199,72 @@ def speech_passages(text):
     yield from passages(text[end:], limit=240)
 
 
+def controlled_passages(text, pause):
+    """Each passage, and whether a pause belongs before it."""
+    for number, part in enumerate(pause_parts(text) if pause else [text]):
+        for index, passage in enumerate(passages(part, limit=240) if number else speech_passages(part)):
+            yield number > 0 and index == 0, passage
+
+
+# The controls that differ from today's speech, or ValueError.
+def checked_controls(value):
+    if not isinstance(value, dict) or value.keys() - {"pace", "pause_ms", "tone"}:
+        raise ValueError("Unknown control")
+    pause, tone = value.get("pause_ms", 0), value.get("tone", "today")
+    if type(pause) is not int or pause not in PAUSES or not isinstance(tone, str) or tone not in TONES:
+        raise ValueError("Invalid control")
+    pace = value.get("pace", 1)
+    # The first test also stops NaN and infinity; the tolerance is for the float noise of a slider.
+    if type(pace) not in (int, float) or not 0 < pace < 2 or abs(pace * 20 - round(pace * 20)) > 1e-6:
+        raise ValueError("Invalid pace")
+    pace = round(pace * 20) / 20
+    if not PACE[0] <= pace <= PACE[1]:
+        raise ValueError("Invalid pace")
+    return ({"pace": pace} if pace != 1 else {}) | ({"pause_ms": pause} if pause else {}) | ({"tone": tone} if tone != "today" else {})
+
+
+# Why: speech at another pace than the chosen one must not pass in silence.
+# What: sets the session's speed and waits until the provider confirms that value; anything else is `pace_refused`.
+# Test: `test_pace_is_set_once_before_the_first_passage`, `test_an_unconfirmed_pace_is_never_spoken`
+def set_pace(ws, pace):
+    update = pace
+    for name in reversed(SPEED_FIELD):
+        update = {name: update}
+    update["session"]["type"] = "realtime"
+    ws.send(json.dumps({"type": "session.update", **update}))
+    event, deadline = {}, time.monotonic() + 10
+    while event.get("type") not in ("session.updated", "error"):
+        event = json.loads(ws.recv(timeout=max(0, deadline - time.monotonic())))
+    for name in SPEED_FIELD:
+        event = event.get(name) if isinstance(event, dict) else None
+    if type(event) not in (int, float) or abs(event - pace) > 1e-6:
+        raise SpeechFailure("The provider did not set the pace", "pace_refused")
+
+
+def audio_frames(audio):
+    for start in range(0, len(audio), 8192):
+        yield {"audio": base64.b64encode(audio[start:start + 8192]).decode("ascii")}
+
+
 # Why: one refused passage ended the whole request after its first clause (#14217).
 # What: yields audio frames in order, and {"skipped": n} where n refused passages are left out. A passage gets one
 # more try first. Nothing is yielded before there is audio. If any passage was left out, `SpeechRefused` is raised
 # after the last one: a gap is never reported as success, because the apps show only errors.
-# Test: `test_refused_passage_does_not_end_the_request`, `test_refused_first_passage_is_never_a_success`
-def render(ws, text):
-    produced, skipped = False, 0
-    for passage in speech_passages(text):
+# `controls` come from `checked_controls`. A pause is silence just before the next audio. The second try leaves the
+# tone out, so a tone loses no more passages than today.
+# Test: `test_refused_passage_does_not_end_the_request`, `test_refused_first_passage_is_never_a_success`,
+# `test_messages_and_stream_are_the_recorded_ones`, `test_second_try_uses_todays_instructions`
+def render(ws, text, controls=None):
+    controls = controls or {}
+    pause, instructions = controls.get("pause_ms", 0), INSTRUCTIONS + TONES[controls.get("tone", "today")]
+    if "pace" in controls:
+        set_pace(ws, controls["pace"])
+    produced, skipped, paused = False, 0, False
+    for new_part, passage in controlled_passages(text, pause):
+        paused = paused or new_part
         if not spoken_words(passage):
             continue
-        audio = render_passage(ws, passage) or render_passage(ws, passage)
+        audio = render_passage(ws, passage, instructions) or render_passage(ws, passage, INSTRUCTIONS)
         if audio is None:
             skipped += 1
             if produced:
@@ -199,18 +272,19 @@ def render(ws, text):
             continue
         if skipped and not produced:
             yield {"skipped": skipped}
-        produced = True
-        for start in range(0, len(audio), 8192):
-            yield {"audio": base64.b64encode(audio[start:start + 8192]).decode("ascii")}
+        if paused and produced:
+            yield from audio_frames(bytes(pause * 48))  # 24 kHz, 16 bit
+        produced, paused = True, False
+        yield from audio_frames(audio)
     if skipped:
         raise SpeechRefused("Speech did not match the reply")
 
 
-def render_passage(ws, passage):
+def render_passage(ws, passage, instructions=INSTRUCTIONS):
     ws.send(json.dumps({"type": "response.create", "response": {
         "conversation": "none", "output_modalities": ["audio"], "max_output_tokens": 4096,
         "audio": {"output": {"voice": "marin", "format": {"type": "audio/pcm", "rate": 24000}}},
-        "instructions": "Speak exactly the supplied text, from its first word to its last.",
+        "instructions": instructions,
         "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": passage}]}],
     }}))
     # Audio deltas have no word boundaries. Release a short passage only once
@@ -257,7 +331,8 @@ def worker(fd):
                     return
                 request = json.loads(raw)
                 threading.Thread(target=watch_peer, daemon=True).start()
-                for event in render(ws, request["text"]):
+                # #14837: the usage of each response goes to the relay as soon as the provider reports it.
+                for event in render(UsageTally(ws, channel), request["text"], request.get("controls")):
                     channel.sendall(line(event))
                     produced = True
             channel.sendall(line({"done": True}))
@@ -331,7 +406,7 @@ class ClientClosed(Exception):
     """The client went away; not a server fault."""
 
 
-REASONS = ("refused", "timed_out", "provider_error", "empty_audio", "cut_stream", "other")
+REASONS = ("refused", "timed_out", "provider_error", "empty_audio", "cut_stream", "pace_refused", "other")
 
 
 class WorkerError(OSError):
@@ -353,14 +428,23 @@ def log_end(reason, status, started=None, characters=0, frames=0, audio_bytes=0,
         pass  # no usable stderr; a log failure must not end the request
 
 
-def response(handler, code, message):
+def response(handler, code, message, reason="other", characters=0):
     """Refuse a request before any speech work, and log it."""
-    log_end("other", code)
+    log_end(reason, code, characters=characters)
     send_error(handler, code, message)
 
 
 def send_error(handler, code, message):
-    body = line({"error": message})
+    send_json(handler, code, {"error": message})
+
+
+# What the app asks before it offers the controls; an older service answers 404.
+def send_controls(handler):
+    send_json(handler, 200, {"pace": PACE, "pause_ms": [PAUSES[0], PAUSES[-1]], "tone": list(TONES)})
+
+
+def send_json(handler, code, value):
+    body = line(value)
     handler.send_response(code)
     handler.send_header("Content-Type", "application/json")
     handler.send_header("Cache-Control", "no-store")
@@ -392,20 +476,34 @@ def serve(handler, body):
             raise ValueError
     except (KeyError, IndexError, TypeError, ValueError, RecursionError):
         return response(handler, 400, "Supply nonempty text to read aloud.")
+    request = {"text": text}
+    if "controls" in value:
+        try:
+            controls = checked_controls(value["controls"])
+        except ValueError:
+            return response(handler, 400, BAD_CONTROLS, "bad_controls", len(text))
+        if controls:
+            request["controls"] = controls
+    # #14837: the daily limit refuses a request outside a live conversation, before any speech work.
+    refusal = admit(handler, value.get("conversation"))
+    if refusal is not None:
+        log_end(refusal[1]["code"], refusal[0], characters=len(text))
+        return send_json(handler, *refusal)
 
     started = done = False
     proc = None
     begun = time.monotonic()
-    reason, status, frames, audio_bytes, skipped = "other", None, 0, 0, 0
+    reason, status, frames, audio_bytes, skipped, usage = "other", None, 0, 0, 0, {}
     try:
         prepared = getattr(handler.server, "prepared_voice", None)
         relay, proc = (prepared.take() if prepared else None) or open_worker()
-        with relay:
+        buffer = bytearray()
+        # #14837: however the session ends, usage frames still queued are counted before the relay closes.
+        with relay, drained(relay, buffer, usage):
             relay.setblocking(False)
             # Sending in the select loop also permits cancellation before the
             # worker is ready to read a large reply from the local socket.
-            pending = memoryview(line({"text": text}))
-            buffer = bytearray()
+            pending = memoryview(line(request))
             deadline = time.monotonic() + 45
             handler.connection.settimeout(20)
             while True:
@@ -433,6 +531,9 @@ def serve(handler, body):
                     frame = bytes(buffer[:end + 1])
                     del buffer[:end + 1]
                     event = json.loads(frame)
+                    if "usage" in event:
+                        add_usage(usage, event["usage"])  # #14837: counted here, never sent to the client
+                        continue
                     if not handler.may_deliver():
                         return
                     if event.get("error"):
@@ -475,6 +576,7 @@ def serve(handler, body):
         if not done:
             log_end(reason, status, begun, len(text), frames, audio_bytes, skipped)
         if proc is not None:
+            count_use(handler, audio_bytes, usage)  # #14837: also a session that failed midway
             # Peer EOF releases the worker (including its live provider socket).
             # Give tm time to close the grant before terminating a stuck launcher.
             try:

@@ -52,8 +52,8 @@ sha2 = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 # The launchd label registry (`launchd_labels::BROWSER`, #4919); no features.
-# #13580: `catchup` reaches `secret_scrub::scrub_secret_like`, the shared text scrubber
-# page_capture_network runs over non-JSON bodies.
+# #13580: `catchup` reaches `secret_scrub::scrub_secret_like`, the shared text scrubber;
+# a test holds page_capture_network's own copy of its rules (`src/secret_text.rs`) to it.
 trusty-common = { workspace = true, features = ["catchup"] }
 # #11692: peer, codesign, launchd, private and audit-file helpers.
 trusty-daemon-common = { workspace = true }

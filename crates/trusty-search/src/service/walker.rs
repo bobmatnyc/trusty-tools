@@ -807,6 +807,32 @@ pub fn should_skip_content(path: &Path, content: &str) -> bool {
     content.lines().any(|l| l.len() > MAX_LINE_LEN_FOR_MINIFIED)
 }
 
+/// [`should_skip_content`] with the `debug` line every content-indexing path logs.
+///
+/// Why (#14864): only the full reindex skipped minified content, so a restart
+/// over an unchanged tree let the start-up rescan index files the reindex left out.
+/// What: answers [`should_skip_content`]; on `true` logs
+/// `"{op}: skipping minified content in {path}"` at `debug`. Sops-encrypted
+/// content is never skipped, so each caller's own sops purge (#8922) runs
+/// first and removes the file's old plaintext chunks.
+/// Test: `a_rescan_after_a_full_reindex_indexes_no_minified_file`,
+/// `a_dropped_event_rescan_indexes_no_minified_file`,
+/// `a_watcher_save_of_minified_content_indexes_nothing`,
+/// `boot_reconcile_delta_skips_minified_content`,
+/// `an_index_file_push_of_minified_content_indexes_nothing_and_says_so`,
+/// `a_compact_sops_save_over_plaintext_leaves_no_plaintext_chunk`.
+pub(crate) fn skip_minified_content(op: &str, path: &Path, content: &str) -> bool {
+    // #14864: sops content goes to the caller's sops purge, never the skip.
+    if crate::core::sops::is_sops_encrypted(content) {
+        return false;
+    }
+    let skip = should_skip_content(path, content);
+    if skip {
+        tracing::debug!("{op}: skipping minified content in {}", path.display());
+    }
+    skip
+}
+
 /// Helper: return `true` when `stem` ends with `-<8+ alnum chars>`, which is
 /// the naming convention used by Vite, webpack, and Rollup for hashed bundles
 /// (e.g. `index-ahKOasfG`, `vendor-1a2b3c4d5e6f7a8b`).

@@ -10,6 +10,10 @@
 //! text.
 //! Test: this file IS the test.
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 use std::process::Command;
 
 /// Absolute path to the freshly built binary (Cargo sets this for integration

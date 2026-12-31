@@ -12,8 +12,14 @@ if (!globalThis.TrustyTiming && typeof importScripts === "function") importScrip
 // #14102: extra request headers (page_headers), and what a capture hides of them; both before netcapture.js.
 if (!globalThis.TrustyHeaderMasks && typeof importScripts === "function") importScripts("header_masks.js");
 if (!globalThis.TrustyHeaders && typeof importScripts === "function") importScripts("headers.js");
-// #13580: the network capture (page_capture_network), under its own guard.
+// #14546, #11213: the checked reload of the network capture and the console read, before both.
+if (!globalThis.TrustyReloadGate && typeof importScripts === "function") importScripts("reload_gate.js");
+// #13580: the secret shapes masked in text, before netcapture.js; then the network capture (page_capture_network).
+if (!globalThis.TrustySecretText && typeof importScripts === "function") importScripts("secret_text.js");
 if (!globalThis.TrustyNetCapture && typeof importScripts === "function") importScripts("netcapture.js");
+// #11213: the console read (page_console_read) and its text rules, which need netcapture.js.
+if (!globalThis.TrustyConsoleText && typeof importScripts === "function") importScripts("console_text.js");
+if (!globalThis.TrustyConsoleRead && typeof importScripts === "function") importScripts("console_read.js");
 // #14053: the rich-text range replacement (page_replace_text), under its own guard.
 if (!globalThis.TrustyPageText && typeof importScripts === "function") importScripts("pages_text.js");
 // #12983: the user's Cancel on a tab, under its own guard.
@@ -851,6 +857,7 @@ TrustyPages.commands = deps => {
   const UNMARKED = ["page_tab","page_downloads","page_close_tab","page_timing","page_capture_fetch"];
   // #13580: the capture ops exist where netcapture.js is loaded (the worker always loads it).
   const netcap = globalThis.TrustyNetCapture;
+  const consoles = globalThis.TrustyConsoleRead; // #11213: absent in some unit tests.
   const cancels = globalThis.TrustyCancel;
   // #12983: the Cancel watch (cancel.js `start`) of each command under way.
   const stops = new WeakMap();
@@ -910,6 +917,8 @@ TrustyPages.commands = deps => {
     grant_end:{reason:v => REASONS.includes(v), last:v => typeof v === "boolean"},
     ...(netcap ? {page_capture_network:{tab, document:doc, ...netcap.spec}, page_capture_fetch:{tab, ...netcap.fetchSpec}}
       : {}), // #13580: settings as data only.
+    // #11213: settings as data only; the stop is the broker's, when the reading agent has gone.
+    ...(consoles ? {page_console_read:{tab, document:doc, ...consoles.spec}, page_console_stop:{tab}} : {}),
     ...(headers ? {page_headers:{tab, ...headers.spec}} : {}), // #14102
   };
   const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
@@ -1933,6 +1942,8 @@ TrustyPages.commands = deps => {
         headers:TrustyEmulation.headers, bypass:TrustyEmulation.bypass}); // #13580, #14102
     },
     page_capture_fetch:req => netcap.fetch(req), // #13580
+    page_console_read:req => consoles.read(req, {probe, granted, claim:TrustyEmulation.claim,
+      stopped:() => stopOf(req).stopped, headers:TrustyEmulation.headers, bypass:TrustyEmulation.bypass}), // #11213
     // #11293: focus changes browser-wide state, so a tab grant may not switch even to its own tab.
     async page_switch(req, row) {
       if (row.scope === "tab") throw refuse("OutOfScope", {tab:req.tab});
@@ -1960,16 +1971,26 @@ TrustyPages.commands = deps => {
         typeof req.email !== "string" || typeof req.grant !== "string" || !req.grant ||
         !Object.entries(spec).every(([k, ok]) => ok(req[k]))) throw refuse("InvalidRequest");
     if (!("tab" in spec) || req.op === "tab_mark") return served(req, spec, live);
+    if (req.op === "page_console_stop") return consoleStop(req);
     const stop = cancels.start(req.tab);
     stops.set(req, stop);
+    if (req.op === "page_console_read") consoles.begin(req); // #11213: a stop finds it from here on.
     try {
       return await (req.op === "page_headers" ? headered(req, live, stop) : Promise.race([served(req, spec, live), stop.over]));
     } finally {
       stop.end();
+      if (req.op === "page_console_read") consoles.end(req);
       // #12983: a banner it drew after the end took the others goes, unless another command in the tab needs its
       //   button; then the last command that no longer stands takes it.
       if (fallen(req, live) && !cancels.busy(req.tab)) marks.clear?.(req.tab, req.grant).catch(() => {});
     }
+  }
+  // #11213: the stop comes before every wait and check of a tab op, since it only ends the grant's own read.
+  async function consoleStop(req) {
+    if (await deps.identity() !== req.email) throw refuse("ProfileMismatch");
+    const stopped = consoles.cancelRead(req.grant, req.tab);
+    await headers?.free(req.tab); // #14102 N1: the answer follows the rule of every op on a held-back tab.
+    return {id:req.id, ok:true, email:req.email, result:{stopped}, tab:req.tab};
   }
   // #14102: takes its tab's queue before any wait, needs no row for a clear, and draws nothing into the page.
   async function headered(req, live, stop) {
@@ -1990,6 +2011,7 @@ TrustyPages.commands = deps => {
       const gone = headers?.ended(req.grant); // #14102: first, so no set of the grant installs from here on.
       // #13580, #12983: its capture and any buffer it left end too, before any wait below, which would hold the tab.
       const captured = netcap?.cancelGrant(req.grant);
+      consoles?.cancelGrant(req.grant); // #11213
       // grant_end refuses only a malformed frame or another account; an unknown grant is already ended.
       try { await deps.ended(req.grant, req.last); } catch { /* The next acknowledgement prunes the row. */ }
       // #11371, #13486: the grant's emulation is reset and its observation, if any, ends.
@@ -2014,7 +2036,7 @@ TrustyPages.commands = deps => {
       await headers?.free(req.tab); // #14102 N1: no op on a tab an earlier set may still reach.
       await TrustyEmulation.guard(req); // #11371: another grant never sees this tab emulated.
       // #12983: the tab the agent acts on shows the banner but keeps its own group (AC3); this never fails the op.
-      const extra = req.op === "page_capture_network" ? req.window_ms : 0;
+      const extra = ["page_capture_network", "page_console_read"].includes(req.op) ? req.window_ms : 0;
       if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant, {extra});
       stopOf(req).check(); // #12983: the user can press Cancel as soon as the banner shows.
     }

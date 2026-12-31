@@ -291,6 +291,8 @@ extension ChatAPI {
             }
         }
         if kind == "stale_revision" { return "These settings changed. Reload them before saving." }
+        // #14672: the memory browser names each console failure kind.
+        if path.count > 1, path[1] == "memory" { return memoryIssue(kind: kind, status: status) }
         guard path.last == "profile" || path.last == "sign-ins" else { return nil }
         if kind == "not_found" {
             return path.last == "profile" ? "Your Trusty profile hasn’t been set up yet." : "Trusty couldn’t find the selected assistant’s account settings."

@@ -84,13 +84,28 @@ final class SessionGate {
     private(set) var session: NativeSession?
     /// #13703: unsent words and files outlive a lock. Memory only.
     private(set) var draftBox = DraftBox()
+    /// #14631: with the drafts, so that Send after a lock still waits for words that a model is making.
+    private(set) var dictations = ThreadDictations()
+    /// #14631: nil in a build without a model.
+    let modelMemory: ModelMemory?
     /// The enrolled public key that `draftBox` and the conversation cache belong to.
     private var draftOwner: String?
     private let clock: SignInClock
     private let record: SignInRecord
 
-    init(clock: SignInClock = .live, record: SignInRecord? = nil) {
+    /// What a relaunch would lose, also behind a lock (#13703).
+    var unsentWork: String? {
+        if dictations.busy { return "Finish your dictation before relaunching." } // #14631
+        if draftBox.importing || draftBox.drafts.values.contains(where: { !$0.isEmpty })
+            || draftBox.attachments.values.contains(where: { !$0.isEmpty }) {
+            return "Send or clear your drafts before relaunching."
+        }
+        return nil
+    }
+
+    init(clock: SignInClock = .live, record: SignInRecord? = nil, model: (any SpeechModel)? = SpeechModels.builtIn) {
         self.clock = clock
+        modelMemory = model.map { ModelMemory($0) }
         self.record = record ?? SignInRecord(clock: clock)
     }
 
@@ -101,6 +116,7 @@ final class SessionGate {
     func start(_ session: NativeSession, owner: String?) {
         if owner == nil || draftOwner != owner {
             draftBox = DraftBox()
+            dictations = ThreadDictations()
             draftOwner = owner
         }
         self.session = session
@@ -110,6 +126,11 @@ final class SessionGate {
         }
         store = ChatStore(api: ChatAPI(session: session), cache: owner.map { ConversationCache(identity: $0) }, draftBox: draftBox)
     }
+
+    /// Every few seconds, also behind a lock: gives the memory of an unused speech model back.
+    /// Test: `testTheGateReleasesTheModelOnlyWhenNoConversationDictates`.
+    func checkModel() { modelMemory?.check(busy: dictations.busy, active: NSApplication.shared.isActive) }
+    func appIsActive() { modelMemory?.prepare() }
 
     /// A timer calls it from the start on, so an idle window also locks; every signature checks on its own.
     /// While locked, it deletes saved conversations whose sign-in is too old.
@@ -183,19 +204,14 @@ struct SessionView: View {
         if let store = gate.store, store.creating || !store.busy.isEmpty {
             return "Wait for active requests to finish before relaunching."
         }
-        // #13703: drafts held behind a lock are also lost by a relaunch.
-        if gate.draftBox.importing || gate.draftBox.drafts.values.contains(where: { !$0.isEmpty })
-            || gate.draftBox.attachments.values.contains(where: { !$0.isEmpty }) {
-            return "Send or clear your drafts before relaunching."
-        }
-        return nil
+        return gate.unsentWork
     }
 
     var body: some View {
         Group {
             if let store = gate.store {
                 WorkspaceShell(store: store, lock: { gate.lock() }, editingCanvas: { editingCanvas = $0 }) { openSettings, _ in
-                    DesktopView(store: store, openSettings: openSettings)
+                    DesktopView(store: store, openSettings: openSettings, dictations: gate.dictations)
                 }
             } else {
                 VStack(spacing: 16) {
@@ -232,11 +248,13 @@ struct SessionView: View {
             while !Task.isCancelled {
                 update.check()
                 gate.checkExpiry()
+                gate.checkModel()
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
         }
         .task { await gate.unlock() }
         .onDisappear { gate.lock() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in gate.appIsActive() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in gate.lock() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in gate.lock() }
         .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsLocked"))) { _ in gate.lock() }

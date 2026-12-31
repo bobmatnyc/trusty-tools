@@ -44,6 +44,7 @@ for arg in "$@"; do
 done
 [[ -n "$ROOT" ]] || ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$(cd "$ROOT" && pwd)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 
 # Known-missing watches another open PR removes. Row: `<build.rs>|<path>|<why>`.
 # A row that no longer matches anything only warns, so the PR that fixes the

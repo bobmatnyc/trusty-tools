@@ -20,7 +20,7 @@ use trusty_common::palace_alias::{
 
 use super::{MemoryPolicy, resolve_at, state_path};
 use crate::ask::memory_read::{
-    MEMORY_SERVER, MEMORY_UNAVAILABLE, NO_MEMORIES_YET, READ_FAILED, checked_palace_in,
+    MEMORY_SERVER, MEMORY_UNAVAILABLE, NO_MEMORIES_YET, OwnPalace, READ_FAILED, checked_palace_in,
     own_palace_in, wrap,
 };
 use crate::ask::memory_write::write_palace_in;
@@ -142,8 +142,12 @@ impl Two {
         let read = own_palace_in(&self.dirs, &self.a);
         let (own, _) =
             own_palace_for(&self.a, None, &read_memory_config(&self.a)).expect("own palace");
-        let own = own.trim().to_string();
-        let write = write_palace_in(&self.dirs, &self.a, Ok(own));
+        let name = own.trim().to_string();
+        // #13892: the id the first check reached, else the name itself.
+        let reached = checked_palace_in(&self.dirs, &self.a).map(|own| own.reached);
+        let reached = reached.unwrap_or_else(|_| name.clone());
+        let own = OwnPalace { name, reached };
+        let write = write_palace_in(&self.dirs, &self.a, Ok(own)).map(|own| own.name);
         let policy = resolve_at(&self.dirs, self.root.clone(), "home-a", None)
             .map(|policy| policy.namespace)
             .map_err(|e| e.to_string());
@@ -488,6 +492,106 @@ fn the_aliases_are_those_of_the_daemon_the_reads_dial() {
     configure(&two.a, "a-notes");
     configure(&two.b, "b-notes");
     two.assert_refused("also bound to home-b", "another daemon's alias");
+}
+
+/// Run the test `test` in a child whose reads dial `daemon`; whether this is
+/// that child. A parent that serves `daemon` must run on more than one thread.
+fn in_child_of(daemon: &uds_mock::MockMemoryDaemon, test: &str) -> bool {
+    let socket = daemon.socket().to_str().expect("utf-8 path");
+    in_child(test, &[("TRUSTY_MEMORY_SOCKET", socket)])
+}
+
+/// A daemon that answers `memory.config` with `config`, or lacks it.
+async fn configured_daemon(config: Option<Value>) -> uds_mock::MockMemoryDaemon {
+    uds_mock::spawn(move |method: &str, _: Value| {
+        let config = config.clone().filter(|_| method == "memory.config");
+        let missing = uds_mock::RpcError::method_not_found(method, &[]);
+        Box::pin(async move { config.ok_or(missing) })
+    })
+    .await
+}
+
+/// `home-a` bound to `a-notes`, `home-b` to `b-notes`.
+fn two_notes() -> Two {
+    let two = Two::new();
+    configure(&two.a, "a-notes");
+    configure(&two.b, "b-notes");
+    two
+}
+
+/// Why: #13892 — the folder beside the socket holds no alias, but the one the
+/// daemon serves makes `a-notes` an alias of the other assistant's palace.
+/// Every caller and the settings check refuse it.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sharing_check_uses_the_folder_the_daemon_names() {
+    let served = tempfile::tempdir().expect("tempdir");
+    create_palace(served.path(), "b-notes");
+    alias(served.path(), "a-notes", "b-notes");
+    let daemon = configured_daemon(Some(json!({ "data_root": served.path() }))).await;
+    if !in_child_of(
+        &daemon,
+        "the_sharing_check_uses_the_folder_the_daemon_names",
+    ) {
+        return;
+    }
+    let two = two_notes();
+    let err = crate::settings::memory::own_palace(&two.dirs, &two.a).expect_err("refused");
+    assert_eq!(err.kind(), Some("palace_refused"), "{err}");
+    two.assert_refused("also bound to home-b", "the served folder's alias");
+}
+
+/// Why: #13892 — a daemon that does not say which folder it serves, as an
+/// older one, leaves the alias unknown, so every caller refuses.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_that_names_no_folder_refuses() {
+    for config in [
+        None,
+        Some(json!({ "model": "m" })),
+        Some(json!({ "data_root": "" })),
+        Some(json!({ "data_root": "palaces" })),
+        Some(json!({ "data_root": "/nonexistent/palaces" })),
+    ] {
+        let daemon = configured_daemon(config).await;
+        if !in_child_of(&daemon, "a_daemon_that_names_no_folder_refuses") {
+            continue;
+        }
+        let two = two_notes();
+        let err = crate::settings::memory::own_palace(&two.dirs, &two.a).expect_err("refused");
+        assert_eq!(err.kind(), Some("unavailable"), "{err}");
+        two.assert_refused("Cannot tell which palace", "no folder named");
+        return;
+    }
+}
+
+/// Why: #13892 — the write check runs after the read check; when the name
+/// reaches another id by then, no write tool holds a palace.
+/// Test: itself.
+#[test]
+fn a_name_that_moved_since_the_first_check_gets_no_memory_write() {
+    if !in_child(
+        "a_name_that_moved_since_the_first_check_gets_no_memory_write",
+        &[],
+    ) {
+        return;
+    }
+    let registry = default_palace_registry_dir().expect("registry dir");
+    for palace in ["a-real", "a-other"] {
+        create_palace(&registry, palace);
+    }
+    alias(&registry, "a-notes", "a-real");
+    let two = two_notes();
+    let checked = checked_palace_in(&two.dirs, &two.a).expect("checked");
+    assert_eq!(checked.reached, "a-real");
+    let same = write_palace_in(&two.dirs, &two.a, Ok(checked.clone()));
+    assert_eq!(same.as_ref(), Ok(&checked), "control");
+    let moved = OwnPalace {
+        reached: "a-other".into(),
+        ..checked
+    };
+    let refused = write_palace_in(&two.dirs, &two.a, Ok(moved)).expect_err("refused");
+    assert!(refused.contains("changed while"), "{refused}");
 }
 
 /// Control: the daemon reads an unparseable alias file as no aliases, so no

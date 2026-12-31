@@ -72,7 +72,7 @@ pub const STD_V1_GLOBS: &[&str] = &[
 ];
 
 /// Extensions of the `docs` class (design section 2).
-const DOC_EXTENSIONS: &[&str] = &["md", "mdx", "rst", "adoc", "txt"];
+pub(crate) const DOC_EXTENSIONS: &[&str] = &["md", "mdx", "rst", "adoc", "txt"];
 
 /// The class of a path inside an index.
 ///

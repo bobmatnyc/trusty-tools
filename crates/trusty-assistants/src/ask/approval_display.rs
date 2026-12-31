@@ -8,6 +8,8 @@
 use serde_json::Value;
 
 use super::PendingAction;
+use crate::ask::mail::SEND_MAIL_KIND;
+use crate::handoff::approval_gate::needs_escape;
 
 /// Prefix of every display line that carries part of a multi-line value.
 const VALUE_LINE: &str = "| ";
@@ -21,21 +23,31 @@ fn is_break(c: char) -> bool {
 }
 
 /// Whether `c` is shown as an escape: a control character (tab and LF are
-/// handled by the caller), a line or paragraph separator, a bidi control or a
-/// zero-width character, each of which a terminal can act on unseen.
+/// handled by the caller), a line or paragraph separator, or a character that
+/// renders as nothing, which could carry text the owner never sees.
+///
+/// What: every character the handoff prompt escapes ([`needs_escape`]), and
+/// the format marks, fillers and blanks it does not list. An emoji's variation
+/// selector is one of them: the emoji stays, and `\u{fe0f}` follows it.
+/// Test: `super::tests::a_character_that_renders_as_nothing_is_shown_as_an_escape`.
 fn is_hidden(c: char) -> bool {
-    c.is_control()
+    // #13600: one list for both prompts, so neither lags behind the other.
+    needs_escape(c)
         || matches!(
             c,
-            '\u{061C}'
-                | '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{FEFF}'
-                | '\u{2028}'
-                | '\u{2029}'
+            '\u{070F}' | '\u{2800}' | '\u{13430}'..='\u{1343F}' | '\u{16FE4}' | '\u{1D159}'
         )
+}
+
+/// `text`, which holds no line break, with each [`is_hidden`] character as an
+/// escape, for a line of the reply outside the pending block (#13600).
+/// Test: `crate::ask::tests::memory_source_tests::a_hidden_character_is_shown_in_each_question_of_a_change`.
+pub(crate) fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, c) in text.char_indices() {
+        push_char(&mut out, c, &text[i + c.len_utf8()..]);
+    }
+    out
 }
 
 /// Append `c`, which `rest` follows, under the escape rule in the module doc.
@@ -112,6 +124,7 @@ const HEADER_FIELDS: [&str; 4] = ["to", "cc", "bcc", "subject"];
 /// `super::tests::a_literal_backslash_u_in_a_value_is_told_apart_from_an_escape`,
 /// `super::tests::control_characters_in_nested_json_the_header_and_a_key_are_escaped`,
 /// `crate::ask::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
+/// #13321: a mail's text length is shown on a `length` line above its body.
 pub(super) fn render(kind: &str, account: &str, payload: &Value) -> String {
     // #12453: a value's lines are prefixed so none can read as a field line.
     let mut out = String::new();
@@ -124,6 +137,10 @@ pub(super) fn render(kind: &str, account: &str, payload: &Value) -> String {
             let mut fields: Vec<(&String, &Value)> = map.iter().collect();
             fields.sort_by_key(|(key, _)| rank(key).unwrap_or(HEADER_FIELDS.len()));
             for (key, value) in fields {
+                // #13321: a chat yes opens no prompt, so the question names the length.
+                if let (SEND_MAIL_KIND, "body", Value::String(body)) = (kind, key.as_str(), value) {
+                    push_field(&mut out, "length", &text_length(body));
+                }
                 match value {
                     Value::String(s) => push_field(&mut out, key, s),
                     other => push_field(&mut out, key, &other.to_string()),
@@ -133,6 +150,17 @@ pub(super) fn render(kind: &str, account: &str, payload: &Value) -> String {
         other => push_field(&mut out, "payload", &other.to_string()),
     }
     out
+}
+
+/// The length of a mail's text as the Touch ID dialog states it (#13321):
+/// `text of <n> characters`, counted in characters, or `no text`.
+/// Test: `crate::ask::tests::chat_yes_tests::the_mail_question_names_recipient_subject_and_length`.
+fn text_length(body: &str) -> String {
+    match body.chars().count() {
+        0 => "no text".to_string(),
+        1 => "text of 1 character".to_string(),
+        n => format!("text of {n} characters"),
+    }
 }
 
 /// The engine's pending-action block: a constant header naming the id, then

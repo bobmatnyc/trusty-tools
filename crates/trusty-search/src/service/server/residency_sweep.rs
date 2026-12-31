@@ -19,6 +19,7 @@ use std::time::Instant;
 use super::residency_pins::grace_expired;
 use super::state::SearchAppState;
 use crate::core::registry::IndexId;
+use crate::service::lazy_loader::ColdReason;
 use crate::service::persistence::PersistedIndex;
 use crate::service::persistence_timestamps::warmboot_sort_key;
 use crate::service::reindex::ReindexStatus;
@@ -163,6 +164,8 @@ async fn run_residency_sweep_tick_at(
         .into_iter()
         .partition(|e| grace_candidate(state, e, &pinned, now, now_unix));
     let grace_parks = to_park.len();
+    // #14256: the refusal names the rule that parked each index.
+    let grace_ids: HashSet<String> = to_park.iter().map(|e| e.id.clone()).collect();
     to_park.extend(crate::service::lazy_loader::ids_to_park(rest, cap, &pinned));
     // #9027: a warm-all pin keeps the index resident for its window, even past
     // the cap; the warm's own RSS ceiling bounds what that can cost.
@@ -184,6 +187,11 @@ async fn run_residency_sweep_tick_at(
             continue;
         }
 
+        let reason = if grace_ids.contains(&id.0) {
+            ColdReason::ActiveSetGrace
+        } else {
+            ColdReason::ResidentCap
+        };
         // #6957: the same read, re-run inside the park immediately before the
         // registry detach — after `persist_before_park`'s disk write, which is
         // the window the early check above cannot cover.
@@ -192,6 +200,7 @@ async fn run_residency_sweep_tick_at(
             &state.registry,
             &state.cold_store,
             entry,
+            reason,
             || reindex_running(state, &id),
             || hook(&id),
         )

@@ -61,8 +61,11 @@ use crate::core::registry::IndexId;
 use crate::core::CodeIndexer;
 use crate::service::deletion_proof::{for_key, Presence};
 use crate::service::indexed_files::IndexedFiles;
+// #13888: parks a test inside the rescan windows below.
+#[cfg(test)]
+use crate::service::reindex::detach_hook;
 pub(crate) use crate::service::rescan_retry::RescanGate;
-use crate::service::walker::walk_source_files;
+use crate::service::walker::{skip_minified_content, walk_source_files};
 // #7434: the reconcile keys and resolves through the index's root table.
 use crate::service::watch_roots::WatchedRoot;
 use crate::service::watcher::WatchEvent;
@@ -478,7 +481,10 @@ async fn reconcile_listed<P>(
             }
             // #12159: a dropped-event rescan is the watcher too; a file new
             // to the index passes the same budget gate a live save does.
-            if !crate::service::watch_budget::admit(index_id, roots, indexer, abs, &rel).await {
+            // #14864: minified content is skipped, as the full reindex skips it.
+            if skip_minified_content("rescan reconcile", abs, &content)
+                || !crate::service::watch_budget::admit(index_id, roots, indexer, abs, &rel).await
+            {
                 live.insert(key);
                 continue;
             }
@@ -512,6 +518,8 @@ async fn reconcile_listed<P>(
                 return Err(index_err(source));
             }
         };
+        #[cfg(test)]
+        detach_hook::at(&index_id.0, detach_hook::Window::RescanCommit).await;
         // #12315: the ids the batch committed (windows), not the parse.
         let mut committed = Vec::with_capacity(recorded.len());
         for (key, rel) in recorded {
@@ -625,7 +633,8 @@ async fn track_unchanged(
 /// which costs a full pass. An index with no corpus has only the cache.
 /// Test: `rescan_reconcile_warms_the_hash_cache_from_the_corpus`,
 /// `a_single_file_write_before_the_first_rescan_keeps_the_stored_hashes_in_use`,
-/// `a_rescan_adds_nothing_to_a_resumed_reindexs_hash_cache`.
+/// `a_rescan_adds_nothing_to_a_resumed_reindexs_hash_cache`,
+/// `a_rollback_while_a_rescan_warms_the_cache_leaves_no_stale_hash`.
 async fn stored_hashes(
     index_id: &IndexId,
     indexer: &Arc<RwLock<CodeIndexer>>,
@@ -636,7 +645,10 @@ async fn stored_hashes(
             .map(|entry| (entry.key().clone(), entry.value().clone()))
             .collect();
     };
-    match tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await {
+    let loaded = tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await;
+    #[cfg(test)]
+    detach_hook::at(&index_id.0, detach_hook::Window::RescanWarm).await;
+    match loaded {
         Ok(Ok(entries)) => entries
             .into_iter()
             .map(|(path, hash)| (PathBuf::from(path), hash))

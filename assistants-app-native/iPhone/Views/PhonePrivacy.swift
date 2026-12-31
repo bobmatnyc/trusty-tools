@@ -34,12 +34,26 @@ private struct PrivacyMark: View {
 
 /// Why: iOS tells an app that the device locks about ten seconds after the lock, and suspends it before that (#13125).
 /// What: asks for the time that iOS allows after a move to the background, so the notice arrives. It also lets
-/// a running reply go on for that time.
+/// a running reply go on for that time. A device lock ends it, and none starts before the return to the app.
+/// Test: `testALockedDeviceStartsNoBackgroundTask`.
 @MainActor final class BackgroundTime {
     private var id = UIBackgroundTaskIdentifier.invalid
+    private var locked = false
+    /// For tests.
+    var running: Bool { id != .invalid }
+
+    func deviceLocked() {
+        locked = true
+        end()
+    }
+
+    func becameActive() {
+        locked = false
+        end()
+    }
 
     func begin() {
-        guard id == .invalid else { return }
+        guard id == .invalid, !locked else { return }
         id = UIApplication.shared.beginBackgroundTask(withName: "device-lock") { [weak self] in
             MainActor.assumeIsolated { self?.end() }
         }
@@ -54,12 +68,14 @@ private struct PrivacyMark: View {
 
 /// Why: the lock must come before the first picture after a return, and in every state of the app (#13125 B-3).
 /// What: covers the app from `inactive` on, checks the window at the return, and takes the cover away after the
-/// check. A device lock locks the gate. The timer is an addition; every signature checks on its own.
-/// Test: the gate calls in `SignInGateTests`; the notices themselves need a real device.
+/// check. A device lock counts as a trip to the background, and nothing is signed or sent until the return.
+/// The timer is an addition; every signature checks on its own.
+/// Test: `testCoverStandsBeforeTheLockIsHandledAndGoesAfterTheCheck` and the gate calls in `DeviceLockTests` and
+/// `SignInGateTests`; when iOS sends the notices needs a real device.
 struct SessionGuard: ViewModifier {
     let gate: PhoneGate
-    @State private var cover = PrivacyCover()
-    @State private var time = BackgroundTime()
+    @State var cover = PrivacyCover()
+    @State var time = BackgroundTime()
 
     private func notice(_ name: Notification.Name) -> NotificationCenter.Publisher { NotificationCenter.default.publisher(for: name) }
 
@@ -72,12 +88,13 @@ struct SessionGuard: ViewModifier {
                 gate.enteredBackground()
             }
             .onReceive(notice(UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                cover.show()
                 gate.deviceLocked()
-                time.end()
+                time.deviceLocked()
             }
             .onReceive(notice(UIApplication.willEnterForegroundNotification)) { _ in gate.checkExpiry() }
             .onReceive(notice(UIApplication.didBecomeActiveNotification)) { _ in
-                time.end()
+                time.becameActive()
                 gate.becameActive()
                 cover.hide()
             }
@@ -86,6 +103,23 @@ struct SessionGuard: ViewModifier {
                     await gate.tick()
                     do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 }
+            }
+    }
+}
+
+/// Why: the workspace outlives a short trip to the background and a device lock; the microphone and speech must not (#13125).
+/// What: ends both at either notice. Nothing starts them again at the return.
+/// Test: `testMicrophoneAndSpeechDoNotRestartAfterADeviceLock`.
+struct VoiceEnds: ViewModifier {
+    let voiceChat: PhoneVoiceChat
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+                voiceChat.stopListening()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                voiceChat.stopListening()
             }
     }
 }

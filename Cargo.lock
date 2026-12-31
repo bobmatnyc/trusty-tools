@@ -11882,6 +11882,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "clap",
+ "ctor",
  "dirs 5.0.1",
  "futures-util",
  "http-body-util",

@@ -87,7 +87,7 @@ struct AssetsWorkspace: View {
             if showAccount {
                 WorkspaceSettings(store: store, close: { showAccount = false })
             } else if let editingSection, let name = editingAssistant {
-                LocalAssistantPage(name: name, page: editingSection) { self.editingSection = nil }
+                LocalAssistantPage(api: store.api, name: name, page: editingSection) { self.editingSection = nil }
             } else if let filing {
                 ThreadProjectPicker(store: store, item: filing) { self.filing = nil }
             } else if creatingProject {
@@ -172,13 +172,17 @@ struct AssetsWorkspace: View {
     }
 
     private var assistantSettings: some View {
-        VStack(spacing: 0) {
-            if let name = selectedName {
-                Picker("Assistant", selection: Binding(get: { name }, set: { editingAssistant = $0 })) {
-                    ForEach(store.assistants.sorted(), id: \.self) { Text($0).tag($0) }
-                }.padding(.horizontal, 22).padding(.vertical, 12)
-            }
+        // #14672: every assistant in a list, as on iPhone, not a picker that shows only one.
+        HStack(spacing: 0) {
+            AssistantDirectoryList(state: .of(assistants: store.assistants, loaded: store.loaded, error: store.directoryError),
+                                   selected: selectedName, threads: store.threads,
+                                   select: { editingAssistant = $0 }, retry: { revision += 1 }).frame(width: 210)
+            Divider()
             ScrollView {
+                if let selectedName {
+                    Text(selectedName).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 22).padding(.vertical, 12)
+                }
                 VStack(spacing: 1) {
                     ForEach(AssistantSection.available) { section in
                         Button {
@@ -194,7 +198,7 @@ struct AssetsWorkspace: View {
                     }
                 }.background(Foundry.border).clipShape(RoundedRectangle(cornerRadius: 12))
                     .padding(.horizontal, 22).padding(.bottom, 16)
-                if selectedName == nil && store.loaded { Text("No assistant available.") }
+                    .opacity(selectedName == nil ? 0 : 1).accessibilityHidden(selectedName == nil)
             }
         }
     }
@@ -289,7 +293,8 @@ struct AssetsWorkspace: View {
                              icon: "person.crop.circle", disclosure: true)
                 }.buttonStyle(.plain).listRowBackground(Foundry.card)
             }
-        }.assetList().overlay { emptyState(items.isEmpty, loading: !store.loaded, title: "No assistants") }
+        // #14672: a failed read shows its banner, never "No assistants".
+        }.assetList().overlay { emptyState(items.isEmpty && store.directoryError == nil, loading: !store.loaded, title: "No assistants") }
     }
 
     private var projectsView: some View {

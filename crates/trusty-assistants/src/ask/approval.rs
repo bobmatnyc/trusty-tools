@@ -19,8 +19,8 @@
 //! Display rule: a display line that starts with `| ` is a line of the value
 //! of the nearest field line above it; every other line is a field line.
 //! Escape rule: a control (other than LF, tab and the CR of a CRLF), bidi or
-//! zero-width character is shown as `\u{HEX}`, a line break among them then
-//! ending the line; a value's own backslash before `u{` is shown as `\u{5c}`,
+//! zero-width character, or any other that renders as nothing (#13600), is
+//! shown as `\u{HEX}`, a line break among them then ending the line; a value's own backslash before `u{` is shown as `\u{5c}`,
 //! so every `\u{` outside a quoted key is an escape.
 //!
 //! Caller pattern (with `crate::ask::bound_account::forced_account`):
@@ -61,6 +61,7 @@ use crate::handoff::proof::ApprovalProof;
 // #12453: the display rule lives beside this file (SLOC cap).
 #[path = "approval_display.rs"]
 mod display;
+pub(crate) use display::escaped;
 pub use display::pending_block;
 use display::render;
 
@@ -72,6 +73,15 @@ pub(crate) use answer::answered_by;
 // #12975: the presence step of an owner chat grant lives beside this file.
 #[path = "approval_presence.rs"]
 pub(crate) mod presence;
+
+// The facts the presence dialog shows live beside this file (SLOC cap).
+#[path = "approval_prompt.rs"]
+pub(crate) mod prompt;
+
+// #13321: how a grant was given lives beside this file (SLOC cap).
+#[path = "approval_grant.rs"]
+pub(crate) mod grant;
+use grant::{Grant, SessionGrant};
 
 /// File name of the write-approval store inside the home's `stores/` dir.
 pub const WRITE_APPROVALS_FILE: &str = "write_approvals.jsonl";
@@ -194,8 +204,9 @@ enum WriteRecord {
         owner_turns: usize,
         /// SHA-256 of the last of those turns; `None` when there were none.
         anchor_sha256: Option<String>,
-        /// #13600: the payload itself, for a kind the engine carries out; an
-        /// older reader ignores it, and its lines have none.
+        /// #13600: the payload itself, for a kind the engine carries out and
+        /// for the facts the presence dialog shows; an older reader ignores
+        /// it, and its lines have none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         payload: Option<Value>,
     },
@@ -207,6 +218,11 @@ enum WriteRecord {
         /// typed grant, and ignored by an older reader.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proof: Option<ApprovalProof>,
+        /// #13321: an owner chat yes granted with no presence step: its
+        /// origin and the unlock evidence that reached the daemon. Absent
+        /// otherwise, and ignored by an older reader.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionGrant>,
     },
 }
 
@@ -386,9 +402,9 @@ pub fn propose(
 /// nothing; he approves the memories' text. #13600: the engine runs a yes
 /// without the model, so it needs the payload back.
 /// What: the binding is unchanged: the hash, and so [`permission`], cover
-/// `payload` alone. With `shown` the stored display is [`render`] of it under
-/// the same display and escape rules, and the line also stores `payload` for
-/// [`answered_by`]. #13600: such a proposal never cancels an action of another
+/// `payload` alone, and the line stores it for [`answered_by`] and the
+/// presence dialog. With `shown` the stored display is [`render`] of it under
+/// the same display and escape rules. #13600: such a proposal never cancels an action of another
 /// kind proposed in the same turn ([`ApprovalError::AnotherWaits`]).
 /// Test: `crate::ask::tests::memory_forget_tests::approving_the_shown_memories_deletes_exactly_those`,
 /// `crate::ask::tests::memory_change_tests::a_mail_waiting_in_the_same_turn_is_not_cancelled`.
@@ -469,7 +485,7 @@ pub(crate) fn propose_shown(
         display: display.clone(),
         owner_turns: count,
         anchor_sha256: anchor,
-        payload: shown.map(|_| payload.clone()),
+        payload: Some(payload.clone()),
     })
     .map_err(|e| store(e.to_string()))?;
     // #12453 control 5: audited once the proposal is durable.
@@ -583,13 +599,15 @@ pub fn open_at_turn(home: &Path, instance: &str, turn: &AskTurn) -> Result<bool,
 /// where the proposal's turn stood → [`Refused::ThreadChanged`]; no owner turn
 /// since → [`Refused::NotApproved`]; a first one that is not a yes for `id`
 /// ([`is_yes`]), or any owner turn after the yes → [`Refused::Interrupted`].
-/// #12975: an [`AskOrigin::ChatOwner`] turn then drops the lock, asks for
-/// presence ([`presence::seal`]), takes the lock again, runs every check
-/// again and checks the proof ([`presence::confirm`]); any failure is
-/// [`Refused::Presence`] and consumes nothing. #13600: a stored kind that is
-/// not [`presence::needed`] skips this step alone. Only then appends `consumed`
-/// (with the proof, if any) and returns [`Approved`]; a failed append is a
-/// refusal. Blocks on the lock.
+/// #13321: an [`AskOrigin::ChatOwner`] turn grants a stored kind that is not
+/// [`presence::needed`] (every PR-1 kind and a memory change) with no prompt,
+/// sealing no proof: its `consumed` line holds a [`SessionGrant`] and its
+/// audit line says `session`. #12975: for any other kind it drops the lock,
+/// asks for presence ([`presence::seal`]), takes the lock again, runs every
+/// check again and checks the proof ([`presence::confirm`]); any failure is
+/// [`Refused::Presence`] and consumes nothing. Only then appends `consumed`
+/// (with the proof or the session record, if any) and returns [`Approved`];
+/// a failed append is a refusal. Blocks on the lock.
 /// Test: `tests::a_bare_yes_after_the_draft_is_permitted_once`,
 /// `tests::yes_with_the_id_is_permitted_and_yes_with_another_id_is_not`,
 /// `tests::another_owner_turn_before_the_yes_is_refused`,
@@ -607,9 +625,11 @@ pub fn open_at_turn(home: &Path, instance: &str, turn: &AskTurn) -> Result<bool,
 /// `tests::a_typed_yes_from_the_window_grants`,
 /// `crate::ask::tests::window_yes_tests::a_typed_yes_as_the_window_sends_it_grants`,
 /// `tests::a_yes_carrying_another_window_key_grants_nothing`,
-/// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_yes_with_touch_id_approves_once`,
+/// `crate::ask::tests::chat_owner_presence_tests::a_consumed_id_cannot_be_granted_again`,
 /// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_yes_to_a_memory_change_grants_once_with_no_prompt`,
-/// `crate::ask::tests::chat_owner_presence_tests::a_yes_during_the_prompt_is_refused_after_the_relock`.
+/// `crate::ask::tests::chat_owner_presence_tests::a_yes_during_the_prompt_is_refused_after_the_relock`,
+/// `crate::ask::tests::chat_yes_tests::a_chat_yes_grants_each_kind_once_with_no_prompt`,
+/// `crate::ask::tests::chat_yes_tests::an_unreadable_store_refuses_a_chat_yes_and_uses_nothing_up`.
 pub fn permission(
     ctx: &ApprovalCtx,
     kind: &str,
@@ -627,20 +647,22 @@ pub fn permission(
     let store = |reason| Refused::Store { reason };
     let mut log = open_store(&ctx.home).map_err(store)?;
     let entry = grantable(ctx, &log, kind, &id, payload)?;
-    // #12975: an owner chat grant also needs the owner at this Mac; #13600: by the stored kind.
+    // #12975: by the stored kind (#13600), an owner chat grant needs the owner at this Mac.
     let chat_owner = ctx.turn.origin() == Some(AskOrigin::ChatOwner);
-    let proof = if chat_owner && presence::needed(&entry.kind) {
+    let grant = if chat_owner && presence::needed(&entry.kind) {
         // Never hold the store lock across a prompt that can last 120 s.
         drop(log);
         let sealed = presence::seal(ctx, &id, &entry)?;
         log = open_store(&ctx.home).map_err(store)?;
         let again = grantable(ctx, &log, kind, &id, payload)?;
         presence::confirm(ctx, &id, &again, &sealed)?;
-        Some(sealed)
+        Grant::TouchId(Box::new(sealed))
     } else {
-        None
+        // #13321: the owner's chat yes is enough; it seals no proof.
+        Grant::without_presence(chat_owner)
     };
-    let via = if proof.is_some() { "touch_id" } else { "typed" };
+    let via = grant.via();
+    let (proof, session) = grant.into_fields();
     let approved = Approved {
         id: id.clone(),
         kind: entry.kind.clone(),
@@ -651,6 +673,7 @@ pub fn permission(
         id,
         at: now(),
         proof,
+        session,
     })
     .map_err(|e| store(e.to_string()))?;
     // #12453 control 5: audited once the grant is consumed.

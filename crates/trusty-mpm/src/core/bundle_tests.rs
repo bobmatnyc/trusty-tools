@@ -23,6 +23,10 @@ mod fix_bar_criterion;
 #[path = "bundle_data_design_tests.rs"]
 mod data_design;
 
+// #14830: the rust-review skill and the two reviewer agents' pointer line.
+#[path = "bundle_rust_review_tests.rs"]
+mod rust_review;
+
 // Owner ruling 2026-11-16: the issue-cluster rule in the PM prompt and version-control.
 #[path = "bundle_issue_cluster_tests.rs"]
 mod issue_cluster;

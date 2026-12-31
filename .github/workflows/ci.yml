@@ -132,24 +132,19 @@ on:
   push:
     branches: [main]
   pull_request:
-    # EXPLICIT activity types (#4179). Without a `types:` key GitHub uses the
-    # default set — opened, synchronize, reopened — and RETARGETING a pull
-    # request fires none of them: a base change is delivered as `edited` with
-    # `changes.base`. A stacked PR opened against another feature branch is
-    # therefore filtered out by `branches: [main]` while it is stacked, and
-    # then never re-triggered when it is retargeted to main. PR #3838 merged
-    # with `statusCheckRollup: []` — zero check runs, ever — exactly this way.
-    #
-    # `edited` also fires on title/body edits. Left alone that is worse than a
-    # duplicate run: the PR concurrency group is the same for `edited` and
-    # `synchronize`, so an edit mid-flight would CANCEL the running checks and
-    # restart from zero — up to ~16 min of `Test` discarded, and under repeated
-    # description edits (routine here, agents rewrite PR bodies) the checks
-    # could be kept from ever settling. The `cancel-in-progress` expression
-    # below excludes `edited` for exactly that reason, so an edit-triggered run
-    # leaves the in-flight one alone instead of killing it.
+    # EXPLICIT activity types (#4179). #14750: no `edited`. GitHub sends a
+    # title edit, a body edit and a base change all as `edited`, with no
+    # trigger filter to tell them apart, so `edited` here started a run on
+    # every text edit. A full run duplicated the verdict; an all-skipped run
+    # became the newest CI run at the head and left the PR BLOCKED. A base
+    # change (a stacked PR retargeted to main, PR #3838) therefore starts no
+    # run here. With `branches: [main]` no `CI gate` from another base exists.
+    # A retargeted PR with no CI run against main misses that required context
+    # and stays BLOCKED until a close/reopen or a push runs CI; one whose
+    # earlier run was against main keeps those results. ci-base-change.yml
+    # warns; scripts/ci-gate-selftest.sh pins the invariant.
     # #10465: no `ready_for_review` — a draft's own run already reports every required context, so a ready flip only re-ran the full workflow on the same SHA.
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     branches: [main]
   # Merge queue (owner ruling Dpu). Every required context must also report,
   # under the same name, on the queue commit. On this event the diff base is
@@ -188,14 +183,10 @@ on:
 # share `ci-refs/heads/main`, and GitHub cancels the pending run of a group when
 # a third arrives, so a release dispatch could cancel a waiting nightly.
 #
-# `edited` is excluded from cancel-in-progress: a title/body edit shares the PR
-# group with the real run, so cancelling on it would discard up to ~16 min of
-# in-flight `Test`. Excluded, the edit-triggered run leaves the running one
-# alone and it still reaches a conclusion. Costs an extra run per description
-# edit; throws away no completed work. Observed on this PR: two body edits
-# produced two extra runs and the in-flight run completed `success` regardless.
+# `edited`: #14750 removed it from the triggers, so its cancel-in-progress
+# exclusion is inert, kept for the same per-file assertion as the one below.
 #
-# `ready_for_review` is excluded for the same reason (#9189). A push followed by
+# `ready_for_review` is excluded from cancel-in-progress (#9189). A push followed by
 # `gh pr ready` fires `synchronize` then `ready_for_review` on one SHA, in one
 # group; cancelling on the second killed the first, and its cancelled checks
 # stayed in the PR rollup (PRs #9177, #9183). Excluded, the ready run queues
@@ -207,11 +198,8 @@ on:
 # `ready_for_review`, so the clause is inert here; it stays because that
 # per-file assertion covers ci.yml too and it changes no other event.
 #
-# That extra run has to be a REAL one. Uncancelled, it shares every context
-# name with the run it coexists with, and GitHub surfaces only the
-# later-completing check-run per name — so anything that lets the edit-run
-# report without testing rewrites the PR's visible verdict. Do not reintroduce
-# a skip keyed on `github.event.action` in the `changes` job below; see #5407.
+# Do not reintroduce a skip keyed on `github.event.action` in the `changes`
+# job below; a run that executes must classify from the diff (#5407).
 concurrency:
   group: ci-${{ github.event_name == 'push' && github.sha || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && github.event.action != 'ready_for_review' }}
@@ -347,6 +335,11 @@ jobs:
       - name: Contract-gate target selftest (#9539)
         run: bash scripts/contract_target_selftest.sh
 
+      # The contract gate's fail-closed arms and its nightly pin, which
+      # pre-publish.yml reads. Fixtures and stub rustup/cargo; no toolchain.
+      - name: Contract-gate selftest
+        run: bash scripts/check_contracts_selftest.sh
+
       # #9121: the live-check sandbox launcher must forward no inherited
       # variable. Its selftest drives a stub `tm`, so it needs no build.
       - name: Sandbox-daemon launcher selftest (#9121)
@@ -452,6 +445,11 @@ jobs:
           bash scripts/perf_weekly_memory_selftest.sh
           bash scripts/perf_sampler_selftest.sh
 
+      # #14231: the Memory and Search health checks; canned replies and a fake
+      # socket, no daemon, no build. Same job, same reason as the step above.
+      - name: Perf health-check tests (#14231)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_perf_health_checks.py'
+
       # #8378: the relevance detector and the `CI gate` verdict decide which
       # required contexts do work and which skips are legitimate, so their
       # fixtures — and the table-equals-needs wiring check — run first.
@@ -497,8 +495,7 @@ jobs:
       # compiled anything (live pair on PR #5403: runs 31459286344 and
       # 31459288334). Classifying from the diff is what makes the answer true;
       # the base ref refreshed above is available on every pull_request
-      # activity type, `edited` included, so there is nothing extra to resolve.
-      # The cost is one honest re-run of the suite per body edit on a code PR.
+      # activity type, so there is nothing extra to resolve.
       - name: Classify changed paths
         id: detect
         run: |
@@ -2949,6 +2946,11 @@ jobs:
 
       - name: Preflight CHECK 8 decision self-test
         run: bash scripts/preflight-check8-selftest.sh
+
+      # #14243: the release and content workflows stop without green evidence at
+      # the exact commit. Fixtures and workflow wiring; no network.
+      - name: Release evidence self-test (#14243)
+        run: bash scripts/check-release-evidence-selftest.sh
 
       - name: Preflight CHECK 2 identity self-test (#10587)
         run: bash scripts/preflight-check2-selftest.sh

@@ -14,6 +14,7 @@ Test: this file.
 # #14140: concurrent-run isolation tests.
 
 import http.client
+import itertools
 import io
 import json
 import os
@@ -74,6 +75,11 @@ class ConcurrentRunsTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.signers = [self.signer(i) for i in range(N)]
+        # #14626: these signers are threads of this process. Each start records a process that is gone, which gets no signal.
+        olds = itertools.count(1000)
+        known = mock.patch.object(cli, "identify", lambda state: {"pid": os.getpid(), "started": f"{next(olds)}-01-01T00:00:00Z", "why": None})
+        known.start()
+        self.addCleanup(known.stop)
 
     # -- fixtures ------------------------------------------------------------
     def signer(self, i):
@@ -259,7 +265,8 @@ class ConcurrentRunsTest(unittest.TestCase):
                         self.assertEqual(stops.end_run(agent, step.split()[1], "test")["cleanup"], "clean")
                     else:
                         rc = cli.main([step.split()[1], ids[target]])
-                        self.assertEqual(rc, 0, sink.getvalue()[-2000:])
+                        self.assertEqual(rc, 1, sink.getvalue()[-2000:])        # #14479: the task's work is lost
+                        self.assertEqual(rd.load()["cleanup"]["result"], "clean")
                 self.assert_only(ids, target, step, mark)
                 for i in range(N):
                     if i != target:

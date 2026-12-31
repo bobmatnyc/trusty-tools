@@ -99,10 +99,7 @@ private struct PhoneWorkspace: View {
             PhoneChat(store: store, assets: assets, settings: settings, picture: gate.picture, voiceChat: voiceChat)
         }
         .modifier(ShortcutDelivery(runner: shortcuts, store: store))
-        // #13125: the workspace now outlives a short trip to the background, the microphone does not.
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            voiceChat.stopListening()
-        }
+        .modifier(VoiceEnds(voiceChat: voiceChat))
     }
 }
 

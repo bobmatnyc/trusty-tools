@@ -11,7 +11,9 @@
 //! (`track_events.record`: schema ensured, `INSERT OR IGNORE`, through the
 //! system `sqlite3` as `commit_hooks::tasks_db` does). No binary and no
 //! poller job constructs a `ShadowRoot`; `shadow_writers_are_unreachable_from_entry_points`
-//! keeps it that way.
+//! keeps it that way. The one exception is the dashboard token ledger's
+//! own state, which the console reaches through
+//! [`super::token_store::dashboard_state_path`].
 //! Test: `record_writes_only_under_the_shadow_dir`,
 //! `shadow_writers_are_unreachable_from_entry_points`,
 //! `shadow_root_count_covers_every_track_file`.
@@ -54,6 +56,12 @@ impl ShadowRoot {
     /// The trial `task-tokens-state.json`.
     pub fn token_state(&self) -> PathBuf {
         self.dir.join("task-tokens-state.json")
+    }
+
+    /// The dashboard token ledger's own state: never the Python ledger's
+    /// file, never the `task-tokens` verb's.
+    pub fn dashboard_token_state(&self) -> PathBuf {
+        self.dir.join("dashboard-task-tokens-state.json")
     }
 
     /// The trial `task-progress.json` (`task_progress.run`'s state).
@@ -434,6 +442,11 @@ mod tests {
                 .starts_with(tmp.path().join(SHADOW_DIR))
         );
         assert!(shadow.budget_log().starts_with(tmp.path().join(SHADOW_DIR)));
+        assert!(
+            shadow
+                .dashboard_token_state()
+                .starts_with(tmp.path().join(SHADOW_DIR))
+        );
         let row = EventRow {
             kind: "pr",
             ts: 1_795_169_700.5,

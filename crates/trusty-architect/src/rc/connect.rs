@@ -6,10 +6,13 @@
 //! never toggled (see #10571), so a connection made by hand is not dropped.
 //! What: [`send_cmd`] types with `send-keys -l`, polls the box
 //! (`RC_ECHO_TRIES` x `RC_ECHO_SLEEP`, default 20 x 1 s) and presses Enter
-//! on an echo; else logs `NOT-ECHOED` and sends C-u only when the box holds
+//! on an echo, then reads the box again: a refused Enter, or text still in the
+//! box, is `NOT-DELIVERED` (#14264). With no echo it logs `NOT-ECHOED` and
+//! sends C-u only when the box holds
 //! nothing but repeats of the command. [`connect`] is `rc_connect`.
 //! Test: `echo_rules_match_rc_lib`, `grep_url_rules_match_rc_lib`,
-//! `active_reads_the_last_twelve_lines`.
+//! `active_reads_the_last_twelve_lines`,
+//! `an_enter_that_submits_nothing_is_not_reported_as_sent_14264`.
 
 use std::time::Duration;
 
@@ -66,7 +69,8 @@ pub(crate) fn sleep_env(clock: &dyn Clock, env: &dyn Fn(&str) -> Option<String>,
     }
 }
 
-/// `rc_send_cmd <cmd>`: true once submitted, false when it never echoed.
+/// `rc_send_cmd <cmd>`: true once submitted, false when it never echoed or
+/// Enter did not submit it.
 pub(crate) fn send_cmd(
     ctx: &Ctx<'_>,
     pane: &Pane<'_>,
@@ -76,12 +80,11 @@ pub(crate) fn send_cmd(
     pane.type_text(cmd)?;
     // #12281: the callers gate the box empty before typing, so the text is
     // ours to clear when any later step fails.
-    pane.or_press("C-u", || {
+    let pressed = pane.or_press("C-u", || {
         for _ in 0..tries(ctx.env, "RC_ECHO_TRIES", 20) {
             sleep_env(ctx.clock, ctx.env, "RC_ECHO_SLEEP");
             if echoed(&pane.box_line()?, cmd) {
-                pane.press("Enter")?;
-                return Ok(true);
+                return pane.press("Enter").map(Some);
             }
         }
         let line = pane.box_line()?;
@@ -89,8 +92,45 @@ pub(crate) fn send_cmd(
         if box_is_ours(&pane.box_line()?, cmd) {
             pane.press("C-u")?;
         }
-        Ok(false)
-    })
+        Ok(None)
+    })?;
+    let Some(accepted) = pressed else {
+        return Ok(false);
+    };
+    let lost = if accepted {
+        lost_after_enter(ctx, pane, cmd)?
+    } else {
+        Some("tmux refused Enter")
+    };
+    if let Some(why) = lost {
+        ctx.log(s, &format!("NOT-DELIVERED: {cmd} ({why})"))?;
+    }
+    Ok(lost.is_none())
+}
+
+/// `_rc_submit`'s check: why `cmd` was not submitted, or `None` when it was.
+///
+/// Why: #14264: tmux exits 0 for an Enter that the pane never takes.
+/// What: reads the box up to 3 times, `RC_ECHO_SLEEP` apart, until it no
+/// longer starts with `cmd`. A pane that cannot be read is not a delivery.
+/// Test: `an_enter_that_submits_nothing_is_not_reported_as_sent_14264`.
+fn lost_after_enter(
+    ctx: &Ctx<'_>,
+    pane: &Pane<'_>,
+    cmd: &str,
+) -> Result<Option<&'static str>, RcError> {
+    let typed = format!("typed | {cmd}");
+    for _ in 0..3 {
+        sleep_env(ctx.clock, ctx.env, "RC_ECHO_SLEEP");
+        let line = pane.box_line()?;
+        if line.is_empty() || line.starts_with("missing") {
+            return Ok(Some("pane not readable after Enter"));
+        }
+        if !line.starts_with(&typed) {
+            return Ok(None);
+        }
+    }
+    Ok(Some("still in the box after Enter"))
 }
 
 /// `_rc_url`: `grep -o 'https://claude.ai/code/session_[A-Za-z0-9]*' | tail -1`.

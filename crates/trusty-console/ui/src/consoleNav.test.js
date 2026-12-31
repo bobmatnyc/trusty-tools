@@ -26,6 +26,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { VIEW_LABELS, viewLabel } from './consoleNav.js';
+import * as nav from './consoleNav.js';
 
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
 const DIST_ASSETS = join(SRC_DIR, '..', 'dist', 'assets');
@@ -138,6 +139,22 @@ test('Config keeps a button entry point, since no Services row opens it', () => 
   assert.ok(action, "no <button> opens the Config view — it has no Services row to open it");
   assert.match(action.text, /Config/, 'the Config action is unlabelled');
   assert.match(action.attrs, /class="header-action"/, 'the Config action is not a header action');
+});
+
+// #11038: the Savings view has a header action and an address of its own.
+test('Savings opens from the header and from /?view=savings', () => {
+  const action = buttonSetting('savings');
+  assert.ok(action, 'no <button> opens the Savings view');
+  assert.match(action.text, /Savings/);
+  assert.match(action.attrs, /class="header-action"/);
+  assert.match(APP, /view === 'savings'\}\s*<SavingsTab/);
+  assert.match(APP, /\$state\(nav\.viewFromSearch\(window\.location\.search\)\)/);
+
+  assert.equal(viewLabel('savings'), 'Savings');
+  assert.equal(nav.viewFromSearch('?view=savings'), 'savings');
+  for (const search of ['', '?view=', '?view=nope', '?view=constructor', '?other=savings']) {
+    assert.equal(nav.viewFromSearch(search), 'overview', search);
+  }
 });
 
 test('a detail view offers a keyboard-reachable way back to the Overview', () => {

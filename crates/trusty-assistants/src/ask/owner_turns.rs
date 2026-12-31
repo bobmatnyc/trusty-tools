@@ -106,9 +106,9 @@ pub enum AskOrigin {
     // #12975: made only by `AskRequest::channel_origin`, from a protocol 5
     // `chat` request carrying `owner_channel: true`; never parsed from a
     // request's own `origin` ([`wire_origin`]).
-    /// The console's verified owner: an owner channel whose every grant but a
-    /// memory change's (#13600) needs a fresh presence proof at this Mac
-    /// (`super::approval`).
+    /// The console's verified owner: an owner channel. #13321: its yes grants
+    /// the kinds of `super::approval::presence::CHAT_YES_KINDS` with no
+    /// prompt; any other kind needs a fresh presence proof at this Mac.
     ChatOwner,
     // #12797: posted by the plan runner when a keyed handoff finishes; its
     // text is the target's output, so the turn reads only.
@@ -128,9 +128,10 @@ impl AskOrigin {
     ///
     /// What: [`AskOrigin::Cli`] and (#12975) [`AskOrigin::ChatOwner`].
     /// `None` (an older client, which sends no origin) and every other
-    /// value, [`AskOrigin::Chat`] included, are not. The console sends
-    /// `cli` only for its configured tailnet owner login (trusty-console
-    /// `owner_origin`, #12453), else `chat` (#13140).
+    /// value, [`AskOrigin::Chat`] included, are not. The console never
+    /// sends `cli`: it sends `chat`, plus `owner_channel` for the verified
+    /// owner login (#12975, trusty-console `owner_origin`); only the local
+    /// `ta` client sends `cli`.
     /// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`,
     /// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_record_counts_as_an_owner_turn`,
     /// `crate::handoff::tests::notify_tests::a_finished_turn_origin_grants_no_owner_scope`.
@@ -201,13 +202,15 @@ impl Drop for EndOnDrop {
 /// nor grant. `owner_channel` (#12453) is cleared by
 /// [`AskTurn::off_owner_channel`] for an ask that did not come through an
 /// owner channel; such a turn can neither propose nor grant either. `origin`
-/// is the request's origin, kept for the owner-action audit line; #12975: a
-/// [`AskOrigin::ChatOwner`] grant also needs a presence proof, but not for a
-/// memory change (#13600). `life` says
+/// is the request's origin, kept for the owner-action audit line; #13321: a
+/// [`AskOrigin::ChatOwner`] yes grants the kinds of
+/// `approval::presence::CHAT_YES_KINDS` with no Touch ID, any other kind only
+/// with a presence proof (#12975). `life` says
 /// whether the turn still runs ([`AskTurn::is_live`]). `approved_run`
 /// (#12975) marks the run of an action the owner already approved
-/// ([`AskTurn::for_approved_run`]); such a turn never proposes. The fields are
-/// private so no caller sets them by hand.
+/// ([`AskTurn::for_approved_run`]); such a turn never proposes. `said` (#13600)
+/// is the owner's current message, stored or not ([`AskTurn::said`]). The
+/// fields are private so no caller sets them by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskTurn {
     thread_id: String,
@@ -219,6 +222,7 @@ pub struct AskTurn {
     origin: Option<AskOrigin>,
     life: TurnLife,
     approved_run: bool,
+    said: Option<String>,
 }
 
 impl AskTurn {
@@ -227,6 +231,7 @@ impl AskTurn {
     pub(in crate::ask) fn engine(thread_id: String, owner_text: Option<String>) -> Self {
         Self {
             thread_id,
+            said: owner_text.clone(),
             owner_text,
             from_engine: true,
             owner_channel: true,
@@ -237,13 +242,28 @@ impl AskTurn {
     }
 
     /// This turn, recording that its ask came from `origin` (#12453 control
-    /// 5). Whether it may grant is [`AskTurn::off_owner_channel`]'s; #12975:
-    /// a [`AskOrigin::ChatOwner`] grant also asks for presence, but not for a
-    /// memory change (#13600).
+    /// 5). Whether it may grant is [`AskTurn::off_owner_channel`]'s; #13321:
+    /// a [`AskOrigin::ChatOwner`] yes grants the chat-yes kinds with no Touch
+    /// ID and asks for presence for any other kind (#12975).
     /// Test: `super::approval::tests::an_owner_propose_and_grant_each_write_one_audit_line`.
     pub(in crate::ask) fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
         self.origin = origin;
         self
+    }
+
+    /// This turn, in which the owner said `said`: for a thread file, which
+    /// holds the message already, so it is no [`AskTurn::owner_text`] (#13600).
+    /// Test: `crate::ask::tests::memory_source_tests::a_turn_names_the_owners_message_only_where_he_wrote_it`.
+    pub(in crate::ask) fn saying(mut self, said: Option<String>) -> Self {
+        self.said = said;
+        self
+    }
+
+    /// The owner's current message as the turn got it; `None` when the turn
+    /// holds no text the owner wrote (#13600).
+    /// Test: `crate::ask::tests::memory_source_tests::a_turn_names_the_owners_message_only_where_he_wrote_it`.
+    pub(super) fn said(&self) -> Option<&str> {
+        self.said.as_deref()
     }
 
     /// The origin the ask named, when [`AskTurn::with_origin`] recorded one.
@@ -267,6 +287,7 @@ impl AskTurn {
         ASK_TURN.try_with(Clone::clone).unwrap_or(Self {
             thread_id: fallback_thread,
             owner_text: None,
+            said: None,
             from_engine: false,
             owner_channel: false,
             origin: None,

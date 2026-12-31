@@ -10,6 +10,10 @@
 
 #![cfg(unix)]
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 use trusty_console::server::presence_uds::{NEEDS_HTTPS, PAGE_PATH};
 use trusty_console::server::{AppState, build_router, guard_loopback_listener};
 

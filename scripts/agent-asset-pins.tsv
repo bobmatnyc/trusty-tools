@@ -20,8 +20,8 @@
 #
 # Regenerate (only after manually reconciling the trusty-code fork with the
 # new shared content) with: scripts/check_agent_assets.sh --update
-content/agents/code-analyzer.md	0f3d98b62d10f3a42cd5a500b9901a6a93600b061c86aa30484fa524a96c896e
-content/agents/code-critic.md	94f96b101ade70fb90474a6d7207682c4163b57163e4e1ee18430f89c016a4a9
+content/agents/code-analyzer.md	4ffebf6b4c7b11e2b51ec2525fa49eeb133695a9e6f9b004203a98a55efb88a9
+content/agents/code-critic.md	b5483c971caae1fb662c14b6e580646227c3c9666e82a26313915a2f24d74765
 content/agents/qa.md	d52dc50f7b0cf7bf89689a5a96236b41e987d2d9a23eae51f0b8a1c9dd4356eb
 content/agents/research.md	5c899631218d44bfa6eebd454562112465d6400f013fe8e64e87bf2db1cae74e
 content/agents/web-qa.md	f6cb04664be87efaf1908f7608c0cd61cd3b670bdf6dc4085ce4f830f24bcf2a

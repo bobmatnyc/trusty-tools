@@ -1,0 +1,17 @@
+The Parakeet engine uses "Parakeet TDT 0.6B V2 - CoreML" by Fluid Inference:
+https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml
+(revision ee09c569f73759e6d44c9bd16766f477b2b36d39)
+
+It derives from "Parakeet TDT 0.6B V2" by NVIDIA:
+https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2
+
+Credits: NVIDIA (the model) and Fluid Inference (conversion to Core ML).
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+Changes: the files are a modified version. Fluid Inference converted the original model to Core ML. This app uses its files Preprocessor, Encoder, Decoder, JointDecision and parakeet_vocab.json without further changes. The model is not part of the app; the app downloads it when you click Download.
+
+No warranty: the model is offered as it is, without warranties of any kind. See the disclaimer of warranties in section 5 of the license below.
+
+Neither NVIDIA nor Fluid Inference endorses this app.
