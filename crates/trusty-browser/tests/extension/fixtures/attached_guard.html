@@ -112,6 +112,13 @@
         let into = box("");
         for (let i = parseInt(kind); i > 0; i--) into = i > 1 ? make(document, "div", "", into.attachShadow({mode:"open"})) : into.attachShadow({mode:"open"});
         frame = make(document, "iframe", size + TURNED.mirror, into);
+      } else if (kind.endsWith("details")) {
+        // The box `::details-content` around the frame is no element; page CSS turns it, or leaves it as it is.
+        const details = make(document, "details", "", box(""));
+        details.open = true;
+        if (kind === "turned details") make(document, "style", "", details).textContent =
+          "details::details-content{transform:scaleX(-1); width:260px; height:180px; position:absolute; left:0; top:0}";
+        frame = make(document, "iframe", "position:static;border:0;width:260px;height:180px", details);
       } else if (kind.startsWith("field ")) {
         // The frame is in a form in a mirrored box; a field of the form, in it or elsewhere, has the name of a DOM property.
         const [, name, where] = kind.split(" "), form = make(document, "form", "", box(TURNED.mirror));

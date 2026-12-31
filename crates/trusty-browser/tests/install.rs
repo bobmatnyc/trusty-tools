@@ -80,7 +80,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #13300: the Architect panel's page is redesigned: a compact header, a history in place of the thread tabs, and a
 /// lost answer no longer reads as a message that was not sent;
 /// #14813: pages_pin.js holds the checks of a lease on an attached page, which pages.js wires in.
-const EMBEDDED_SIGNATURE: &str = "cca1cf8817189ac989de9c7083a90bf10a326b4a51cf6e53de9f5205299ad0b1";
+const EMBEDDED_SIGNATURE: &str = "4408f3ee11c9a9e54db27589a5675977c484bb54a5e987b9854df17c15952ba1";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

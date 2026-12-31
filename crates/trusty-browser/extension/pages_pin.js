@@ -67,6 +67,10 @@ globalThis.TrustyPin = (() => {
       let steps = 0;
       for (let el = frame; el; el = slotOf(el) ?? parentOf(el) ?? Node.prototype.getRootNode.call(el).host) {
         if (++steps > 4096 || read(Element, "namespaceURI", el) !== "http://www.w3.org/1999/xhtml") return false;
+        if (read(Element, "localName", el) === "details") {
+          const box = getComputedStyle(el, "::details-content");
+          if (["transform","rotate","scale","offsetPath"].some(key => box[key] !== "none")) return false;
+        }
         const {transform, rotate, scale, offsetPath} = getComputedStyle(el);
         if (rotate !== "none" || offsetPath !== "none") return false;
         if (scale !== "none" && !scale.split(" ").every(n => parseFloat(n) > 0)) return false;

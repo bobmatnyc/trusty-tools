@@ -348,6 +348,7 @@ const refusals = ({pressed, replies}) => [pressed, replies.filter(got => got.err
 for (const [title, kind] of [["a walk that does not end refuses the click", "32 shadow roots"],
   ...["parentElement", "assignedSlot", "parentElement inside", "assignedSlot inside", "namespaceURI", "ownerDocument", "getRootNode", "localName"]
     .map(name => ["a form field cannot hide a turned frame: " + name, "field " + name]),
+  ["page CSS that turns the content box of a details element does not hide a turned frame", "turned details"],
   ["names of forms in the document change nothing for the guard", "names"]]) {
   chromium(title, async ({run, press, url}) => {
     const got = await grid(await attached({run, url}), {url, press}, kind, "page");
@@ -373,8 +374,9 @@ chromium("a click on a ref in a turned frame that holds a frame of another site 
   assert.deepEqual([got.error, got.cause, told], [...REFUSED, 0], JSON.stringify(got));
 });
 
-chromium("a frame of another site in a closed shadow root gets no press", async ({run, press, url}) => {
-  const {pressed, replies} = await grid(await attached({run, url}), {url, press}, "in a closed root", "page");
+for (const [where, kind] of [["a closed shadow root", "in a closed root"], ["a plain details element", "plain details"]])
+chromium("a frame of another site in " + where + " gets no press", async ({run, press, url}) => {
+  const {pressed, replies} = await grid(await attached({run, url}), {url, press}, kind, "page");
   const refused = replies.filter(got => got.error === REFUSED[0] && got.cause === REFUSED[1]).length;
   assert.equal(pressed, 0);
   assert.ok(refused > 0 && replies.every(got => got.ok || got.error === REFUSED[0]), JSON.stringify(replies));
