@@ -273,13 +273,23 @@ fn daemon_state_mounts_an_enforcing_scope_gate() {
         "mode = \"enforce\"\n",
     )
     .expect("write scope.toml");
-    let state = daemon_state(
-        data.path(),
-        root.path().to_path_buf(),
-        None,
-        trusty_common::log_buffer::LogBuffer::new(trusty_common::log_buffer::DEFAULT_LOG_CAPACITY),
-        trusty_common::error_capture::ErrorStore::with_path(None, 16),
-    );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build test runtime");
+    // #14699: `AppState::new` spawns the BM25 index worker, so the state is
+    // built inside the runtime, as `spawn_startup_tasks_populates_pin_map` does.
+    let state = rt.block_on(async {
+        daemon_state(
+            data.path(),
+            root.path().to_path_buf(),
+            None,
+            trusty_common::log_buffer::LogBuffer::new(
+                trusty_common::log_buffer::DEFAULT_LOG_CAPACITY,
+            ),
+            trusty_common::error_capture::ErrorStore::with_path(None, 16),
+        )
+    });
     let engine = state
         .scope
         .engine
@@ -287,10 +297,6 @@ fn daemon_state_mounts_an_enforcing_scope_gate() {
         .expect("daemon_state must mount the scope gate");
     assert_eq!(engine.mode(), trusty_memory::scope::ScopeMode::Enforce);
 
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("build test runtime");
     let router = trusty_memory::transport::uds::build_router(state);
     for (id, method, params) in [
         (1, "palace_list", serde_json::json!({})),
