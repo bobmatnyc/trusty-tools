@@ -88,6 +88,12 @@ if [ -n "$binary" ]; then # #14911: the proof that this binary is the build of -
 fi
 # #14910: CFBundleVersion is the commit count of HEAD, so each new commit's build has a higher
 # number than the one before. The app shows it in its header.
+# #14910: a shallow checkout counts only its own commits, so its number would be too small.
+shallow=$(git rev-parse --is-shallow-repository 2>/dev/null) || shallow=""
+if [ "$shallow" != "false" ]; then
+  echo "error: the build number needs the full history, and this checkout is shallow (or git cannot say: '${shallow:-no answer}'). Run git fetch --unshallow." >&2
+  exit 2
+fi
 build_number=$(git rev-list --count "${binary_commit:-HEAD}")
 if ! [[ "$build_number" =~ ^[1-9][0-9]*$ ]]; then
   echo "error: the build number from git rev-list --count HEAD is not a positive integer: $build_number" >&2

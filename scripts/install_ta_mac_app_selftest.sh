@@ -786,6 +786,22 @@ check "a good binary reaches the identity check" says "TRUSTY_MAC_SIGN_IDENTITY 
 check "a good binary builds nothing" absent "$C/swift.log"
 rm -f "$PROOF"
 
+# #14910: a shallow clone of a two-commit history counts 1, not 2.
+# Red when: the build number comes from a shallow history.
+: > "$N/second.txt"
+repo_git add assistants-app-native/second.txt
+repo_git commit -q -m two
+git clone -q --depth 1 "file://$C/repo" "$C/shallow"
+check "the clone is shallow" is "$(git -C "$C/shallow" rev-parse --is-shallow-repository)" true
+RC=0
+rm -f "$C/swift.log"
+CASE_DIR="$C" PATH="$TOOLS:$PATH" TRUSTY_MAC_SIGN_IDENTITY=- \
+  /bin/bash "$C/shallow/assistants-app-native/NativeSession/build-app.sh" > "$C/out" 2>&1 || RC=$?
+check "a shallow checkout exits 2 (got $RC)" is "$RC" 2
+check "a shallow checkout says why" says "this checkout is shallow"
+check "a shallow checkout builds nothing" absent "$C/swift.log"
+check "a shallow checkout makes no app" absent "$C/shallow/assistants-app-native/Trusty Assistants.app"
+
 if [ -n "$FAILED" ]; then
   echo "install_ta_mac_app_selftest: FAILED: $(tr ' ' '\n' <<< "$FAILED" | uniq | xargs)" >&2
   exit 1
