@@ -21,6 +21,12 @@
 #   Keychain: the enrollment is a throwaway P-256 public key made in the
 #   sandbox (its private key is discarded), and the owner-token file the
 #   gateway reads is <dir>/state/owner-token, which the script never writes.
+#   --enrollment FILE uses a real public enrollment instead, so a test device
+#   can pair: FILE is only read, then copied to <dir>/enrollment.json. Before
+#   anything is written, FILE refuses when it is missing or unreadable, is not
+#   exactly the shape enroll.swift writes ({"user","uid","publicKey"}, checked
+#   as mobile_gateway.py Store.__init__ checks it), or names a private-key field
+#   at any depth. A refusal names the field, never its value.
 #   Bind: MobileServer binds 127.0.0.1 only. --tailnet-bind accepts only a
 #   tailnet (CGNAT 100.64/10) address and then refuses, because the gateway
 #   has no host option yet; 0.0.0.0 and any other address refuse as well.
@@ -37,7 +43,8 @@
 #   more path to refuse (the selftest uses it); nothing removes one.
 #   Limit: an authenticated request is still forwarded to ta-chat on
 #   127.0.0.1:47617 (Gateway.upstream_port); with the throwaway enrollment
-#   no device can be approved, so none is.
+#   no device can be approved, so none is. With --enrollment a paired device
+#   does reach ta-chat.
 #   Teardown is kill-by-pid only: the child pid goes to <dir>/sandbox.pid; on
 #   EXIT, INT, TERM and under `--stop DIR` the script signals it only while
 #   its argv holds `--state-dir <dir>/state` and `serve --port`. TERM, 10 s,
@@ -49,7 +56,7 @@
 #   scripts/sandbox_gateway_daemon.sh --stop <dir>   (the dir it printed)
 #
 # Usage: scripts/sandbox_gateway_daemon.sh [--python PATH] [--gateway PATH] [--dir DIR]
-#            [--port N] [--tailnet-bind ADDR] [--dry-run]
+#            [--port N] [--tailnet-bind ADDR] [--enrollment FILE] [--dry-run]
 #        scripts/sandbox_gateway_daemon.sh --stop DIR
 # Exit: the gateway's status; 1 on a refusal; 2 on a usage error.
 #
@@ -75,8 +82,9 @@ die() {
 
 usage() {
   echo "usage: scripts/sandbox_gateway_daemon.sh [--python PATH] [--gateway PATH] [--dir DIR]" >&2
-  echo "           [--port N] [--tailnet-bind ADDR] [--dry-run]" >&2
+  echo "           [--port N] [--tailnet-bind ADDR] [--enrollment FILE] [--dry-run]" >&2
   echo "  --tailnet-bind ADDR always refuses today: the gateway binds 127.0.0.1 only" >&2
+  echo "  --enrollment FILE  a public enrollment.json to copy in, instead of a throwaway one" >&2
   echo "       scripts/sandbox_gateway_daemon.sh --stop DIR" >&2
   exit 2
 }
@@ -211,6 +219,7 @@ DIR=""
 STOP_DIR=""
 PORT=""
 TAILNET=""
+ENROLL_SRC=""
 DRY_RUN=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -220,6 +229,7 @@ while [ "$#" -gt 0 ]; do
     --port) [ "$#" -ge 2 ] || usage; PORT="$2"; shift 2 ;;
     --tailnet-bind) [ "$#" -ge 2 ] || usage; TAILNET="$2"; shift 2 ;;
     --stop) [ "$#" -ge 2 ] || usage; STOP_DIR="$2"; shift 2 ;;
+    --enrollment) [ "$#" -ge 2 ] || usage; ENROLL_SRC="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage ;;
     *) echo "$NAME: unknown argument: $1" >&2; usage ;;
@@ -291,6 +301,55 @@ resolve "$(dirname "$GATEWAY")"
 GATEWAY="$RESOLVED/${GATEWAY##*/}"
 prod_check "--gateway" "$GATEWAY"
 
+# --enrollment: read-only checks before anything is written. The shape is what
+# enroll.swift writes and mobile_gateway.py Store.__init__ checks: "uid" this
+# account's uid, "user" its name, "publicKey" a base64 uncompressed P-256 point.
+# Field names only are printed, never a value.
+CHECK='import base64, json, os, pwd, re, sys
+def bad(why):
+    print(why)
+    sys.exit(1)
+try:
+    with open(sys.argv[1], "rb") as f:
+        raw = f.read(65537)
+except OSError as error:
+    bad("is unreadable (" + (error.strerror or "error") + ")")
+if len(raw) > 65536:
+    bad("is larger than 64 KiB")
+try:
+    doc = json.loads(raw.decode("utf-8"))
+except ValueError:
+    bad("is not valid JSON")
+SECRET = re.compile("priv|secret|seed|pkcs|pem|mnemonic|passphrase|password")
+def walk(node, where):
+    items = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else []
+    for name, value in items:
+        here = where + "." + str(name)[:40] if isinstance(name, str) else where + "[" + str(name) + "]"
+        norm = re.sub("[^a-z0-9]", "", str(name).lower()) if isinstance(name, str) else ""
+        if norm == "d" or SECRET.search(norm):
+            bad("holds private key material (field " + here + "); pass a public enrollment only")
+        walk(value, here)
+walk(doc, "$")
+if not isinstance(doc, dict) or sorted(doc) != ["publicKey", "uid", "user"]:
+    bad("is not an enrollment: expected exactly the fields uid, user, publicKey")
+if not all(isinstance(doc[k], str) for k in doc):
+    bad("is not an enrollment: uid, user and publicKey must be strings")
+if doc["uid"] != str(os.getuid()) or doc["user"] != pwd.getpwuid(os.getuid()).pw_name:
+    bad("belongs to a different account (uid or user is not this one)")
+try:
+    point = base64.b64decode(doc["publicKey"], validate=True)
+except ValueError:
+    bad("is not an enrollment: publicKey is not base64")
+if len(point) != 65 or point[0] != 4:
+    bad("is not an enrollment: publicKey is not an uncompressed P-256 point")'
+if [ -n "$ENROLL_SRC" ]; then
+  case "$ENROLL_SRC" in /*) ;; *) ENROLL_SRC="$PWD/$ENROLL_SRC" ;; esac
+  [ -f "$ENROLL_SRC" ] || die "--enrollment is not a file: $ENROLL_SRC"
+  [ -r "$ENROLL_SRC" ] || die "--enrollment is not readable: $ENROLL_SRC"
+  why="$(env -i PATH="$SANDBOX_PATH" "$PY" -I -c "$CHECK" "$ENROLL_SRC" 2>/dev/null)" \
+    || die "--enrollment $ENROLL_SRC ${why:-could not be checked with $PY}"
+fi
+
 if [ -n "$DIR" ]; then
   case "$DIR" in /*) LEXICAL="$DIR" ;; *) LEXICAL="$PWD/$DIR" ;; esac
   prod_check "--dir" "${LEXICAL%/}"
@@ -359,6 +418,7 @@ echo "$NAME: bind: $BIND:$PORT"
 echo "$NAME: env -i:"
 for w in "${ENV_WORDS[@]}"; do echo "  $w"; done
 echo "$NAME: argv: ${ARGV[*]}"
+echo "$NAME: enrollment: ${ENROLL_SRC:-throwaway (made in the sandbox)}"
 if [ "$DRY_RUN" -eq 1 ]; then
   echo "$NAME: dry run; nothing started"
   exit 0
@@ -398,8 +458,16 @@ key = ec.generate_private_key(ec.SECP256R1()).public_key()
 point = key.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
 print(json.dumps({"uid": str(os.getuid()), "user": pwd.getpwuid(os.getuid()).pw_name,
                   "publicKey": base64.b64encode(point).decode()}))'
-env -i "${ENV_WORDS[@]}" "$PY" -I -c "$GEN" > "$ENROLLMENT" || die "could not make a throwaway enrollment with $PY"
-[ -s "$ENROLLMENT" ] || die "the throwaway enrollment is empty"
+if [ -n "$ENROLL_SRC" ]; then
+  # Read-only use of the caller's file: only the sandbox copy is written.
+  [ ! "$ENROLL_SRC" -ef "$ENROLLMENT" ] || die "--enrollment is the sandbox's own copy; pass the source file"
+  (umask 077 && cat "$ENROLL_SRC" > "$ENROLLMENT") || die "could not copy --enrollment into the sandbox"
+  why="$(env -i PATH="$SANDBOX_PATH" "$PY" -I -c "$CHECK" "$ENROLLMENT" 2>/dev/null)" \
+    || die "--enrollment changed before it was copied: the copy ${why:-could not be checked}"
+else
+  env -i "${ENV_WORDS[@]}" "$PY" -I -c "$GEN" > "$ENROLLMENT" || die "could not make a throwaway enrollment with $PY"
+fi
+[ -s "$ENROLLMENT" ] || die "the enrollment is empty"
 
 env -i "${ENV_WORDS[@]}" "${ARGV[@]}" &
 CHILD=$!
