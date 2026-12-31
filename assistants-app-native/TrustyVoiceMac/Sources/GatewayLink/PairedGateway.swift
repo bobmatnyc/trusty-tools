@@ -64,6 +64,8 @@ import TrustyVoiceKit
 
     public var address: String? { link.host }
 
+    public var canUseTouchID: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) }
+
     public func read(code: String) {
         guard link.phase == .unpaired else { return }
         cancelProblem = nil

@@ -20,7 +20,7 @@ import TrustyVoiceKit
 }
 
 /// Why: the view shows the pairing and the session, and tests play them.
-/// What: this app as a paired device. All properties are observable. Only `pair` and `unlock` ask for Touch ID.
+/// What: this app as a paired device. All properties but `canUseTouchID` are observable. Only `pair` and `unlock` ask for Touch ID.
 /// Each step clears `problem` or sets it.
 /// Test: `GatewayPairingTests`
 @MainActor public protocol ConversationLink: AssistantTurn, Observable {
@@ -29,6 +29,8 @@ import TrustyVoiceKit
     var problem: LinkProblem? { get }
     /// The host of the paired gateway, also while its approval is missing.
     var address: String? { get }
+    /// Asked anew at each read and not observable: the lid can close at any time. It shows no prompt.
+    var canUseTouchID: Bool { get }
 
     /// Takes a pasted code or link while `state` is `unpaired` or `offered`. It stores and sends nothing.
     /// The code is a secret for 5 minutes: clear the field after this call, and never log it.
