@@ -4,14 +4,29 @@
 //! Why: Claude Code runs hooks, the status line and MCP servers outside the
 //! seatbelt, and the daemons (`tm`, `trusty-memory`, `trusty-memory-admin`,
 //! `trusty-search`) run unconfined. A worker that could overwrite one of
-//! those files, or repoint a symlink to one, would run its own code outside
-//! the sandbox at the next hook call or daemon start.
-//! What: [`protected_binaries`] resolves each such binary and returns every
-//! path to deny writing to: each symlink on the way (its parent's real path
-//! plus its own name, so it cannot be repointed) and the final real file.
-//! A command that does not resolve is logged, never skipped quietly.
+//! those files, repoint a symlink to one, or put a file of the same name in
+//! an earlier `PATH` directory would run its own code outside the sandbox at
+//! the next hook call or daemon start.
+//! What: [`protected_binaries`] returns every path to deny writing to: for a
+//! bare name, `<dir>/<name>` in each `PATH` and `daemon_path_dirs` directory
+//! up to and including the first match (all of them when none matches); for
+//! the match or a path, each symlink on the way (its parent's real path plus
+//! its own name, so it cannot be repointed) and the final real file. A
+//! command that does not resolve is logged, never skipped quietly.
+//!
+//! NAMED GAP: code run outside the sandbox from user-writable places. Only
+//! the PROGRAM of a hook, status-line or MCP command is protected. These stay
+//! writable and run outside the seatbelt: the command's arguments (a script
+//! path passed to it), interpreter scripts (`bash x.sh`, `node x.js`,
+//! `python x.py` protect only the interpreter), programs behind a wrapper
+//! (`env FOO=1 prog`, `sh -c '…'`), the `npx` and `uvx` package caches, and
+//! the hooks and MCP servers of Claude Code plugins. Renaming a parent
+//! directory of a protected path, or creating a missing `PATH` directory as
+//! a link elsewhere, may not be covered by these path denies; the proof
+//! kit's rename probe decides it.
 //! Test: `the_hook_binary_real_path_is_in_deny_write_14843`,
-//! `an_mcp_server_binary_is_in_deny_write_14843`.
+//! `an_mcp_server_binary_is_in_deny_write_14843`,
+//! `a_shadow_ahead_of_the_match_is_in_deny_write_14843`.
 
 use std::path::{Path, PathBuf};
 
@@ -38,10 +53,12 @@ pub const DAEMON_BINARIES: [&str; 4] = [
 /// `mcpServers` entry in `config_dir/.claude.json` (else `~/.claude.json`),
 /// `<ws>/.mcp.json` and tm's session MCP file
 /// ([`crate::core::session_mcp_scope::session_mcp_path`]); and each
-/// [`DAEMON_BINARIES`] name on `PATH`. Each resolves through [`link_chain`].
-/// Sorted, without duplicates.
+/// [`DAEMON_BINARIES`] name. A bare name adds its [`shadow_paths`]; the
+/// match, or a path, resolves through [`link_chain`]. Sorted, without
+/// duplicates.
 /// Test: `the_hook_binary_real_path_is_in_deny_write_14843`,
-/// `an_mcp_server_binary_is_in_deny_write_14843`.
+/// `an_mcp_server_binary_is_in_deny_write_14843`,
+/// `a_shadow_ahead_of_the_match_is_in_deny_write_14843`.
 pub fn protected_binaries(
     workspace: &Path,
     home: &Path,
@@ -82,15 +99,23 @@ pub fn protected_binaries(
             "#14843: tm's hook binary did not resolve, so it is not write-denied: {e}"
         ),
     }
-    let path_env = std::env::var_os("PATH");
     for name in DAEMON_BINARIES {
         programs.push(name.to_owned());
     }
+    let dirs = search_dirs(std::env::var_os("PATH").as_deref());
+    let mut shadows: Vec<PathBuf> = Vec::new();
     for program in &programs {
-        match resolve_program(program, workspace, home, path_env.as_deref()) {
+        let hit = if program.contains('/') {
+            resolve_program(program, workspace, home)
+        } else {
+            shadow_paths(program, &dirs, &mut shadows)
+        };
+        match hit {
             Some(path) => found.push(path),
             None => {
-                tracing::warn!("#14843: `{program}` did not resolve, so it is not write-denied")
+                tracing::warn!(
+                    "#14843: `{program}` did not resolve, so only its shadows are write-denied"
+                )
             }
         }
     }
@@ -98,6 +123,7 @@ pub fn protected_binaries(
         .iter()
         .map(PathBuf::as_path)
         .flat_map(link_chain)
+        .chain(shadows)
         .collect();
     out.sort();
     out.dedup();
@@ -165,30 +191,51 @@ fn program_of(command: &str) -> Option<String> {
     word.filter(|w| !w.is_empty()).map(str::to_owned)
 }
 
-/// Where `program` is: `~/` expanded against `home`, a relative path under
-/// `workspace` (Claude Code runs hooks there), a bare name on `path`.
-fn resolve_program(
-    program: &str,
-    workspace: &Path,
-    home: &Path,
-    path: Option<&std::ffi::OsStr>,
-) -> Option<PathBuf> {
+/// Where a `program` with a `/` is: `~/` expanded against `home`, else a
+/// path under `workspace` (Claude Code runs hooks there).
+fn resolve_program(program: &str, workspace: &Path, home: &Path) -> Option<PathBuf> {
     let candidate = match program.strip_prefix("~/") {
         Some(rest) => home.join(rest),
-        None if program.contains('/') => workspace.join(program),
-        None => {
-            let dirs: Vec<PathBuf> = path
-                .map(|p| std::env::split_paths(p).collect())
-                .unwrap_or_default();
-            return dirs
-                .iter()
-                .map(|dir| dir.join(program))
-                .find(|p| p.is_file());
-        }
+        None => workspace.join(program),
     };
     std::fs::symlink_metadata(&candidate)
         .ok()
         .map(|_| candidate)
+}
+
+/// The directories a bare name is looked up in: each absolute entry of
+/// `path`, then [`trusty_common::bin_resolve::daemon_path_dirs`], without
+/// duplicates, in that order.
+fn search_dirs(path: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let live = path.map(|p| std::env::split_paths(p).collect::<Vec<_>>());
+    for dir in live
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| d.is_absolute())
+        .chain(trusty_common::bin_resolve::daemon_path_dirs())
+    {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+/// Push `<dir>/<name>` (as a real path) to `shadows` for each of `dirs` in
+/// order, up to and including the first that holds `name`, and return that
+/// match; with no match, push it for every dir and return `None`. A worker
+/// can then not create a file of that name ahead of the real one (#14843,
+/// H1b).
+fn shadow_paths(name: &str, dirs: &[PathBuf], shadows: &mut Vec<PathBuf>) -> Option<PathBuf> {
+    for dir in dirs {
+        shadows.push(real_path(dir).join(name));
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// Every path to deny for `path`: each symlink from `path` to its target

@@ -48,6 +48,13 @@
 //!   tmux and sccache sockets to a worker once the narrow policy may refuse
 //!   sockets, and refuse a worker the memory and file MCP servers.
 //!
+//! - Code run outside the sandbox from user-writable places. Only the
+//!   program of a hook, status-line or MCP command is write-denied
+//!   ([`protected_binaries`]). Its arguments, interpreter scripts (`bash`,
+//!   `node`, `python`), programs behind `env` or `sh -c`, the `npx` and `uvx`
+//!   caches, and plugin hooks and MCP servers stay writable and run outside
+//!   the seatbelt. Plan: the same as (e).
+//!
 //! A worker cannot rewrite the settings tiers its next launch reads
 //! ([`worker_settings_files`]), and a launch refuses a tier that loosens the
 //! store deny ([`refuse_loosened_deny`]). A palace directory created at the
@@ -366,7 +373,7 @@ pub fn worker_launch_sandbox_in(
         &store,
     )?;
     let mut settings = worker_settings_files(workspace, home, config_dir);
-    // See #14843 (H1): no binary an unsandboxed process runs may be replaced.
+    // See #14843 (H1): the program of a hook, MCP or daemon command, and its shadows.
     settings.extend(protected_binaries(workspace, home, config_dir));
     // See #14843 (H2): nor the host-list override the next launch reads.
     let domains_override = crate::core::worker_domains::override_path();
