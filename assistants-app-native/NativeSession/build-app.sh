@@ -5,6 +5,14 @@
 # built elsewhere from that commit and skips `swift build`; this checkout must be
 # clean and at that commit, so the resources and Info.plist match the binary.
 # Its refusals exit 2 before anything is made.
+# #14911: the binary needs its proof beside it, "<binary>.provenance", written by the
+# step that built it (a build from a `git archive` has no .git to ask). Exactly
+# these three lines, each ending in LF, nothing else:
+#   trusty-binary-provenance 1
+#   commit <the 40 lower-case hex of the commit archived and built>
+#   sha256 <the 64 lower-case hex of `shasum -a 256 <binary>`>
+# A missing proof, another commit or another sum is refused with exit 2; the sum is
+# checked again on the copy in the bundle, before signing.
 set -eu
 cd "$(dirname "$0")/.."
 binary="" binary_commit=""
@@ -58,6 +66,25 @@ if [ -n "$binary" ] && [ "$commit" != "$binary_commit" ]; then
   echo "error: --binary needs a checkout without uncommitted changes, and no ignored files among the sources:" >&2
   foreign_files >&2 || true
   exit 2
+fi
+binary_sum=""
+if [ -n "$binary" ]; then # #14911: the proof that this binary is the build of --commit
+  proof="$binary.provenance"
+  if [ ! -f "$proof" ]; then
+    echo "error: --binary $binary has no provenance file $proof, so its commit is not shown" >&2; exit 2
+  fi
+  binary_sum=$(shasum -a 256 "$binary" | cut -d ' ' -f 1)
+  stated_commit=$(sed -n 's/^commit //p' "$proof")
+  stated_sum=$(sed -n 's/^sha256 //p' "$proof")
+  if [ "$stated_commit" != "$binary_commit" ]; then
+    echo "error: $proof names commit ${stated_commit:-none}, not --commit $binary_commit" >&2; exit 2
+  fi
+  if [ "$stated_sum" != "$binary_sum" ]; then
+    echo "error: --binary $binary has sha256 $binary_sum, but $proof states ${stated_sum:-none}" >&2; exit 2
+  fi
+  if ! printf 'trusty-binary-provenance 1\ncommit %s\nsha256 %s\n' "$binary_commit" "$binary_sum" | cmp -s - "$proof"; then
+    echo "error: $proof is not in the provenance format named at the top of build-app.sh" >&2; exit 2
+  fi
 fi
 # #14910: CFBundleVersion is the commit count of HEAD, so each new commit's build has a higher
 # number than the one before. The app shows it in its header.
@@ -128,6 +155,9 @@ cp Sources/TrustyDesktop/Resources/Fonts/* "$contents/Resources/Fonts/"
 cp -L TrustyVoiceParakeet/Licenses/{CC-BY-4.0,FluidAudio-LICENSE,Parakeet-CREDITS,fastcluster-LICENSE}.txt "$contents/Resources/"
 cp NativeSession/{gateway,marin_speech,marin_usage,speech_pauses,spoken_numbers,upstream_peer}.py "$contents/Resources/"
 cp "${binary:-.build/release/TrustyDesktop}" "$contents/MacOS/TrustyAssistants.next"
+if [ -n "$binary" ] && [ "$(shasum -a 256 "$contents/MacOS/TrustyAssistants.next" | cut -d ' ' -f 1)" != "$binary_sum" ]; then
+  echo "error: the copy of --binary $binary changed after its provenance was checked; nothing is signed" >&2; exit 2 # #14911
+fi
 mv "$contents/MacOS/TrustyAssistants.next" "$contents/MacOS/TrustyAssistants"
 # Record the commit only when the checkout was the same before and after the build.
 if [ -n "$commit" ] && [ "$(source_commit)" = "$commit" ]; then

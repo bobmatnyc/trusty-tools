@@ -35,6 +35,8 @@ NativeSession/build-app.sh
 ```
 
 `build-app.sh` exits with an error when `TRUSTY_MAC_SIGN_IDENTITY` is unset.
+`build-app.sh --binary <path> --commit <sha>` signs a binary built on another Mac. It needs
+`<path>.provenance` beside the binary, in the three-line format at the top of `build-app.sh` (#14911).
 `Trusty.xcodeproj`, `Config/Local.xcconfig` and build output are gitignored.
 
 ### Install on this Mac, and the way back

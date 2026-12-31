@@ -764,11 +764,27 @@ bin_refuses "is not the HEAD of this checkout" --binary "$WORK/program" --commit
 echo new > "$N/untracked.txt"
 bin_refuses "without uncommitted changes" --binary "$WORK/program" --commit "$HEAD_COMMIT"
 rm "$N/untracked.txt"
+# #14911: the binary's proof, "<binary>.provenance", in the format build-app.sh's header names.
+PROOF="$WORK/program.provenance"
+PROGRAM_SUM="$(shasum -a 256 "$WORK/program" | cut -d ' ' -f 1)"
+prove() { printf 'trusty-binary-provenance 1\ncommit %s\nsha256 %s\n' "$1" "$2" > "$PROOF"; }
+# Red when: a binary is signed with no proof that it is the build of --commit.
+rm -f "$PROOF"
+bin_refuses "has no provenance file" --binary "$WORK/program" --commit "$HEAD_COMMIT"
+prove "$OTHER_COMMIT" "$PROGRAM_SUM"
+bin_refuses "names commit $OTHER_COMMIT, not --commit $HEAD_COMMIT" --binary "$WORK/program" --commit "$HEAD_COMMIT"
+prove "$HEAD_COMMIT" "$(printf '%064d' 1)"
+bin_refuses "but $PROOF states $(printf '%064d' 1)" --binary "$WORK/program" --commit "$HEAD_COMMIT"
+prove "$HEAD_COMMIT" "$PROGRAM_SUM"
+printf 'built-by someone\n' >> "$PROOF"
+bin_refuses "is not in the provenance format" --binary "$WORK/program" --commit "$HEAD_COMMIT"
+prove "$HEAD_COMMIT" "$PROGRAM_SUM"
 # Red when: the checks refuse a good binary. Without an identity it stops before signing.
 bin_build --binary "$WORK/program" --commit "$HEAD_COMMIT"
 check "a good binary passes the checks (exit 1 at the identity, got $RC)" is "$RC" 1
 check "a good binary reaches the identity check" says "TRUSTY_MAC_SIGN_IDENTITY is not set"
 check "a good binary builds nothing" absent "$C/swift.log"
+rm -f "$PROOF"
 
 if [ -n "$FAILED" ]; then
   echo "install_ta_mac_app_selftest: FAILED: $(tr ' ' '\n' <<< "$FAILED" | uniq | xargs)" >&2
