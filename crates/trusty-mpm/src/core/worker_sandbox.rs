@@ -61,6 +61,9 @@ use serde_json::{Value, json};
 use crate::core::claude_sandbox::NoHomeForSandbox;
 use crate::core::session_launch::{SandboxInputs, SandboxRole};
 
+#[path = "worker_sandbox_bins.rs"]
+mod bins;
+pub use bins::{DAEMON_BINARIES, protected_binaries};
 #[path = "worker_sandbox_tiers.rs"]
 mod tiers;
 pub use tiers::{loosening, refuse_loosened_deny, worker_settings_files, worker_tier_files};
@@ -159,7 +162,7 @@ pub fn real_path(path: &Path) -> PathBuf {
 ///
 /// Why: the worker policy fails permissive (`failIfUnavailable: false`), so
 /// a host with no sandbox backend runs the worker with no store deny, and the
-/// owner rule is that this is reported, never silent.
+/// owner rule is that tm reports what it can see.
 /// What: [`sandbox_backend_gap_at`] over this process's `PATH`.
 /// Test: `a_missing_sandbox_backend_is_named_14843`.
 pub fn sandbox_backend_gap() -> Option<String> {
@@ -171,7 +174,8 @@ pub fn sandbox_backend_gap() -> Option<String> {
 /// What: on macOS, a missing `/usr/bin/sandbox-exec` (the seatbelt runner);
 /// on Linux, `bwrap` or `socat` not on `path`; on any other platform, always
 /// a gap. `None` means only that the backend is present: Claude Code still
-/// decides at runtime whether the sandbox starts, and tm cannot see that.
+/// decides at runtime whether the sandbox starts, and tm cannot see that:
+/// `None` says tm found no reason it would not enforce, nothing more.
 /// Test: `a_missing_sandbox_backend_is_named_14843`.
 pub fn sandbox_backend_gap_at(path: Option<&std::ffi::OsStr>) -> Option<String> {
     let tail = "so Claude Code runs the worker's commands with no store deny";
@@ -319,10 +323,12 @@ pub fn worker_launch_sandbox(
 ///
 /// Why: the worker deny is on by default, so a worker launch is sandboxed
 /// even when the operator did not opt in.
-/// What: first [`refuse_loosened_deny`] over [`worker_tier_files`]. Without
-/// `opted_in`, [`worker_policy`] over
-/// [`crate::core::session_launch::launch_sandbox_inputs`],
-/// [`resolve_memory_store_deny`] and [`worker_settings_files`]; there is no
+/// What: first [`refuse_loosened_deny`] over [`worker_tier_files`]. The
+/// write deny is [`worker_settings_files`], [`protected_binaries`] and the
+/// host-list override ([`crate::core::worker_domains::override_path`]).
+/// Without `opted_in`, [`worker_policy`] over
+/// [`crate::core::session_launch::launch_sandbox_inputs`] and
+/// [`resolve_memory_store_deny`]; there is no
 /// tmux refusal, since every socket is allowed. With `opted_in`, the opt-in
 /// launch of the agent role
 /// ([`crate::core::claude_sandbox::opted_in_launch_sandbox`], unchanged)
@@ -335,7 +341,10 @@ pub fn worker_launch_sandbox(
 ///
 /// Test: `a_worker_payload_denies_the_store_under_the_override_14843`,
 /// `a_tier_that_loosens_the_deny_refuses_the_worker_launch_14843`,
-/// `a_worker_cannot_write_its_settings_tiers_14843`.
+/// `a_worker_cannot_write_its_settings_tiers_14843`,
+/// `the_hook_binary_real_path_is_in_deny_write_14843`,
+/// `an_mcp_server_binary_is_in_deny_write_14843`,
+/// `the_host_list_override_is_in_deny_write_14843`.
 pub fn worker_launch_sandbox_in(
     opted_in: bool,
     workspace_tmux: Option<&str>,
@@ -356,7 +365,14 @@ pub fn worker_launch_sandbox_in(
         home,
         &store,
     )?;
-    let settings = worker_settings_files(workspace, home, config_dir);
+    let mut settings = worker_settings_files(workspace, home, config_dir);
+    // See #14843 (H1): no binary an unsandboxed process runs may be replaced.
+    settings.extend(protected_binaries(workspace, home, config_dir));
+    // See #14843 (H2): nor the host-list override the next launch reads.
+    let domains_override = crate::core::worker_domains::override_path();
+    settings.extend(domains_override.as_deref().map(real_path));
+    settings.sort();
+    settings.dedup();
     if !opted_in {
         let mut inputs = crate::core::session_launch::launch_sandbox_inputs(workspace, home);
         inputs.memory_store_deny = store;
