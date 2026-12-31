@@ -28,11 +28,8 @@ import Foundation
         return await Task { () -> MarinRefusal? in
             do {
                 let answer = try await link.speechRequest("POST", ["conversation", id, "end"], timeout: 3)
-                switch answer.status {
-                case 204: return nil
-                case 404: return .unknownConversation
-                default: return MarinRefusal(status: answer.status, body: answer.data)
-                }
+                // 204 also for an id that has already ended. A 404 is a gateway without this route.
+                return answer.status == 204 ? nil : MarinRefusal(status: answer.status, body: answer.data)
             } catch { return MarinRefusal(error) }
         }.value
     }

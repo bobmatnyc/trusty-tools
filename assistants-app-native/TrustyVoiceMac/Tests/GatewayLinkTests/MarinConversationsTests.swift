@@ -28,7 +28,7 @@ private let unreadableStarts: [(Int, String)] = [
 
 private let failedEnds: [(FakeMac.Reply, MarinRefusal)] = [
     (FakeMac.Reply.fail(.networkConnectionLost), MarinRefusal.unreachable), (.fail(.timedOut), .unreachable),
-    (.json(503, unavailableBody), .usageUnreadable), (.json(404, ""), .unknownConversation), (.json(500, ""), .unusableAnswer)
+    (.json(503, unavailableBody), .usageUnreadable), (.json(404, ""), .unusableAnswer), (.json(500, ""), .unusableAnswer)
 ]
 
 private let sentLimits: [(String, Decimal?)] = [
