@@ -242,6 +242,7 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
     }
     // #14194: refused here so that the parent of a background start says why.
     crate::core::lexical::configured_word_engine().map_err(|e| anyhow::anyhow!(e))?;
+    crate::service::server::session_warm_switch().map_err(anyhow::Error::msg)?;
     // #12840: a non-production socket on the production data dir is refused
     // here, in the parent and the foreground path alike, before any lock is
     // taken or socket directory created.

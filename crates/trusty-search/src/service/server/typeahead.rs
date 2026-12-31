@@ -152,7 +152,7 @@ pub(crate) async fn typeahead_report(
     // mislead callers who use `latency_ms` to budget ONNX / BM25 time.
     let indexer = handle.indexer.read().await;
     let started = std::time::Instant::now();
-    let found = indexer.search_with_outcome(&query).await.map_err(|e| {
+    let found = indexer.search_once(&query, None).await.map_err(|e| {
         tracing::warn!(index_id = %id, err = %e, "typeahead search error");
         // #14545: an unloaded or unreadable corpus is a retryable 503.
         if let Some((status, body)) = super::degraded::corpus_read_failure_from(&e) {
