@@ -825,3 +825,47 @@ fn a_pm_payload_names_no_store_path_14843() {
     let rules = pm.pointer("/permissions/deny").expect("permissions.deny");
     assert!(!rules.to_string().contains(&store_text), "{rules}");
 }
+
+/// #14843: an override under a symlinked parent, whose data dir does not
+/// exist yet, denies the real path the seatbelt matches, in `denyRead`,
+/// `denyWrite` and `permissions.deny`, never the symlinked spelling.
+/// Red at 86cf7922ad: a data dir that did not exist kept the link path.
+#[test]
+#[cfg(unix)]
+#[serial_test::serial]
+fn an_override_under_a_symlinked_parent_denies_the_real_path_14843() {
+    use crate::core::claude_sandbox::inline_sandbox_settings;
+    let fx = Fx::new();
+    std::fs::create_dir_all(fx.root.join("real")).expect("mkdir");
+    std::os::unix::fs::symlink(fx.root.join("real"), fx.root.join("link")).expect("symlink");
+    let _env = sockets_under(&fx.root.join("link/data"));
+    let inputs = launch_sandbox_inputs(&fx.root.join("ws"), &fx.root.join("home"));
+    let agent = inline_sandbox_settings(SandboxRole::Agent, &inputs);
+    let real = fx.root.join("real/data/trusty-memory/palaces");
+    let real = real.display().to_string();
+    let link = fx.root.join("link").display().to_string();
+    for key in ["denyRead", "denyWrite"] {
+        let list = agent
+            .pointer(&format!("/sandbox/filesystem/{key}"))
+            .and_then(Value::as_array)
+            .expect("a list");
+        assert!(list.contains(&json!(real)), "{key} lacks {real}: {list:?}");
+        assert!(
+            !list
+                .iter()
+                .any(|e| e.as_str().is_some_and(|p| p.starts_with(&link))),
+            "{key} names the symlinked spelling: {list:?}"
+        );
+    }
+    let rules = agent
+        .pointer("/permissions/deny")
+        .and_then(Value::as_array)
+        .expect("permissions.deny");
+    for rule in [format!("Read(/{real}/**)"), format!("Edit(/{real}/**)")] {
+        assert!(rules.contains(&json!(rule)), "{rule}: {rules:?}");
+    }
+    assert!(
+        !rules.iter().any(|r| r.to_string().contains(&link)),
+        "{rules:?}"
+    );
+}

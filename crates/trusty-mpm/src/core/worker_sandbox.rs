@@ -70,18 +70,46 @@ pub fn memory_store_deny_paths(data_dir: &Path) -> Vec<PathBuf> {
 /// this process: `TRUSTY_DATA_DIR_OVERRIDE` when set, else the platform data
 /// dir, each joined with [`MEMORY_APP`] (`trusty_common::resolve_data_dir_no_create`).
 ///
-/// What: the dir is canonicalized when it exists (a `/tmp` override is
-/// `/private/tmp` to the seatbelt). An unresolvable dir is logged and denies
+/// What: the dir goes through [`real_path`], so every deny path is the
+/// one the seatbelt matches. An unresolvable dir is logged and denies
 /// nothing: the daemon cannot resolve a store there either.
-/// Test: `the_agent_payload_denies_the_store_under_the_override_14843`.
+/// Test: `the_agent_payload_denies_the_store_under_the_override_14843`,
+/// `an_override_under_a_symlinked_parent_denies_the_real_path_14843`.
 pub fn resolve_memory_store_deny() -> Vec<PathBuf> {
     match trusty_common::resolve_data_dir_no_create(MEMORY_APP) {
-        Ok(dir) => memory_store_deny_paths(&std::fs::canonicalize(&dir).unwrap_or(dir)),
+        Ok(dir) => memory_store_deny_paths(&real_path(&dir)),
         Err(e) => {
             tracing::warn!("#14843: the trusty-memory data dir did not resolve: {e:#}");
             Vec::new()
         }
     }
+}
+
+/// `path` with its symlinks resolved, the way the seatbelt matches it, even
+/// when `path` or a tail of it does not exist yet (#14843).
+///
+/// Why: the seatbelt matches real paths (`/tmp` is `/private/tmp`,
+/// `/var/folders` is `/private/var/folders` on macOS), so a deny entry under
+/// a symlink names nothing; a data dir that does not exist yet cannot be
+/// canonicalized whole.
+/// What: canonicalizes the nearest existing ancestor and appends the
+/// components below it unchanged. With no ancestor that canonicalizes,
+/// `path` is returned as given.
+/// Test: `real_path_resolves_the_nearest_existing_ancestor_14843`,
+/// `an_override_under_a_symlinked_parent_denies_the_real_path_14843`.
+pub fn real_path(path: &Path) -> PathBuf {
+    // See #14843: walk up to the first ancestor that exists.
+    for ancestor in path.ancestors() {
+        if let Ok(real) = std::fs::canonicalize(ancestor) {
+            let rest = path.strip_prefix(ancestor).unwrap_or(Path::new(""));
+            return if rest.as_os_str().is_empty() {
+                real
+            } else {
+                real.join(rest)
+            };
+        }
+    }
+    path.to_path_buf()
 }
 
 /// The sandbox payload a worker launch in `workspace` carries (#14843).

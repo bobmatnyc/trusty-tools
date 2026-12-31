@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::{memory_store_deny_paths, seatbelt_profile, worker_launch_sandbox};
+use super::{memory_store_deny_paths, real_path, seatbelt_profile, worker_launch_sandbox};
 
 /// A canonical temp dir: the seatbelt and the deny list see real paths.
 fn scratch() -> (tempfile::TempDir, PathBuf) {
@@ -171,4 +171,34 @@ fn the_launchd_escape_is_not_closed_14843() {
         !write.iter().any(|p| p.ends_with("LaunchAgents")),
         "a LaunchAgents deny now exists; update the #14843 gap docs: {write:?}"
     );
+}
+
+/// #14843: a path that does not exist yet keeps its missing tail, below the
+/// real path of its nearest existing ancestor; on macOS `/tmp` and
+/// `/var/folders` resolve to their `/private` targets.
+#[test]
+fn real_path_resolves_the_nearest_existing_ancestor_14843() {
+    let (_dir, root) = scratch();
+    std::fs::create_dir_all(root.join("real")).expect("mkdir");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("symlink");
+    #[cfg(unix)]
+    assert_eq!(
+        real_path(&root.join("link/a/b")),
+        root.join("real/a/b"),
+        "missing tail under a symlinked parent"
+    );
+    assert_eq!(real_path(&root.join("real")), root.join("real"));
+    #[cfg(target_os = "macos")]
+    {
+        let tail = "trusty-14843-absent/trusty-memory";
+        assert_eq!(
+            real_path(&Path::new("/tmp").join(tail)),
+            Path::new("/private/tmp").join(tail)
+        );
+        let folders = std::env::temp_dir();
+        if folders.starts_with("/var/folders") {
+            assert!(real_path(&folders.join(tail)).starts_with("/private/var/folders"));
+        }
+    }
 }
