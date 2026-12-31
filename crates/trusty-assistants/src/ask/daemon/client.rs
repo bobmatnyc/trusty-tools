@@ -422,6 +422,8 @@ pub(super) fn thread_request_line(
         reply_feedback: Vec::new(),
         // #14330: `ta ask` sends no files.
         attachments: Vec::new(),
+        // #14811: `ta ask` is typed.
+        spoken: None,
     };
     let mut line =
         serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;

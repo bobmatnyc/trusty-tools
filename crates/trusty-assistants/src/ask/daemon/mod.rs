@@ -61,7 +61,10 @@ pub use client::{
 pub(crate) use run::log_filter;
 pub use run::{DaemonExit, DaemonExitCode, EXIT_SIGNALLED, run_daemon};
 pub use server::{Bound, BoundDaemon, EngineFactory, ServeExit, ServeOptions, ServeSummary, bind};
-pub use status::{DaemonStatus, STATUS_OP, STATUS_PROTOCOL_VERSION, StatusReply, query_status};
+pub use status::{
+    DaemonStatus, FEATURES, SPOKEN_TURN_FEATURE, STATUS_OP, STATUS_PROTOCOL_VERSION, StatusReply,
+    query_status,
+};
 
 /// The version a request carrying `kind` is sent at.
 ///
@@ -118,6 +121,15 @@ pub const ATTACHMENTS_PROTOCOL_VERSION: u32 = 7;
 /// this version it refuses instead, and the check fails and is tried again.
 /// Test: `tests::origin_tests::a_check_turn_is_refused_by_an_older_daemon`.
 pub const CHECK_PROTOCOL_VERSION: u32 = 8;
+
+/// The version a request carrying [`AskRequest::spoken`] is sent at (#14811).
+///
+/// Why: a daemon of an older build drops unknown fields, so it would run a
+/// spoken "yes" on the owner's channel and grant a pending action. At this
+/// version it refuses instead, and the turn fails with nothing granted. The
+/// flag itself is honoured at every version, because it only removes rights.
+/// Test: `tests::origin_tests::a_spoken_request_at_protocol_9_is_accepted`.
+pub const SPOKEN_PROTOCOL_VERSION: u32 = 9;
 
 /// The oldest version this daemon accepts. A request without a kind is sent
 /// at this version, so a running daemon of an older build still answers it.
@@ -245,6 +257,26 @@ pub struct AskRequest {
     /// `tests::attachments_tests::files_need_their_protocol_a_session_and_a_plain_ask`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentName>,
+    /// #14811: `Some(true)` marks a turn the owner spoke, not typed. Read by
+    /// [`AskRequest::channel_origin`] at every protocol: a spoken turn runs as
+    /// [`AskOrigin::Chat`], so it never approves, confirms or answers a
+    /// pending action. Sent at [`SPOKEN_PROTOCOL_VERSION`]. A value that is
+    /// not a JSON boolean fails the parse (`bad_request`). Absent is omitted
+    /// from the wire, so a typed request keeps its bytes.
+    /// Test: `tests::origin_tests::a_spoken_turn_runs_as_chat_at_every_protocol_and_origin`,
+    /// `tests::origin_tests::a_non_boolean_spoken_is_a_bad_request`.
+    #[serde(
+        default,
+        deserialize_with = "present_bool",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub spoken: Option<bool>,
+}
+
+/// A field that, when present, must be a JSON boolean; `null` is refused too.
+/// Test: `tests::origin_tests::a_non_boolean_spoken_is_a_bad_request`.
+fn present_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(d).map(Some)
 }
 
 impl AskRequest {
@@ -258,12 +290,15 @@ impl AskRequest {
     /// on any other origin, below protocol 5, or `false` does nothing.
     /// #14459: a [`AskKind::ShortcutResult`] ask is [`AskOrigin::Chat`] for
     /// every origin and flag, so it reads only and is no owner turn.
+    /// #14811: so is a spoken ask, at every protocol.
     /// Test: `tests::origin_tests::chat_owner_request_at_protocol_5_is_accepted`,
     /// `tests::origin_tests::the_owner_flag_on_any_other_origin_is_ignored`,
-    /// `tests::origin_tests::the_owner_flag_below_protocol_5_stays_chat_and_read_only`.
+    /// `tests::origin_tests::the_owner_flag_below_protocol_5_stays_chat_and_read_only`,
+    /// `tests::origin_tests::a_spoken_turn_runs_as_chat_at_every_protocol_and_origin`.
     pub fn channel_origin(&self) -> Option<AskOrigin> {
         // #14459: the question carries a shortcut's output.
-        if self.kind == Some(AskKind::ShortcutResult) {
+        // #14811: speech never approves; the flag only removes rights.
+        if self.kind == Some(AskKind::ShortcutResult) || self.spoken == Some(true) {
             return Some(AskOrigin::Chat);
         }
         let owner = self.owner_channel == Some(true) && self.protocol >= OWNER_PROTOCOL_VERSION;
@@ -277,21 +312,24 @@ impl AskRequest {
     ///
     /// Why: a request that names files must never be answered without them.
     /// What: with files, the protocol must be
-    /// [`ATTACHMENTS_PROTOCOL_VERSION`], `files_session` must name the
-    /// conversation, and the ask must be a plain one (no thread, no kind).
-    /// Test: `tests::attachments_tests::files_need_their_protocol_a_session_and_a_plain_ask`.
+    /// [`ATTACHMENTS_PROTOCOL_VERSION`] or #14811 [`SPOKEN_PROTOCOL_VERSION`]
+    /// (the console sends the highest floor of a spoken ask with files),
+    /// `files_session` must name the conversation, and the ask must be a
+    /// plain one (no thread, no kind).
+    /// Test: `tests::attachments_tests::files_need_their_protocol_a_session_and_a_plain_ask`,
+    /// `tests::attachments_tests::spoken_files_are_accepted_at_protocol_9_and_still_refused_at_8`.
     fn check_attachments(&self) -> Result<(), String> {
         let plain = self.thread.is_none() && self.kind.unwrap_or_default() == AskKind::Ask;
+        // #14811: a spoken ask with files arrives at 9.
+        let carries = [ATTACHMENTS_PROTOCOL_VERSION, SPOKEN_PROTOCOL_VERSION];
         if self.attachments.is_empty()
-            || (self.protocol == ATTACHMENTS_PROTOCOL_VERSION
-                && self.files_session.is_some()
-                && plain)
+            || (carries.contains(&self.protocol) && self.files_session.is_some() && plain)
         {
             return Ok(());
         }
         Err(format!(
-            "attachments need protocol {ATTACHMENTS_PROTOCOL_VERSION}, a files_session and a \
-             plain ask"
+            "attachments need protocol {ATTACHMENTS_PROTOCOL_VERSION} or \
+             {SPOKEN_PROTOCOL_VERSION}, a files_session and a plain ask"
         ))
     }
 }

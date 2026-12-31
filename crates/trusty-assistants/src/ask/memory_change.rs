@@ -340,7 +340,8 @@ async fn unchanged(assistant: &str, own: &OwnPalace, row: &Shown) -> Result<(), 
 
 /// Whether `question` is short enough to be a yes, so the approval store is
 /// not opened for any other message; [`approval::answered_by`] decides.
-fn may_be_yes(question: &str) -> bool {
+/// #14811: [`super::spoken`] reads it to find a spoken yes.
+pub(super) fn may_be_yes(question: &str) -> bool {
     let mut words = answer_words(owner_part(question)).split_whitespace();
     let yes = words
         .next()
@@ -359,6 +360,7 @@ impl AskEngine {
     /// whose question cannot be read back changes nothing, says so and is not
     /// logged.
     /// Test: `super::tests::memory_change_tests::the_yes_deletes_exactly_the_shown_row_and_runs_no_model`,
+    /// `super::tests::memory_change_tests::a_spoken_yes_to_a_memory_change_forgets_nothing`,
     /// `super::tests::memory_change_tests::an_unreadable_store_forgets_nothing_and_says_so`,
     /// `super::tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`.
     pub(super) async fn answered_without_model(
@@ -366,6 +368,10 @@ impl AskEngine {
         question: &str,
         asked_at: &str,
     ) -> Option<Result<String, AskError>> {
+        // #14811: a spoken yes is answered first, and grants nothing.
+        if let Some(reply) = self.spoken_yes(question, asked_at).await {
+            return Some(reply);
+        }
         let declined = crate::handoff::decline_reply(&self.home, self.origin, question).await;
         if declined.is_some() {
             return declined;

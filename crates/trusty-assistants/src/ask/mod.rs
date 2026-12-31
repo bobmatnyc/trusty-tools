@@ -205,6 +205,8 @@ mod shared_mcp;
 pub mod skills;
 // #12841: a request built on a named document searches the OKG first.
 pub mod source_lookup;
+// #14811: a spoken turn never approves; its yes gets a fixed reply.
+pub mod spoken;
 // #12860: a source label naming no document is credited to the conversation.
 pub mod source_labels;
 // #13419: per-step timing of a thread ask; one line for a slow one.
@@ -340,6 +342,8 @@ pub struct AskEngine {
     origin: Option<AskOrigin>,
     /// #12945: the client-reported surface; display only, read by `about_me`.
     client_surface: Option<ClientSurface>,
+    /// #14811: the owner spoke this ask; see [`spoken`].
+    spoken: bool,
     /// See #12453: the gworkspace binding; `None` is the home's `config.toml`.
     account_binding: Option<gw_scope::SharedBinding>,
     /// #12453 M1.4: route `lemonade/` asks to `[ask] base_url` (real client only).
@@ -367,6 +371,7 @@ impl AskEngine {
             attachments: Vec::new(),
             origin: None,
             client_surface: None,
+            spoken: false,
             account_binding: None,
             lemonade: false,
             architect: None,
@@ -478,19 +483,7 @@ impl AskEngine {
         self
     }
 
-    /// The entry point this engine's asks came through (#12453); `None`, the
-    /// default, and any origin but [`AskOrigin::Cli`] and (#12975)
-    /// [`AskOrigin::ChatOwner`] are not the owner's channel
-    /// ([`AskOrigin::is_owner_channel`]): such a turn's tools can neither
-    /// propose nor grant a write action. #12975: `None` also gets only the
-    /// read-only tool set.
-    /// Test: `daemon::tests::origin_tests::an_mcp_origin_yes_never_grants_a_pending_action`,
-    /// `daemon::tests::origin_tests::a_cli_origin_yes_grants_the_pending_action`.
-    #[must_use]
-    pub fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
-        self.origin = origin;
-        self
-    }
+    // #14811: `with_origin` moved to `spoken`, to keep this file under the SLOC cap.
 
     // #12453 M23: crate-only, so no library caller can claim the lock.
     /// Mark this engine as running under the daemon's ask lock: an `open`

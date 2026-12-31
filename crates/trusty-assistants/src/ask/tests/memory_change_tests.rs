@@ -604,3 +604,36 @@ async fn store_lines_with_and_without_a_payload_both_read() {
     let OlderRecord::Proposed { v, kind } = serde_json::from_str(line).expect("an older reader");
     assert_eq!((v, kind.as_str()), (1, CHANGE_KIND));
 }
+
+/// Why: #14811 — a spoken yes is no approval. As the daemon runs it (`chat`,
+/// marked spoken) it forgets nothing, runs no model, says how to approve and
+/// is logged as `chat`; the typed yes after it still forgets the row.
+#[tokio::test]
+async fn a_spoken_yes_to_a_memory_change_forgets_nothing() {
+    use crate::ask::spoken::SPOKEN_YES_REPLY;
+
+    let rig = Rig::holding(&[GATE, LOCKER]).await;
+    rig.forget(0).await;
+    let llm = Arc::new(Scripted::new(Vec::new()));
+    let engine = AskEngine::new(rig.home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&rig.tmp))
+        .with_origin(Some(AskOrigin::Chat))
+        .with_spoken(true);
+    let answer = TEST_SOCKET
+        .scope(rig.daemon.socket().to_path_buf(), engine.ask("yes"))
+        .await
+        .expect("the spoken yes is answered");
+    assert_eq!(answer, SPOKEN_YES_REPLY);
+    assert!(llm.requests().is_empty(), "a model ran: {answer}");
+    assert_eq!(rig.texts(), [GATE, LOCKER]);
+    let turns = TurnLog::for_home(&rig.home).read().expect("log");
+    let last = turns.last().expect("a turn");
+    assert_eq!(
+        (last.question.as_str(), last.origin),
+        ("yes", Some(AskOrigin::Chat))
+    );
+
+    let typed = rig.yes().await;
+    assert_eq!(typed, format!("{FORGOTTEN}\n- {GATE}"));
+    assert_eq!(rig.texts(), [LOCKER]);
+}

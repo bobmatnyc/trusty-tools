@@ -68,12 +68,13 @@ fn pending_mail(home: &AssistantHome) -> (String, Value) {
 /// with the id; returns each reply and each gate result (`Ok` means the
 /// action would have run).
 async fn gate_for(lines: &[Value], via: Via) -> (Vec<Value>, Vec<Result<(), String>>) {
-    let (replies, decided, _) = gate_and_prompts(lines, via).await;
+    let (replies, decided, _, _) = gate_and_prompts(lines, via).await;
     (replies, decided)
 }
 
 /// [`gate_for`], with a fake presence installed for the home (#12975): also
-/// returns every prompt it was asked to show.
+/// returns every prompt it was asked to show, and #14811 the turn log after
+/// the run.
 async fn gate_and_prompts(lines: &[Value], via: Via) -> GateRun {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
@@ -97,11 +98,20 @@ async fn gate_and_prompts(lines: &[Value], via: Via) -> GateRun {
     }));
     let replies = ask_over_socket(&tmp, &home, &llm, lines, via).await;
     let decided = decided.lock().expect("lock").clone();
-    (replies, decided, fake.asked())
+    let logged = crate::ask::TurnLog::for_home(&home)
+        .read()
+        .expect("the turn log");
+    (replies, decided, fake.asked(), logged)
 }
 
-/// Each reply, each gate result and every presence prompt of one run.
-type GateRun = (Vec<Value>, Vec<Result<(), String>>, Vec<String>);
+/// Each reply, each gate result, every presence prompt and the turn log of
+/// one run.
+type GateRun = (
+    Vec<Value>,
+    Vec<Result<(), String>>,
+    Vec<String>,
+    Vec<crate::ask::TurnRecord>,
+);
 
 /// Serve `home` with `llm` on `via`, send each of `lines` on its own
 /// connection, stop the host and return each reply.
@@ -173,7 +183,7 @@ async fn an_mcp_origin_yes_never_grants_a_pending_action() {
 async fn a_cli_origin_yes_grants_the_pending_action() {
     for via in VIAS {
         let line = json!({"protocol": 1, "question": "yes", "origin": "cli"});
-        let (replies, decided, prompts) = gate_and_prompts(&[line], via).await;
+        let (replies, decided, prompts, _) = gate_and_prompts(&[line], via).await;
         assert_eq!(replies[0]["answer"], "hi", "{via:?}: {}", replies[0]);
         assert_eq!(decided, [Ok(())], "{via:?}");
         assert!(prompts.is_empty(), "{via:?}: {prompts:?}");
@@ -276,9 +286,10 @@ async fn a_check_turn_is_refused_by_an_older_daemon() {
         assert_eq!(seen.reply["answer"], "hi", "{:?}", seen.reply);
         assert!(seen.tools.is_empty(), "{:?}", seen.tools);
     }
-    let mut unspoken = value.clone();
-    unspoken["protocol"] = json!(9);
-    let seen = seen_for(&unspoken, Via::Daemon).await;
+    // #14811: 9 is the spoken protocol now; the first one this daemon lacks is 10.
+    let mut unknown = value.clone();
+    unknown["protocol"] = json!(10);
+    let seen = seen_for(&unknown, Via::Daemon).await;
     assert_eq!(seen.reply["kind"], "protocol_mismatch", "{:?}", seen.reply);
 }
 
@@ -531,4 +542,180 @@ fn a_shortcut_result_is_never_an_owner_turn() {
 fn an_unknown_kind_is_refused() {
     let line = json!({"protocol": 2, "question": "q", "kind": "not_a_kind"});
     assert!(serde_json::from_value::<crate::ask::daemon::AskRequest>(line).is_err());
+}
+
+/// The window's spoken request (#14811): `chat`, the owner flag and the
+/// marker, at `protocol`.
+fn spoken_line(protocol: u32, question: &str) -> Value {
+    json!({"protocol": protocol, "question": question, "origin": "chat",
+        "owner_channel": true, "spoken": true})
+}
+
+/// #14811: `spoken: true` makes the turn `chat` for every origin, flag and
+/// protocol, even one below 9, since it only removes rights. `spoken: false`
+/// or absent changes nothing, so the owner flag still maps at 5 and above.
+#[test]
+fn a_spoken_turn_runs_as_chat_at_every_protocol_and_origin() {
+    use crate::ask::AskOrigin::{Chat, ChatOwner, Cli};
+    use crate::ask::daemon::AskRequest;
+
+    for protocol in [1, 2, 3, 4, 5, 7, 8, 9] {
+        for origin in [
+            json!("cli"),
+            json!("mcp"),
+            json!("plan"),
+            json!("event"),
+            json!("chat"),
+            json!("moon"),
+            Value::Null,
+        ] {
+            for flag in [json!(true), json!(false), Value::Null] {
+                let mut line = json!({"protocol": protocol, "question": "q", "spoken": true});
+                if !origin.is_null() {
+                    line["origin"] = origin.clone();
+                }
+                if !flag.is_null() {
+                    line["owner_channel"] = flag.clone();
+                }
+                let request: AskRequest = serde_json::from_value(line.clone()).expect("parses");
+                assert_eq!(request.channel_origin(), Some(Chat), "{line}");
+            }
+        }
+    }
+    // The other direction: an unmarked or `false` request keeps its origin.
+    for spoken in [json!(false), Value::Null] {
+        let mut owner = json!({"protocol": 9, "question": "q", "origin": "chat",
+            "owner_channel": true});
+        let mut cli = json!({"protocol": 1, "question": "q", "origin": "cli"});
+        if !spoken.is_null() {
+            owner["spoken"] = spoken.clone();
+            cli["spoken"] = spoken.clone();
+        }
+        let owner: AskRequest = serde_json::from_value(owner).expect("owner");
+        assert_eq!(owner.channel_origin(), Some(ChatOwner), "{spoken}");
+        let cli: AskRequest = serde_json::from_value(cli).expect("cli");
+        assert_eq!(cli.channel_origin(), Some(Cli), "{spoken}");
+    }
+}
+
+/// #14811: a spoken request at protocol 9 is answered, as `chat` and off the
+/// owner channel, with no write tool; 10 is still refused.
+#[tokio::test]
+async fn a_spoken_request_at_protocol_9_is_accepted() {
+    use crate::ask::SAVE_MARKDOWN_TOOL_NAME;
+    use crate::ask::daemon::SPOKEN_PROTOCOL_VERSION;
+
+    assert_eq!(SPOKEN_PROTOCOL_VERSION, 9);
+    for via in VIAS {
+        let seen = seen_for(&spoken_line(9, "hi"), via).await;
+        assert_eq!(seen.reply["answer"], "hi", "{via:?}: {}", seen.reply);
+        assert_eq!(seen.reply["protocol"], 9, "{via:?}: {}", seen.reply);
+        let turn = seen.turn.expect("the model ran inside the engine's turn");
+        assert!(!turn.owner_channel(), "{via:?}: {turn:?}");
+        assert_eq!(origin_of(&turn), json!("chat"), "{via:?}: {turn:?}");
+        assert!(
+            !seen.tools.iter().any(|t| t == SAVE_MARKDOWN_TOOL_NAME),
+            "{via:?}: a spoken turn is offered a write tool: {:?}",
+            seen.tools
+        );
+    }
+    let seen = seen_for(&spoken_line(10, "hi"), Via::Daemon).await;
+    assert_eq!(seen.reply["kind"], "protocol_mismatch", "{}", seen.reply);
+    assert!(seen.turn.is_none(), "no model ran");
+}
+
+/// #14811: `spoken` must be a JSON boolean; a string, a number or `null` is
+/// a bad request, and no model runs.
+#[tokio::test]
+async fn a_non_boolean_spoken_is_a_bad_request() {
+    use crate::ask::daemon::AskRequest;
+
+    let cases: Vec<Value> = [json!("yes"), json!(1), Value::Null, json!("true")]
+        .into_iter()
+        .map(|value| {
+            let mut line = spoken_line(9, "yes");
+            line["spoken"] = value;
+            line
+        })
+        .collect();
+    for line in &cases {
+        assert!(
+            serde_json::from_value::<AskRequest>(line.clone()).is_err(),
+            "{line}"
+        );
+    }
+    for via in VIAS {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = instance(&tmp);
+        let llm = Arc::new(Scripted::new(vec![]));
+        let replies = ask_over_socket(&tmp, &home, &llm, &cases, via).await;
+        for (reply, line) in replies.iter().zip(&cases) {
+            assert_eq!(reply["kind"], "bad_request", "{via:?} {line}: {reply}");
+        }
+        assert!(llm.requests().is_empty(), "{via:?}: a model ran");
+    }
+}
+
+/// #14811: a spoken "yes" to a pending send-mail grants nothing, at 9 and
+/// below it, from the window's owner request and from `cli`. No model runs,
+/// no presence prompt shows, and the reply points at Trusty Assistants.
+#[tokio::test]
+async fn a_spoken_yes_to_a_pending_write_grants_nothing_and_points_at_trusty_assistants() {
+    use crate::ask::spoken::SPOKEN_YES_REPLY;
+
+    let lines = [
+        spoken_line(9, "yes"),
+        spoken_line(5, "Yes."),
+        json!({"protocol": 1, "question": "yes", "origin": "cli", "spoken": true}),
+    ];
+    for via in VIAS {
+        let (replies, decided, prompts, _) = gate_and_prompts(&lines, via).await;
+        for reply in &replies {
+            assert_eq!(reply["answer"], SPOKEN_YES_REPLY, "{via:?}: {reply}");
+        }
+        assert!(decided.is_empty(), "{via:?}: a gate was asked: {decided:?}");
+        assert!(prompts.is_empty(), "{via:?}: {prompts:?}");
+    }
+    assert!(SPOKEN_YES_REPLY.contains("Trusty Assistants"));
+}
+
+/// #14811: after a refused spoken yes the owner's typed yes still takes the
+/// yes slot and grants, from the window (with one presence prompt) and from
+/// the terminal.
+#[tokio::test]
+async fn a_typed_yes_after_a_refused_spoken_yes_still_grants() {
+    let window = json!({"protocol": 5, "question": "yes", "origin": "chat",
+        "owner_channel": true});
+    let cli = json!({"protocol": 1, "question": "yes", "origin": "cli"});
+    for (case, typed, asked) in [("window", window, 1), ("cli", cli, 0)] {
+        for via in VIAS {
+            let lines = [spoken_line(9, "yes"), typed.clone()];
+            let (replies, decided, prompts, _) = gate_and_prompts(&lines, via).await;
+            assert_eq!(replies[1]["answer"], "hi", "{case} {via:?}: {}", replies[1]);
+            assert_eq!(decided, [Ok(())], "{case} {via:?}");
+            assert_eq!(prompts.len(), asked, "{case} {via:?}: {prompts:?}");
+        }
+    }
+}
+
+/// #14811: the spoken yes is logged with origin `chat`, so the owner-turn
+/// view never holds it; the typed yes after it is the owner turn.
+#[tokio::test]
+async fn a_spoken_turn_is_logged_as_chat_and_never_replayed_as_an_owner_turn() {
+    use crate::ask::AskOrigin;
+    use crate::ask::spoken::SPOKEN_YES_REPLY;
+
+    let cli = json!({"protocol": 1, "question": "yes", "origin": "cli"});
+    for via in VIAS {
+        let lines = [spoken_line(9, "yes"), cli.clone()];
+        let (_, _, _, logged) = gate_and_prompts(&lines, via).await;
+        let spoken = logged
+            .iter()
+            .find(|t| t.answer == SPOKEN_YES_REPLY)
+            .expect("the spoken turn is logged");
+        assert_eq!(spoken.origin, Some(AskOrigin::Chat), "{via:?}: {spoken:?}");
+        assert!(!AskOrigin::is_owner_channel(spoken.origin), "{via:?}");
+        let last = logged.last().expect("the typed turn is logged");
+        assert_eq!(last.origin, Some(AskOrigin::Cli), "{via:?}: {last:?}");
+    }
 }
