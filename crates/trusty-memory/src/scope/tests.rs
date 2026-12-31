@@ -1192,7 +1192,7 @@ async fn a_miss_on_a_granted_palace_does_not_widen() {
     assert_eq!(tagged_session(&own).as_deref(), Some("sess-a"));
 }
 
-/// Why: Architect ruling 2026-12-30 14:26Z (mm-T0r) — a miss is an empty
+/// Why: mm-T0r, see #14699 — a miss is an empty
 /// result after the floor recall already applies. The response leaves the
 /// below-floor rows out and counts them in `dropped_below_floor`; the L0/L1
 /// rows it still carries come back for every query, so they are not a hit.

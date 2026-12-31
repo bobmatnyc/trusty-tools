@@ -98,7 +98,7 @@ pub fn tagged_session(args: &Value) -> Option<String> {
 
 /// Classify one recall's result.
 ///
-/// Why: Architect ruling 2026-12-30 14:26Z (mm-T0r) — a miss is an empty
+/// Why: mm-T0r, see #14699 — a miss is an empty
 /// result after the floor recall already applies; no new threshold. The
 /// response already leaves out every row below that floor and counts them in
 /// `dropped_below_floor` (`tools::recall_projection::apply_score_floor`,

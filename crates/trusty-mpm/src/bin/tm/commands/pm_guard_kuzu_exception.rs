@@ -262,7 +262,7 @@ fn plain(component: &str) -> bool {
 
 /// The deny text for an import call outside the grammar (#9794).
 ///
-/// mm-T0r (Architect ruling 2026-12-30 14:54Z): it names the kuzu import as an
+/// mm-T0r (see #14699): it names the kuzu import as an
 /// operator-only `trusty-memory-admin` action and gives no command shape an
 /// agent could copy.
 /// Test: `the_kuzu_import_deny_texts_point_at_the_operator_only_admin_binary`.

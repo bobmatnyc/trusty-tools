@@ -205,7 +205,7 @@ fn closing_quote(command: &str, open: usize) -> Option<usize> {
 
 /// The deny text for the D5b rule.
 ///
-/// mm-T0r (Architect ruling 2026-12-30 14:54Z): it names the kuzu import as an
+/// mm-T0r (see #14699): it names the kuzu import as an
 /// operator-only `trusty-memory-admin` action and gives no command shape.
 /// Test: `the_kuzu_import_deny_texts_point_at_the_operator_only_admin_binary`.
 pub(crate) fn text_rule_reason() -> String {
