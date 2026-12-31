@@ -6,8 +6,10 @@
 //! What: [`StateScope`]; [`AppState::with_scope_engine`] (tests),
 //! [`AppState::with_scope_from_data_dir`] (the daemon) and
 //! [`AppState::with_palace_filter`] (a narrowed recall_all).
-//! Test: `recall_all_from_bound_searches_only_own_and_granted`.
+//! Test: `recall_all_from_bound_searches_only_own_and_granted`,
+//! `rpc_scope_gate_mounts_from_the_given_data_dir`.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::AppState;
@@ -33,23 +35,18 @@ impl AppState {
         self
     }
 
-    /// Build the live engine from the daemon's data directory.
+    /// Mount the live engine built from the daemon's data directory.
     ///
-    /// What: `<data dir>/scope.toml` and `<data dir>/logs/scope-audit.jsonl`,
-    /// the data dir being trusty-common's `resolve_data_dir("trusty-memory")`
-    /// (under a sandbox `--dir`, `<dir>/data/trusty-memory`). A data dir that
-    /// cannot be resolved mounts no gate and logs the error.
-    pub fn with_scope_from_data_dir(self) -> Self {
-        match trusty_common::resolve_data_dir("trusty-memory") {
-            Ok(data_dir) => {
-                let engine = ScopeEngine::live(&data_dir, self.data_root.clone());
-                self.with_scope_engine(Arc::new(engine))
-            }
-            Err(e) => {
-                tracing::error!(error = %e, "project scope: no data dir; no gate mounted");
-                self
-            }
-        }
+    /// Why: the gate must never go missing. A second data-dir resolve here
+    /// could fail and mount no gate, which served every palace unscoped.
+    /// What: `<data_dir>/scope.toml` and `<data_dir>/logs/scope-audit.jsonl`,
+    /// `data_dir` being the one the daemon already resolved at startup (under
+    /// a sandbox `--dir`, `<dir>/data/trusty-memory`). Always mounts a gate.
+    /// Test: `rpc_scope_gate_mounts_from_the_given_data_dir`.
+    pub fn with_scope_from_data_dir(self, data_dir: &Path) -> Self {
+        // See #14699: no fallible resolve here, so no arm that mounts nothing.
+        let engine = ScopeEngine::live(data_dir, self.data_root.clone());
+        self.with_scope_engine(Arc::new(engine))
     }
 
     /// A copy whose palace listing keeps only `palaces`.

@@ -362,6 +362,51 @@ async fn rpc_reports_method_not_found_for_an_unknown_method() {
     daemon.shutdown().await;
 }
 
+/// Why (#14699): the scope builder resolved the data dir a second time and,
+/// when that failed, mounted no gate, so `build_router` served every palace
+/// unscoped. The builder now takes the dir the daemon already resolved.
+/// What: an enforce `scope.toml` in a temp data dir, the builder given that
+/// dir, then `palace_list` (External only) from a call with no peer. The gate
+/// must refuse it and audit the deny under that dir; with no gate it answers.
+/// Test: itself.
+#[tokio::test]
+async fn rpc_scope_gate_mounts_from_the_given_data_dir() {
+    let data = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        data.path().join(crate::scope::SCOPE_CONFIG_FILE),
+        "mode = \"enforce\"\n",
+    )
+    .expect("write scope.toml");
+    let state = test_state().with_scope_from_data_dir(data.path());
+    let engine = state
+        .scope
+        .engine
+        .clone()
+        .expect("the scope gate must mount");
+    assert_eq!(engine.mode(), crate::scope::ScopeMode::Enforce);
+
+    let router = build_router(state);
+    let request = frame(1, "palace_list", json!({}));
+    let bytes = serde_json::to_vec(&request).expect("encode frame");
+    let response = router.dispatch(&bytes).await;
+    let error = response
+        .error
+        .expect("an unbound caller must be refused palace_list in enforce mode");
+    assert_eq!(
+        error.code,
+        crate::scope::CODE_SCOPE_REFUSED,
+        "{}",
+        error.message
+    );
+
+    let audit = data
+        .path()
+        .join("logs")
+        .join(crate::scope::SCOPE_AUDIT_FILE);
+    let lines = std::fs::read_to_string(&audit).expect("the gate audits under the given dir");
+    assert!(lines.contains("\"verdict\":\"deny\""), "{lines}");
+}
+
 // ---------------------------------------------------------------------------
 // Folded methods
 // ---------------------------------------------------------------------------

@@ -11,7 +11,7 @@
 //! update check, and the pin scan.
 //! Test: `startup_task_tests::spawn_startup_tasks_populates_pin_map`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use trusty_memory::AppState;
 
@@ -31,7 +31,9 @@ use trusty_memory::AppState;
 /// the only reader of `TRUSTY_MEMORY_RULINGS_PALACES`; `AppState::new` reads
 /// no environment, so test states stay hermetic.
 /// What: `AppState::new(data_root)` plus the daemon's builders, in order.
+/// `data_dir` is the data dir `main` resolved; the scope gate reads it.
 pub(crate) fn daemon_state(
+    data_dir: &Path,
     data_root: PathBuf,
     palace: Option<String>,
     log_buffer: trusty_common::log_buffer::LogBuffer,
@@ -45,8 +47,9 @@ pub(crate) fn daemon_state(
         .with_bm25_lane_from_env()
         .with_multi_tenant_mode_from_env()
         .with_rulings_palaces_from_env()
-        // #14699: the project-scope gate, from `<data dir>/scope.toml`.
-        .with_scope_from_data_dir()
+        // #14699: the project-scope gate, from `<data dir>/scope.toml`; the
+        // dir `main` already resolved, so the gate cannot go missing.
+        .with_scope_from_data_dir(data_dir)
 }
 
 /// Why: startup tasks (palace hydration, alias discovery, pin scan, and the

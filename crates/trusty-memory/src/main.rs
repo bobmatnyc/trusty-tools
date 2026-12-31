@@ -965,7 +965,7 @@ async fn run_serve(
              directly under /",
         );
     }
-    let data_root = resolve_palace_registry_dir(data_dir);
+    let data_root = resolve_palace_registry_dir(data_dir.clone());
 
     // Apply one-shot, idempotent on-disk migrations before any in-memory
     // registry hydration so subsequent `load_palaces_from_disk` calls see the
@@ -978,7 +978,8 @@ async fn run_serve(
     }
 
     // #9143: built in `startup_tasks`, which keeps this file under the cap.
-    let state = daemon_state(data_root, palace, log_buffer, error_store);
+    // See #14699: the scope gate reads this resolved dir, never a second one.
+    let state = daemon_state(&data_dir, data_root, palace, log_buffer, error_store);
     spawn_startup_tasks(&state);
     // `foreground` is already spent: the background branch returned via
     // `handle_start` above, so anything reaching here runs inline.
