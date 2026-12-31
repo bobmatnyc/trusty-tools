@@ -99,8 +99,14 @@ pub fn authenticator() -> Box<dyn Authenticator> {
 
 /// The integration tests' presence answer (#14843). Debug builds with the
 /// test-only feature only.
+///
+/// Why: `cargo test` leaves this debug binary in a shared target directory,
+/// where a detached worker could run it. So `granted` holds only for a data
+/// dir inside the temp directory, which no real palace uses.
 #[cfg(all(feature = "admin-presence-fake", debug_assertions))]
 mod test_seam {
+    use std::path::{Path, PathBuf};
+
     use trusty_common::presence_local::{Authenticator, PresenceOutcome};
 
     /// `granted`, `declined`, or anything else for `Unavailable`.
@@ -115,16 +121,102 @@ mod test_seam {
         }
     }
 
-    /// The scripted answer when the variable is set; unset uses the real
+    /// The scripted answer from the environment, or `None` for the real
     /// prompt.
     pub(super) fn from_env() -> Option<Box<dyn Authenticator>> {
         let value = std::env::var(VAR).ok()?;
-        let outcome = match value.as_str() {
-            "granted" => PresenceOutcome::Granted,
-            "declined" => PresenceOutcome::Declined("test seam: declined".to_owned()),
-            other => PresenceOutcome::Unavailable(format!("test seam: {other}")),
-        };
+        // See #14843: the data dir the admin verbs open, from the resolver
+        // they call (`resolve_data_dir`, here without creating it), never a
+        // second parse of the variable. Only an active override counts.
+        let data_dir = crate::is_data_dir_override_active()
+            .then(|| trusty_common::resolve_data_dir_no_create("trusty-memory").ok())
+            .flatten();
+        // See #14843: never `std::env::temp_dir()`, which follows `TMPDIR`.
+        let temp = temp_root();
+        let outcome = scripted(&value, data_dir.as_deref(), temp.as_deref())?;
         Some(Box::new(Scripted(outcome)))
+    }
+
+    /// The canonical temp root, from a source the environment cannot move.
+    ///
+    /// What: on macOS `confstr(_CS_DARWIN_USER_TEMP_DIR)`, the per-user
+    /// `/var/folders/.../T/`; elsewhere `/tmp`. `None` when confstr fails or
+    /// the root cannot be canonicalized, which grants nothing.
+    /// Test: `the_seam_ignores_tmpdir`.
+    fn temp_root() -> Option<PathBuf> {
+        os_temp_root()?.canonicalize().ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn os_temp_root() -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStringExt;
+        let name = libc::_CS_DARWIN_USER_TEMP_DIR;
+        // SAFETY: a null buffer of length 0 asks confstr for the size only.
+        let len = unsafe { libc::confstr(name, std::ptr::null_mut(), 0) };
+        if len == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; len];
+        // SAFETY: `buf` is writable for `len` bytes, the size confstr asked for.
+        let got = unsafe { libc::confstr(name, buf.as_mut_ptr().cast(), len) };
+        if got == 0 || got > len {
+            return None;
+        }
+        // `got` counts the trailing NUL.
+        buf.truncate(got - 1);
+        Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn os_temp_root() -> Option<PathBuf> {
+        Some(PathBuf::from("/tmp"))
+    }
+
+    /// The seam's decision.
+    ///
+    /// What: `granted` answers `Granted` only when [`inside_temp`] holds for
+    /// `data_dir`, else `None` (the real prompt). `declined` and any other
+    /// value answer a refusal anywhere, since a refusal grants nothing.
+    /// Test: `the_seam_grants_only_for_a_data_dir_inside_temp`,
+    /// `a_symlink_out_of_temp_does_not_grant`.
+    fn scripted(
+        value: &str,
+        data_dir: Option<&Path>,
+        temp: Option<&Path>,
+    ) -> Option<PresenceOutcome> {
+        match value {
+            // See #14843: never `granted` for a data dir outside temp.
+            "granted" => inside_temp(data_dir, temp).then_some(PresenceOutcome::Granted),
+            "declined" => Some(PresenceOutcome::Declined("test seam: declined".to_owned())),
+            other => Some(PresenceOutcome::Unavailable(format!("test seam: {other}"))),
+        }
+    }
+
+    /// Whether the resolved data dir lies strictly inside `temp`.
+    ///
+    /// What: `temp` is already canonical ([`temp_root`]). The data dir's
+    /// parent must exist and canonicalize strictly inside `temp`; the data
+    /// dir itself must too when it exists. A data dir that does not exist yet
+    /// is created by the verb as one new entry under that checked parent, so
+    /// no symlink can redirect it at check time. A missing parent, a missing
+    /// root, no data dir, or any canonicalize error is `false`.
+    fn inside_temp(data_dir: Option<&Path>, temp: Option<&Path>) -> bool {
+        let (Some(dir), Some(temp)) = (data_dir, temp) else {
+            return false;
+        };
+        let inside = |path: &Path| {
+            path.canonicalize()
+                .is_ok_and(|p| p.starts_with(temp) && p != temp)
+        };
+        let Some(parent) = dir.parent() else {
+            return false;
+        };
+        let dir_ok = match dir.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(_) => false,
+            Ok(_) => inside(dir),
+        };
+        inside(parent) && dir_ok
     }
 }
 

@@ -11,6 +11,9 @@
 //! because it seeds the process-wide mock embedder.
 //! Test: this *is* the test file.
 
+// #14843: data dirs under the temp root the admin presence seam trusts.
+mod admin_presence_support;
+
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -633,8 +636,8 @@ fn cli_backup(src: &Path, id: &str) -> PathBuf {
 /// Test: itself.
 #[test]
 fn cli_backup_then_restore_into_a_fresh_root_keeps_counts() {
-    let src = tempfile::tempdir().expect("src");
-    let dst = tempfile::tempdir().expect("dst");
+    let src = admin_presence_support::tempdir().expect("src");
+    let dst = admin_presence_support::tempdir().expect("dst");
     let (drawers, rooms) = seed_on_disk(src.path(), "cli-rt");
     let snap = cli_backup(src.path(), "cli-rt");
 
@@ -659,8 +662,8 @@ fn cli_backup_then_restore_into_a_fresh_root_keeps_counts() {
 /// Test: itself.
 #[test]
 fn cli_restore_refuses_a_palace_id_mismatch_and_writes_nothing() {
-    let src = tempfile::tempdir().expect("src");
-    let dst = tempfile::tempdir().expect("dst");
+    let src = admin_presence_support::tempdir().expect("src");
+    let dst = admin_presence_support::tempdir().expect("dst");
     seed_on_disk(src.path(), "cli-mm");
     let snap = cli_backup(src.path(), "cli-mm");
 
@@ -691,8 +694,8 @@ fn cli_restore_refuses_a_palace_id_mismatch_and_writes_nothing() {
 /// Test: itself.
 #[test]
 fn cli_restore_refuses_while_a_daemon_serves_the_root() {
-    let src = tempfile::tempdir().expect("src");
-    let dst = tempfile::tempdir().expect("dst");
+    let src = admin_presence_support::tempdir().expect("src");
+    let dst = admin_presence_support::tempdir().expect("dst");
     seed_on_disk(src.path(), "cli-live");
     let snap = cli_backup(src.path(), "cli-live");
 
@@ -715,7 +718,7 @@ fn cli_restore_refuses_while_a_daemon_serves_the_root() {
 /// Test: itself.
 #[test]
 fn cli_backup_with_a_failing_daemon_errors_without_falling_back() {
-    let src = tempfile::tempdir().expect("src");
+    let src = admin_presence_support::tempdir().expect("src");
     seed_on_disk(src.path(), "cli-fd");
     let listener =
         UnixListener::bind(data_dir(src.path()).join("trusty-memory.sock")).expect("bind");
@@ -763,8 +766,8 @@ fn cli_backup_dest(src: &Path, cwd: &Path, id: &str, dest: &Path) -> Output {
 /// Test: itself.
 #[test]
 fn cli_backup_refuses_a_dest_in_the_registry_dir_and_writes_nothing() {
-    let src = tempfile::tempdir().expect("src");
-    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    let src = admin_presence_support::tempdir().expect("src");
+    let elsewhere = admin_presence_support::tempdir().expect("elsewhere");
     seed_flat_on_disk(src.path(), "cli-reg");
     let root = data_dir(src.path());
     let manual = flat_manual(&root);
@@ -814,7 +817,7 @@ fn cli_backup_refuses_a_dest_in_the_registry_dir_and_writes_nothing() {
 fn cli_backup_refuses_dotdot_after_a_missing_component_and_writes_nothing() {
     let mut problems = Vec::new();
     for missing in DOTDOT_ROWS {
-        let src = tempfile::tempdir().expect("src");
+        let src = admin_presence_support::tempdir().expect("src");
         seed_flat_on_disk(src.path(), "cli-dotdot");
         let root = data_dir(src.path());
         let before = tree(&root);
@@ -839,8 +842,8 @@ fn cli_backup_refuses_dotdot_after_a_missing_component_and_writes_nothing() {
 /// Test: itself.
 #[test]
 fn cli_backup_long_s_and_cwd_names_land_under_the_backup_root() {
-    let src = tempfile::tempdir().expect("src");
-    let cwd = tempfile::tempdir().expect("cwd");
+    let src = admin_presence_support::tempdir().expect("src");
+    let cwd = admin_presence_support::tempdir().expect("cwd");
     seed_flat_on_disk(src.path(), "cli-name");
     let root = data_dir(src.path());
     for name in ["bk", "palace\u{17f}/bk"] {
@@ -894,7 +897,7 @@ fn sized_tree(dir: &Path) -> Vec<(PathBuf, u64)> {
 /// Test: itself.
 #[test]
 fn normal_cli_with_the_daemon_down_errors_and_leaves_the_store_alone() {
-    let src = tempfile::tempdir().expect("src");
+    let src = admin_presence_support::tempdir().expect("src");
     seed_on_disk(src.path(), "cli-down");
     let dd = data_dir(src.path());
     let before = sized_tree(&dd.join("palaces"));
@@ -928,7 +931,7 @@ fn normal_cli_with_the_daemon_down_errors_and_leaves_the_store_alone() {
 /// Test: itself.
 #[test]
 fn normal_cli_moved_verb_points_at_the_admin_binary() {
-    let src = tempfile::tempdir().expect("src");
+    let src = admin_presence_support::tempdir().expect("src");
     seed_on_disk(src.path(), "cli-moved");
     let palaces = data_dir(src.path()).join("palaces");
     let before = sized_tree(&palaces);
@@ -950,7 +953,7 @@ fn normal_cli_moved_verb_points_at_the_admin_binary() {
 /// Test: itself.
 #[test]
 fn normal_doctor_runs_no_store_check() {
-    let src = tempfile::tempdir().expect("src");
+    let src = admin_presence_support::tempdir().expect("src");
     seed_on_disk(src.path(), "cli-doctor");
     let palaces = data_dir(src.path()).join("palaces");
     let before = sized_tree(&palaces);
@@ -999,7 +1002,7 @@ fn stamped_tree(dir: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
 /// Test: itself.
 #[test]
 fn admin_binary_refuses_an_agent_marker_before_any_verb_runs() {
-    let src = tempfile::tempdir().expect("src");
+    let src = admin_presence_support::tempdir().expect("src");
     seed_on_disk(src.path(), "cli-agent");
     let dd = data_dir(src.path());
     let before = stamped_tree(&dd.join("palaces"));
@@ -1047,7 +1050,7 @@ fn admin_binary_refuses_an_agent_marker_before_any_verb_runs() {
 /// Test: itself.
 #[test]
 fn admin_binary_refuses_without_presence_and_writes_nothing() {
-    let src = tempfile::tempdir().expect("src");
+    let src = admin_presence_support::tempdir().expect("src");
     seed_on_disk(src.path(), "cli-presence");
     let dd = data_dir(src.path());
     let before = stamped_tree(&dd.join("palaces"));

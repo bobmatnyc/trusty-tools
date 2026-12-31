@@ -11,6 +11,9 @@
 //! and `--verify`. The ignored dumper writes a format-0 palace.
 //! Test: this *is* the test file.
 
+// #14843: data dirs under the temp root the admin presence seam trusts.
+mod admin_presence_support;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -137,7 +140,7 @@ fn dump_format_0(override_dir: &Path, id: &str) -> PathBuf {
 /// Test: itself.
 #[test]
 fn cli_migrate_dry_run_then_migrate_then_verify_a_format_0_palace() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = admin_presence_support::tempdir().expect("tempdir");
     let o = tmp.path();
     dump_format_0(o, "cli-v0");
     let backups = o.join("trusty-memory/backups/format-migration/cli-v0");
@@ -201,7 +204,7 @@ const DUMP_DIR_ENV: &str = "TRUSTY_MEMORY_FORMAT0_DUMP_DIR";
 #[test]
 #[ignore = "fixture dumper for the #10094 live check; writes into $TRUSTY_MEMORY_FORMAT0_DUMP_DIR"]
 fn write_format_0_fixture_palace_for_the_live_check() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = admin_presence_support::tempdir().expect("tempdir");
     let root =
         std::env::var_os(DUMP_DIR_ENV).map_or_else(|| tmp.path().to_path_buf(), PathBuf::from);
     let dir = dump_format_0(&root, "format0-fixture");
