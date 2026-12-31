@@ -121,6 +121,7 @@ chromium("the owner's clicks reach the new route while the agent's click ends, i
   // The click is done and changed the route; the op is held before it takes the guard away.
   await run(HOLD, {tab:p.tab, at:"Runtime.evaluate"});
   const work = p.at(NAV);
+  work.catch(() => {}); // Awaited at the end; an earlier failure must keep its own name.
   for (let i = 0; i < 100 && !await run("() => globalThis.__held === true"); i++) await sleep(20);
   const there = new URL("/nav", url).href;
   assert.equal((await run(HERE, p.tab)).url, there);
