@@ -106,7 +106,7 @@ pub fn authenticator() -> Box<dyn Authenticator> {
 #[cfg(all(feature = "admin-presence-fake", debug_assertions))]
 mod test_seam {
     use std::ffi::OsStr;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use trusty_common::presence_local::{Authenticator, PresenceOutcome};
 
@@ -127,8 +127,45 @@ mod test_seam {
     pub(super) fn from_env() -> Option<Box<dyn Authenticator>> {
         let value = std::env::var(VAR).ok()?;
         let data_root = std::env::var_os(trusty_common::data_dir::DATA_DIR_OVERRIDE_ENV);
-        let outcome = scripted(&value, data_root.as_deref(), &std::env::temp_dir())?;
+        // See #14843: never `std::env::temp_dir()`, which follows `TMPDIR`.
+        let temp = temp_root();
+        let outcome = scripted(&value, data_root.as_deref(), temp.as_deref())?;
         Some(Box::new(Scripted(outcome)))
+    }
+
+    /// The canonical temp root, from a source the environment cannot move.
+    ///
+    /// What: on macOS `confstr(_CS_DARWIN_USER_TEMP_DIR)`, the per-user
+    /// `/var/folders/.../T/`; elsewhere `/tmp`. `None` when confstr fails or
+    /// the root cannot be canonicalized, which grants nothing.
+    /// Test: `the_seam_ignores_tmpdir`.
+    fn temp_root() -> Option<PathBuf> {
+        os_temp_root()?.canonicalize().ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn os_temp_root() -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStringExt;
+        let name = libc::_CS_DARWIN_USER_TEMP_DIR;
+        // SAFETY: a null buffer of length 0 asks confstr for the size only.
+        let len = unsafe { libc::confstr(name, std::ptr::null_mut(), 0) };
+        if len == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; len];
+        // SAFETY: `buf` is writable for `len` bytes, the size confstr asked for.
+        let got = unsafe { libc::confstr(name, buf.as_mut_ptr().cast(), len) };
+        if got == 0 || got > len {
+            return None;
+        }
+        // `got` counts the trailing NUL.
+        buf.truncate(got - 1);
+        Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn os_temp_root() -> Option<PathBuf> {
+        Some(PathBuf::from("/tmp"))
     }
 
     /// The seam's decision.
@@ -138,7 +175,11 @@ mod test_seam {
     /// value answer a refusal anywhere, since a refusal grants nothing.
     /// Test: `the_seam_grants_only_for_a_data_dir_inside_temp`,
     /// `a_symlink_out_of_temp_does_not_grant`.
-    fn scripted(value: &str, data_root: Option<&OsStr>, temp: &Path) -> Option<PresenceOutcome> {
+    fn scripted(
+        value: &str,
+        data_root: Option<&OsStr>,
+        temp: Option<&Path>,
+    ) -> Option<PresenceOutcome> {
         match value {
             // See #14843: never `granted` for a data dir outside temp.
             "granted" => inside_temp(data_root, temp).then_some(PresenceOutcome::Granted),
@@ -149,15 +190,16 @@ mod test_seam {
 
     /// Whether `data_root` and the data dir under it lie inside `temp`.
     ///
-    /// What: both paths canonicalized, so a symlink is followed to where it
-    /// points; the data dir is `<data_root>/trusty-memory`, checked too when
-    /// it exists. Unset, empty, `temp` itself, or a path that cannot be
-    /// canonicalized is `false`.
-    fn inside_temp(data_root: Option<&OsStr>, temp: &Path) -> bool {
-        let Some(root) = data_root.filter(|r| !r.is_empty()) else {
+    /// What: `temp` is already canonical ([`temp_root`]); `data_root` is
+    /// canonicalized, so a symlink is followed to where it points; the data
+    /// dir is `<data_root>/trusty-memory`, checked too when it exists. No
+    /// temp root, an unset or empty override, `temp` itself, or a path that
+    /// cannot be canonicalized is `false`.
+    fn inside_temp(data_root: Option<&OsStr>, temp: Option<&Path>) -> bool {
+        let (Some(root), Some(temp)) = (data_root.filter(|r| !r.is_empty()), temp) else {
             return false;
         };
-        let (Ok(temp), Ok(root)) = (temp.canonicalize(), Path::new(root).canonicalize()) else {
+        let Ok(root) = Path::new(root).canonicalize() else {
             return false;
         };
         let inside = |path: &Path| path.starts_with(&temp) && path != temp;
