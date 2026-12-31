@@ -10,5 +10,7 @@ xcuserdata/
 .ruff_cache/
 __pycache__/
 .DS_Store
+# The package pins its one dependency by revision.
+/Package.resolved
 # Prebuilt bundles carry personal enrollment data.
 *.app/

@@ -85,7 +85,7 @@ pub(crate) async fn session_sync_assets(
     daemon: &trusty_mpm::client::DaemonClient,
     id_or_name: String,
 ) -> anyhow::Result<()> {
-    let Some(id) = super::managed_route::resolve_managed_match(daemon, &id_or_name).await else {
+    let Some(id) = super::managed_route::resolve_managed_match(daemon, &id_or_name).await? else {
         anyhow::bail!("managed session '{id_or_name}' not found");
     };
     let resp = daemon

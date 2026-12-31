@@ -6,6 +6,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.9.5] — 2026-12-28
+
+### Added
+
+- A grant and a resolve can name the site a value is for, and the server checks it before it reads the key. `ExecGrantRequest` and `ResolveRequest` take an optional `destination` (`for_destination`), a new validated `SiteOrigin`; `GrantedClient::resolve_for` sends it. The account's own machine config lists the exact sites per project and key under `secrets.header_sites`. A site that is not listed, or a missing, unreadable or malformed list, is refused with the new kind `site_not_listed` (-32091) before any backend is opened; the reply and the audit record (new optional field `destination`) name the key and the site. A grant made for one site opens only for a resolve that names the same site, and a grant made for none does not open for a resolve that names one. The list is read on each call. Header sites work only for a project that uses its default vaults and backend; any other project is refused with `site_not_listed`. Requests that name no site, `tm secrets exec` included, are unchanged on the wire. A server older than this release refuses the new field ([#14196](https://github.com/bobmatnyc/trusty-tools/issues/14196)).
+
+### Changed
+
+- A project directory must belong to an ordinary git checkout: the nearest directory at or above it with a `.git` entry is its checkout, and git must agree. Any other directory is refused with `project_unresolved`. Clones, subdirectories, linked worktrees, submodules and `trusty.secrets.repo` work as before.
+- The `origin` remote that names a project is read from the checkout's own git settings: `.git/config`, a file it includes, and a worktree's `config.worktree`. A checkout without one uses its `trusty.secrets.repo`, as documented. Only git's "not set" answer means that a setting is absent; any other failed read is `project_unresolved`. Reading the origin needs git 2.26 or later.
+- Affected projects. A refusal here is `project_unresolved`.
+  - `origin` is set only in global or system git settings, and `trusty.secrets.repo` is not set: refused. Set `origin` in the checkout with `git config --local remote.origin.url <url>`, or set `git config --local trusty.secrets.repo <owner>/<repo>`.
+  - `origin` is set only in global or system git settings, and `trusty.secrets.repo` is set: `trusty.secrets.repo` now names the project, so the vault can change. Stored keys are not moved. To keep the earlier vault, set that `origin` URL in the checkout with `git config --local remote.origin.url <url>`.
+  - `core.worktree` names a directory other than the one that holds the `.git` entry: refused. Remove the setting, or use a clone or a linked worktree.
+  - git treats the directory as a repository, and no `.git` entry is at or above it: refused. Use a clone or a linked worktree.
+  - The nearest `.git` entry is one git does not use, such as an empty `.git` directory inside a checkout: refused. Remove that entry.
+  - git is older than 2.26: every project is refused, with or without `trusty.secrets.repo`. The error text suggests adding an `origin` remote; that does not help. Upgrade git.
+
 ## [0.9.4] — 2026-11-30
 
 ### Added

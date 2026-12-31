@@ -24,6 +24,7 @@ targets:
       - Sources/TrustyDesktop/AttachmentImports.swift
       - Sources/TrustyDesktop/ConversationCache.swift
       - Sources/TrustyDesktop/LocalIdentifiers.swift
+      - Sources/TrustyDesktop/PasskeyDomain.swift
       - Sources/TrustyDesktop/ChatStore.swift
       - Sources/TrustyDesktop/ReplyFeedback.swift
       - Sources/TrustyDesktop/OwnerRequest.swift
@@ -43,6 +44,7 @@ targets:
       - Sources/TrustyDesktop/WorkspaceSettings.swift
       - Sources/TrustyDesktop/WorkspaceMedia.swift
       - Sources/TrustyDesktop/AssistantPane.swift
+      - Sources/TrustyDesktop/AssistantMemory.swift
       - Sources/TrustyDesktop/ConfigurationAPI.swift
       - Sources/TrustyDesktop/ProjectPane.swift
       - Sources/TrustyDesktop/MediaSharePane.swift
@@ -58,6 +60,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         TAAppIDPrefix: $(TA_APP_ID_PREFIX)
         TAServiceIDPrefix: $(TA_SERVICE_ID_PREFIX)
+        TAPasskeyDomain: $(TA_PASSKEY_DOMAIN)
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown
@@ -76,6 +79,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(TA_APP_ID_PREFIX).iphoneprototype
         CODE_SIGN_STYLE: Automatic
+        # webcredentials:$(TA_PASSKEY_DOMAIN); empty in Config/Shared.xcconfig.
+        CODE_SIGN_ENTITLEMENTS: iPhone/Trusty.entitlements
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: 28
         PRODUCT_NAME: Trusty
@@ -101,6 +106,7 @@ targets:
       - Tests/TrustyDesktopTests/OwnerRequestStoreTests.swift
       - Tests/TrustyDesktopTests/OwnerShortcutTests.swift
       - Tests/TrustyDesktopTests/PostedMessageTests.swift
+      - Tests/TrustyDesktopTests/PasskeyDomainTests.swift
     dependencies:
       - target: Trusty
     configFiles:

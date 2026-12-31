@@ -158,6 +158,8 @@ pub(crate) mod worktree_pr_rest;
 // #7771, #8301: the session-safe ownership rule prune and `tm pr cleanup` share.
 pub(crate) mod worktree_owner_gate;
 pub(crate) mod worktree_ownership;
+// #8250: the session a worktree marker names, for `tm issue owner`.
+pub mod worktree_maker;
 // #8511: the marker's git-admin-dir location, its migration, and the fleet pass.
 pub mod worktree_marker_migration;
 pub(crate) mod worktree_ownership_location;

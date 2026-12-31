@@ -166,6 +166,13 @@ struct FakePreflight {
     base_freshness: trusty_mpm::core::base_ref_freshness::BaseFreshness,
     /// #7748 round 2: every write permission the probe was asked with.
     freshness_modes: std::cell::RefCell<Vec<trusty_mpm::core::base_ref_freshness::RefreshMode>>,
+    /// #8250: scripted ownership answers; an unscripted issue is the caller's.
+    owners: Vec<(u64, Result<crate::commands::issue::owner::Finding, String>)>,
+    /// #8250: every issue and repo asked about, in order.
+    owner_asked: std::cell::RefCell<Vec<(u64, Option<String>)>>,
+    /// #8250: the checkout's branch; its number is the PR's issue when the
+    /// body links none.
+    branch: Option<String>,
 }
 
 impl FakePreflight {
@@ -184,6 +191,9 @@ impl FakePreflight {
                 sha: "aaa111".to_string(),
             },
             freshness_modes: std::cell::RefCell::new(Vec::new()),
+            owners: Vec::new(),
+            owner_asked: std::cell::RefCell::new(Vec::new()),
+            branch: Some("fix/7274-a-thing".to_string()),
         }
     }
 
@@ -926,6 +936,7 @@ fn open_head_drives_the_preflight_diff_revision() {
     let (_d, path) = scratch_body(&full_body());
     let mut args = open_args(&path.to_string_lossy());
     args.head = Some("chore/sessions-abc".to_string());
+    args.title = "feat(x): a thing (#7274)".to_string(); // #8250: names its issue
     // #7282 round 5: `--head` only reaches `gh` alongside `--docs-only`.
     args.docs_only = true;
     let gh = FakeGh::new()
@@ -1036,6 +1047,7 @@ fn pr_7747_a_head_that_is_the_checkout_opens_a_source_pr() {
     let (_d, path) = scratch_body(&full_body());
     let mut args = open_args(&path.to_string_lossy());
     args.head = Some("fix/b10-pr-open".to_string());
+    args.title = "feat(x): a thing (#7274)".to_string(); // #8250: names its issue
     // No --docs-only: this is a source PR.
     let gh = FakeGh::new()
         .on("pr create", "https://github.com/o/r/pull/4242\n")
@@ -2895,7 +2907,6 @@ fn merge_args() -> PrMergeArgs {
         no_cleanup: false,
         allow_failing: Vec::new(),
         allow_no_checks: false,
-        allow_single_merge: false,
         repo: None,
     }
 }
@@ -3136,7 +3147,6 @@ fn merge_argv_honours_auto_and_no_delete_branch() {
         no_cleanup: false,
         allow_failing: Vec::new(),
         allow_no_checks: false,
-        allow_single_merge: false,
         repo: Some("o/r".to_string()),
     };
     assert_eq!(merge::run(&gh, &args).expect("runs"), super::EXIT_OK);
@@ -3308,7 +3318,6 @@ fn pr_7945_no_delete_branch_never_downgrades_a_failure() {
         no_cleanup: false,
         allow_failing: Vec::new(),
         allow_no_checks: false,
-        allow_single_merge: false,
         repo: None,
     };
     let err = merge::run(&gh, &args).expect_err("no delete was asked for, so none can have failed");
@@ -3751,3 +3760,7 @@ mod merge_critic;
 // Dr4: queue-check's rung label and pinned code-critic verdict gate.
 #[path = "queue_check_critic_tests.rs"]
 mod queue_check_critic;
+
+// #8250: `tm pr open` stops on an issue another session owns.
+#[path = "owner_stop_tests.rs"]
+mod owner_stop;

@@ -89,6 +89,8 @@ const KEEP_LEASE: &[&str] = &[
     crate::refusal::TAB_CANCELLED,
     // #14546: a refused reload keeps the page.
     "ReloadRefused",
+    // #11213: refused before anything ran.
+    crate::pages_console::TOO_OLD,
     // #14340: a refused value changed nothing.
     "InvalidValue",
 ];

@@ -258,6 +258,8 @@ impl Peer {
         let wait = PAGE_WAIT + crate::pages_timing::extra_wait(op, &args);
         // #13580: page_capture_network captures for its window before it answers.
         let wait = wait + crate::pages_netcap::extra_wait(op, &args);
+        // #11213: so does page_console_read.
+        let wait = wait + crate::pages_console::extra_wait(op, &args);
         for (k, v) in args {
             frame.insert(k, v);
         }

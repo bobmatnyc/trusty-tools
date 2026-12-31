@@ -312,6 +312,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# #14249: before the first cargo call, which rewrites Cargo.lock in a sparse worktree
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "." || exit 2
+
 # #7777: guard bash <4 before the first declare -A, which fails silently and empties the result
 if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ] 2>/dev/null; then
   if [ "$CLASSIFY_ONLY" = "1" ]; then
@@ -406,7 +409,8 @@ CRED_MUTATIONS="set_var remove_var load_env_local_once EnvVarGuard with_env in_s
 # a path built with `.join(name)`). One `<crate> <path>` pair per line.
 # trusty-mpm's `the_repo_gate_scripts_allow_8879` runs the five gates below
 # through the pm-guard, which reads each script and every script it sources
-# or runs: check_line_cap -> lib/sloc_awk.sh; check_changelog_fragment ->
+# or runs: every guarded gate -> lib/require_full.sh; check_line_cap ->
+# lib/sloc_awk.sh; check_changelog_fragment ->
 # lib/source_class.sh, assemble-changelog.sh, check-changelog-assembled.sh (->
 # lib/crate_lookup.sh);
 # check_sld -> lib/run_or_cargo.sh -> lib/install_paths.py; release-gate ->
@@ -423,6 +427,7 @@ trusty-mpm scripts/release-gate.sh
 trusty-mpm scripts/assemble-changelog.sh
 trusty-mpm scripts/check-changelog-assembled.sh
 trusty-mpm scripts/sandbox_daemon.sh
+trusty-mpm scripts/lib/require_full.sh
 trusty-mpm scripts/lib/sloc_awk.sh
 trusty-mpm scripts/lib/source_class.sh
 trusty-mpm scripts/lib/crate_lookup.sh
@@ -935,10 +940,12 @@ classify_path() {
     # No crate reads these: other programs, their tests and containers, the
     # configuration of repository scripts and git hooks, and legal text. The
     # launchd and added-line rules still apply to them.
+    # #14830: testdata/rust-review/* are review fixtures for a recorded live run.
     LICENSE | LICENSE-* | Makefile | install.sh | cliff.toml | .pre-commit-config.yaml | .secrets.baseline | \
       .dev-dep-edge-allowlist.tsv | .doc-number-allowlist.tsv | .generation-artifact-allowlist.tsv | \
       .line-cap-allowlist.tsv | .test-pointer-allowlist.tsv | .claude-mpm/* | assistants-app/* | \
-      deploy/systemd/* | docker/* | python/trusty-browser/* | testdata/drift/* | tests/* | \
+      deploy/systemd/* | docker/* | python/trusty-browser/* | testdata/drift/* | \
+      testdata/rust-review/* | tests/* | \
       vmtest-harness/* | workers/okf-extract/*)
       CLASS="NONE"
       ;;

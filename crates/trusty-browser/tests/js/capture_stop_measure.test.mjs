@@ -35,10 +35,12 @@ test("the order of the commands after a stop is judged", () => {
 test("the worker's script measures a stop in each phase it is used for", {timeout:60000}, async () => {
   for (const [stop, ask] of [["cancel", {at:null, reload:false}], ["grant", {at:"Network.enable", reload:false}],
     ["cancel", {at:"Page.getFrameTree", reload:true}], ["link", {at:"Page.reload", reload:true}],
-    ["grant", {withhold:"Fetch.failRequest", at:null, reload:true}]]) {
+    ["grant", {withhold:"Fetch.failRequest", at:null, reload:true}],
+    ["cancel", {at:null, read:true}], ["cancel", {at:"Runtime.enable", read:true}]]) {
     const f = await codeFixture(), {debugger:api, scripting, tabs} = f.chrome, why = JSON.stringify([stop, ask]);
     let busy = false;
     f.tabs.get(7).activeTab = true;
+    f.ctx.navigator = {userAgent:"Mozilla/5.0 Chrome/148.0.0.0 Safari/537.36"};
     // The worker connects again for good, so its timers end with the case.
     const timers = new Set();
     Object.assign(f.ctx, {clearTimeout, performance, setTimeout:(...args) => {

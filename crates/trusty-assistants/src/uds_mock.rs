@@ -33,8 +33,8 @@ use trusty_common::uds::server::{RpcFallback, RpcRouter, RpcServeOptions, serve_
 ///
 /// Boxed rather than generic because one rig's handler awaits a `watch`
 /// channel: it cannot be a plain function of its arguments. `Err` is how a rig
-/// makes the daemon refuse — the palace-missing case `ensure_palace` branches
-/// on used a JSON-RPC error body over HTTP too.
+/// makes the daemon refuse — the palace-missing case `own_palace_missing` reads
+/// used a JSON-RPC error body over HTTP too.
 pub type MockFuture = Pin<Box<dyn Future<Output = Result<Value, RpcError>> + Send>>;
 
 /// A running mock daemon. Dropping it stops the accept loop and removes the

@@ -1,0 +1,4 @@
+// PLACEHOLDER under the reserved name example.com. Do not register it with Apple. The real id stays out of git.
+TV_BUNDLE_ID = com.example.trusty-voice
+// Untracked. A device build needs `DEVELOPMENT_TEAM = <Apple Team ID>` there, an upload also the real TV_BUNDLE_ID.
+#include? "Local.xcconfig"

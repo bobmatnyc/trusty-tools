@@ -89,6 +89,17 @@ impl CaptureMasks {
         }
     }
 
+    /// `text` with every exact value masked, or the mask alone past [`MAX_WORK`] steps (#11213).
+    ///
+    /// Why: a page writes console text, so its cost needs a bound, as `header_masks.js` has one.
+    /// Test: `the_shared_table_gives_the_listed_answers`,
+    /// `hostile_64_kib_texts_end_in_bounded_time` in `src/console_text_tests.rs`.
+    pub(crate) fn text(&self, text: &str) -> String {
+        let (list, mut out, mut work) = (self.list(), text.to_owned(), MAX_WORK);
+        mask_within(&list, &mut out, &mut work);
+        if work == 0 { MASK.to_owned() } else { out }
+    }
+
     /// `raw` with every active name's value and every exact value masked;
     /// `None` when no header was active.
     ///
@@ -243,12 +254,20 @@ fn mask_json(list: &[Mask], value: &mut Json, depth: usize) -> u64 {
 ///
 /// Test: `the_value_is_found_in_its_encoded_forms`.
 fn mask_text(list: &[Mask], text: &mut String) -> u64 {
+    mask_within(list, text, &mut { usize::MAX })
+}
+
+/// Most steps [`CaptureMasks::text`] spends on one text.
+const MAX_WORK: usize = 4_000_000;
+
+/// [`mask_text`] that spends `work`, one step per position tried, and stops at zero.
+fn mask_within(list: &[Mask], text: &mut String, work: &mut usize) -> u64 {
     let b = text.as_bytes();
     let (mut out, mut copied, mut at, mut hits) = (String::new(), 0, 0, 0u64);
     while at < b.len() {
         let end = list
             .iter()
-            .filter_map(|m| match_end(b, at, m.value.expose().as_bytes()))
+            .filter_map(|m| match_end(b, at, m.value.expose().as_bytes(), work))
             .max();
         // A value is ASCII, so a match starts and ends on char boundaries.
         match end {
@@ -273,10 +292,14 @@ fn mask_text(list: &[Mask], text: &mut String) -> u64 {
 /// Why: one byte may be written several ways and `%25` is ambiguous, so every
 /// reading is followed. What: advances the set of reachable positions one
 /// value byte at a time.
-fn match_end(text: &[u8], at: usize, value: &[u8]) -> Option<usize> {
+fn match_end(text: &[u8], at: usize, value: &[u8], work: &mut usize) -> Option<usize> {
     let mut reached = vec![at];
     for want in value {
         let mut next = Vec::new();
+        *work = work.saturating_sub(reached.len());
+        if *work == 0 {
+            return None;
+        }
         for from in reached {
             spellings(text, from, *want, &mut next);
         }

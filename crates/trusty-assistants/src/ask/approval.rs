@@ -19,8 +19,8 @@
 //! Display rule: a display line that starts with `| ` is a line of the value
 //! of the nearest field line above it; every other line is a field line.
 //! Escape rule: a control (other than LF, tab and the CR of a CRLF), bidi or
-//! zero-width character is shown as `\u{HEX}`, a line break among them then
-//! ending the line; a value's own backslash before `u{` is shown as `\u{5c}`,
+//! zero-width character, or any other that renders as nothing (#13600), is
+//! shown as `\u{HEX}`, a line break among them then ending the line; a value's own backslash before `u{` is shown as `\u{5c}`,
 //! so every `\u{` outside a quoted key is an escape.
 //!
 //! Caller pattern (with `crate::ask::bound_account::forced_account`):
@@ -61,11 +61,22 @@ use crate::handoff::proof::ApprovalProof;
 // #12453: the display rule lives beside this file (SLOC cap).
 #[path = "approval_display.rs"]
 mod display;
+pub(crate) use display::escaped;
+pub use display::pending_block;
 use display::render;
+
+// #13600: the open action an owner's yes answers (SLOC cap).
+#[path = "approval_answer.rs"]
+mod answer;
+pub(crate) use answer::answered_by;
 
 // #12975: the presence step of an owner chat grant lives beside this file.
 #[path = "approval_presence.rs"]
 pub(crate) mod presence;
+
+// The facts the presence dialog shows live beside this file (SLOC cap).
+#[path = "approval_prompt.rs"]
+pub(crate) mod prompt;
 
 /// File name of the write-approval store inside the home's `stores/` dir.
 pub const WRITE_APPROVALS_FILE: &str = "write_approvals.jsonl";
@@ -126,6 +137,9 @@ pub enum ApprovalError {
     /// #12975: the turn runs an action the owner already approved.
     #[error("this turn runs an action the owner already approved; nothing was proposed")]
     ApprovedRun,
+    /// #13600: an action of another kind already waits in this turn.
+    #[error("another action already waits for the owner's yes; nothing was proposed")]
+    AnotherWaits,
 }
 
 /// Why [`permission`] refused. Every variant means: do not execute.
@@ -185,6 +199,11 @@ enum WriteRecord {
         owner_turns: usize,
         /// SHA-256 of the last of those turns; `None` when there were none.
         anchor_sha256: Option<String>,
+        /// #13600: the payload itself, for a kind the engine carries out and
+        /// for the facts the presence dialog shows; an older reader ignores
+        /// it, and its lines have none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        payload: Option<Value>,
     },
     Consumed {
         v: u32,
@@ -217,6 +236,7 @@ struct Entry {
     display: String,
     owner_turns: usize,
     anchor_sha256: Option<String>,
+    payload: Option<Value>,
     consumed: bool,
     voided: bool,
 }
@@ -296,6 +316,7 @@ fn fold(records: &[WriteRecord]) -> HashMap<String, Entry> {
                 display,
                 owner_turns,
                 anchor_sha256,
+                payload,
                 ..
             } => {
                 if let Some(dup) = entries.get_mut(id) {
@@ -320,6 +341,7 @@ fn fold(records: &[WriteRecord]) -> HashMap<String, Entry> {
                         display: display.clone(),
                         owner_turns: *owner_turns,
                         anchor_sha256: anchor_sha256.clone(),
+                        payload: payload.clone(),
                         consumed: false,
                         voided: false,
                     },
@@ -361,23 +383,26 @@ pub fn propose(
     kind: &str,
     payload: &Value,
 ) -> Result<PendingAction, ApprovalError> {
-    propose_shown(ctx, kind, payload, payload)
+    propose_shown(ctx, kind, payload, None)
 }
 
-/// [`propose`], with the display rendered from `shown` instead of `payload`.
+/// [`propose`]; with `shown`, for a kind the engine itself carries out.
 ///
-/// Why: #13439 — a forget's payload is drawer ids, which tell the owner
-/// nothing; he approves the memories' text.
+/// Why: #13439 — a forget's payload names drawer ids, which tell the owner
+/// nothing; he approves the memories' text. #13600: the engine runs a yes
+/// without the model, so it needs the payload back.
 /// What: the binding is unchanged: the hash, and so [`permission`], cover
-/// `payload` alone, and the stored display is [`render`] of `shown` under the
-/// same display and escape rules. The caller builds `shown` from what
-/// `payload` names, read at proposal time.
-/// Test: `crate::ask::tests::memory_forget_tests::approving_the_shown_memories_deletes_exactly_those`.
+/// `payload` alone, and the line stores it for [`answered_by`] and the
+/// presence dialog. With `shown` the stored display is [`render`] of it under
+/// the same display and escape rules. #13600: such a proposal never cancels an action of another
+/// kind proposed in the same turn ([`ApprovalError::AnotherWaits`]).
+/// Test: `crate::ask::tests::memory_forget_tests::approving_the_shown_memories_deletes_exactly_those`,
+/// `crate::ask::tests::memory_change_tests::a_mail_waiting_in_the_same_turn_is_not_cancelled`.
 pub(crate) fn propose_shown(
     ctx: &ApprovalCtx,
     kind: &str,
     payload: &Value,
-    shown: &Value,
+    shown: Option<&Value>,
 ) -> Result<PendingAction, ApprovalError> {
     if !ctx.turn.from_engine() {
         return Err(ApprovalError::NotInTurn);
@@ -407,16 +432,20 @@ pub(crate) fn propose_shown(
         .map_err(|reason| ApprovalError::Thread { reason })?;
     let (count, anchor) = position(&turns);
     let entries = fold(log.records());
-    let open = entries.iter().find(|(_, e)| {
+    let waits = |e: &Entry| {
         !e.voided
             && !e.consumed
             && e.instance == ctx.instance
             && e.thread_id == ctx.turn.thread_id()
-            && e.kind == kind
-            && e.account == ctx.account
-            && e.payload_sha256 == payload_hash
             && e.owner_turns == count
             && e.anchor_sha256 == anchor
+    };
+    // #13600: under the lock, so no proposal can slip in between.
+    if shown.is_some() && entries.values().any(|e| waits(e) && e.kind != kind) {
+        return Err(ApprovalError::AnotherWaits);
+    }
+    let open = entries.iter().find(|(_, e)| {
+        waits(e) && e.kind == kind && e.account == ctx.account && e.payload_sha256 == payload_hash
     });
     if let Some((id, entry)) = open {
         // #12453 control 5: every owner propose is audited, a retry included.
@@ -433,7 +462,7 @@ pub(crate) fn propose_shown(
         return Err(store(format!("id `{id}` already exists; propose again")));
     }
     // #13439: rendered from `shown`; the hash above is of `payload`.
-    let display = render(kind, &ctx.account, shown);
+    let display = render(kind, &ctx.account, shown.unwrap_or(payload));
     log.append(WriteRecord::Proposed {
         v: WRITE_APPROVAL_RECORD_VERSION,
         id: id.clone(),
@@ -446,6 +475,7 @@ pub(crate) fn propose_shown(
         display: display.clone(),
         owner_turns: count,
         anchor_sha256: anchor,
+        payload: Some(payload.clone()),
     })
     .map_err(|e| store(e.to_string()))?;
     // #12453 control 5: audited once the proposal is durable.
@@ -543,21 +573,6 @@ pub fn open_at_turn(home: &Path, instance: &str, turn: &AskTurn) -> Result<bool,
     }))
 }
 
-/// The engine's pending-action block: a constant header naming the id, then
-/// `action.display` verbatim inside a code fence longer than any backtick
-/// run in it, so markdown renders it literally.
-/// Test: `super::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
-pub fn pending_block(action: &PendingAction) -> String {
-    let display = &action.display;
-    let longest = display.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(longest.max(2) + 1);
-    let newline = if display.ends_with('\n') { "" } else { "\n" };
-    format!(
-        "Pending action {id} (reply yes to approve):\n{fence}\n{display}{newline}{fence}",
-        id = action.id
-    )
-}
-
 /// Whether the owner permitted write action `id` of `kind` with exactly
 /// `payload`; consumes that permission.
 ///
@@ -577,7 +592,8 @@ pub fn pending_block(action: &PendingAction) -> String {
 /// #12975: an [`AskOrigin::ChatOwner`] turn then drops the lock, asks for
 /// presence ([`presence::seal`]), takes the lock again, runs every check
 /// again and checks the proof ([`presence::confirm`]); any failure is
-/// [`Refused::Presence`] and consumes nothing. Only then appends `consumed`
+/// [`Refused::Presence`] and consumes nothing. #13600: a stored kind that is
+/// not [`presence::needed`] skips this step alone. Only then appends `consumed`
 /// (with the proof, if any) and returns [`Approved`]; a failed append is a
 /// refusal. Blocks on the lock.
 /// Test: `tests::a_bare_yes_after_the_draft_is_permitted_once`,
@@ -598,6 +614,7 @@ pub fn pending_block(action: &PendingAction) -> String {
 /// `crate::ask::tests::window_yes_tests::a_typed_yes_as_the_window_sends_it_grants`,
 /// `tests::a_yes_carrying_another_window_key_grants_nothing`,
 /// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_yes_with_touch_id_approves_once`,
+/// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_yes_to_a_memory_change_grants_once_with_no_prompt`,
 /// `crate::ask::tests::chat_owner_presence_tests::a_yes_during_the_prompt_is_refused_after_the_relock`.
 pub fn permission(
     ctx: &ApprovalCtx,
@@ -616,8 +633,9 @@ pub fn permission(
     let store = |reason| Refused::Store { reason };
     let mut log = open_store(&ctx.home).map_err(store)?;
     let entry = grantable(ctx, &log, kind, &id, payload)?;
-    // #12975: an owner chat grant also needs the owner at this Mac.
-    let proof = if ctx.turn.origin() == Some(AskOrigin::ChatOwner) {
+    // #12975: an owner chat grant also needs the owner at this Mac; #13600: by the stored kind.
+    let chat_owner = ctx.turn.origin() == Some(AskOrigin::ChatOwner);
+    let proof = if chat_owner && presence::needed(&entry.kind) {
         // Never hold the store lock across a prompt that can last 120 s.
         drop(log);
         let sealed = presence::seal(ctx, &id, &entry)?;

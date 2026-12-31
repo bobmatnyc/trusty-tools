@@ -148,11 +148,16 @@ impl AskEngine {
     /// Why: #12453 M24 — the prompt names an MCP tool, such as
     /// `memory_recall`, only when the turn holds it.
     /// What: [`AskEngine::mcp_tools`]'s set (loaded once, then shared), as
-    /// its diagnostics list the loaded tools.
+    /// its diagnostics list the loaded tools. #14751: `local_only` is the
+    /// ask's own resolved value ([`AskEngine::mcp_tools_for`]).
     /// Test: `super::tests::event_turn_tools_tests::a_home_without_trusty_memory_shows_no_palace_passage`.
-    pub(super) async fn loaded_mcp(&self, project_root: &Path) -> Result<Vec<String>, AskError> {
+    pub(super) async fn loaded_mcp(
+        &self,
+        project_root: &Path,
+        local_only: bool,
+    ) -> Result<Vec<String>, AskError> {
         Ok(self
-            .mcp_tools(project_root)
+            .mcp_tools_for(project_root, local_only)
             .await?
             .diagnostics()
             .tools
@@ -229,7 +234,9 @@ impl AskEngine {
         // #12453: the turn is open, so a load error is not returned here:
         // `run_turns` below meets it again and settles the turn failed; this
         // prompt then names no MCP tool.
-        let loaded = step_timing::timed("mcp_load", self.loaded_mcp(project_root)).await;
+        // #14751: the mode from this ask's one `config.toml` read.
+        let loaded = self.loaded_mcp(project_root, limits.local_only);
+        let loaded = step_timing::timed("mcp_load", loaded).await;
         let loaded = loaded.unwrap_or_default();
         // #13525: the turn's kind cuts the prompt as it cuts the registry.
         let mut system = super::prompt::turn_prompt_for(
@@ -509,7 +516,7 @@ impl AskEngine {
         turn: owner_turns::AskTurn,
         calls: &[ToolCallRecord],
     ) -> Result<String, AskError> {
-        // #13152: settled first, so a "forget all of them" proposal shows below.
+        // #13152: settled first, so the question about a forget shows below.
         let answer = memory_forget::settle(answer, &self.home, &turn, calls).await;
         // See #12453: fail closed; the owner never approves an unseen action.
         let home = self.home.path().to_path_buf();

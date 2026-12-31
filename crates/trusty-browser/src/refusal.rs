@@ -171,7 +171,10 @@ pub const RELOAD_NEXT: &str = "The loaded Trusty Browser extension is older than
 /// Test: `page_replace_text_on_an_older_extension_names_the_reload`,
 /// `a_worker_refusal_of_a_set_reaches_the_agent` in `tests/parity_pages.rs`.
 pub fn with_reload_next(op: &str, refusal: Refusal) -> Refusal {
-    let newer = matches!(op, "page_replace_text" | crate::headers::OP);
+    let newer = matches!(
+        op,
+        "page_replace_text" | crate::headers::OP | crate::pages_console::OP
+    );
     if newer && refusal.code == "InvalidOperation" {
         refusal.with("next", RELOAD_NEXT)
     } else {
@@ -446,6 +449,8 @@ pub const PAGE_ERRORS: &[&str] = &[
     crate::pages_netcap::CAPTURE_WRITE_FAILED,
     // #14546: a capture's reload would send a form again, or could not be checked; `cause` says which.
     "ReloadRefused",
+    // #11213: page_console_read needs a newer Chrome.
+    crate::pages_console::TOO_OLD,
     // #12440: a hidden tab's read that could not force a frame.
     crate::pages_frames::NOT_PAINTED,
 ];

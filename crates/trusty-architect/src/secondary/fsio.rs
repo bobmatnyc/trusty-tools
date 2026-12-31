@@ -5,7 +5,7 @@
 //! as success.
 //! What: [`read_text`] (`Path.read_text()`), [`write_text`], [`replace_text`], [`unlink`],
 //! [`append_row`] (`_append`: `flock`, one `json.dumps(row, sort_keys=True)`
-//! line, `fsync`), [`with_dir_lock`] and [`rewrite`] (`_prune`'s locked read,
+//! line, `fsync`), [`with_dir_lock`], [`with_dir_lock_within`] and [`rewrite`] (`_prune`'s locked read,
 //! truncate and write). Errors are [`PyErr`]s naming the path.
 //! Departure (#12286, rule 2): [`append_row`] ends a torn last line with a
 //! newline before it appends, so the new row stays parseable; the script
@@ -13,9 +13,10 @@
 //! Test: `append_terminates_a_torn_last_line`, `append_reports_an_unwritable_log`.
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::pyerr::PyErr;
 use crate::pyjson_load::PyValue;
@@ -69,7 +70,7 @@ pub(crate) fn replace_text(path: &Path, text: &str) -> Result<(), PyErr> {
 /// `path.unlink(missing_ok=missing_ok)`.
 pub(crate) fn unlink(path: &Path, missing_ok: bool) -> Result<(), PyErr> {
     match std::fs::remove_file(path) {
-        Err(e) if missing_ok && e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if missing_ok && e.kind() == ErrorKind::NotFound => Ok(()),
         other => other.map_err(os(path)),
     }
 }
@@ -93,6 +94,23 @@ pub(crate) fn with_dir_lock<T>(
     f()
 }
 
+/// Why: #13886: Claude Code stops a hook that waits too long, and the prompt
+/// then runs, so the prompt hook must not wait without an end.
+/// What: [`with_dir_lock`] that gives up after `wait`.
+/// Test: `a_held_lock_never_gives_a_prompt_more_tools`.
+///
+/// # Errors
+/// As [`with_dir_lock`]; also a `TimeoutError` when the lock is still held.
+pub(crate) fn with_dir_lock_within<T>(
+    dir: &Path,
+    wait: Duration,
+    f: impl FnOnce() -> Result<T, PyErr>,
+) -> Result<T, PyErr> {
+    let file = File::open(dir).map_err(os(dir))?;
+    let _lock = Locked::within(&file, dir, wait)?;
+    f()
+}
+
 /// An exclusive `flock` on an open file's fd, held until the guard drops.
 struct Locked(std::os::fd::RawFd);
 
@@ -104,6 +122,26 @@ impl Locked {
             return Err(os(path)(std::io::Error::last_os_error()));
         }
         Ok(Self(fd))
+    }
+
+    /// [`Locked::new`], tried every 20 ms for at most `wait`.
+    fn within(file: &File, path: &Path, wait: Duration) -> Result<Self, PyErr> {
+        let (fd, from) = (file.as_raw_fd(), Instant::now());
+        loop {
+            // SAFETY: as in `new`.
+            if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return Ok(Self(fd));
+            }
+            let e = std::io::Error::last_os_error();
+            if e.kind() != ErrorKind::WouldBlock {
+                return Err(os(path)(e));
+            }
+            if from.elapsed() >= wait {
+                let why = format!("another process holds the lock of {}", shown(path));
+                return Err(PyErr::msg("TimeoutError", &why));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 

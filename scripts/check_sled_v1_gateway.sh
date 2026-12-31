@@ -30,6 +30,7 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bash "$SCRIPT_DIR/lib/require_full.sh" "$SCRIPT_DIR" || exit 2 # #14249
 V1="${1:-$SCRIPT_DIR/../docker/sled/check_v1.sh}"
 PASSED=0
 FAILED=0

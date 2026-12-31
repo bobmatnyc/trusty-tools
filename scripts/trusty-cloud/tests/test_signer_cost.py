@@ -11,6 +11,7 @@ import json
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 from decimal import Decimal
 from pathlib import Path
@@ -212,7 +213,7 @@ class SignerCostTest(LogCase):
 
     def test_a_log_that_is_gone_is_never_a_cost_of_zero(self):
         self.call("pm", (1000, 100, 0, 0))
-        self.log.unlink()
+        self.log.unlink(missing_ok=True)
         turns = {"turns": [{**turn("pm", 9, 9), "cost_usd": 0.5}, {**turn("coder", 9, 9), "cost_usd": 0.5}]}
         for transcript in ({"turns": [turn("pm", 9, 9), turn("coder", 9, 9)]}, turns):
             cost = self.doc(transcript, teardown={"result": "clean", "leftover": []})["cost"]
@@ -225,30 +226,39 @@ class SignerCostTest(LogCase):
 
 
 class CompletedRunTest(RealSigner, CompletionCase):
-    def test_the_status_after_the_signers_end_settles_the_total_in_metrics_json(self):
-        """A call the stop cut is logged after the run's last write; `status` is the last step of a decommission."""
+    def test_a_call_that_the_stop_cut_is_in_the_total_the_agent_writes(self):
+        """#14626: the last save comes after the signer's end, so no later `status` has to settle the total."""
         log = self.tmp / "signer.jsonl"
-        log.unlink()
+        log.unlink(missing_ok=True)
         proc = self.start_signer(log)
-        self.run_to_its_end()
-        self.assert_completed(["done"])
-        cost = json.loads(self.rd.metrics.read_text())["cost"]
-        self.assertEqual((cost["model_usd"], cost["cost_basis"]), ("unknown", "signer"), "tcode's calls are not logged")
-        conn = http.client.HTTPConnection("127.0.0.1", json.loads(log.read_text().splitlines()[0])["port"], timeout=LIMIT_S)
-        conn.request("POST", f"{ERGO}/converse", body(1000), {"content-type": "application/json"})
-        conn.getresponse().read()
-        conn.close()
-        proc.terminate()
-        proc.wait(LIMIT_S)
+        self.launch()
+        handler, answer = self.upstream.RequestHandlerClass, self.upstream.RequestHandlerClass.do_POST
+
+        def open_until_the_run_has_ended(request):
+            wait_until(lambda: self.agent.stop.is_set(), LIMIT_S)
+            time.sleep(1)                               # SIGTERM has come: the signer waits for this call
+            answer(request)
+
+        def call():
+            conn = http.client.HTTPConnection("127.0.0.1", json.loads(log.read_text().splitlines()[0])["port"], timeout=LIMIT_S)
+            conn.request("POST", f"{ERGO}/converse", body(1000), {"content-type": "application/json"})
+            conn.getresponse().read()
+            conn.close()
+
+        with mock.patch.object(handler, "do_POST", open_until_the_run_has_ended):
+            caller = threading.Thread(target=call, daemon=True)
+            caller.start()
+            self.thread.start()
+            self.join()
+            caller.join(LIMIT_S)
+        self.assertIsNotNone(proc.poll())
         (row,) = [r for r in map(json.loads, log.read_text().splitlines()) if r["event"] == "call"]
-        said = self.status()
-        cost = json.loads(self.rd.metrics.read_text())["cost"]
-        self.assertEqual((cost["model_usd"], cost["pm_usd"], cost["coder_usd"]),
-                         (round(float(row["cost_usd"]), 6), "unknown", "unknown"))
-        self.assertEqual(said["cost.known_usd"], str(cost["model_usd"]))
-        before = self.rd.metrics.read_bytes()
-        self.status()
-        self.assertEqual(self.rd.metrics.read_bytes(), before, "a second status writes nothing")
+        cost, before = json.loads(self.rd.metrics.read_text())["cost"], self.rd.metrics.read_bytes()
+        self.assertEqual((cost["model_usd"], cost["pm_usd"], cost["coder_usd"], cost["is_final"]),
+                         (round(float(row["cost_usd"]), 6), "unknown", "unknown", True))
+        self.assert_completed(["done"])
+        self.assertEqual(self.status()["cost.known_usd"], str(cost["model_usd"]))
+        self.assertEqual(self.rd.metrics.read_bytes(), before, "a status writes nothing")
 
 
 if __name__ == "__main__":

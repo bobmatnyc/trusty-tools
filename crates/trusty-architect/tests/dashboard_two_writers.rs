@@ -49,8 +49,10 @@ fn scripts() -> Option<PathBuf> {
         .status()
         .is_ok_and(|s| s.success());
     if !runs {
-        skip("python3 does not run");
-        println!("SKIP: python3 does not run");
+        skip(
+            "dashboard_two_writers::python_and_rust_writers_share_one_store",
+            "python3 does not run",
+        );
         return None;
     }
     let dir = std::env::var_os("ARCHITECT_SCRIPTS")

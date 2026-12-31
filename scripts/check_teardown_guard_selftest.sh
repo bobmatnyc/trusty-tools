@@ -69,7 +69,7 @@ make_fixture() {
   mkdir -p "$fx/scripts/lib" "$fx/crates/trusty-search/src/gen" \
            "$fx/crates/trusty-search/src/service"
   cp "$REPO_ROOT/scripts/check_teardown_guard.sh" "$fx/scripts/"
-  cp "$REPO_ROOT/scripts/lib/sloc_awk.sh" "$fx/scripts/lib/"
+  cp "$REPO_ROOT/scripts/lib/sloc_awk.sh" "$REPO_ROOT/scripts/lib/require_full.sh" "$fx/scripts/lib/"
   cp "$REPO_ROOT/scripts/teardown-guard-methods.tsv" "$fx/scripts/"
   printf '# fixture manifest\n' > "$fx/scripts/teardown-guard-manifest.tsv"
 

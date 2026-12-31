@@ -22,7 +22,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parents[3] / "assistants-app-native" / "NativeSession"
-SHARED = ("gateway", "marin_speech", "spoken_numbers", "mobile_sessions", "mobile_gateway", "access_log")
+# #14837: marin_usage is imported by marin_speech, so each copy loads its own.
+SHARED = ("gateway", "marin_speech", "marin_usage", "speech_pauses", "spoken_numbers", "mobile_sessions",
+          "mobile_gateway", "access_log")
 CAP_NAMES = ("SIGN_IN_CAP", "SLEEP_CLOCK")
 
 
@@ -166,13 +168,23 @@ class SessionParity(unittest.TestCase):
     def test_speech_relay_matches(self):
         """Only the repository lookup of the worker may differ (#14217)."""
         native, prototype = self.native.gateway.marin_speech, self.prototype.gateway.marin_speech
-        for name in ("AFTERNOON", "REASONS", "UNAVAILABLE", "INTERRUPTED", "PART_UNSPOKEN"):
+        for name in ("AFTERNOON", "REASONS", "UNAVAILABLE", "INTERRUPTED", "PART_UNSPOKEN",
+                     "BAD_CONTROLS", "INSTRUCTIONS", "TONES", "PAUSES", "PACE", "SPEED_FIELD", "ABBREVIATIONS"):
             with self.subTest(name=name):
                 self.assertEqual(getattr(native, name), getattr(prototype, name))
         for name in ("passages", "speech_passages", "ungrouped", "certain_form", "same_reading", "render",
-                     "worker", "log_end", "send_frame", "serve"):
+                     "worker", "log_end", "send_frame", "serve", "response", "without_quotes", "pause_parts",
+                     "controlled_passages", "checked_controls", "audio_frames", "set_pace",
+                     "send_controls", "send_json", "send_error"):
             with self.subTest(function=name):
                 self.assertEqual(shape(getattr(native, name).__code__), shape(getattr(prototype, name).__code__))
+
+    def test_speech_pauses_are_the_same_file(self):
+        self.assertEqual((NATIVE / "speech_pauses.py").read_bytes(), (HERE / "speech_pauses.py").read_bytes())
+
+    def test_marin_usage_is_the_same_file(self):
+        """#14837: the speech relay of both copies counts use with this module."""
+        self.assertEqual((NATIVE / "marin_usage.py").read_bytes(), (HERE / "marin_usage.py").read_bytes())
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 name: base-agent
 role: base
 metadata:
-  version: "0.9.0"
+  version: "0.10.0"
 ---
 
 # BASE-AGENT — Foundation for all trusty-mpm agents
@@ -101,13 +101,14 @@ Read `{{TM_SKILLS}}/condition-based-waiting/SKILL.md`.
 - Use `Refs #N`; close issues through the project's verified lifecycle policy.
 - Check `git status` before starting. Never force-push a shared branch without
   explicit instruction. Leave the working tree clean.
+- **Issue owner:** before you start, resume or push issue work, Read `{{TM_SKILLS}}/tm-ticketing/SKILL.md`, "Issue ownership". Another's or unclear: stop, report.
 - **Fetch before you branch, and fetch again after you merge.** `git fetch
   origin`, then branch off `origin/main` explicitly — `git checkout -b <name>
   origin/main`, never local `main` (can be stale). After a PR you
-  opened merges, `git fetch origin` again before deciding anything from local
-  state. Fetch only, never `pull`, in a main checkout — see `tm-workflow`,
-  "Worktree Discipline", for the exact provisioning commands and the narrower,
-  guarded exception that does pull for inspection freshness.
+  opened merges, `git fetch origin` again before you use local state. Fetch
+  only, never `pull`, in a main checkout — see `tm-workflow`,
+  "Worktree Discipline", for the exact provisioning commands and the one
+  guarded pull.
 - **A branch stacked on another PR's head can lose its base mid-task.** Check
   `gh pr view <n> --json state` before your first commit and again before your
   final gate run; on `MERGED`, `git rebase --onto origin/main <old-base-sha>` so
@@ -134,11 +135,10 @@ Read `{{TM_SKILLS}}/condition-based-waiting/SKILL.md`.
 <!-- rule:base-agent/scratch-git-guards -->
 - **Scratch git scripts (#14174):** start with `set -euo pipefail` and `export GIT_ALLOW_PROTOCOL=file`; use `git -C <absolute path>`, never `cd`; set the identity only in `GIT_AUTHOR_*` and `GIT_COMMITTER_*`, never `git config`.
 - **Do not create your own worktree (#5649).** Isolation is the PM's to declare
-  with `isolation: "worktree"`, which is the only mechanism `tm hook --pm-guard`
-  can see — a worktree you make yourself leaves you counted against the shared
-  HEAD and gets the next dispatch wrongly denied. No worktree of your own? Stop
-  and ask the PM to re-dispatch with `isolation: "worktree"`, or to serialize
-  this dispatch behind the agent already holding the tree (#4480). **The
+  with `isolation: "worktree"`, the only mechanism `tm hook --pm-guard` sees —
+  one you make leaves you counted against the shared HEAD and gets the next
+  dispatch wrongly denied. No worktree? Stop and ask the PM to re-dispatch with
+  `isolation: "worktree"` or to serialize (#4480). **The
   `version-control` agent is exempt and must not stop (ADR-0056):** it merges
   into main and reclaims merged trees, which cannot be done from inside a
   worktree. It still creates no worktree of its own.

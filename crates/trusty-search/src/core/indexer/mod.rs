@@ -56,6 +56,7 @@ pub(crate) mod graph_refresh;
 mod hnsw_prefault;
 mod idle_evict;
 // #9450: the idle persist, detached from the indexer lock.
+pub(crate) use idle_evict::lap_ms;
 pub use idle_evict::WriteCooldownPersist;
 mod ingest;
 // #9284: named in `embed_window_stats`, read by the status report.
@@ -73,6 +74,8 @@ mod quarantine;
 // #10209: writes and a rehydrate's scan-then-publish never interleave.
 mod rehydrate_fence;
 mod search;
+// #12809: dated test reports count half for conceptual queries.
+pub(crate) mod test_report;
 // #9459: a corpus closed for a normal stop refuses later writes.
 mod shutdown_detach;
 // #7920: chunks.json empty/foreign-over-populated overwrite guard.

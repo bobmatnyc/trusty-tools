@@ -10,7 +10,8 @@
 //! prints. The owner's name is the golden's `owner` (the generator scrubbed
 //! the scripts' hard-coded name to it). [`DEPARTURES`] lists the case whose
 //! stdout the port changes on purpose, [`LIMITS_KEPT`] the cases that keep
-//! `current.json` on purpose.
+//! `current.json` on purpose, [`RECORD_REMOVED`] the one that also removes its
+//! record, [`LISTS_CANCEL`] the cases that show the port's extra command.
 
 mod golden_source;
 
@@ -86,11 +87,26 @@ fn snapshot(w: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
 /// `current.json` as it is; the script removed it, or failed to on the case
 /// where it is a directory. The rest of `changed`, stdout and the exit code
 /// stay exact; stderr is empty.
-const LIMITS_KEPT: [&str; 3] = [
+const LIMITS_KEPT: [&str; 4] = [
     "prompt-pending-garbage",
     "prompt-pending-missing-key",
+    RECORD_REMOVED,
     "prompt-current-dir",
 ];
+
+/// #13886: the port removes a `pending.json` that is JSON but no object, as it
+/// does any malformed one; the script raised a `TypeError` and left it.
+const RECORD_REMOVED: &str = "prompt-pending-list";
+
+/// #13886: `cancel` is the port's own command, so the command list these cases
+/// print has it last; the rest of the text is the script's.
+const LISTS_CANCEL: [&str; 4] = ["args-none", "args-help", "args-bad-cmd", "args-sweep-extra"];
+
+/// The script's usage text with `cancel` in its command lists.
+fn with_cancel(text: &str) -> String {
+    text.replace("begin,sweep}", "begin,sweep,cancel}")
+        .replace("'begin', 'sweep')", "'begin', 'sweep', 'cancel')")
+}
 
 /// `(case, stdout)` the port answers on purpose; stderr, exit code and files
 /// stay exact. #13879: `begin` prints the prompt to submit; the script printed
@@ -107,7 +123,8 @@ fn last_line(s: &str) -> &str {
 /// Why: the port must keep the Python guard's answers on every recorded case.
 /// What: replays each golden case and compares stdout, stderr, the exit code
 /// and the changed files; a `LIMITS_KEPT` case keeps `users/current.json` with no
-/// stderr, a `DEPARTURES` case takes its stdout from there.
+/// stderr, a `DEPARTURES` case takes its stdout from there, and
+/// `RECORD_REMOVED` and the `LISTS_CANCEL` cases differ as their docs say.
 /// Test: this test.
 #[test]
 fn secondary_cli_matches_python_goldens() {
@@ -116,6 +133,7 @@ fn secondary_cli_matches_python_goldens() {
     let mut failures = Vec::new();
     let mut limits_kept = Vec::new();
     let mut departures = Vec::new();
+    let mut lists_cancel = Vec::new();
     for case in g["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let tmp = tempfile::tempdir().unwrap();
@@ -169,6 +187,16 @@ fn secondary_cli_matches_python_goldens() {
             departures.push(*d);
             want_out = d.1;
         }
+        let (listed_out, listed_err) = (with_cancel(want_out), with_cancel(want_err));
+        if LISTS_CANCEL.contains(&name) {
+            lists_cancel.push(name.to_owned());
+            assert!(
+                listed_out != want_out || listed_err != want_err,
+                "{name} lists no command"
+            );
+            want_out = &listed_out;
+            want_err = &listed_err;
+        }
         let got_out = out.stdout.replace(&ws, "<W>");
         let got_err = out.stderr.replace(&ws, "<W>");
         let keeps = LIMITS_KEPT.contains(&name);
@@ -198,13 +226,16 @@ fn secondary_cli_matches_python_goldens() {
                 changed.insert(k.clone(), Value::Null);
             }
         }
-        let want_changed: BTreeMap<String, Value> = case["changed"]
+        let mut want_changed: BTreeMap<String, Value> = case["changed"]
             .as_object()
             .unwrap()
             .iter()
             .filter(|(k, _)| !(keeps && *k == "users/current.json"))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        if name == RECORD_REMOVED {
+            want_changed.insert("users/pending.json".into(), Value::Null);
+        }
         if got_out != want_out
             || !err_ok
             || i64::from(out.code) != case["code"].as_i64().unwrap()
@@ -218,6 +249,7 @@ fn secondary_cli_matches_python_goldens() {
     }
     assert_eq!(limits_kept, LIMITS_KEPT, "every kept-limits case ran");
     assert_eq!(departures, DEPARTURES, "every departure case ran");
+    assert_eq!(lists_cancel, LISTS_CANCEL, "every command-list case ran");
     assert!(
         failures.is_empty(),
         "{} case(s) differ:\n{}",

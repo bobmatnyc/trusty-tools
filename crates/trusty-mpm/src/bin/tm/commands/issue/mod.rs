@@ -30,6 +30,8 @@ pub(crate) mod injection;
 // `tm issue next`: the factory intake by status signal.
 pub(crate) mod next;
 pub(crate) mod ops;
+// #8250: `tm issue owner`, and the claim step of `tm issue transition`.
+pub(crate) mod owner;
 pub(crate) mod seed_ticketing;
 pub(crate) mod standard;
 pub(crate) mod standard_components;
@@ -83,6 +85,10 @@ pub(crate) fn issue(cmd: IssueCmd, system: TicketSystemKind) -> anyhow::Result<(
     // its own — the backend owns one but does not expose it. Same binding, so
     // both halves of the verb speak to GitHub as the same identity.
     let runner = RealCommandRunner::with_gh_env(&gh_env);
+    // #8250: decided before any config is read, so only the answer sets the code.
+    if let (IssueCmd::Owner { issue, json }, TicketSystemKind::Gh) = (&cmd, &system) {
+        std::process::exit(owner::run(&runner, *issue, *json));
+    }
     let backend = match system {
         TicketSystemKind::Gh => GhTicketSystem::new(RealCommandRunner::with_gh_env(&gh_env)),
         TicketSystemKind::Jira => return Err(not_yet_supported("jira")),
@@ -170,9 +176,17 @@ fn dispatch<S: TicketSystem>(
             // failure — the hook composes the two so it cannot be swallowed.
             let epic_backend =
                 epic::backend::GhEpicBackend::new(RealCommandRunner::with_gh_env(gh_env));
-            let hooked = epic::hook::transition_with_tracker_sync(
+            // #8250: an in-progress target is the claim step, which needs to
+            // know who is calling; other targets skip the tmux lookup.
+            let me = if owner::is_in_progress(&to_state) {
+                owner::Me::from_env(owner::session_name())
+            } else {
+                owner::Me::default()
+            };
+            let hooked = owner::claim::transition(
                 backend,
                 &epic_backend,
+                &owner::Ctx::live(runner, &me),
                 &model,
                 issue,
                 &to_state,
@@ -261,6 +275,8 @@ fn dispatch<S: TicketSystem>(
         }
         // Issue-injection scan: routed before backend construction in `issue`.
         IssueCmd::InjectionReport { since } => injection::report(&since)?,
+        // #8250: also routed there, for the exit code.
+        IssueCmd::Owner { issue, json } => std::process::exit(owner::run(runner, issue, json)),
         IssueCmd::Repair { issue, config } => {
             let (model, source) = load_model_with_source(config.as_deref(), lifecycle)?;
             let kept = ops::repair(backend, &model, issue).map_err(|e| with_source(e, &source))?;

@@ -4,14 +4,15 @@
 //! When it cannot be written, the turn must not run.
 //! What: [`prompt`] runs [`on_prompt`] and prints its context. A guarded
 //! prompt, one with the marker or one that takes the staged request, is
-//! answered with a `decision: block` document on every failure. The script
+//! answered with a `decision: block` document on every failure, and so is a
+//! prompt whose sender is not certain while no limits are live. The script
 //! never blocked; for any other prompt that is unchanged: one stderr line,
 //! exit 0.
 //! Test: `tests/secondary_marked_limits.rs`, the `prompt-*` goldens.
 
 use super::cli::{NO_USERS_DIR, Options, ReadStdin, hook_json, now, users_dir};
 use super::intake::on_prompt;
-use super::sender;
+use super::{fsio, sender};
 use crate::pyjson_load::PyValue;
 use crate::pyval::dumps;
 use crate::writers::{Outcome, no_checkout, outcome};
@@ -32,7 +33,8 @@ fn block(why: &str, stderr: String) -> Outcome {
 /// bytes hold the marker.
 /// Test: `a_marked_prompt_whose_limits_cannot_be_written_is_blocked`,
 /// `a_marked_prompt_with_no_users_directory_is_blocked`,
-/// `an_unreadable_marked_prompt_is_blocked`.
+/// `an_unreadable_marked_prompt_is_blocked`,
+/// `an_uncertain_prompt_whose_limits_cannot_be_written_is_blocked`.
 pub(super) fn prompt(stdin: ReadStdin<'_>, opts: &Options) -> Outcome {
     // #13879: unreadable stdin is no prompt text.
     let input = stdin().unwrap_or_default();
@@ -58,9 +60,14 @@ pub(super) fn prompt(stdin: ReadStdin<'_>, opts: &Options) -> Outcome {
         ),
         Err(e) => {
             let stderr = format!("secondary-guard prompt: {}\n", e.repr);
-            // A request still staged for this prompt was not promoted.
-            let own = || sender::takes(&d.join(sender::STAGED), text.as_deref()) == Some(true);
-            if marked || own() {
+            let staged = d.join(sender::STAGED);
+            // A request still staged for this prompt was not promoted. #13886: a
+            // record that says nothing certain needs limits, and there are none.
+            let unlimited = || match sender::takes(&staged, text.as_deref()) {
+                Some(own) => own,
+                None => fsio::exists(&staged) && !fsio::exists(&d.join(sender::LIVE)),
+            };
+            if marked || unlimited() {
                 block(&e.text, stderr)
             } else {
                 outcome(String::new(), stderr, 0)

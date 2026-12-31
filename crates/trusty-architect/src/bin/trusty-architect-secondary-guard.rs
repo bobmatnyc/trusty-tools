@@ -3,7 +3,7 @@
 //!
 //! Why: the drop-in for the hook commands (`secondary-guard.sh pre-tool
 //! --role architect|pm`, `... prompt`) and for the skill's `reply-check`,
-//! `begin` and `sweep`.
+//! `begin` and `sweep`; `cancel` is this program's own (#13886).
 //! What: the checkout is the nearest directory at or above the working
 //! directory holding `ARCHITECT.md`, and the users directory defaults under
 //! it, as the script's did under its own checkout; `SECONDARY_USERS_DIR`

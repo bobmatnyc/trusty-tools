@@ -180,6 +180,7 @@ if [[ "$NO_STALE" -eq 1 ]]; then
   STALE_MODE=0
 fi
 
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 [[ -n "$MANIFEST" ]] || MANIFEST="${ROOT}/docs/public-manifest.tsv"
 
 if [[ ! -f "$MANIFEST" ]]; then

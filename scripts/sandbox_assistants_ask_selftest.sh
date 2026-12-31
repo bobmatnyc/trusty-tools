@@ -21,6 +21,9 @@
 #                socket, makes the launcher exit 1 and TERM that pid
 #     refusals   a --dir resolving to the real home, an ancestor `.env.local`,
 #                and an instance id with a `/` each refuse
+#     aws-files  `--aws-config`/`--aws-credentials` pass exactly those files
+#                and no real ~/.aws path; a config with [default] refuses
+#                (#14745)
 #     mcp-stubs  `--mcp-stubs` with TCODE_MOCK_LLM=record sets the record log
 #                and writes servers.toml naming three allowlisted stubs, no
 #                Slack; the copied stub answers tools/list (#12655)
@@ -221,6 +224,21 @@ if [ "$RC" -ne 1 ] || ! grep -q '.env.local' "$WORK/envl.out"; then fail "refusa
 [ ! -e "$WORK/envl/inner/stub.argv" ] || fail "refusals: ta ran under an ancestor .env.local"
 run slash --dir "$WORK/s1" --dry-run "a/b" hi
 [ "$RC" -eq 1 ] || fail "refusals: instance id with / exit $RC, want 1"
+
+# --- aws-files (#14745) -------------------------------------------------
+printf '[profile sandbox-bedrock]\nregion = us-east-1\n' > "$WORK/aws.config"
+printf '[sandbox-bedrock]\naws_access_key_id = AKIAFAKE\n' > "$WORK/aws.creds"
+run awsok --dir "$WORK/s1" --dry-run --aws-config "$WORK/aws.config" \
+  --aws-credentials "$WORK/aws.creds" personal hi
+{ [ "$RC" -eq 0 ] && grep -qx "  AWS_CONFIG_FILE=$WORK/aws.config" "$WORK/awsok.out" \
+  && grep -qx "  AWS_SHARED_CREDENTIALS_FILE=$WORK/aws.creds" "$WORK/awsok.out"; } \
+  || fail "aws-files: exit $RC, the given files not passed: $(cat "$WORK/awsok.out")"
+grep -q "$REAL_HOME/.aws" "$WORK/awsok.out" && fail "aws-files: a real ~/.aws path was passed"
+printf '[default]\nregion = us-east-1\n' >> "$WORK/aws.config"
+run awsdef --dir "$WORK/s1" --dry-run --aws-config "$WORK/aws.config" \
+  --aws-credentials "$WORK/aws.creds" personal hi
+{ [ "$RC" -eq 1 ] && grep -q 'has a \[default\] section' "$WORK/awsdef.out"; } \
+  || fail "aws-files: a [default] config exit $RC, want 1: $(cat "$WORK/awsdef.out")"
 
 # --- usage-log (#12453) ------------------------------------------------
 dir="$WORK/s5"

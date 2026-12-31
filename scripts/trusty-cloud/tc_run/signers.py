@@ -1,7 +1,9 @@
 """The signers on this host, from `ps` and their logs (#14192).
 
-Why: a signer that lives on can still spend. It is the operator's process: tc-run reads it, and never ends it.
-Test: `tests.test_signer_state`.
+Why: a signer that lives on can still spend. This module only reads; `signer_end` ends the run's own one (#14626).
+What: `identify` records at `start` which process is the run's signer: its pid and its start time, as a pid alone can be
+another process later. `check` says whether that process is `ended`, `alive` or `unknown`; `ended` needs proof.
+Test: `tests.test_signer_state`, `tests.test_signer_end_guard`.
 """
 # #14192: signer states.
 
@@ -15,10 +17,97 @@ import subprocess
 from typing import Any
 
 from . import nodes
+from .rundir import pid_alive
 
+ENDED, ALIVE, UNKNOWN = "ended", "alive", "unknown"
 # #14192: a Python that runs tc_signer.py from any path (or `-m`), not a command that only names the file.
 SIGNER = re.compile(r"(?:(?! -).)*?(?:^|/)(?:python|pypy)[^ /]*(?: -[WX] \S+| -(?![cm] )\S+)* "
                     r"(?:-m (?:\S+\.)?tc_signer|(?!-)(?:(?:(?!\.py ).)*/)?tc_signer\.py) .*--p", re.IGNORECASE)
+
+
+def _own_log(command: str, path: str) -> bool:
+    """Whether a signer's command names the log `path`; its `--log` may be relative to a folder that `ps` does not show."""
+    log = (re.findall(r" --log[ =](.+?)(?= --|$)", command) or [None])[-1]
+    return log is not None and (os.path.realpath(path).endswith("/" + os.path.normpath(log)) or
+                                os.path.realpath(log) == os.path.realpath(path))
+
+
+def process(pid: int) -> tuple[str, str, str] | None:
+    """(state, start time, command) of `pid` from `ps`; `None` when no process has it. No answer is an error."""
+    if not isinstance(pid, int) or pid <= 1:                    # to `kill`, 0 and below are groups
+        raise ValueError(f"{pid!r} is no pid of a signer")
+    if not pid_alive(pid):
+        return None
+    proc = nodes.ps("-o", "pid=", "-o", "stat=", "-o", "lstart=", "-o", "command=", "-p", str(pid))
+    words = proc.stdout.split(None, 7)
+    if proc.returncode != 0 or len(words) < 7 or words[0] != str(pid):
+        if not pid_alive(pid):
+            return None
+        raise nodes.NodeError(f"ps does not show pid {pid}, which lives")
+    at = datetime.datetime.strptime(" ".join(words[3:7]), "%b %d %H:%M:%S %Y")          # `nodes.ps` asks for UTC
+    return words[1], at.isoformat() + "Z", words[7].strip() if len(words) > 7 else ""
+
+
+def identify(state: dict[str, Any]) -> dict[str, Any]:
+    """#14626: at `start`: the pid in the log's last start line and that process's start time, or why it is not known."""
+    known: dict[str, Any] = {"pid": None, "started": None, "why": None}
+    try:
+        known["pid"] = last_start(state["signer_log"]).get("pid")
+        found = process(known["pid"])
+        if found is None:
+            raise ValueError(f"no process has pid {known['pid']}")
+        if not SIGNER.match(found[2]) or not _own_log(found[2], state["signer_log"]):
+            raise ValueError(f"pid {known['pid']} is no signer with this log: {found[2][:200]}")
+        known["started"] = found[1]
+    except (KeyError, TypeError, ValueError, OverflowError, OSError, subprocess.TimeoutExpired, nodes.NodeError) as exc:
+        known["why"] = f"{type(exc).__name__}: {exc}"[:400]
+    return known
+
+
+def check(state: dict[str, Any]) -> tuple[str, str]:
+    """#14626: `ended` with its proof, `alive`, or `unknown` with the reason, for the run's own signer.
+
+    A run directory from before `signer_process` has only the pid in the log: enough to read, never to signal.
+    """
+    try:
+        known = state.get("signer_process") or {}
+        pid, started = known.get("pid"), known.get("started")
+        if not started:                                         # a later start line is another run's signer
+            pid = last_start(state["signer_log"], (state.get("stop") or {}).get("at") or "Z")["pid"]
+        found = process(pid)
+        if found is None:
+            return ENDED, f"no process has pid {pid}"
+        if found[0].startswith("Z"):
+            return ENDED, f"pid {pid} has ended; only its parent has not read its exit code"
+        signer = bool(SIGNER.match(found[2]))
+        if started == found[1]:
+            return (ALIVE, "") if signer else (UNKNOWN, f"pid {pid} has the signer's start time, but another command")
+        if not started and signer:
+            return ALIVE, ""
+        if signer and _own_log(found[2], state["signer_log"]):
+            return UNKNOWN, f"pid {pid} is a signer with this run's log, but it started at {found[1]}, not at {started}"
+        return ENDED, f"pid {pid} is another process now, started at {found[1]}"
+    except (KeyError, TypeError, ValueError, OverflowError, OSError, subprocess.TimeoutExpired, nodes.NodeError) as exc:
+        return UNKNOWN, f"{type(exc).__name__}: {exc}; log {state.get('signer_log')}"
+
+
+def last_stop(state: dict[str, Any]) -> dict[str, Any] | None:
+    """The `stop` line the run's signer wrote after its own start line; `None` when it was killed before it."""
+    pid, mine, stop = (state.get("signer_process") or {}).get("pid"), False, None
+    try:
+        with open(state["signer_log"], encoding="utf-8") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(rec, dict) and rec.get("event") == "start":
+                    mine = pid is None or rec.get("pid") == pid
+                elif isinstance(rec, dict) and rec.get("event") == "stop" and mine:
+                    stop = {k: rec.get(k) for k in ("time", "reason", "spent_usd", "calls_in_flight")}
+    except (KeyError, TypeError, ValueError, OSError):
+        return None
+    return stop
 
 
 def last_start(path: str, before: str = "Z") -> dict[str, Any]:
@@ -73,28 +162,24 @@ def other_signers(own_log: str) -> dict[int, str]:
     for pid, command in processes().items():
         if SIGNER.match(command):
             log = (re.findall(r" --log[ =](.+?)(?= --|$)", command) or ["unknown"])[-1]
-            own = os.path.realpath(own_log).endswith("/" + os.path.normpath(log)) or \
-                os.path.realpath(log) == os.path.realpath(own_log)
+            own = _own_log(command, own_log)
             if not (own and last.get("event") == "start" and last.get("pid") == pid):
                 found[pid] = f"pid {pid}, log {log}, {terms(last_start(own_log if own else log), pid)}"
     return found
 
 
 def signer_state(state: dict[str, Any]) -> str | None:
-    """`ended`, `alive (...)` or `unknown (...)`; `None` for a run without a signer.
-
-    A live pid may be another process by now, so its command counts.
-    """
+    """`ended`, `alive (...)` or `unknown (...)`; `None` for a run without a signer."""
     if state.get("model") not in nodes.LINK_MODELS:
         return None
+    status, detail = check(state)
+    if status != ALIVE:
+        return ENDED if status == ENDED else f"unknown ({detail})"
     try:
-        # A later start line is another run's signer.
-        start = last_start(state["signer_log"], (state.get("stop") or {}).get("at") or "Z")
-        pid, commands = int(start["pid"]), processes()
-    except (KeyError, TypeError, ValueError, nodes.NodeError) as exc:       # a stop must go on
+        start, commands = last_start(state["signer_log"], (state.get("stop") or {}).get("at") or "Z"), processes()
+    except nodes.NodeError as exc:                              # a stop must go on
         return f"unknown ({type(exc).__name__}: {exc}; log {state.get('signer_log')})"
-    if not SIGNER.match(commands.get(pid, "")):
-        return "ended"
+    pid = (state.get("signer_process") or {}).get("pid") or start["pid"]
     tunnels = [p for p, cmd in commands.items() if f":127.0.0.1:{start.get('port')} " in cmd + " "]
     reach = f"tunnel pid {tunnels[0]} still reaches it" if tunnels else "no tunnel on this host reaches it"
     return f"alive (pid {pid}, {terms(start, pid)}; {reach})"

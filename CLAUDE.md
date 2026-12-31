@@ -196,11 +196,9 @@ Dispatch mechanics: `Skill(skill="tm-workflow")`.
   Exception (owner ruling 2026-09-19): the PM may commit a NEW documentation
   file straight to `main`; the pre-push credential scan still applies.
 - 🔴 **`.trusty-mpm/sessions/` is gitignored, local-only** (ruling 2026-09-13).
-- 🔴 **A pre-claim check reads LOCAL state too** — `git worktree list` and
-  `git log --oneline origin/main..<branch>`. `git ls-remote` and `gh pr list`
-  cannot see an unpushed branch, and that gap duplicated a whole
-  implementation (#8250):
-  [agent-cost-controls.md](docs/reference/agent-cost-controls.md).
+- 🔴 **Check who owns an issue before you claim, start, resume or push work on
+  it** (#8250): `tm-ticketing`,
+  ["Issue ownership"](content/skills/tm-ticketing.md#issue-ownership).
 - 🔴 The harness (not `tm hook --pm-guard`) refuses some git/script shapes in
   a worktree — bare `git diff`, `bash scripts/…`, a heredoc. Substitute for
   every shape: [worktree-discipline.md](docs/reference/worktree-discipline.md).

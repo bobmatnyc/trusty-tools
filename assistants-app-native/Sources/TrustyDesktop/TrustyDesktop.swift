@@ -5,6 +5,7 @@ struct DesktopView: View {
     let openSettings: () -> Void
     /// Each thread's composer owns one; tests supply a silent one.
     var makeDialogueMicrophone: @MainActor () -> DesktopDictation = { DesktopDictation() }
+    var dictations = ThreadDictations()
     @AppStorage("conversationTextStep") private var textStep = 0
     @State private var voiceMuted = false
     @State private var queuedVoice: (key: ThreadKey, text: String)?
@@ -231,7 +232,9 @@ struct DesktopView: View {
                                         dictatingThread = nil
                                     }
                                 },
+                                dictationShown: { dictations.keep($0, for: thread.key, shown: $1) },
                                 selection: store.draftBox.selection(thread.key), expanded: $editorOpen,
+                                dictation: dictations[thread.key] ?? DesktopDictation(),
                                 dialogueMicrophone: makeDialogueMicrophone())
                 .id(thread.key)
                 .modifier(DesktopChatColumn(fills: editorOpen)).padding(.bottom, editorOpen ? 0 : 24)

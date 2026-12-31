@@ -139,12 +139,16 @@ async fn a_save_claim_with_no_write_call_gets_the_not_saved_line() {
     }
 }
 
+/// The owner states the fact the two tests below save, so #13600 asks nothing.
+const ROOM_REQUEST: &str = "Remember: Meeting room is J2-A";
+
 /// Why: a write tool that was called but failed saved nothing either.
 #[tokio::test]
 async fn a_save_claim_after_a_failed_write_gets_the_not_saved_line() {
     let reply = "I've saved that your meeting room is Room J2-A.";
     let call = ("memory_remember", json!({"text": "Meeting room is J2-A"}));
-    let (answer, _) = ask(Some(AskOrigin::Cli), false, None, &[call], reply).await;
+    let origin = Some(AskOrigin::Cli);
+    let (answer, _) = ask_to(ROOM_REQUEST, origin, false, None, &[call], reply).await;
     assert!(answer.ends_with(NOT_SAVED), "{answer}");
 }
 
@@ -185,7 +189,8 @@ async fn a_save_claim_after_a_successful_memory_write_is_unchanged() {
     let daemon = slot_daemon(drawers.clone()).await;
     let reply = "Stored! I've saved that your meeting room is Room J2-A.";
     let call = ("memory_remember", json!({"text": "Meeting room is J2-A"}));
-    let (answer, _) = ask(
+    let (answer, _) = ask_to(
+        ROOM_REQUEST,
         Some(AskOrigin::Cli),
         false,
         Some(daemon.socket()),

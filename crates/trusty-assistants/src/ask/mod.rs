@@ -116,6 +116,8 @@ pub mod conflicts;
 pub mod coverage_totals;
 // #11650: slice 3b, the per-instance daemon and the `ta ask` client.
 pub mod daemon;
+// #14745: an assistant's declared `[llm] aws_profile` / `aws_region`.
+pub(crate) mod declared_aws;
 pub mod error;
 pub mod gw_backend;
 // #12453: the gworkspace read tools, forced onto the bound account.
@@ -124,6 +126,8 @@ pub mod gw_scope;
 pub mod lemonade;
 // #12832: handoff claims checked against the approvals ledger.
 pub mod handoff_claims;
+// #14751: `[ask] local_only`, answered by a model on this machine only.
+pub mod local_only;
 // #12830: tool-call logging and the live-state answer check.
 pub mod live_state;
 // #12850: natural live-state task questions get the engine read too.
@@ -160,7 +164,9 @@ pub mod memory_read;
 pub(crate) mod own_hits;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
-// #13152: forget queued per turn; several drawers ask first.
+// #13600: a memory change the owner has read and said yes to.
+mod memory_change;
+// #13152: forget queued per turn; the owner is asked at its end.
 mod memory_forget;
 // #12881: a relayed task's status comes only from the source.
 pub mod relayed_status;
@@ -400,15 +406,19 @@ impl AskEngine {
 
     /// An engine with the production inference client and MCP config.
     ///
-    /// What: `trusty_code::task::mock_llm::build_llm_client`, which touches no
-    /// credential at construction and honours `TCODE_MOCK_LLM` for offline
+    /// What: `trusty_code::task::mock_llm::build_llm_client_for_bedrock` on the
+    /// assistant's declared `[llm] aws_region` / `aws_profile`
+    /// (`declared_aws::production_client`, #14745), which
+    /// touches no credential at construction, refuses an undefined declared
+    /// profile when an `[ask]` model routes to Bedrock, and honours
+    /// `TCODE_MOCK_LLM` for offline
     /// runs. #11650: the daemon builds one per ask. #12453 M1.4: the real
     /// client also routes `lemonade/` asks ([`lemonade`]); a mock wins.
     /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle` (`tests/ask_daemon.rs`),
     /// `tests::lemonade_tests::production_routes_lemonade_unless_a_mock_is_set`.
     pub fn production(home: AssistantHome) -> Result<Self, AskError> {
-        let llm = trusty_code::task::mock_llm::build_llm_client()
-            .map_err(|e| AskError::Client(e.to_string()))?;
+        // #14745: the client carries the declared AWS profile and region.
+        let llm = declared_aws::production_client(&home)?;
         Ok(Self::with_production_client(home, llm))
     }
 
@@ -571,8 +581,8 @@ impl AskEngine {
         }
         // #12453: checked before any read, so a bad key changes nothing.
         check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
-        // #13350: an owner's `decline <key>` reply is recorded; no model runs.
-        if let Some(r) = crate::handoff::decline_reply(&self.home, self.origin, question).await {
+        // #13350, #13600: a typed decline, or a yes to a memory change; no model runs.
+        if let Some(r) = self.answered_without_model(question, &asked_at).await {
             // #14330: no model ran, so no attached file was read.
             let files = !self.attachments.is_empty();
             return r.map(|answer| (attachments_input::unread(answer, files), vec![], vec![]));
@@ -609,7 +619,7 @@ impl AskEngine {
         }
         // #12453: loaded (once per engine) before the prompt, which names an
         // MCP tool only when this set loaded it (M24).
-        let loaded = self.loaded_mcp(&project_root).await?;
+        let loaded = self.loaded_mcp(&project_root, limits.local_only).await?; // #14751
         // #12453 M48: the turn-log load and recall are the pre-model memory read.
         clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=turn_log");
         let recall_started = clock.elapsed_ms();
@@ -739,7 +749,9 @@ impl AskEngine {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
         // #12453 M39: an unresolvable MCP scope refuses the ask here.
-        let mcp = step_timing::timed("mcp_load", self.mcp_tools(project_root)).await?;
+        // #14751: the mode from this ask's one `config.toml` read, never a second.
+        let mcp = self.mcp_tools_for(project_root, limits.local_only);
+        let mcp = step_timing::timed("mcp_load", mcp).await?;
         // See #12453: every gworkspace call runs as the bound account.
         // #12945: through the gate, with this ask's facts for `about_me`.
         // #12832: `save_markdown` writes into this thread's own file store.

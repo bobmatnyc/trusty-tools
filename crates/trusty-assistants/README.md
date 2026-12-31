@@ -92,6 +92,14 @@ SIGINT ends it. Under a LaunchAgent with `KeepAlive {SuccessfulExit=false}`
 only a non-zero exit brings it back, so a recorded stop stays down. To load a new binary,
 run `launchctl kickstart -k gui/<uid>/com.trusty.assistants.ask.<instance>`.
 
+The daemon rotates its own log (#12745). When its stderr is
+`~/Library/Logs/trusty-assistants/ask-daemon-<instance>.log` (the LaunchAgent's)
+or `<data dir>/trusty-agents-<instance>.log` (a spawned daemon's), it checks the
+size at start and every 10 s. Past 8 MiB it renames `.1` to `.2` and the log to
+`.1`, then writes to a fresh log; no line is lost and two generations are kept.
+A file can pass 8 MiB by what one start or one check interval writes. `ta ask`
+appends to the spawned log and never truncates it.
+
 To answer through an AMD Lemonade Server, set a `lemonade/<id>` model and the
 server's API root in the instance's `config.toml`. The address is used as
 written, with `/chat/completions` added; each instance has its own, and no
@@ -130,7 +138,8 @@ The file is read on every call, so a change applies to the next one.
 In the owner's chat, verified by the console, a `yes <wa-id>` reply also
 approves a gated write: the assistant shows a Touch ID or password prompt at
 this Mac and runs the write once, only after the prompt is answered. A pending
-write action (`pa-` id) is still approved with `ta approve` only.
+write action (`pa-` id) is still approved with `ta approve` only. A change to
+the assistant's own memory needs no prompt: the owner's typed `yes` is enough.
 
 `own_tasks`, `own_calendar` and `workspace_edit` are classed per action, with a
 row for each action. A whole-tool row such as `own_calendar = "free"` refuses

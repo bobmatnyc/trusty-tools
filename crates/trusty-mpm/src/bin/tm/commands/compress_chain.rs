@@ -135,7 +135,7 @@ pub(crate) fn split_chain<'a>(text: &'a str, nonce: &str, steps: usize) -> Vec<&
 ///
 /// What: see the module doc. The status is the sentinel's, or 0 without one.
 /// Test: end to end `a_compressed_chain_writes_a_row_and_the_footer_shows_a_number`.
-pub(crate) async fn run_chain(spec: &str, nonce: &str) -> anyhow::Result<i32> {
+pub(crate) async fn run_chain(spec: &str, nonce: &str, agent: Option<&str>) -> anyhow::Result<i32> {
     init_stats_log_subscriber();
     let mut stdin_text = String::new();
     tokio::io::stdin().read_to_string(&mut stdin_text).await?;
@@ -179,6 +179,7 @@ pub(crate) async fn run_chain(spec: &str, nonce: &str) -> anyhow::Result<i32> {
             &compressed,
             path.as_str(),
             tag,
+            agent,
         );
         gained |= trusty_mpm::core::savings_compress::compress_gains(piece.len(), compressed.len());
         out.push_str(&compressed);
@@ -201,6 +202,7 @@ fn record_step_savings(
     compressed: &str,
     path: &str,
     tag: ChainTag<'_>,
+    agent: Option<&str>,
 ) {
     let Some(session_id) = session_id.map(str::trim).filter(|id| !id.is_empty()) else {
         return;
@@ -213,6 +215,7 @@ fn record_step_savings(
             (piece.len(), compressed.len()),
             path,
             tag,
+            agent,
         ),
         Err(source) => tracing::warn!(%source, "no framework root: writing no chain savings row"),
     }
@@ -314,11 +317,13 @@ mod tests {
             cost_saved_usd: 0.01,
             basis: "b".to_string(),
             model_source: String::new(),
+            ..SavingsRow::default()
         };
         let tagged = TaggedSavingsRow {
             row: &row,
             tool_type: TOOL_TYPE_BASH,
             tool_name: "cargo test",
+            agent: None,
             chain_shape: Some(&shape),
             steps: Some(parse_chain_spec(spec).len()),
         };

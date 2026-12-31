@@ -51,8 +51,9 @@ bad() { FAILED=$((FAILED + 1)); echo "FAIL $1: $2"; }
 # which exits <rc>.
 new_fixture() {
   local dir="$TMP_ROOT/$1" fail="${2:-}" frc="${3:-0}" s rc
-  mkdir -p "$dir/scripts"
+  mkdir -p "$dir/scripts/lib"
   cp "$GATE" "$dir/scripts/member-gate-lints.sh"
+  cp "$(dirname "$GATE")/lib/require_full.sh" "$dir/scripts/lib/"
   for s in $ALL_LINTS; do
     rc=0
     if [ "$s" = "$fail" ]; then rc="$frc"; fi

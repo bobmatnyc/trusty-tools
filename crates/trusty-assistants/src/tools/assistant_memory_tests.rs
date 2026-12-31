@@ -21,6 +21,12 @@ use std::sync::Mutex;
 /// `(palace, drawer id, fact_key, text)` rows of the mock daemon.
 pub(crate) type Drawers = Arc<Mutex<Vec<(String, String, Option<String>, String)>>>;
 
+/// The id the slot mock gives its drawer number `n`: a UUID, as the daemon's
+/// ids are.
+pub(crate) fn mock_id(n: usize) -> String {
+    format!("00000000-0000-4000-8000-{n:012}")
+}
+
 pub(crate) fn policy(assistant: &str) -> MemoryPolicy {
     MemoryPolicy {
         assistant_id: assistant.into(),
@@ -33,14 +39,14 @@ pub(crate) fn policy(assistant: &str) -> MemoryPolicy {
 
 /// Save, recall, list and forget through the tools bound to `one`, in that
 /// order: whether each failed, and its text. The mock already holds one drawer
-/// of another palace, so the saved one is `d101`.
+/// of another palace, so the saved one is [`mock_id`] 101.
 async fn bound_calls() -> Vec<(&'static str, bool, String)> {
     let mut answers = Vec::new();
     for (name, args) in [
         ("memory_remember", json!({ "text": "First fact" })),
         ("memory_recall", json!({ "query": "fact" })),
         ("memory_list", json!({})),
-        ("memory_forget", json!({ "drawer_id": "d101" })),
+        ("memory_forget", json!({ "drawer_id": mock_id(101) })),
     ] {
         let tool = BoundMemory {
             name: name.into(),
@@ -143,6 +149,207 @@ pub(crate) async fn run_bound(
     run_in_policy(socket, policy, tool, args, Replaces::Refused).await
 }
 
+/// [`try_in_palace`] for an own palace `palace` that reached itself, a refusal
+/// read as an error.
+pub(crate) async fn execute_in_palace(
+    socket: &std::path::Path,
+    assistant: &str,
+    palace: &str,
+    tool: &str,
+    args: Value,
+) -> ToolResult {
+    let own = OwnPalace {
+        name: palace.into(),
+        reached: palace.into(),
+    };
+    try_in_palace(socket, assistant, &own, tool, args)
+        .await
+        .unwrap_or_else(ToolResult::err)
+}
+
+/// The `(method, palace reached)` of each call [`aliasing_daemon`] records.
+pub(crate) type Reached = Arc<Mutex<Vec<(String, String)>>>;
+
+/// A daemon that keeps the alias rule: an id in `stored` is itself, any other
+/// name reaches `target`. It answers `palace_create` with `answer`, records
+/// each call but `palace_list` and `palace_create` as `(method, palace
+/// reached)`, and holds drawer [`mock_id`] 1 in every palace (#13892).
+pub(crate) async fn aliasing_daemon(
+    stored: &[&str],
+    target: &'static str,
+    answer: Value,
+) -> (uds_mock::MockMemoryDaemon, Reached) {
+    let stored: Vec<String> = stored.iter().map(|id| id.to_string()).collect();
+    let stored = Mutex::new(stored);
+    let calls: Reached = Arc::default();
+    let seen = Arc::clone(&calls);
+    let daemon = uds_mock::spawn(move |method: &str, params: Value| {
+        let mut stored = stored.lock().expect("stored");
+        let reply = match method {
+            "palace_list" => json!({ "palaces": *stored }),
+            "palace_create" => {
+                if answer["status"] == "created" {
+                    stored.push(params["name"].as_str().unwrap_or_default().to_string());
+                }
+                answer.clone()
+            }
+            _ => {
+                let named = params["palace"].as_str().or(params["palace_id"].as_str());
+                let named = named.unwrap_or_default().to_string();
+                let reached = match stored.contains(&named) {
+                    true => named,
+                    false => target.to_string(),
+                };
+                let mut calls = seen.lock().expect("calls");
+                calls.push((method.to_string(), reached));
+                let drawer = json!({
+                    "drawer_id": mock_id(1), "content": "Own fact", "tags": [] });
+                match method {
+                    "memory_remember" => json!({ "status": "stored", "id": mock_id(2) }),
+                    "memory_forget" => json!({ "status": "deleted" }),
+                    "memory.drawer_get" => json!({ "found": true, "drawer": drawer }),
+                    _ if params["room"] == "prompts" => json!({ "drawers": [] }),
+                    _ => json!({ "drawers": [drawer], "hide_retired": true }),
+                }
+            }
+        };
+        Box::pin(async move { Ok::<Value, RpcError>(reply) })
+    })
+    .await;
+    (daemon, calls)
+}
+
+/// Each palace `calls` reached for `method`.
+pub(crate) fn reached_by(calls: &Reached, method: &str) -> Vec<String> {
+    let calls = calls.lock().expect("calls");
+    let of = calls.iter().filter(|call| call.0 == method);
+    of.map(|call| call.1.clone()).collect()
+}
+
+/// The policy whose name `a-notes` reached `a-real` when it was checked.
+fn checked_policy() -> MemoryPolicy {
+    MemoryPolicy {
+        namespace: "a-notes".into(),
+        reached: Some("a-real".into()),
+        ..policy("one")
+    }
+}
+
+/// Why: #13892 — the name now reaches `b-notes`; a save, a list, a forget and
+/// a correction's removal still go to the palace that was checked.
+/// Test: itself.
+#[tokio::test]
+async fn a_save_list_and_forget_reach_the_checked_palace_after_its_name_moved() {
+    let created = json!({ "status": "created" });
+    let (daemon, calls) = aliasing_daemon(&["a-real", "b-notes"], "b-notes", created).await;
+    let correction = json!({ "text": "Own fact two", "replaces": [mock_id(1)] });
+    for (tool, args) in [
+        ("memory_remember", correction),
+        ("memory_list", json!({})),
+        ("memory_forget", json!({ "drawer_id": mock_id(1) })),
+    ] {
+        let policy = checked_policy();
+        let result = run_in_policy(daemon.socket(), &policy, tool, args, Replaces::Now).await;
+        assert!(!result.is_error(), "{tool}: {}", result.content());
+    }
+    assert_eq!(reached_by(&calls, "memory_remember"), ["a-real"]);
+    assert_eq!(reached_by(&calls, "memory_forget"), ["a-real", "a-real"]);
+    let lists = reached_by(&calls, "memory_list");
+    assert!(
+        !lists.is_empty() && lists.iter().all(|p| p == "a-real"),
+        "{lists:?}"
+    );
+}
+
+/// Why: #13892 — an id without a store follows an alias, so a list or a forget
+/// of it is not sent: the list finds nothing saved, the forget is an error.
+/// Test: itself.
+#[tokio::test]
+async fn a_list_or_forget_of_a_palace_without_a_store_is_not_sent() {
+    let created = json!({ "status": "created" });
+    let (daemon, calls) = aliasing_daemon(&["b-notes"], "b-notes", created).await;
+    let policy = checked_policy();
+    let list = run_bound(daemon.socket(), &policy, "memory_list", json!({})).await;
+    assert_eq!(list.content(), crate::ask::memory_read::NO_MEMORIES_YET);
+    let id = json!({ "drawer_id": mock_id(1) });
+    let forget = run_bound(daemon.socket(), &policy, "memory_forget", id).await;
+    assert!(forget.is_error(), "{}", forget.content());
+    let calls = calls.lock().expect("calls");
+    assert!(calls.is_empty(), "sent: {calls:?}");
+}
+
+/// Why: #13892 — the first save creates the palace under its own id; when the
+/// daemon answers an alias, an unknown status, none (an older daemon) or an
+/// error, the save is refused as not run and never sent.
+/// Test: itself.
+#[tokio::test]
+async fn a_first_save_needs_a_palace_created_under_its_own_id() {
+    let own = OwnPalace {
+        name: "a-notes".into(),
+        reached: "a-notes".into(),
+    };
+    let alias = json!({ "palace_id": "a-notes", "status": "exists", "alias_of": "b-notes" });
+    for (created, saved) in [
+        (json!({ "palace_id": "a-notes", "status": "created" }), true),
+        (alias, false),
+        (json!({ "palace_id": "b-notes", "status": "exists" }), false),
+        (json!({ "status": "aliased" }), false),
+        (json!({ "palace_id": "a-notes" }), false),
+    ] {
+        let case = created.to_string();
+        let (daemon, calls) = aliasing_daemon(&["b-notes"], "b-notes", created).await;
+        let args = json!({ "text": "Own fact" });
+        let save = try_in_palace(daemon.socket(), "one", &own, "memory_remember", args).await;
+        let sent = reached_by(&calls, "memory_remember");
+        if saved {
+            assert!(save.is_ok_and(|r| !r.is_error()), "{case}");
+            assert_eq!(sent, ["a-notes"], "{case}");
+        } else {
+            let refused = save.expect_err(&case);
+            assert!(refused.contains("nothing was saved"), "{case}: {refused}");
+            assert!(sent.is_empty(), "{case}: {sent:?}");
+        }
+    }
+    let failing = uds_mock::spawn(|method: &str, _: Value| {
+        let answer = match method {
+            "palace_list" => Ok(json!({ "palaces": [] })),
+            "palace_create" => Err(RpcError::internal("the alias file cannot be read")),
+            _ => Ok(json!({ "status": "stored" })),
+        };
+        Box::pin(async move { answer })
+    })
+    .await;
+    let args = json!({ "text": "Own fact" });
+    let save = try_in_palace(failing.socket(), "one", &own, "memory_remember", args).await;
+    assert!(save.is_err(), "{save:?}");
+}
+
+/// Why: #13892 — with no readable palace list it is not known whether an alias
+/// would redirect the call, so none is sent.
+/// Test: itself.
+#[tokio::test]
+async fn an_unreadable_palace_list_sends_no_save_list_or_forget() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&sent);
+    let daemon = uds_mock::spawn(move |method: &str, _: Value| {
+        if method != "palace_list" {
+            seen.lock().expect("sent").push(method.to_string());
+        }
+        Box::pin(async { Ok(json!({ "status": "stored" })) })
+    })
+    .await;
+    for (tool, args) in [
+        ("memory_remember", json!({ "text": "Own fact" })),
+        ("memory_list", json!({})),
+        ("memory_forget", json!({ "drawer_id": mock_id(1) })),
+    ] {
+        let result = run_bound(daemon.socket(), &checked_policy(), tool, args).await;
+        assert!(result.is_error(), "{tool}: {}", result.content());
+    }
+    let sent = sent.lock().expect("sent");
+    assert!(sent.is_empty(), "sent: {sent:?}");
+}
+
 /// A mock daemon with the real slot and palace rules: a `fact_key` write
 /// replaces the slot's drawer, a forget deletes only within the named palace.
 pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
@@ -156,6 +363,9 @@ pub(crate) struct Lists {
     pub(crate) received: Arc<Mutex<Vec<Value>>>,
     /// Answer as a daemon older than `hide_retired`: no echo, ever.
     pub(crate) no_echo: bool,
+    /// The ids of retired drawers: a list with `hide_retired` leaves them out,
+    /// and a read by id shows them unmarked, as the daemon's does (#13600).
+    pub(crate) retired: Arc<Mutex<Vec<String>>>,
 }
 
 impl Lists {
@@ -185,6 +395,12 @@ pub(crate) async fn failing_forget_daemon(drawers: Drawers) -> uds_mock::MockMem
     slot_mock(drawers, Forget::Fails, Lists::default()).await
 }
 
+/// [`slot_daemon`], except that the first real removal leaves no other drawer
+/// of its palace (#13600).
+pub(crate) async fn losing_forget_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
+    slot_mock(drawers, Forget::LosesTheRest, Lists::default()).await
+}
+
 /// How the slot mock answers a forget.
 #[derive(Clone, Copy, PartialEq)]
 enum Forget {
@@ -194,6 +410,9 @@ enum Forget {
     Unaudited,
     /// Removes nothing and answers an internal error.
     Fails,
+    /// Answers as [`Forget::Audited`], and every other drawer of the palace is
+    /// gone after it, as when another client removed them meanwhile.
+    LosesTheRest,
 }
 
 /// The slot mock; `forget` sets how it answers a forget, `lists` a list.
@@ -207,6 +426,8 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
             let palace = params["palace"].as_str().unwrap_or_default().to_string();
             let mut rows = drawers.lock().map_err(|_| RpcError::internal("poisoned"))?;
             match method.as_str() {
+                // #13892: a folder that holds no palace and no alias.
+                "memory.config" => Ok(json!({ "data_root": env!("CARGO_MANIFEST_DIR") })),
                 "palace_list" => {
                     let mut palaces: Vec<_> = rows.iter().map(|r| r.0.clone()).collect();
                     palaces.dedup();
@@ -218,7 +439,7 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     if key.is_some() {
                         rows.retain(|r| !(r.0 == palace && r.2 == key));
                     }
-                    let id = format!("d{}", rows.len() + 100);
+                    let id = mock_id(rows.len() + 100);
                     let text = params["text"].as_str().unwrap_or_default().to_string();
                     rows.push((palace, id.clone(), key.clone(), text));
                     let tier = if key.is_some() { "C" } else { "E" };
@@ -230,9 +451,23 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     Ok(json!({ "palace": palace, "drawers": [] }))
                 }
                 "memory_recall" | "memory_list" => {
-                    let hits: Vec<_> = rows
+                    let hide = method == "memory_list" && params["hide_retired"] == json!(true);
+                    let retired = lists
+                        .retired
+                        .lock()
+                        .map_err(|_| RpcError::internal("poisoned"))?
+                        .clone();
+                    let held: Vec<_> = rows
                         .iter()
-                        .filter(|r| r.0 == palace)
+                        .filter(|r| r.0 == palace && !(hide && retired.contains(&r.1)))
+                        .collect();
+                    // #13600: a list shows the newest 50, as the daemon's does.
+                    let older = match method.as_str() {
+                        "memory_list" => held.len().saturating_sub(50),
+                        _ => 0,
+                    };
+                    let hits: Vec<_> = held[older..]
+                        .iter()
                         .map(|r| json!({"palace_id": r.0, "drawer_id": r.1, "content": r.3}))
                         .collect();
                     let mut out = json!({ "results": hits });
@@ -248,6 +483,18 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     }
                     Ok(out)
                 }
+                // #13438: one drawer by id, under `palace_id`; a daemon older
+                // than `hide_retired` has no such read either.
+                "memory.drawer_get" if !lists.no_echo => {
+                    let palace = params["palace_id"].as_str().unwrap_or_default();
+                    let id = params["drawer_id"].as_str().unwrap_or_default();
+                    let row = rows.iter().find(|r| r.0 == palace && r.1 == id);
+                    Ok(match row {
+                        Some(r) => json!({ "found": true, "drawer": {
+                            "drawer_id": r.1, "content": r.3, "tags": [], "fact_key": r.2 } }),
+                        None => json!({ "found": false }),
+                    })
+                }
                 "memory_forget" => {
                     let id = params["drawer_id"].as_str().unwrap_or_default();
                     if forget == Forget::Fails {
@@ -256,6 +503,9 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     let before = rows.len();
                     rows.retain(|r| !(r.0 == palace && r.1 == id));
                     let status = if rows.len() < before {
+                        if forget == Forget::LosesTheRest {
+                            rows.retain(|r| r.0 != palace);
+                        }
                         "deleted"
                     } else {
                         "not_found"

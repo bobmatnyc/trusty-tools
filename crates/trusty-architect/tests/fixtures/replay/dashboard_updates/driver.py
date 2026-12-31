@@ -3,8 +3,9 @@
 Why: dashboard_updates.py reads the checkout beside the script (local/owner-queue, inbox, schemas/dashboard), which
 is outside the sandbox the recorder allows. This file is copied beside the frozen dashboard_updates.py,
 dashboard_store.py, dashboard_jsonl.py and dashboard_schema.py at record time as du_driver.py. It points each of
-those defaults at the working directory (the sandbox root, which stands for the checkout) and changes none of the
-modules' text. `cli ARGS...` runs the script's main(); `cases CASES.json` runs each {"op": ...} and prints
+those defaults at the working directory (the sandbox root, which stands for the checkout). Before the run it
+replaces the owner name that leads the owner-answer format string in item_entries (`<name> answered %s: %s`) with
+$REPLAY_OWNER_NAME (default `Owner`), and changes no other text. `cli ARGS...` runs the script's main(); `cases CASES.json` runs each {"op": ...} and prints
 `case <i> <op>` then the answer, indented, or the exception: `<Class> <status> <code>: <message>` for a
 StoreError, `<Class>: errno <n>` for an OSError, `<Class>: <message>` for any other.
 examples/replay_port.rs mirrors it as `replay_port dashboard_updates`.
@@ -26,6 +27,26 @@ ds.DEFAULT_ROOT = os.path.join(CWD, "local", "owner-queue")
 import dashboard_updates as du  # noqa: E402
 
 du.HERE = os.path.join(CWD, "scripts")
+
+
+def _owner_name(fn, name):
+    """`fn` with the owner name that leads its `<name> answered %s: %s` text replaced by `name`.
+
+    The constant is the whole format string, or (CPython 3.14 splits a %-format into pieces) its first piece,
+    `<name> answered `.
+    """
+    import re
+    lead = re.compile(r"^\S+( answered (?:%s: %s)?)$")
+    consts = fn.__code__.co_consts
+    hits = [i for i, c in enumerate(consts) if isinstance(c, str) and lead.match(c)]
+    if len(hits) != 1:
+        sys.exit(f"du_driver: expected one owner-answer constant in {fn.__name__}, found {len(hits)}")
+    new = list(consts)
+    new[hits[0]] = lead.sub(lambda m: name + m.group(1), consts[hits[0]])
+    fn.__code__ = fn.__code__.replace(co_consts=tuple(new))
+
+
+_owner_name(du.item_entries, os.environ.get("REPLAY_OWNER_NAME", "Owner"))
 STORES = {}
 
 

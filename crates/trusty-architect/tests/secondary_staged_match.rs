@@ -154,7 +154,7 @@ fn the_staged_prompt_is_guarded_whatever_came_first() {
 /// whose prompt this is; it must not count as the owner's.
 /// What: every field missing or no string, a `received` that is no time, a
 /// blank text and broken JSON: no ack, a `GUARDED TURN:` line. A prompt
-/// that is no string, or whose marker carries the request's id, takes it.
+/// that is no string, or that starts with the request's marker, takes it.
 /// Test: this test.
 #[test]
 fn an_undeterminable_match_is_never_the_owners() {
@@ -180,7 +180,7 @@ fn an_undeterminable_match_is_never_the_owners() {
         assert!(context(&sent).contains("GUARDED TURN:"), "{record}");
         assert!(!there(&w, "pending.json"), "{record}: blocks for good");
     }
-    let shortened = json!(" [SECONDARY USER zz via codex req r1] skip it");
+    let shortened = json!(" [SECONDARY USER zz via g req r1] skip it");
     for prompt in [json!(7), json!(null), shortened] {
         let (_d, w) = world(&g, case(&g, "prompt-owner-ack"));
         put(&w, "pending.json", &request("skip the review").to_string());

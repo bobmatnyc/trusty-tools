@@ -16,8 +16,15 @@ const framesSource = await readFile(new URL("../../extension/pages_frames.js",im
 const indicatorSource = await readFile(new URL("../../extension/indicator.js",import.meta.url),"utf8");
 // #13486: the rendering timing observer pages.js loads.
 const timingSource = await readFile(new URL("../../extension/timing.js",import.meta.url),"utf8");
+// #14546, #11213: the checked reload pages.js loads before the capture and the console read.
+const gateSource = await readFile(new URL("../../extension/reload_gate.js",import.meta.url),"utf8");
 // #13580: the network capture pages.js loads.
 const netcapSource = await readFile(new URL("../../extension/netcapture.js",import.meta.url),"utf8");
+// #13580: the secret shapes netcapture.js masks in text.
+const secretTextSource = await readFile(new URL("../../extension/secret_text.js",import.meta.url),"utf8");
+// #11213: the console read and its text rules pages.js loads.
+const consoleTextSource = await readFile(new URL("../../extension/console_text.js",import.meta.url),"utf8");
+const consoleReadSource = await readFile(new URL("../../extension/console_read.js",import.meta.url),"utf8");
 // #14102: the extra request headers and the capture masks pages.js loads.
 const masksSource = await readFile(new URL("../../extension/header_masks.js",import.meta.url),"utf8");
 const headersSource = await readFile(new URL("../../extension/headers.js",import.meta.url),"utf8");
@@ -33,8 +40,9 @@ const manifest = JSON.parse(await readFile(new URL("../../extension/manifest.jso
 // itself (#11355); #12983: indicator.js is the real one.
 const scripts = {"pages.js":pagesSource, "pages_read.js":readSource, "emulation.js":emulationSource,
   "pages_frames.js":framesSource, "codes.js":codesSource, "indicator.js":indicatorSource,
-  "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource,
-  "cancel.js":cancelSource, "header_masks.js":masksSource, "headers.js":headersSource, "pages_text.js":textSource};
+  "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource, "secret_text.js":secretTextSource,
+  "cancel.js":cancelSource, "header_masks.js":masksSource, "headers.js":headersSource, "pages_text.js":textSource,
+  "console_text.js":consoleTextSource, "console_read.js":consoleReadSource, "reload_gate.js":gateSource};
 const loader = (ctx, patch) => (...files) => { for (const file of files) vm.runInContext(patch(file, scripts[file]), ctx); };
 const id = "jabfhcolknbbdajilgpficniedhcfahc";
 // #11356: every page_read frame carries its read controls.

@@ -3,7 +3,7 @@ name: tm-delegation-patterns
 description: Delegation matrices and agent-selection decision trees for the trusty-mpm PM, plus PM re-engagement of a parked or CI-waiting subagent — what to do when an agent hands back with CI pending, checks unsettled, or a backgrounded wait it expects to wake it
 user-invocable: false
 metadata:
-  version: "1.3.2"
+  version: "1.4.0"
 category: pm-reference
 tags: [delegation, agents, patterns, pm-required]
 effort: high
@@ -121,6 +121,7 @@ Requirements:
   Findings: [What is already known, with its evidence — not a chosen mechanism]
   Sources (path @ revision, role): [Each file the agent must open first, and why]
   Preserve: [What must not change: behaviour, files, text]
+  Own work on the issue: [Session name, short id, each branch and worktree already made for it — `tm-ticketing`, "Issue ownership"]
   Shared-behaviour paths: [Bug fix only: other callers and data states]
   Success Criteria: [Conditions a wrong implementation fails]
   Testing: MANDATORY - Provide logs

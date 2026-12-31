@@ -431,7 +431,7 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
     ),
     (
         "savings_by_subagent",
-        "The `savings_by_tool` figures per subagent, as the hook event named it: `main` is the main thread, `unknown` a row with no name (every row from before issue #10973), and `<name> (Agent result)` the dispatching call's result, which overlaps `<name>`. No `compress` row names a subagent, so a named group reads `saved unknown` (`null` in the JSON) and `unknown`, always printed, carries the whole figure; no compressed share is given. `Ok` with `PARTIAL` and the dropped share when the 8 MiB day cap cut a day, with every figure that misses rows printed as `>=`; `Warn` naming the error when a ledger cannot be read. Tokens only, never a price. Never `Fail`. Read-only (issue #10973).",
+        "The `savings_by_tool` figures per subagent, as the hook event named it: `main` is the main thread, `unknown` a row with no name (every row from before issue #10973), and `<name> (Agent result)` the dispatching call's result, which overlaps `<name>`. A group no `compress` row names reads `saved unknown` (`null` in the JSON); `unknown`, always printed, carries what has no name; no compressed share is given. `Ok` with `PARTIAL` and the dropped share when the 8 MiB day cap cut a day, with every figure that misses rows printed as `>=`; `Warn` naming the error when a ledger cannot be read. Tokens only, never a price. Never `Fail`. Read-only (issue #10973).",
     ),
 ];
 
@@ -461,6 +461,10 @@ pub(crate) fn render() -> String {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "doctor_home_child_tests.rs"]
+mod home_child;
 
 #[cfg(test)]
 mod tests {
@@ -508,8 +512,20 @@ mod tests {
     /// "unit test asserting the generator's doctor list length == the
     /// doctor's actual check count" the issue #2913 brief requires — and
     /// goes further by also asserting name equality, not just length.
-    #[tokio::test]
-    async fn doctor_checks_match_run_doctor_names() {
+    /// #14697: the battery runs in a child process under a temp home, because
+    /// its manifest walk reads the whole home directory and can block there.
+    /// The child is killed at the limit, far above the 15 s a doctor run has.
+    #[test]
+    fn doctor_checks_match_run_doctor_names() {
+        if !super::home_child::in_child() {
+            let limit = std::time::Duration::from_secs(120);
+            super::home_child::run_in_temp_home(
+                "tests::doctor_checks_match_run_doctor_names",
+                limit,
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            return;
+        }
         // #8415 owner rule: the bin builds the library without `cfg(test)`, so
         // point the `launchd_process_type` row at a temp path that does not
         // exist, never the operator's real `~/Library/LaunchAgents`. An
@@ -520,7 +536,11 @@ mod tests {
                 std::process::id()
             )),
         );
-        let report = run_doctor(None, None, &[], None).await;
+        let report = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(run_doctor(None, None, &[], None));
         let actual: Vec<&str> = report.checks.iter().map(|c| c.name.as_str()).collect();
         let expected: Vec<&str> = DOCTOR_CHECKS.iter().map(|(name, _)| *name).collect();
         assert_eq!(

@@ -639,14 +639,15 @@ def cmd_run(args):
 
 
 def main():
-    here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("command", choices=["check", "plan", "run"])
-    ap.add_argument("--root", default=os.path.dirname(here))
+    ap.add_argument("--root", type=os.path.abspath, default=os.path.dirname(os.path.dirname(DETECT)))
     ap.add_argument("--list", default=None)
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
-    args.root = os.path.abspath(args.root)
+    require_full = os.path.join(os.path.dirname(DETECT), "lib", "require_full.sh")
+    if subprocess.run(["bash", require_full, args.root]).returncode != 0:  # #14249
+        return 2
     args.list = args.list or os.path.join(args.root, "scripts", "asset-content-tests.tsv")
     if not os.path.isfile(args.list) or not os.path.isdir(os.path.join(args.root, "crates")):
         print(f"check_asset_test_filter: missing {args.list} or {args.root}/crates", file=sys.stderr)

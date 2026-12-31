@@ -29,6 +29,7 @@
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$(dirname "${BASH_SOURCE[0]}")" || exit 2 # #14249
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 ROOT="$PWD"
 WORKER_TARGET="${CARGO_TARGET_DIR:-$ROOT/target}/summarizer-convert"

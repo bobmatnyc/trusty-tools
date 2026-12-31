@@ -6,7 +6,7 @@
 //! ops never); the PreToolUse hook is the control and must fail closed
 //! (SPEC-ARCHITECT-SECONDARY-USERS SU-18..24).
 //! What: [`cli::run`] is both scripts' command line (`pre-tool`, `prompt`,
-//! `reply-check`, `begin`, `sweep`); the rules live in `decide` and `bash`,
+//! `reply-check`, `begin`, `sweep`, `cancel`); the rules live in `decide` and `bash`,
 //! the audit trail and burst suspension in `audit`, intake and prompt
 //! tagging in `intake` and `prompt`, the reply filter and retention in `reply`. Nothing
 //! here sends a message or touches a channel.
@@ -15,6 +15,7 @@
 
 mod audit;
 mod bash;
+mod cancel; // #13886: drops the request that waits
 pub mod cli;
 mod decide;
 pub mod emit; // #13879: begin's line is printed, or its request is taken back

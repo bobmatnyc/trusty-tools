@@ -47,6 +47,16 @@ fn append(path: &Path, text: &str) {
     f.write_all(text.as_bytes()).expect("append");
 }
 
+/// Pin a file's write time to `t` epoch seconds.
+fn set_mtime(path: &Path, t: u64) {
+    let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(t);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|f| f.set_modified(when))
+        .expect("set mtime");
+}
+
 fn fixture(name: &str) -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/tasks_track")
@@ -208,7 +218,7 @@ const MAIN: [&str; 9] = [
     r#"not json "type":"assistant" "usage""#,
 ];
 
-const SNAP: &str = r#"{"files":{"B/proj-\u00e9/sess1.jsonl":{"cur":[1795168800,"aq-T0b"],"ino":0,"kind":"main","last":["u1"],"off":1328,"tl":[[1795168800,"aq-T0b"]]},"B/proj-\u00e9/sess1/subagents/agent-a.jsonl":{"bind":"aq-T0b","bound":true,"ino":0,"kind":"sub","last":["a1"],"off":272},"B/proj-\u00e9/sess1/subagents/agent-b.jsonl":{"bind":"T93","bound":true,"ino":0,"kind":"sub","last":["b1"],"off":251}},"rows":{"2026-11-20T10|sess1|T93|unknown":[2,2,0,0,0,1,0],"2026-11-20T10|sess1|aq-T0b|high":[10,20,100,0,1000,1,5],"2026-11-20T10|sess1|aq-T0b|lo/w":[5,6,8,0,0,1,0],"2026-11-20T10|sess1|aq-T0b|unknown":[1,1,0,0,0,1,0],"2026-11-20T23|sess1|unattributed|unknown":[3,4,7,50,9,1,0]},"v":1}"#;
+const SNAP: &str = r#"{"files":{"B/proj-\u00e9/sess1.jsonl":{"cur":[1795168800,"aq-T0b"],"hi":1795217400.0,"ino":0,"kind":"main","last":["u1"],"mtime":1795219000.0,"off":1328,"tl":[[1795168800,"aq-T0b"]]},"B/proj-\u00e9/sess1/subagents/agent-a.jsonl":{"bind":"aq-T0b","bound":true,"hi":1795170660.0,"ino":0,"kind":"sub","last":["a1"],"mtime":1795219000.0,"off":272},"B/proj-\u00e9/sess1/subagents/agent-b.jsonl":{"bind":"T93","bound":true,"hi":1795171260.0,"ino":0,"kind":"sub","last":["b1"],"mtime":1795219000.0,"off":251}},"rows":{"2026-11-20T10|sess1|T93|unknown":[2,2,0,0,0,1,0],"2026-11-20T10|sess1|aq-T0b|high":[10,20,100,0,1000,1,5],"2026-11-20T10|sess1|aq-T0b|lo/w":[5,6,8,0,0,1,0],"2026-11-20T10|sess1|aq-T0b|unknown":[1,1,0,0,0,1,0],"2026-11-20T23|sess1|unattributed|unknown":[3,4,7,50,9,1,0]},"v":1}"#;
 
 #[test]
 fn token_ledger_matches_python() {
@@ -231,6 +241,10 @@ fn token_ledger_matches_python() {
         "sess1/subagents/agent-a.jsonl",
         "sess1/subagents/agent-b.jsonl",
     ];
+    // Architect 9222f6e13b: the state keeps each write time; pin it.
+    for f in files {
+        set_mtime(&p.join(f), 1_795_219_000);
+    }
     let inos: Vec<u64> = files
         .iter()
         .map(|f| std::fs::metadata(p.join(f)).expect("stat").ino())
@@ -847,4 +861,180 @@ fn gh_command_drops_tokens_and_sets_the_owner_config() {
     );
     let other = gh_run::gh_command(OsStr::new("gh"), "else/app", &args, &dirs);
     assert!(other.get_envs().all(|(k, _)| k != "GH_CONFIG_DIR"));
+}
+
+// --- Token ledger reread, skip and prune (Architect df1e618b8c, 9222f6e13b) ---
+
+/// A ledger snapshot with the temp base named `B` and every inode 0 (null
+/// stays null), as `gen_token_reread.py` records it.
+fn norm_snapshot(text: &str, base: &str) -> Value {
+    let mut d: Value = serde_json::from_str(text).expect("snapshot json");
+    let files = d["files"].as_object().cloned().unwrap_or_default();
+    let mut out = serde_json::Map::new();
+    for (k, mut v) in files {
+        if v.get("ino").is_some_and(|i| !i.is_null()) {
+            v["ino"] = json!(0);
+        }
+        let key = match k.strip_prefix(&format!("{base}/")) {
+            Some(rest) => format!("B/{rest}"),
+            None => k,
+        };
+        out.insert(key, v);
+    }
+    d["files"] = Value::Object(out);
+    d
+}
+
+/// Replays one `token_reread.json` case and checks every sweep against the
+/// snapshot Python recorded at the same step.
+fn replay_token_case(case: &Value, now: f64) {
+    let name = case["name"].as_str().expect("case name");
+    let tmp = tempfile::tempdir().expect("tmp");
+    let base = tmp.path().join("tx");
+    let b = base.to_string_lossy().into_owned();
+    let shadow = ShadowRoot::new(tmp.path());
+    let clock: Clock = Arc::new(Mutex::new(now));
+    let new = || TokenLedger::new(&base, Some(shadow.clone()), clock_fn(&clock));
+    let mut led = new();
+    for (i, s) in case["steps"].as_array().expect("steps").iter().enumerate() {
+        let path = base.join(s["file"].as_str().unwrap_or_default());
+        let text: String = s["lines"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|l| format!("{}\n", l.as_str().expect("line")))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let op = s["op"].as_str().expect("op");
+        match op {
+            "write" => w(&path, &text),
+            "append" => append(&path, &text),
+            "replace" => {
+                let new_file = PathBuf::from(format!("{}.new", path.display()));
+                w(&new_file, &text);
+                std::fs::rename(&new_file, &path).expect("replace");
+            }
+            "remove" => std::fs::remove_file(&path).expect("remove"),
+            "utime" => {
+                // A directory opens read-only; futimens needs no write access.
+                let t = s["mtime"].as_u64().expect("mtime");
+                let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(t);
+                std::fs::File::open(&path)
+                    .and_then(|f| f.set_modified(when))
+                    .expect("utime");
+            }
+            "state" => {
+                let mut st = s["state"].clone();
+                let files = st["files"].as_object().cloned().unwrap_or_default();
+                st["files"] = Value::Object(
+                    files
+                        .into_iter()
+                        .map(|(k, v)| (k.replacen("B/", &format!("{b}/"), 1), v))
+                        .collect(),
+                );
+                w(&shadow.token_state(), &st.to_string());
+                led = new();
+            }
+            "restart" => {
+                led.save_shadow(true);
+                led = new();
+            }
+            "advance" => *clock.lock().expect("clock") += s["s"].as_f64().expect("advance"),
+            "sweep" => {
+                *clock.lock().expect("clock") += 121.0; // DISCOVER_S + 1
+                let changed = led.refresh(None);
+                let got = norm_snapshot(&led.snapshot(), &b);
+                assert_eq!(got, s["expect"], "{name} step {i}: snapshot");
+                assert_eq!(
+                    Some(changed),
+                    s["changed"].as_bool(),
+                    "{name} step {i}: changed"
+                );
+            }
+            other => panic!("{name}: unknown op {other}"),
+        }
+        if matches!(op, "write" | "append" | "replace") {
+            set_mtime(&path, s["mtime"].as_u64().expect("mtime"));
+        }
+    }
+}
+
+/// Architect 9222f6e13b and df1e618b8c: a cut, replaced, returned, returned
+/// shorter, or no-inode saved transcript is reread whole and counts each
+/// turn once. Red before the fix: the cut case counts m1 and m2 twice, and
+/// the no-inode state panics on `meta.len() - off` (a debug-build
+/// subtraction overflow), since the old reset needed a stored inode.
+#[test]
+fn token_reread_matches_python() {
+    let g = fixture("token_reread.json");
+    let now = g["now"].as_f64().expect("now");
+    let cases = g["cases"].as_array().expect("cases");
+    let names: Vec<&str> = cases.iter().filter_map(|c| c["name"].as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "cut",
+            "replaced",
+            "returned",
+            "returned_shorter",
+            "no_inode_state"
+        ]
+    );
+    for case in cases {
+        replay_token_case(case, now);
+    }
+}
+
+/// The 14-day file-state bound: a missing transcript keeps its entry
+/// without its inode until its write time ages out; an old one is dropped;
+/// an entry with no write time gets the sweep's time.
+#[test]
+fn token_prune_matches_python() {
+    let g = fixture("token_reread.json");
+    let now = g["now"].as_f64().expect("now");
+    let cases = g["prune"].as_array().expect("prune cases");
+    assert_eq!(cases.len(), 2);
+    for case in cases {
+        replay_token_case(case, now);
+    }
+}
+
+/// A v1 state loaded and saved with no refresh keeps every `PERSIST` key,
+/// entries without `mtime`, `hi` or `skip` included, byte for byte; an
+/// entry with no `kind` is skipped.
+#[test]
+fn token_state_round_trip_matches_python() {
+    let g = fixture("token_reread.json");
+    let rt = &g["roundtrip"];
+    let want = rt["snapshot"].as_str().expect("snapshot");
+    let tmp = tempfile::tempdir().expect("tmp");
+    let shadow = ShadowRoot::new(tmp.path());
+    w(&shadow.token_state(), &rt["state"].to_string());
+    let mut led = TokenLedger::new(
+        &tmp.path().join("tx"),
+        Some(shadow.clone()),
+        Box::new(|| 1_795_219_200.0),
+    );
+    assert_eq!(led.snapshot(), want);
+    led.save_shadow(true);
+    let saved = std::fs::read_to_string(shadow.token_state()).expect("saved");
+    assert_eq!(saved, want);
+}
+
+/// Python's discovery rule for a resumed subagent: its `subagents/`
+/// directory is old but the parent transcript is fresh, so it is scanned.
+/// After a restart (loaded entries carry no session) only discovery reads
+/// it, and the prune keeps its entry; a subagent whose parent is old too is
+/// not read. Red on 1353a2b533: its `discover` skipped any old
+/// `subagents/` directory, so `x2` and `x3` were never counted.
+#[test]
+fn token_resumed_subagent_matches_python() {
+    let g = fixture("token_reread.json");
+    let now = g["now"].as_f64().expect("now");
+    let cases = g["resumed"].as_array().expect("resumed cases");
+    assert_eq!(cases.len(), 1);
+    for case in cases {
+        replay_token_case(case, now);
+    }
 }

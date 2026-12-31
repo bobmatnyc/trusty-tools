@@ -227,6 +227,8 @@ class FieldTest(GatewayCase):
             ("GET", "/api/threads?token=abc"): ("other", None),
             ("PUT", "/api/assistants"): ("other", None),
             ("POST", "/api/speech"): ("/api/speech", "speech"),
+            ("GET", "/api/speech/controls"): ("/api/speech/controls", "read"),
+            ("POST", "/api/speech/controls"): ("other", None),
         }
         for (method, path), expected in cases.items():
             self.assertEqual(access_log.route(method, path), expected, path)
@@ -249,6 +251,20 @@ class SpeechEndTest(GatewayCase):
         self.assertEqual(reply[0], status)
         start.assert_not_called()
         return errors.getvalue()
+
+    def test_speech_controls_need_a_signed_current_session(self) -> None:
+        path = "/api/speech/controls"
+        known = {"pace": [0.8, 1.2], "pause_ms": [0, 1000], "tone": ["today", "warm", "calm", "cheerful", "serious"]}
+        self.assertEqual(self.call("GET", path)[0], 401)
+        handle = self.pair()
+        self.assertEqual(self.call("GET", path, headers={"X-TA-Session": handle})[0], 401)
+        with mock.patch("marin_speech.start_worker") as start:
+            status, body, _, _ = self.signed(handle, "GET", path, b"")
+        self.assertEqual((status, json.loads(body)), (200, known))
+        start.assert_not_called()
+        self.assertEqual(self.signed(handle, "GET", path, b"{}")[0], 400)
+        self.assertTrue(self.store.revoke(self.fingerprint))
+        self.assertEqual(self.signed(handle, "GET", path, b"")[0], 401)
 
     def test_busy_speech_slots_log_one_line(self) -> None:
         for _ in range(2):
