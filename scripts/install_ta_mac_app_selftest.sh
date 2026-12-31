@@ -63,6 +63,8 @@ absent() { [ ! -e "$1" ]; }
 commit_of() { printf "%040d" "$1"; }
 readonly TEAM_A="AAAAAAAAAA" TEAM_B="BBBBBBBBBB"
 readonly APP_IDENTIFIER="org.example.app"
+# The bundle id of an app that is not this one, to the installer.
+readonly OTHER_APP_IDENTIFIER="com.trusty.trusty-assistants.gui"
 
 # ---- stubs ----------------------------------------------------------------
 
@@ -595,7 +597,7 @@ check "nothing is at the new path" absent "$T"
 new_case other-app-at-target
 install_build
 rm -rf -- "${T:?}"
-mkapp "$T" 1 com.trusty.trusty-assistants.gui
+mkapp "$T" 1 "$OTHER_APP_IDENTIFIER"
 echo x >> "$T/Contents/Resources/enrollment.json"
 refuses "is another app, so it is not replaced" --rollback
 
