@@ -175,7 +175,7 @@ Keychain and no microphone. The connection is not in the app yet: `BetaTesters.a
 - `ConversationPictureTests` draws each state in light and dark. It writes PNG files when `TRUSTY_VOICE_PICTURES` names a
   folder, and fails on an empty picture always.
 - What pairing allows stands once, in `ConversationTexts` (`pairingAllows`); `PairingText.access` is the same text. The page shows it as
-  a list above the field for the code. When the gateway changes its routes for a paired device, check the list again.
+  a list above the field for the code. The head, which never scrolls, says whether pairing is possible or why not. When the gateway changes its routes for a paired device, check the list again.
 - `MicrophoneDesk` gives the microphone to a dictation or to one tester. The dictation shortcut ends a conversation and starts
   nothing; the next press dictates. Closing or leaving Full, sleep and a locked screen end it too.
 

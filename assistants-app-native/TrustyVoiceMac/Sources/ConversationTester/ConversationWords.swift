@@ -74,13 +74,27 @@ extension ConversationState {
     /// One line below the title.
     var detail: String? {
         switch phase {
-        case .needsPairing, .off, .closing: nil
+        case .needsPairing: page == .pairing ? pairingDetail : nil
+        case .off, .closing: nil
         case .opening: "Speak when it says “Listening”. Touch ID may be asked for first."
         case .listening: "Speak, then pause. The pause sends your words."
         case .waiting: "The assistant is working on its answer."
         case .speaking: "Speak over it to stop the answer."
         case .pausedByOtherApp: "What you say now is not sent."
         case .error(let sentence): Self.sentence(sentence)
+        }
+    }
+
+    /// Why: the list of what pairing allows is longer than the window, and the head never scrolls.
+    /// What: whether pairing is possible, or why not, and what stands below the list.
+    /// Test: `theHeadSaysWhetherPairingIsPossible`, `theFirstScreenOfThePairingSaysWhetherItIsPossible`
+    private var pairingDetail: String {
+        switch (pairing, canUseTouchID) {
+        case (.enterCode, true): ConversationTexts.pairNow
+        case (.enterCode, false): "\(ConversationTexts.noTouchID) \(ConversationTexts.fieldLater)"
+        case (.confirm, true): ConversationTexts.addressBelow
+        case (.confirm, false): ConversationTexts.noTouchID
+        case (.approval, _): ConversationTexts.charactersBelow
         }
     }
 
@@ -223,6 +237,12 @@ enum ConversationTexts {
     static let touchIDNext = "Next step: Touch ID here. Then you approve this device with Touch ID in Trusty Assistants on this Mac."
     static let revoke = "To take the pairing back: in Trusty Assistants, open Workspace, Settings, Paired devices, and choose Revoke for this device."
     static let noTouchID = "Touch ID cannot be used on this Mac now, so Trusty Voice cannot be paired. Open the lid, or connect a keyboard with Touch ID, and set up a fingerprint in System Settings, Touch ID & Password. A password is not enough."
+
+    // In the head of the page, above the list of what pairing allows.
+    static let pairNow = "You can pair now with Touch ID. Scroll down: first comes what pairing allows, then the field for the code."
+    static let fieldLater = "What pairing allows stands below. The field for the code comes after it when Touch ID can be used."
+    static let addressBelow = "The code is read. Check the address below the list, then pair with Touch ID."
+    static let charactersBelow = "Now approve this device in Trusty Assistants. The characters to compare stand below the list."
 
     static func confirm(_ address: String) -> String {
         "Pair with \(address)? This address gets the text of your turns. Go on only if you made the code yourself just now."

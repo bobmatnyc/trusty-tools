@@ -76,7 +76,7 @@ struct ConversationShot: Sendable {
 /// What: draws `ConversationView` at the room that the smallest window of Full leaves beside the list of the modes and without a
 /// message, in light and dark. An empty picture, two equal pictures and a state that is too wide fail always.
 /// `TRUSTY_VOICE_PICTURES` names a folder for the files. The page for the pairing is longer than the window and scrolls there; its
-/// pictures are higher and show all of it.
+/// pictures are higher and show all of it, and two more show its first screen.
 /// A picture cannot hold a scroll view or a text field, so it has their content only.
 @MainActor struct ConversationPictureTests {
     nonisolated static let folder = ProcessInfo.processInfo.environment["TRUSTY_VOICE_PICTURES"]
@@ -146,6 +146,21 @@ struct ConversationShot: Sendable {
                     try write(png(image), "conversation-16-pairing-larger-text-\(scheme == .dark ? "dark" : "light")")
                 }
             }
+        }
+    }
+
+    /// What the user sees in the smallest window before any scrolling. The head is the only difference there: without its
+    /// sentence the two pictures are the same.
+    @Test func theFirstScreenOfThePairingSaysWhetherItIsPossible() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            var state = ConversationState(phase: .needsPairing), screens: [Data] = []
+            for (name, canUseTouchID) in [("17-pairing-first-screen", true), ("18-pairing-first-screen-no-touch-id", false)] {
+                state.canUseTouchID = canUseTouchID
+                let data = try png(picture(ConversationView(state: state, isPicture: true) { _ in }, scheme))
+                screens.append(data)
+                try write(data, "conversation-\(name)-\(scheme == .dark ? "dark" : "light")")
+            }
+            #expect(screens[0] != screens[1])
         }
     }
 

@@ -145,6 +145,22 @@ struct ConversationStateTests {
         #expect(ConversationTexts.approval("AB12 CD34").contains("AB12 CD34"))
     }
 
+    /// The list is longer than the window, so the head has the answer for each step.
+    @Test func theHeadSaysWhetherPairingIsPossible() {
+        var pairing = make(.needsPairing)
+        #expect(pairing.detail?.hasPrefix("You can pair now with Touch ID.") == true && pairing.detail?.contains("field for the code") == true)
+        #expect(pairing.spokenState.contains("You can pair now"), "VoiceOver hears it too")
+        pairing.canUseTouchID = false
+        #expect(pairing.detail == "\(ConversationTexts.noTouchID) \(ConversationTexts.fieldLater)")
+        pairing.pairing = .confirm(address: "mac.example")
+        #expect(pairing.detail == ConversationTexts.noTouchID)
+        pairing.canUseTouchID = true
+        #expect(pairing.detail?.contains("Check the address below the list") == true)
+        pairing.pairing = .approval(fingerprint: "AB12 CD34")
+        #expect(pairing.detail?.contains("characters to compare stand below") == true)
+        #expect(make(.needsPairing, isOpen: true).detail == nil, "that page has no list")
+    }
+
     @Test func withoutTouchIDNothingCanBePaired() {
         var pairing = make(.needsPairing)
         pairing.canUseTouchID = false
