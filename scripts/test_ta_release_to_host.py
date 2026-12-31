@@ -221,9 +221,10 @@ class ReleaseTests(unittest.TestCase):
         with open(self.manifest, "w", encoding="utf-8") as fh:
             json.dump(dict({"artifacts": [art]}, **(top or {})), fh)
 
-    def main(self, *extra, mode="release", yes=True):
-        argv = [mode, "--host", "prod-mac", "--manifest", self.manifest, "--label", "com.example.ta",
-                "--log", self.log] + (["--yes"] if yes else []) + list(extra)
+    def main(self, *extra, mode="release", yes=True, labels=("com.example.ta",)):
+        argv = [mode, "--host", "prod-mac", "--manifest", self.manifest, "--log", self.log]
+        argv += [x for label in labels for x in ("--label", label)]
+        argv += (["--yes"] if yes else []) + list(extra)
         return mod.main(argv, runner=self.runner, stamp=STAMP, sleep=lambda _s: None,
                         out=self.output.append)
 
@@ -346,6 +347,32 @@ class ReleaseTests(unittest.TestCase):
             lines = [json.loads(line) for line in fh]
         self.assertTrue(any(r["step"] == "restore" for r in lines))
         self.assertFalse(any("health=bad" in json.dumps(r) for r in lines))
+
+    def launchctl_calls(self):
+        return [c for c in self.runner.calls if c[0] == "run" and c[2][:1] == ["launchctl"]]
+
+    def test_no_restart_installs_with_zero_labels_and_no_launchctl(self):
+        rc = self.main("--no-restart", labels=())
+        self.assertEqual(rc, 0, self.output)
+        self.assertEqual(self.version_at(self.install), "2.0.0")
+        self.assertEqual(self.version_at(self.prev), "1.0.0")
+        self.assertEqual(self.launchctl_calls(), [])
+        self.assertTrue(any(c[2] == [self.install, "health"] for c in self.runner.calls if c[0] == "run"))
+
+    def test_no_restart_with_a_label_is_refused(self):
+        rc = self.main("--no-restart")
+        self.assertEqual(rc, 2)
+        self.assertIn("--no-restart", self.output[-1])
+        self.assertEqual(self.runner.calls, [])
+        self.assert_host_unchanged()
+
+    def test_no_restart_failing_health_argv_fails_the_run(self):
+        write(os.path.join(self.build, "ta"), version="2.0.0", sign="devid", health="bad")
+        rc = self.main("--no-restart", labels=())
+        self.assertEqual(rc, 1, self.output)
+        self.assertIn("step health", self.output[-1])
+        self.assertEqual(self.launchctl_calls(), [])
+        self.assert_host_unchanged()
 
     def test_release_swaps_in_and_keeps_one_previous(self):
         rc = self.main()
