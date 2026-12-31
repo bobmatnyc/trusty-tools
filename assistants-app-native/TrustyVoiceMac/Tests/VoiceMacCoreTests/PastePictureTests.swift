@@ -51,8 +51,10 @@ import Testing
         try #require(lines.count >= 7)
         for line in [lines[0], lines[lines.count / 2], lines[lines.count - 1]] {
             let y = FaceLayout.trace.minY + PasteLines.ends(of: line, in: FaceLayout.trace.size, .dome).left.y
-            // The line itself, and the glow below it, which is between 1 and 2 points from its middle.
-            let offsets: [CGFloat] = [0, 1.5 * CGFloat(line.width)]
+            // The line itself, and its glow, which is between 1 and 2 points from its middle: below it, but above the highest line,
+            // because the shadow of the next line lies on the glow below that one.
+            let side: CGFloat = line.id == lines[lines.count - 1].id ? -1.5 : 1.5
+            let offsets: [CGFloat] = [0, side * CGFloat(line.width)]
             for offset in offsets {
                 let down: CGFloat = (y + offset) * 2 + CGFloat(height) / 2
                 let row = Int(down.rounded(.down)), level = place(row, height)

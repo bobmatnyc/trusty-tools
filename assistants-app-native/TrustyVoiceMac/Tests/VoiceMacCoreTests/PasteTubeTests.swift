@@ -73,12 +73,12 @@ struct PasteTubeTests {
         #expect(low.left.y > high.left.y, "up in the band is up on the screen")
     }
 
-    /// The half width of the inner circle, 138 points, at the lowest, the middle and the highest place: 12, 53 and 94 points above
+    /// The half width of the inner circle, 138 points, at the lowest, the middle and the highest place: 24.3, 53 and 81.7 points above
     /// the middle of the face.
     @Test func bothEndsInMiniLieOnTheInnerCircle() {
         let trace = FaceLayout.trace, radius = FaceLayout.traceRadius
         let places: [(line: PasteLines.Line, y: CGFloat, arc: CGFloat)] = [
-            (PasteLines.still[0], -12, 137.48), (PasteLines.still[3], -53, 127.42), (PasteLines.still[6], -94, 101.04)
+            (PasteLines.still[0], -24.3, 135.84), (PasteLines.still[3], -53, 127.42), (PasteLines.still[6], -81.7, 111.22)
         ]
         for (line, y, arc) in places {
             let ends = PasteLines.ends(of: line, in: trace.size, .dome)
@@ -120,15 +120,15 @@ struct PasteTubeTests {
         }
     }
 
-    /// The area of the wave is 82 points high in Mini and 64 in Full, four points from the edges of its frame. The lines have the same
-    /// one. At each moment those that are well seen fill it but for a few points, as the loudest wave does.
-    @Test func theBandIsAsHighAsTheWaveAndAtItsPlace() throws {
-        let bands: [(form: StandingWave.Form, size: CGSize, upper: CGFloat, lower: CGFloat)] = [
-            (.dome, FaceLayout.trace.size, 4, 86), (.line, FullLayout.wave(width: 760).size, 4, 68)
+    /// The area of the wave is 82 points high in Mini and 64 in Full, four points from the edges of its frame. In Full the lines have
+    /// the same one, in Mini 57.4 points around the same middle. At each moment those that are well seen fill it but for a few points.
+    @Test func theBandHasThePlaceOfTheWaveAndInFullItsHeight() throws {
+        let bands: [(form: StandingWave.Form, size: CGSize, wave: (upper: CGFloat, lower: CGFloat), upper: CGFloat, lower: CGFloat)] = [
+            (.dome, FaceLayout.trace.size, (4, 86), 16.3, 73.7), (.line, FullLayout.wave(width: 760).size, (4, 68), 4, 68)
         ]
-        for (form, size, upper, lower) in bands {
-            #expect(StandingWave.point(at: 0.5, height: 1, in: size, form) == CGPoint(x: size.width / 2, y: upper))
-            #expect(StandingWave.point(at: 0.5, height: -1, in: size, form) == CGPoint(x: size.width / 2, y: lower))
+        for (form, size, wave, upper, lower) in bands {
+            #expect(StandingWave.point(at: 0.5, height: 1, in: size, form) == CGPoint(x: size.width / 2, y: wave.upper))
+            #expect(StandingWave.point(at: 0.5, height: -1, in: size, form) == CGPoint(x: size.width / 2, y: wave.lower))
             func edges(_ lines: [PasteLines.Line]) throws -> (upper: CGFloat, lower: CGFloat) {
                 let places = lines.filter { $0.opacity > 0.3 }.map { PasteLines.ends(of: $0, in: size, form).left.y }
                 return (try #require(places.min()), try #require(places.max()))
@@ -143,10 +143,24 @@ struct PasteTubeTests {
         }
     }
 
-    /// In the middle of the band, in points. The dark shadow of a line in Mini is up to 9.6 wide, so some glass stays free.
+    /// The owner's wish: 30 percent less than the wave in Mini, nothing less in Full, turning and with Reduce Motion.
+    @Test func inMiniTheLinesHaveSeventyPercentOfTheHeightOfTheWave() {
+        let bands: [(form: StandingWave.Form, size: CGSize, share: CGFloat)] = [
+            (.dome, FaceLayout.trace.size, 0.7), (.line, FullLayout.wave(width: 760).size, 1)
+        ]
+        for (form, size, share) in bands {
+            let middle = StandingWave.point(at: 0.5, height: 0, in: size, form).y
+            for line in PasteLines.still + times.flatMap({ PasteLines.lines(at: $0) }) {
+                let wave = StandingWave.point(at: 0.5, height: 2 * line.height - 1, in: size, form).y
+                #expect(abs((PasteLines.ends(of: line, in: size, form).left.y - middle) - share * (wave - middle)) < 1e-9)
+            }
+        }
+    }
+
+    /// In the middle of the band, in points. The dark shadow of a turning line in Mini is up to 9.6 wide, so there some glass stays free.
     @Test func theLinesAreCloserAndStillApart() {
         let bands: [(form: StandingWave.Form, size: CGSize, limits: ClosedRange<Double>)] = [
-            (.dome, FaceLayout.trace.size, 13...14.5), (.line, FullLayout.wave(width: 760).size, 10...11.5)
+            (.dome, FaceLayout.trace.size, 9.1...10.15), (.line, FullLayout.wave(width: 760).size, 10...11.5)
         ]
         for (form, size, limits) in bands {
             func places(_ lines: [PasteLines.Line]) -> [Double] { lines.map { Double(PasteLines.ends(of: $0, in: size, form).left.y) }.sorted() }
