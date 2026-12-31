@@ -90,7 +90,7 @@ class AutobuildTest(unittest.TestCase):
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
             "FAKE_DIR": str(self.fake),
             "TA_AUTOBUILD_REPO": str(self.repo),
-            "TA_AUTOBUILD_STATE": str(self.state),
+            "TA_AUTOBUILD_TEST_ONLY_STATE_DIR": str(self.state),
             "ARCHITECT_INBOX_BIN": str(bindir / "notify-bin"),
             "TM_BIN": str(bindir / "tm"),
         }

@@ -5,7 +5,8 @@
   ~/Library/LaunchAgents/; the command is in assistants-app-native/README.md
   "Automatic rebuild on this Mac". Placeholders:
     __REPO__           absolute path of the main checkout
-    __STATE__          state directory, e.g. /Users/<you>/.local/state/ta-mac-autobuild
+    __HOME__           your home directory; the state directory is fixed at
+                       __HOME__/.local/state/ta-mac-autobuild and set by no variable
     __SIGN_IDENTITY__  the codesign identity build-app.sh signs with
     __INBOX_BIN__      absolute path of trusty-architect-inbox
     __INBOX_DIR__      the Architect inbox directory for failure notices
@@ -21,7 +22,7 @@
   PATH: /opt/homebrew/bin (python3, gh), /usr/local/bin, /usr/bin (git, swift,
   codesign, ditto, plutil), /usr/sbin (sysctl), /bin. tm and the inbox
   command are named by absolute path instead of adding their directories.
-  launchd does not create __STATE__; make it before the first load.
+  launchd does not create the state directory; make it before the first load.
 -->
 <plist version="1.0">
 <dict>
@@ -50,8 +51,6 @@
 		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
 		<key>TA_AUTOBUILD_REPO</key>
 		<string>__REPO__</string>
-		<key>TA_AUTOBUILD_STATE</key>
-		<string>__STATE__</string>
 		<key>TRUSTY_MAC_SIGN_IDENTITY</key>
 		<string>__SIGN_IDENTITY__</string>
 		<key>ARCHITECT_INBOX_BIN</key>
@@ -62,8 +61,8 @@
 		<string>__TM_BIN__</string>
 	</dict>
 	<key>StandardOutPath</key>
-	<string>__STATE__/autobuild.log</string>
+	<string>__HOME__/.local/state/ta-mac-autobuild/autobuild.log</string>
 	<key>StandardErrorPath</key>
-	<string>__STATE__/autobuild.log</string>
+	<string>__HOME__/.local/state/ta-mac-autobuild/autobuild.log</string>
 </dict>
 </plist>

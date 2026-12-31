@@ -69,6 +69,7 @@ through `install-ta-mac-app.sh`. While the app runs, the build stays staged and
 installs on the first run after you quit the app. A failed revision is not built
 again; one notice goes to the Architect inbox. The script header lists the state
 files and environment.
+The state directory is always `~/.local/state/ta-mac-autobuild`, where the app reads staged builds; the LaunchAgent sets no variable that moves it.
 
 Render the template once: replace each `__NAME__` placeholder named in its
 header comment, save it as

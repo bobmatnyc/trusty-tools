@@ -36,7 +36,9 @@
 # Environment:
 #   TRUSTY_MAC_SIGN_IDENTITY  codesign identity, read by build-app.sh (required)
 #   TA_AUTOBUILD_REPO         checkout to fetch in (default: this script's repo)
-#   TA_AUTOBUILD_STATE        state directory (default ~/.local/state/ta-mac-autobuild)
+#   State directory: always ~/.local/state/ta-mac-autobuild; the Mac app reads
+#   staged builds there and gets no LaunchAgent environment.
+#   TA_AUTOBUILD_TEST_ONLY_STATE_DIR  tests only; the plist never sets it
 #   TA_AUTOBUILD_LOCAL_XCCONFIG  optional Config/Local.xcconfig copied into
 #                             each build worktree; TA_APP_ID_PREFIX and the
 #                             other local_ids.py variables work too
@@ -54,7 +56,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO="${TA_AUTOBUILD_REPO:-$(cd "$SCRIPT_DIR/.." && pwd -P)}"
-STATE="${TA_AUTOBUILD_STATE:-$HOME/.local/state/ta-mac-autobuild}"
+STATE="${TA_AUTOBUILD_TEST_ONLY_STATE_DIR:-$HOME/.local/state/ta-mac-autobuild}"
 INBOX_BIN="${ARCHITECT_INBOX_BIN:-trusty-architect-inbox}"
 TM_BIN="${TM_BIN:-tm}"
 readonly APP_DIR="assistants-app-native"
