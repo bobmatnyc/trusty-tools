@@ -615,7 +615,8 @@ fn build_inplace_resume_command_with(
     let prompt_file = prompt_file?;
     // #12077: the pane's switch, which its spawn spec set when it opted in.
     let opted_in = crate::core::claude_sandbox::sandbox_opted_in();
-    let sandbox = managed_sandbox(cwd, &config_dir, profile, opted_in)?;
+    // #14843: the pane cannot prove it is a worker; only the daemon's spawn can.
+    let sandbox = managed_sandbox(cwd, &config_dir, profile, opted_in, false)?;
     let mut args = compose_inplace_args(
         cwd,
         Some(&config_dir),
@@ -667,6 +668,8 @@ pub struct ClaudeCodeAdapter {
     prompt_dir: std::path::PathBuf,
     /// #12077: the session's sandbox opt-in (its record's `claude_sandbox`).
     claude_sandbox: bool,
+    /// #14843: a worker session, which is sandboxed by default.
+    worker: bool,
 }
 
 impl ClaudeCodeAdapter {
@@ -691,6 +694,7 @@ impl ClaudeCodeAdapter {
             fw: FrameworkPaths::from_root(framework_root),
             prompt_dir: std::env::temp_dir(),
             claude_sandbox: false,
+            worker: false,
         }
     }
 
@@ -698,6 +702,14 @@ impl ClaudeCodeAdapter {
     /// Test: `an_opted_in_spawn_and_resume_carry_the_sandbox_inline_12077`.
     pub fn with_claude_sandbox(mut self, on: bool) -> Self {
         self.claude_sandbox = on;
+        self
+    }
+
+    /// This adapter for a worker session (#14843): its spawn and resume carry
+    /// the worker sandbox, opted in or not; off by default.
+    /// Test: `a_worker_launch_is_sandboxed_without_the_opt_in_14843`.
+    pub fn with_worker_sandbox(mut self, worker: bool) -> Self {
+        self.worker = worker;
         self
     }
 
@@ -862,7 +874,7 @@ impl RuntimeAdapter for ClaudeCodeAdapter {
             build_prompt_file_in(&self.fw.root, &self.prompt_dir, cwd, Some(session_id));
         let prompt_file = prompt_file?;
         // #12077: the record's opt-in decides the inline sandbox; no file is written.
-        let sandbox = managed_sandbox(cwd, &config_dir, profile, self.claude_sandbox)?;
+        let sandbox = managed_sandbox(cwd, &config_dir, profile, self.claude_sandbox, self.worker)?;
         // Issue #2246: inject CLAUDE_CODE_OAUTH_TOKEN when one is available
         // (an operator-set env var, else the tm-managed store) to bypass the
         // CLAUDE_CONFIG_DIR-keyed Keychain divergence that causes the
@@ -1007,7 +1019,7 @@ impl RuntimeAdapter for ClaudeCodeAdapter {
             build_prompt_file_in(&self.fw.root, &self.prompt_dir, cwd, Some(session_id));
         let prompt_file = prompt_file?;
         // #12077: the record's opt-in decides the inline sandbox; no file is written.
-        let sandbox = managed_sandbox(cwd, &config_dir, profile, self.claude_sandbox)?;
+        let sandbox = managed_sandbox(cwd, &config_dir, profile, self.claude_sandbox, self.worker)?;
         // #2246: the resume path must ALSO carry CLAUDE_CODE_OAUTH_TOKEN —
         // every resumed/guided-resume/crash-recovery session funnels through
         // here, so omitting it would leave exactly those sessions exposed to

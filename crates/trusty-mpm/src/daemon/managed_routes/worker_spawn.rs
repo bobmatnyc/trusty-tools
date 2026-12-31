@@ -13,6 +13,9 @@
 //! PM session), runs [`spawn_managed`], then drops any reservation the
 //! spawn did not consume. The session's scope registration consumes it
 //! (`SessionManager::scope_register_spawned_with`).
+//! [`launch_adapter`] is the one adapter every daemon launch of a session
+//! uses (spawn, resume, auto-relaunch, the FRONT-gate answer, launch on
+//! main), so a worker's launch carries the worker sandbox (#14843).
 //! Test: `a_spawn_with_an_unknown_kind_is_refused_and_starts_nothing`,
 //! `a_worker_reservation_makes_the_binding_a_worker`.
 
@@ -22,8 +25,27 @@ use tracing::warn;
 
 use super::lifecycle::{SpawnParams, spawn_managed};
 use crate::daemon::state::DaemonState;
+use crate::runtime::RuntimeAdapter;
 use crate::scope::SpawnKind;
-use crate::session_manager::{ManagedSessionId, SessionRecord};
+use crate::session_manager::{ManagedSessionId, ManagedTmuxDriver, SessionManager, SessionRecord};
+
+/// The runtime adapter for a daemon launch of `record` (#14843).
+///
+/// Why: whether a session is a worker lives only in tm's scope registry;
+/// the record is agent-writable and does not say.
+/// What: [`crate::runtime::build_launch_adapter`] with
+/// [`crate::scope::ScopeRegistry::is_worker`] for `record`'s id.
+/// Test: `a_worker_stays_a_worker_after_its_reservation_is_taken_14843`,
+/// `a_worker_launch_is_sandboxed_without_the_opt_in_14843`.
+pub(super) async fn launch_adapter(
+    mgr: &SessionManager,
+    record: &SessionRecord,
+    tmux: Arc<dyn ManagedTmuxDriver + Send + Sync>,
+    framework_root: &std::path::Path,
+) -> Box<dyn RuntimeAdapter> {
+    let worker = mgr.scope().is_worker(&record.id); // See #14843
+    crate::runtime::build_launch_adapter(record, tmux, framework_root, worker).await
+}
 
 /// [`spawn_managed`] for a session of the spawn kind `kind` names; see the
 /// module doc.

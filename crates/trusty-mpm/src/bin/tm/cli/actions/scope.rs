@@ -2,7 +2,8 @@
 //!
 //! Why: a PM session lets another session reach a palace that is not its
 //! own; the daemon finds the issuer from the calling process, never a flag.
-//! What: [`ScopeAction`]: `grant`, `revoke`, `grants`.
+//! What: [`ScopeAction`]: `grant`, `revoke`, `grants`, and the hidden
+//! `worker-seatbelt` (#14843).
 //! Test: `cli_parses_every_scope_verb`.
 
 use clap::Subcommand;
@@ -40,5 +41,19 @@ pub(crate) enum ScopeAction {
         /// Print the daemon's JSON instead of a table.
         #[arg(long)]
         json: bool,
+    },
+    /// Internal: print the seatbelt profile of a `--settings` payload's filesystem deny (#14843).
+    ///
+    /// Why: only Claude Code applies a `--settings` sandbox, so the memory
+    /// proof's scripted stand-in worker runs under `sandbox-exec -f` with
+    /// this profile, built from the payload tm launched it with. Not for
+    /// operators.
+    /// Test: `cli_parses_every_scope_verb`,
+    /// `worker_seatbelt_prints_the_profile_of_the_payload_14843`.
+    #[command(name = "worker-seatbelt", hide = true)]
+    WorkerSeatbelt {
+        /// The `--settings` JSON the launch passed to `claude`.
+        #[arg(long, value_name = "JSON")]
+        settings: String,
     },
 }
