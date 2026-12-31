@@ -459,3 +459,46 @@ fn the_host_list_override_is_in_deny_write_14843() {
     let rule = format!("Edit(/{text})");
     assert!(rules.contains(&rule), "{rule}: {rules:?}");
 }
+
+/// #14843 (H1b): a hook command named by a bare name resolves in the second
+/// `PATH` directory; `<first>/<name>`, where a worker would plant a file of
+/// that name, is in `denyWrite` and has an `Edit` rule, as is the match.
+/// Red at f3b5de172b: only the match was denied. Runs there: it calls only
+/// `worker_launch_sandbox_in` and `real_path`, and sets `PATH`.
+#[test]
+#[cfg(unix)]
+#[serial_test::serial]
+fn a_shadow_ahead_of_the_match_is_in_deny_write_14843() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, root) = scratch();
+    let name = "shadow-hook-14843";
+    let (ws, home, config) = (root.join("ws"), root.join("home"), root.join("cfg"));
+    let (shadow, bin) = (root.join("shadow"), root.join("bin"));
+    for dir in [&ws, &home, &config, &shadow, &bin] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    let real = bin.join(name);
+    std::fs::write(&real, b"#!/bin/sh\n").expect("binary");
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let command = format!("{name} pre-tool-use");
+    let hooks =
+        json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": command}]}]}});
+    std::fs::write(config.join("settings.json"), hooks.to_string()).expect("tier");
+    // The live PATH stays after the two, so a parallel test still finds its tools.
+    let mut path = vec![shadow.clone(), bin.clone()];
+    if let Some(live) = std::env::var_os("PATH") {
+        path.extend(std::env::split_paths(&live));
+    }
+    let _path = EnvVarGuard::set("PATH", std::env::join_paths(path).expect("join PATH"));
+    let payload =
+        worker_launch_sandbox_in(false, None, &ws, Some(&home), Some(&config)).expect("a payload");
+    let write = strings(&payload, "/sandbox/filesystem/denyWrite");
+    let rules = strings(&payload, "/permissions/deny");
+    for file in [real_path(&shadow.join(name)), real] {
+        let text = file.display().to_string();
+        assert!(write.contains(&text), "denyWrite lacks {text}: {write:?}");
+        let rule = format!("Edit(/{text})");
+        assert!(rules.contains(&rule), "{rule}: {rules:?}");
+    }
+}
