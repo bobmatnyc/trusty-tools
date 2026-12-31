@@ -314,7 +314,8 @@ async fn stored_bindings(dirs: &[PathBuf], name: &str) -> Result<Vec<Binding>, E
 /// [`crate::channels::dispatch::is_overlay`] does not resolve against
 /// `globals` — exactly the records `load_at_with` drops.
 /// Test: `an_inert_overlay_is_reported_and_survives_a_whole_list_save`.
-async fn inert_overlays_at(
+// #14066: `settings::channels` reports these too.
+pub(crate) async fn inert_overlays_at(
     dirs: &[PathBuf],
     name: &str,
     globals: &[crate::channels::Channel],
@@ -388,7 +389,12 @@ pub(crate) async fn read(name: &str) -> Result<Value, Error> {
 /// reuses the id wins — its own record is the one it asked for.
 /// Test: `agent_channels_revision_preserves_bindings_and_rejects_stale_write`,
 /// `an_inert_overlay_is_reported_and_survives_a_whole_list_save`.
-async fn write_at(dirs: &[PathBuf], name: &str, update: Update) -> Result<(usize, usize), Error> {
+// #14066: `settings::channels` is the owner's caller; a turn goes through `write_from_turn`.
+pub(crate) async fn write_at(
+    dirs: &[PathBuf],
+    name: &str,
+    update: Update,
+) -> Result<(usize, usize), Error> {
     let _guard = super::AGENT_CONFIG_WRITE_LOCK.lock().await;
     let (manifest, _) = resolve_agent_paths(dirs, name)
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "Assistant not found"))?;

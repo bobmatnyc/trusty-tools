@@ -370,3 +370,83 @@ async fn settings_profile_is_never_read_as_an_instance_id() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(case.calls(), vec![words(&["settings", "profile", "get"])]);
 }
+
+const CHANNELS: &str = "/api/console/assistants/izzie/channels";
+
+/// #14066: the channels read and save run `ta settings channels get|set`,
+/// the save with the revision and the bindings as one JSON array.
+#[tokio::test]
+async fn channels_get_and_put_run_their_ta_verbs() {
+    let view = json!({"instance": "izzie", "revision": "c1", "entries": [],
+                      "bindings": [], "inert_overlays": []});
+    let case = Case::new(&["izzie"], &respond(&view));
+    let (status, body) = call(case.state(), "GET", CHANNELS, None, Some(PAGE)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, view);
+    let bindings = json!([{"id": "team", "name": "Team", "provider": "slack",
+                           "target": "C123456", "enabled": true}]);
+    let request = json!({"revision": "c1", "bindings": bindings});
+    let (status, body) = call(
+        case.state(),
+        "PUT",
+        CHANNELS,
+        Some(&request.to_string()),
+        Some(SELF),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bindings = bindings.to_string();
+    assert_eq!(
+        case.calls(),
+        vec![
+            words(&["settings", "channels", "get", "--assistant", "izzie"]),
+            words(&[
+                "settings",
+                "channels",
+                "set",
+                "--assistant",
+                "izzie",
+                "--revision",
+                "c1",
+                "--bindings",
+                &bindings,
+            ]),
+        ]
+    );
+}
+
+/// #14066: a body that is not `{revision, bindings: [...]}` is `400` and runs
+/// no `ta`; a save `ta` refuses (the generic `assistant`) is `400` with its
+/// reason; a write without the console's origin is `403`.
+#[tokio::test]
+async fn a_malformed_channels_put_is_400_before_ta_runs() {
+    let case = Case::new(&["izzie"], &respond(&json!({})));
+    for bad in [
+        "not json",
+        r#"{"bindings": []}"#,
+        r#"{"revision": "r", "bindings": {}}"#,
+        r#"{"revision": "r", "bindings": [], "send": "hi"}"#,
+    ] {
+        let (status, body) = call(case.state(), "PUT", CHANNELS, Some(bad), Some(SELF)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
+    let good = json!({"revision": "r", "bindings": []}).to_string();
+    let (status, body) = call(case.state(), "PUT", CHANNELS, Some(&good), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(case.calls().is_empty(), "ta must not run on a refused body");
+
+    let message =
+        "the generic `assistant` holds no custom channels; set channels on a named assistant";
+    let case = Case::new(&["assistant"], &refuse(&format!("invalid: {message}")));
+    let (status, body) = call(
+        case.state(),
+        "PUT",
+        "/api/console/assistants/assistant/channels",
+        Some(&good),
+        Some(SELF),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["kind"], "invalid");
+    assert_eq!(body["error"], message);
+}

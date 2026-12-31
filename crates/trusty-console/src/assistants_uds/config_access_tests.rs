@@ -23,8 +23,9 @@ use crate::server::{build_router, build_router_with_self_origins};
 use crate::tailnet_peer::{AdmittedBy, OwnMagicDns, guard_loopback};
 
 /// Every configuration read: method, route path, body.
-const CONFIG_READS: [(&str, &str, &str); 15] = [
+const CONFIG_READS: [(&str, &str, &str); 16] = [
     ("GET", "/api/console/assistants/{id}/project", ""),
+    ("GET", "/api/console/assistants/{id}/channels", ""), // #14066
     ("GET", "/api/console/assistants/{id}/search-indexes", ""),
     ("GET", "/api/console/assistants/{id}/skills", ""),
     ("GET", "/api/console/assistants/{id}/sign-ins", ""),

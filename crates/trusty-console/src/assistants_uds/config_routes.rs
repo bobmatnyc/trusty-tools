@@ -5,10 +5,10 @@
 //! these routes; without them each answers `404`. `ta` owns that data and the
 //! console has no Cargo edge on trusty-assistants (ruling Df0), so each route
 //! runs one `ta settings` verb, as the plan routes run `ta plan`.
-//! #14068 adds the memory browser (`memory_routes`).
+//! #14068 adds the memory browser (`memory_routes`); #14066 the channels.
 //! What: [`router`] mounts `GET`/`PUT …/{id}/project`, `GET …/{id}/search-indexes`,
-//! `GET …/{id}/skills`, `GET …/{id}/sign-ins` and `GET`/`PATCH
-//! …/assistants/settings/profile`, all behind a gated listener and
+//! `GET …/{id}/skills`, `GET …/{id}/sign-ins`, `GET`/`PUT …/{id}/channels`
+//! and `GET`/`PATCH …/assistants/settings/profile`, all behind a gated listener and
 //! [`require_owner_access`] (#14320), the writes also behind
 //! [`require_plan_writer`]. An instance route first checks the id is
 //! listed ([`listed_instance`]). A refusal's message leads with its kind,
@@ -88,6 +88,14 @@ pub(crate) fn router(
         )
         .route("/api/console/assistants/{id}/skills", get(skills_get))
         .route("/api/console/assistants/{id}/sign-ins", get(sign_ins_get))
+        .route(
+            "/api/console/assistants/{id}/channels",
+            get(channels_get).merge(
+                axum::routing::put(channels_put)
+                    .layer(limit())
+                    .route_layer(write()),
+            ),
+        )
         .route(
             "/api/console/assistants/settings/profile",
             get(profile_get).merge(
@@ -248,6 +256,57 @@ pub async fn sign_ins_get(
     AxumPath(raw_id): AxumPath<String>,
 ) -> Response {
     instance_verb(&state, &raw_id, "sign-ins", "get", &[]).await
+}
+
+/// `GET /api/console/assistants/{id}/channels` — `{instance, revision,
+/// entries: [{id, title, detail, enabled, send_enabled, receive_enabled}],
+/// bindings, inert_overlays}` (#14066).
+/// Test: `channels_get_and_put_run_their_ta_verbs`.
+pub async fn channels_get(
+    State(state): State<AppState>,
+    AxumPath(raw_id): AxumPath<String>,
+) -> Response {
+    instance_verb(&state, &raw_id, "channels", "get", &[]).await
+}
+
+/// The body of `PUT …/{id}/channels`: the whole list, as the get served it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChannelsBody {
+    revision: String,
+    bindings: Vec<Value>,
+}
+
+/// `PUT /api/console/assistants/{id}/channels` — replace the bindings.
+///
+/// What: the body is `{revision, bindings: [...]}`; a malformed one is `400`
+/// before `ta` runs. `ta` checks each binding and the revision: `200` with
+/// the new view, `400` for a binding it refuses or the generic `assistant`,
+/// `409` for a stale revision. Nothing is sent and no grant is made.
+/// Test: `channels_get_and_put_run_their_ta_verbs`,
+/// `a_malformed_channels_put_is_400_before_ta_runs`.
+pub async fn channels_put(
+    State(state): State<AppState>,
+    AxumPath(raw_id): AxumPath<String>,
+    body: Bytes,
+) -> Response {
+    let parsed: ChannelsBody = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("the body must be {{\"revision\", \"bindings\": [...]}}: {e}"),
+            );
+        }
+    };
+    let bindings = Value::Array(parsed.bindings).to_string();
+    let rest = [
+        ("--revision", parsed.revision.as_str()),
+        ("--bindings", bindings.as_str()),
+    ];
+    let response = instance_verb(&state, &raw_id, "channels", "set", &rest).await;
+    log_write(Some(raw_id.as_str()), "channels", &response);
+    response
 }
 
 /// Run one instance-free `ta settings <family>` verb; its JSON object.
