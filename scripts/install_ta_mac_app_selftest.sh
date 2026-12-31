@@ -732,6 +732,44 @@ STUB_PASSKEY_DOMAIN=passkeys.example.test build
 check "a passkey domain without a profile stops" is "$RC" 1
 check "a passkey domain without a profile names it" says TRUSTY_MAC_PROVISIONING_PROFILE
 
+# #14911: --binary <path> --commit <sha> signs a binary built elsewhere. These cases
+# stop before the build and the signing: no swift build runs and nothing is signed.
+bin_build() {
+  RC=0
+  rm -f "$C/swift.log"
+  CASE_DIR="$C" PATH="$TOOLS:$PATH" TRUSTY_MAC_SIGN_IDENTITY="" \
+    /bin/bash "$N/NativeSession/build-app.sh" "$@" > "$C/out" 2>&1 || RC=$?
+}
+# bin_refuses <text> <args...>: exit 2 with the reason, and no build started.
+bin_refuses() {
+  local text="$1"
+  shift
+  bin_build "$@"
+  check "--binary exits 2 for: $text (got $RC)" is "$RC" 2
+  check "--binary says: $text" says "$text"
+  check "--binary builds nothing for: $text" absent "$C/swift.log"
+}
+repo_git checkout -q -- . # the "edit" case above changed a tracked file of this temp repo
+printf 'not a program\n' > "$C/fake-binary"
+OTHER_COMMIT="$(printf '%040d' 7)"
+# Red when: a check is missing, or it runs after the build.
+bin_refuses "is not an arm64 Mach-O" --binary "$C/fake-binary" --commit "$HEAD_COMMIT"
+bin_refuses "is not a file" --binary "$C/missing-binary" --commit "$HEAD_COMMIT"
+bin_refuses "needs an absolute path" --binary fake-binary --commit "$HEAD_COMMIT"
+bin_refuses "go together" --binary "$WORK/program"
+bin_refuses "go together" --commit "$HEAD_COMMIT"
+bin_refuses "--commit needs a value" --binary "$WORK/program" --commit
+bin_refuses "needs the full 40-hex sha" --binary "$WORK/program" --commit abc123
+bin_refuses "is not the HEAD of this checkout" --binary "$WORK/program" --commit "$OTHER_COMMIT"
+echo new > "$N/untracked.txt"
+bin_refuses "without uncommitted changes" --binary "$WORK/program" --commit "$HEAD_COMMIT"
+rm "$N/untracked.txt"
+# Red when: the checks refuse a good binary. Without an identity it stops before signing.
+bin_build --binary "$WORK/program" --commit "$HEAD_COMMIT"
+check "a good binary passes the checks (exit 1 at the identity, got $RC)" is "$RC" 1
+check "a good binary reaches the identity check" says "TRUSTY_MAC_SIGN_IDENTITY is not set"
+check "a good binary builds nothing" absent "$C/swift.log"
+
 if [ -n "$FAILED" ]; then
   echo "install_ta_mac_app_selftest: FAILED: $(tr ' ' '\n' <<< "$FAILED" | uniq | xargs)" >&2
   exit 1

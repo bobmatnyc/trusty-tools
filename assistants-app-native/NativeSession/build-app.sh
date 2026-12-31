@@ -1,8 +1,37 @@
 #!/bin/bash
 # Build and sign the Mac app. With --install as first argument, a successful
 # build is then given to scripts/install-ta-mac-app.sh with the other arguments.
+# #14911: `--binary <path> --commit <40-hex>` first takes a TrustyDesktop binary
+# built elsewhere from that commit and skips `swift build`; this checkout must be
+# clean and at that commit, so the resources and Info.plist match the binary.
+# Its refusals exit 2 before anything is made.
 set -eu
 cd "$(dirname "$0")/.."
+binary="" binary_commit=""
+while [ "${1:-}" = "--binary" ] || [ "${1:-}" = "--commit" ]; do
+  if [ "$#" -lt 2 ] || [ -z "$2" ]; then echo "error: $1 needs a value" >&2; exit 2; fi
+  case "$1" in --binary) binary="$2" ;; --commit) binary_commit="$2" ;; esac
+  shift 2
+done
+if [ -n "$binary" ] || [ -n "$binary_commit" ]; then
+  if [ -z "$binary" ] || [ -z "$binary_commit" ]; then
+    echo "error: --binary and --commit go together" >&2; exit 2
+  fi
+  case "$binary" in /*) ;; *) echo "error: --binary needs an absolute path, got '$binary'" >&2; exit 2 ;; esac
+  if [ ! -f "$binary" ]; then echo "error: --binary $binary is not a file" >&2; exit 2; fi
+  archs=$(lipo -archs "$binary" 2>/dev/null) || archs=""
+  case " $archs " in
+    *" arm64 "*) ;;
+    *) echo "error: --binary $binary is not an arm64 Mach-O (lipo -archs: ${archs:-none})" >&2; exit 2 ;;
+  esac
+  if ! [[ "$binary_commit" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "error: --commit needs the full 40-hex sha, got '$binary_commit'" >&2; exit 2
+  fi
+  head=$(git rev-parse --verify HEAD 2>/dev/null) || head=""
+  if [ "$head" != "$binary_commit" ]; then
+    echo "error: --commit $binary_commit is not the HEAD of this checkout (${head:-none})" >&2; exit 2
+  fi
+fi
 install=0
 if [ "${1:-}" = "--install" ]; then
   install=1
@@ -25,9 +54,14 @@ source_commit() {
   if [ -z "$files" ]; then git rev-parse --verify HEAD || true; fi
 }
 commit=$(source_commit)
+if [ -n "$binary" ] && [ "$commit" != "$binary_commit" ]; then
+  echo "error: --binary needs a checkout without uncommitted changes, and no ignored files among the sources:" >&2
+  foreign_files >&2 || true
+  exit 2
+fi
 # #14910: CFBundleVersion is the commit count of HEAD, so each new commit's build has a higher
 # number than the one before. The app shows it in its header.
-build_number=$(git rev-list --count HEAD)
+build_number=$(git rev-list --count "${binary_commit:-HEAD}")
 if ! [[ "$build_number" =~ ^[1-9][0-9]*$ ]]; then
   echo "error: the build number from git rev-list --count HEAD is not a positive integer: $build_number" >&2
   exit 1
@@ -62,7 +96,7 @@ trap 'rm -rf "$staging"' EXIT
 candidate="$staging/$app"
 contents="$candidate/Contents"
 /opt/homebrew/bin/python3 -I -c 'import cryptography; from websockets.sync.client import connect'
-swift build -c release -j 3
+if [ -z "$binary" ]; then swift build -c release -j 3; fi
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cat > "$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -93,7 +127,7 @@ cp Sources/TrustyDesktop/Resources/Fonts/* "$contents/Resources/Fonts/"
 # Links to the texts of another app: -L copies the texts. A missing one ends the build.
 cp -L TrustyVoiceParakeet/Licenses/{CC-BY-4.0,FluidAudio-LICENSE,Parakeet-CREDITS,fastcluster-LICENSE}.txt "$contents/Resources/"
 cp NativeSession/{gateway,marin_speech,marin_usage,speech_pauses,spoken_numbers,upstream_peer}.py "$contents/Resources/"
-cp .build/release/TrustyDesktop "$contents/MacOS/TrustyAssistants.next"
+cp "${binary:-.build/release/TrustyDesktop}" "$contents/MacOS/TrustyAssistants.next"
 mv "$contents/MacOS/TrustyAssistants.next" "$contents/MacOS/TrustyAssistants"
 # Record the commit only when the checkout was the same before and after the build.
 if [ -n "$commit" ] && [ "$(source_commit)" = "$commit" ]; then
