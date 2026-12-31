@@ -83,14 +83,27 @@ struct ConversationStateTests {
     }
 
     @Test func thePairingTellsWhatTheKeyCanDoAndWhatTheAppDoes() {
-        for word in ["read every saved chat", "rename and delete chats", "send messages and files", "answer their questions", "Marin voice",
-                     "your profile", "usage costs", "accounts", "switch of their own"] {
-            #expect(ConversationTexts.pairingAllows.contains(word), "\(word)")
+        let names = ConversationTexts.pairingAllows.map(\.name)
+        #expect(names == ["Read", "Chats", "Messages", "Answers", "Marin and services", "About you",
+                          "Only with a switch in Paired Devices, both off at first"])
+        let list = ConversationTexts.pairingAllows.map(\.line).joined(separator: " ")
+        for word in ["every saved chat", "rename and delete", "send messages and files", "a \"yes\" sent with this key approves", "answer or dismiss questions",
+                     "run a Shortcut", "Marin voice", "background service", "your profile", "have cost", "accounts", "workspace files"] {
+            #expect(list.contains(word), "\(word)")
         }
+        #expect(ConversationTexts.pairingLimits.contains("cannot change your settings"))
+        #expect(ConversationTexts.pairingUse.contains("It does not send a spoken \"yes\""))
         #expect(ConversationTexts.pairingUse.contains("only to open one new chat"))
         for text in [ConversationTexts.touchIDNext, ConversationTexts.approval("AB12")] {
             #expect(text.contains("with Touch ID in Trusty Assistants on this Mac"))
         }
+    }
+
+    /// The page and the link have one text.
+    @Test func thePairingTextIsInOnePlace() {
+        let parts = [ConversationTexts.pairingIntro] + ConversationTexts.pairingAllows.map(\.line)
+            + [ConversationTexts.pairingLimits, ConversationTexts.pairingUse]
+        #expect(PairingText.access.components(separatedBy: "\n") == parts)
     }
 
     @Test func aPastedLinkIsTakenOnce() {

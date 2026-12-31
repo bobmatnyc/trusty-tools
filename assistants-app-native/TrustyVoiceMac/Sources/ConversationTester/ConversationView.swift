@@ -90,10 +90,7 @@ public struct ConversationView: View {
     @ViewBuilder private var beforeStart: some View {
         Text(ConversationTexts.beforeTitle).font(.headline).accessibilityAddTraits(.isHeader)
         ForEach(state.linesBeforeStart, id: \.self) { line in
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("•").accessibilityHidden(true)
-                Text(line).fixedSize(horizontal: false, vertical: true)
-            }
+            ConversationPoint(text: Text(line))
         }
         ConversationKey(button: .start, fill: colors.start, colors: colors) { act(.start) }
         if !state.turns.isEmpty {
@@ -134,6 +131,18 @@ public struct ConversationView: View {
     @ViewBuilder private func words(_ text: String) -> some View {
         let words = Text(text).font(.title3).fixedSize(horizontal: false, vertical: true)
         if isPicture { words } else { words.textSelection(.enabled) }
+    }
+}
+
+/// One point of a list. It has as many lines as it needs.
+struct ConversationPoint: View {
+    let text: Text
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("•").accessibilityHidden(true)
+            text.fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

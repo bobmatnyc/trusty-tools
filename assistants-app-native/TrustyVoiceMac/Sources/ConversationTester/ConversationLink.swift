@@ -132,7 +132,8 @@ public enum SpokenTurnRefusal: LocalizedError, Equatable, Sendable, CaseIterable
 /// What: the sentences for the pairing, for the view.
 /// Test: `theTextsNameTheAccessAndTheWayBack`
 public enum PairingText {
-    public static let access = "Pairing makes Trusty Voice a device of its own, like a paired iPhone. A paired device can read and change your conversations in Trusty Assistants, send messages to your assistants, and ask for the Marin voice. Files of a workspace and the knowledge of an assistant need a switch of their own in Paired Devices. Trusty Voice uses this only to start one new conversation with your default assistant, to send your turns, to read and cancel its answers, and to get their sound. Its key stays in the Secure Enclave of this Mac and works only with Touch ID."
+    /// The same text as on the page.
+    public static let access = ConversationTexts.pairingAccess
     public static let revoke = "To end the access, open Paired Devices in Trusty Assistants and choose Revoke. Remove Pairing here deletes only the key of Trusty Voice on this Mac; the pairings of Trusty Assistants and of your iPhone stay."
     public static let compare = "Approve in Paired Devices in Trusty Assistants, only if it shows the same characters."
     public static let noTouchID = "Touch ID cannot be used on this Mac now, and Trusty Voice pairs and connects with Touch ID only. Open the lid, or set up Touch ID in System Settings, Touch ID & Password. After too many wrong tries, lock this Mac and unlock it with the password. Then try again."

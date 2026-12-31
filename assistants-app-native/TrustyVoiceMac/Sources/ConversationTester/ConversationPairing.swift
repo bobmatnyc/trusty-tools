@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Why: the app is a device of its own, and the user must know what that allows before Touch ID.
-/// What: what pairing allows, where the code comes from, the field for it, the address to check, the characters to compare, and
+/// What: what pairing allows as a list, where the code comes from, the field for it, the address to check, the characters to compare, and
 /// how to take the pairing back. Without Touch ID a sentence stands in the place of the field.
 /// Test: `ConversationStateTests`, `ConversationPictureTests`
 struct ConversationPairing: View {
@@ -19,7 +19,11 @@ struct ConversationPairing: View {
                 guard !code.text.isEmpty, (try? await Task.sleep(for: PastedLink.life)) != nil else { return }
                 code.text = ""
             }
-        line(ConversationTexts.pairingAllows)
+        line(ConversationTexts.pairingIntro)
+        ForEach(ConversationTexts.pairingAllows, id: \.name) { point in
+            ConversationPoint(text: Text("\(Text(point.name + ":").bold()) \(point.text)"))
+        }
+        line(ConversationTexts.pairingLimits)
         line(ConversationTexts.pairingUse)
         if !state.canUseTouchID {
             Label(ConversationTexts.noTouchID, systemImage: "exclamationmark.triangle.fill")

@@ -75,7 +75,8 @@ struct ConversationShot: Sendable {
 /// Why: the look of each state can be judged without the app, a window or a screen capture.
 /// What: draws `ConversationView` at the room that the smallest window of Full leaves beside the list of the modes and without a
 /// message, in light and dark. An empty picture, two equal pictures and a state that is too wide fail always.
-/// `TRUSTY_VOICE_PICTURES` names a folder for the files.
+/// `TRUSTY_VOICE_PICTURES` names a folder for the files. The page for the pairing is longer than the window and scrolls there; its
+/// pictures are higher and show all of it.
 /// A picture cannot hold a scroll view or a text field, so it has their content only.
 @MainActor struct ConversationPictureTests {
     nonisolated static let folder = ProcessInfo.processInfo.environment["TRUSTY_VOICE_PICTURES"]
@@ -89,21 +90,30 @@ struct ConversationShot: Sendable {
                height: FullLayout.windowHeight - FullLayout.height - 1 - 2 * edge)
     }
 
+    /// Enough for the whole page of the pairing, also with large letters. The test for its end says when it is not.
+    private static func room(for state: ConversationState, _ size: CGSize = Self.size) -> CGSize {
+        state.page == .pairing ? CGSize(width: size.width, height: size.width < Self.size.width ? 2400 : 1200) : size
+    }
+
+    private func write(_ data: Data, _ name: String) throws {
+        guard let folder = Self.folder.map({ URL(filePath: $0, directoryHint: .isDirectory) }) else { return }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try data.write(to: folder.appending(path: name + ".png"))
+    }
+
     @Test func eachStateIsDrawnInLightAndDark() throws {
-        let folder = Self.folder.map { URL(filePath: $0, directoryHint: .isDirectory) }
-        if let folder { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         var pictures: Set<Data> = []
         for shot in ConversationShot.all {
             for scheme in [ColorScheme.light, .dark] {
                 let name = "conversation-\(shot.name)-\(scheme == .dark ? "dark" : "light")"
-                let image = try picture(ConversationView(state: shot.state, isPicture: true) { _ in }, scheme)
+                let image = try picture(ConversationView(state: shot.state, isPicture: true) { _ in }, scheme, Self.room(for: shot.state))
                 let marks = try self.marks(image)
                 #expect(marks.share > Self.leastInk, "\(name) is empty")
                 #expect(marks.right <= Self.edge + Self.size.width, "\(name) is too wide")
                 let data = try png(image)
                 let isNew = pictures.insert(data).inserted
                 #expect(isNew, "\(name) looks like another state")
-                if let folder { try data.write(to: folder.appending(path: name + ".png")) }
+                try write(data, name)
             }
         }
         #expect(pictures.count == 2 * ConversationShot.all.count)
@@ -117,7 +127,25 @@ struct ConversationShot: Sendable {
         #expect(size.width == 466)
         for shot in ConversationShot.all {
             let view = ConversationView(state: shot.state, isPicture: true) { _ in }.dynamicTypeSize(.accessibility1)
-            #expect(try marks(picture(view, .light, size)).right <= Self.edge + size.width, "\(shot.name) is too wide")
+            #expect(try marks(picture(view, .light, Self.room(for: shot.state, size))).right <= Self.edge + size.width, "\(shot.name) is too wide")
+        }
+    }
+
+    /// No point of the list is cut, down to the last line on the page, in the usual width and with large letters.
+    @Test func thePairingIsDrawnToItsEnd() throws {
+        let state = ConversationState(phase: .needsPairing)
+        let looks: [(CGSize, DynamicTypeSize)] = [(Self.size, .large), (Self.room(text: FullLayout.listText.upperBound), .accessibility1)]
+        for scheme in [ColorScheme.light, .dark] {
+            for (size, letters) in looks {
+                let room = Self.room(for: state, size)
+                let view = ConversationView(state: state, isPicture: true) { _ in }.dynamicTypeSize(letters)
+                let image = try picture(view, scheme, room), marks = try self.marks(image)
+                #expect(marks.bottom > Self.size.height, "the list is there")
+                #expect(marks.bottom < room.height - 40, "the end is cut")
+                if letters == .accessibility1 {
+                    try write(png(image), "conversation-16-pairing-larger-text-\(scheme == .dark ? "dark" : "light")")
+                }
+            }
         }
     }
 
@@ -170,8 +198,8 @@ struct ConversationShot: Sendable {
     private struct Marks {
         /// The part of the points.
         var share = 0.0
-        /// The last place with a mark, from the upper left corner of the picture.
-        var right: CGFloat = 0
+        /// The last places with a mark, from the upper left corner of the picture.
+        var right: CGFloat = 0, bottom: CGFloat = 0
     }
 
     /// The ground is the colour of the first point. Every seventh point is enough.
@@ -186,15 +214,16 @@ struct ConversationShot: Sendable {
             return true
         }
         try #require(isDrawn)
-        var seen = 0, marked = 0, right = 0
+        var seen = 0, marked = 0, right = 0, bottom = 0
         for start in stride(from: 0, to: points.count, by: 28) {
             seen += 1
             if (0..<4).contains(where: { abs(Int(points[start + $0]) - Int(points[$0])) > 24 }) {
                 marked += 1
                 right = max(right, start / 4 % width)
+                bottom = start / 4 / width
             }
         }
         // Two points of the picture are one of the page.
-        return Marks(share: Double(marked) / Double(max(seen, 1)), right: CGFloat(right) / 2)
+        return Marks(share: Double(marked) / Double(max(seen, 1)), right: CGFloat(right) / 2, bottom: CGFloat(bottom) / 2)
     }
 }

@@ -179,7 +179,7 @@ struct GatewayPairingTests {
     }
 
     @Test func theTextsNameTheAccessAndTheWayBack() {
-        for part in ["read and change your conversations", "Marin", "Touch ID"] { #expect(PairingText.access.contains(part)) }
+        for part in ["the same access as your iPhone", "every saved chat of every assistant", "Marin", "Touch ID"] { #expect(PairingText.access.contains(part)) }
         for part in ["Paired Devices", "Revoke", "only the key of Trusty Voice"] { #expect(PairingText.revoke.contains(part)) }
     }
 }

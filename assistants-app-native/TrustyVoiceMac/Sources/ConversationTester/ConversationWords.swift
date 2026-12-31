@@ -172,6 +172,13 @@ extension ConversationState.Turn {
     }
 }
 
+/// One point in the list of what pairing allows.
+struct PairingPoint: Equatable, Sendable {
+    let name: String
+    let text: String
+    var line: String { "\(name): \(text)" }
+}
+
 /// The longer texts of the view.
 enum ConversationTexts {
     static let beforeTitle = "Before you start"
@@ -195,9 +202,22 @@ enum ConversationTexts {
     static let lastNote = "Gone from here at the next Start or when you quit. The chat stays in Trusty Assistants."
 
     static let pairingTitle = "Pair Trusty Voice with your assistants"
-    /// Everything that the gateway lets a paired key do: `routes` in gateway.py, mobile_gateway.py and phone_reads.py.
-    static let pairingAllows = "Pairing makes Trusty Voice a device of its own, like a paired iPhone. Its key can read every saved chat of all your assistants. It can start, rename and delete chats and sort them into projects. It can send messages and files to your assistants, cancel and rate their answers, answer their questions, and ask for the Marin voice. It can also read your profile, your usage costs and which accounts your assistants are signed in to. Files of a workspace and the knowledge of an assistant need a switch of their own in Paired Devices."
-    static let pairingUse = "Trusty Voice uses the key only to open one new chat with your default assistant, to send your turns, to read and cancel its answers, and to get their sound. The key stays in the Secure Enclave of this Mac and works only with Touch ID."
+    /// #14807: the one text on what pairing allows. Check it again when the gateway changes its routes for a paired device:
+    /// `routes` in gateway.py, mobile_gateway.py and phone_reads.py.
+    static let pairingIntro = "Pairing makes Trusty Voice a device of its own, like a paired iPhone. Its key has the same access as your iPhone:"
+    static let pairingAllows = [
+        PairingPoint(name: "Read", text: "every saved chat of every assistant in Trusty Assistants, and each assistant's instructions."),
+        PairingPoint(name: "Chats", text: "start, branch, rename and delete them, move them into your projects, and accept or remove a suggested project."),
+        PairingPoint(name: "Messages", text: "send messages and files to your assistants, which can use their tools. These messages count as yours, so a \"yes\" sent with this key approves an action or a memory change."),
+        PairingPoint(name: "Answers", text: "cancel and rate answers, answer or dismiss questions, and run a Shortcut that an assistant asks for."),
+        PairingPoint(name: "Marin and services", text: "use the Marin voice within your daily limit, start the background service of an assistant on the Mac, and get single questions signed for one fixed model, for assistants that are set up for it (by default one)."),
+        PairingPoint(name: "About you", text: "read your profile with email and location, what your assistants and Marin have cost, and which accounts your assistants are signed in to."),
+        PairingPoint(name: "Only with a switch in Paired Devices, both off at first", text: "read and edit workspace files and download files from chats; read the knowledge of an assistant, which is not its memory.")
+    ]
+    static let pairingLimits = "The key itself cannot change your settings, browse the memory of your assistants, or pair or remove devices. Your assistants still use what they remember when they answer, and a message can ask an assistant to make a change, which a \"yes\" then approves."
+    static let pairingUse = "Trusty Voice uses the key only to open one new chat with your default assistant, to send your turns, to read and cancel its answers, to get their sound, to start and end the conversation with the Marin voice, and to check the daily limit. It does not send a spoken \"yes\": you approve actions in Trusty Assistants. The key stays in the Secure Enclave of this Mac and works only with Touch ID."
+    /// All of it, one line for each part.
+    static let pairingAccess = ([pairingIntro] + pairingAllows.map(\.line) + [pairingLimits, pairingUse]).joined(separator: "\n")
     static let codeSource = "In Trusty Assistants, open Workspace, Settings, Paired devices, and choose Pair device. Copy the pairing link there and paste it here. It works for 5 minutes and for one device."
     static let codeLabel = "Pairing code or link"
     static let touchIDNext = "Next step: Touch ID here. Then you approve this device with Touch ID in Trusty Assistants on this Mac."
