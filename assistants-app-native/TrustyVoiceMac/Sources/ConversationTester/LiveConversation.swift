@@ -30,25 +30,12 @@ import VoiceMacCore
         var text: String
     }
 
-    /// An answer that the kit speaks. The kit reports the end of each one, in this order.
-    @MainActor private final class Voice {
-        let line: Int
-        let writer: AsyncStream<String>.Continuation
-        var hasBegun = false
-        var reason: String?
-
-        init(line: Int, writer: AsyncStream<String>.Continuation) {
-            self.line = line
-            self.writer = writer
-        }
-    }
-
     /// Nil: no conversation runs.
     private var step: Step?
     private var isOpen = false
     private var level = 0.0
     private var heard = ""
-    private var turns: [ConversationState.Turn] = []
+    private var lines = LiveLines()
     private var note: String?
     /// Why the last conversation failed, or could not start.
     private var failure: String?
@@ -67,7 +54,7 @@ import VoiceMacCore
     @ObservationIgnored private var answering: Answering?
     @ObservationIgnored private var pending: Pending?
     @ObservationIgnored private var sending: Task<Void, Never>?
-    @ObservationIgnored private var voices: [Voice] = []
+    @ObservationIgnored private var voices: [LiveVoice] = []
     /// The line of an answer that is written on without the voice.
     @ObservationIgnored private var muted: Int?
     /// The words that the voice got last, to know them when the microphone hears them.
@@ -75,7 +62,7 @@ import VoiceMacCore
     /// The turn whose answer was cut last, and its task, which must end before anybody asks what became of the turn.
     @ObservationIgnored private var cutUser: Int?
     @ObservationIgnored private var cutTask: Task<Void, Never>?
-    @ObservationIgnored private var nextID = 0
+    @ObservationIgnored private var replies = 0
     @ObservationIgnored private var locksAtEnd = false
     @ObservationIgnored private var isClosingLate = false
 
@@ -101,7 +88,7 @@ import VoiceMacCore
         state.isMicrophoneOpen = isOpen
         state.level = level
         state.heard = heard
-        state.turns = turns
+        state.turns = lines.all
         state.notice = notice
         state.dailyLimit = dailyLimit
         state.canUseTouchID = canUseTouchID
@@ -188,7 +175,7 @@ import VoiceMacCore
     }
 
     private func forgetLast() {
-        turns = []
+        lines.clear()
         heard = ""
         note = nil
         failure = nil
@@ -306,7 +293,7 @@ import VoiceMacCore
         }
         await cut?.value
         await assistant?.waitUntilIdle()
-        if assistant?.takeUnsent() != nil, let user { setMark(.notSent(reason: Self.endedFirst), of: user) }
+        if assistant?.takeUnsent() != nil, let user { lines.mark(.notSent(reason: Self.endedFirst), of: user) }
         await askForUsage()
     }
 
@@ -338,7 +325,7 @@ import VoiceMacCore
             voices.first?.hasBegun = true
             show(.speaking)
         case .replyPaused: show(.listening)
-        case .replyPartFailed(let failure): voices.first?.reason = Self.reason(failure.reason)
+        case .replyPartFailed(let failure): voices.first?.reason = failure.reason.sentence
         case .replyEnded(let outcome): voiceEnded(outcome)
         case .recognitionFailed: note = "Some words were not recognized."
         case .paused:
@@ -352,14 +339,6 @@ import VoiceMacCore
             guard step != .closing, let error = outcome.error else { break }
             offersEchoChoice = echo == .systemRemoval && error.canMeanNoEchoRemoval
             failure = offersEchoChoice ? ConversationTexts.echoChoice : error.sentence
-        }
-    }
-
-    private static func reason(_ reason: SpeechPartFailure.Reason) -> String {
-        switch reason {
-        case .timedOut: "Marin made no sound in time."
-        case .noAudio: "Marin made no sound."
-        case .failed(let cause): cause.message
         }
     }
 
@@ -379,15 +358,15 @@ import VoiceMacCore
     private func take(_ turn: VoiceTurn) {
         let text = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return }
-        if step == .closing { add(.user, text, .notSent(reason: Self.endedFirst)); return }
+        if step == .closing { lines.add(.user, text, .notSent(reason: Self.endedFirst)); return }
         guard turn.isComplete else {
-            add(.user, text, .notSent(reason: "Some words may be missing. Say it again."))
+            lines.add(.user, text, .notSent(reason: "Some words may be missing. Say it again."))
             return
         }
-        if OwnVoice.isLikely(turn, reading: reading) { add(.user, text, .ownVoice); return }
+        if OwnVoice.isLikely(turn, reading: reading) { lines.add(.user, text, .ownVoice); return }
         // Never joined, and no reply to an answer that is still awaited.
         if link.heldWords.matches(text) {
-            add(.user, text, .notSent(reason: link.heldWords.problem.message))
+            lines.add(.user, text, .notSent(reason: link.heldWords.problem.message))
             return
         }
         if let waiting = pending {
@@ -396,14 +375,14 @@ import VoiceMacCore
         }
         cutUser = nil
         cutAnswer(because: "You went on before it was whole.")
-        pending = Pending(line: add(.user, text), text: text)
+        pending = Pending(line: lines.add(.user, text), text: text)
         settle()
         sending = Task { [weak self] in await self?.sendPending() }
     }
 
     private func join(_ text: String, to line: Int) {
         pending?.text = text
-        if let index = turns.firstIndex(where: { $0.id == line }) { turns[index].text = text }
+        lines.write(text, to: line)
     }
 
     /// The gateway runs one turn after the other, and only one may be under way for the answer to be the right one.
@@ -415,7 +394,7 @@ import VoiceMacCore
         guard !Task.isCancelled else { return }
         // The turn before was cancelled before it had left, so its words belong to this one.
         if let unsent = assistant.takeUnsent(), let earlier = cutUser, let waiting = pending {
-            turns.removeAll { $0.id == earlier }
+            lines.remove(earlier)
             join(unsent + " " + waiting.text, to: waiting.line)
         }
         // If the gateway refuses another one, the next request for speech gets the reason.
@@ -429,13 +408,13 @@ import VoiceMacCore
     private func dropPending() {
         sending?.cancel()
         sending = nil
-        if let pending { setMark(.notSent(reason: Self.endedFirst), of: pending.line) }
+        if let pending { lines.mark(.notSent(reason: Self.endedFirst), of: pending.line) }
         pending = nil
     }
 
     private func answer(_ turn: Pending, by assistant: any AssistantTurn) {
-        nextID += 1
-        let number = nextID
+        replies += 1
+        let number = replies
         let task = Task { [weak self] in
             var sentences = SpokenText(), whole = ""
             do {
@@ -461,17 +440,13 @@ import VoiceMacCore
     private func write(_ markdown: String) {
         let text = PlainAnswer.of(markdown)
         guard !text.isEmpty else { return }
-        if let line = answering?.line, let index = turns.firstIndex(where: { $0.id == line }) {
-            turns[index].text = text
-        } else {
-            answering?.line = add(.assistant, text)
-        }
+        if let line = answering?.line { lines.write(text, to: line) } else { answering?.line = lines.add(.assistant, text) }
     }
 
     private func written(_ number: Int) {
         guard let done = answering, done.number == number else { return }
         answering = nil
-        if done.line == nil { setMark(.noAnswer(reason: "The answer was empty."), of: done.user) }
+        if done.line == nil { lines.mark(.noAnswer(reason: "The answer was empty."), of: done.user) }
         finishWriting(done.line)
         settle()
     }
@@ -486,7 +461,7 @@ import VoiceMacCore
         case .notConfirmed: .notConfirmed
         case .sent: .noAnswer(reason: problem.message)
         }
-        setMark(mark, of: done.user)
+        lines.mark(mark, of: done.user)
         if problem.endsListening {
             failure = problem.message
             stop()
@@ -502,20 +477,9 @@ import VoiceMacCore
         cut.task.cancel()
         cutUser = cut.user
         cutTask = cut.task
-        if let line = cut.line { setMark(.stopped, of: line) } else { setMark(.noAnswer(reason: reason), of: cut.user) }
+        if let line = cut.line { lines.mark(.stopped, of: line) } else { lines.mark(.noAnswer(reason: reason), of: cut.user) }
         muted = cut.line
         finishWriting(cut.line)
-    }
-
-    @discardableResult
-    private func add(_ speaker: ConversationState.Turn.Speaker, _ text: String, _ mark: ConversationState.Turn.Mark? = nil) -> Int {
-        nextID += 1
-        turns.append(.init(id: nextID, speaker: speaker, text: text, mark: mark))
-        return nextID
-    }
-
-    private func setMark(_ mark: ConversationState.Turn.Mark, of line: Int) {
-        if let index = turns.firstIndex(where: { $0.id == line }) { turns[index].mark = mark }
     }
 
     // MARK: Marin
@@ -527,7 +491,7 @@ import VoiceMacCore
         if step == .paused { return doNotSpeak(line, because: "Another app is recording.") }
         if !voices.contains(where: { $0.line == line }) {
             let (stream, writer) = AsyncStream.makeStream(of: String.self)
-            let voice = Voice(line: line, writer: writer)
+            let voice = LiveVoice(line: line, writer: writer)
             // Before the call: the end can come before it returns.
             voices.append(voice)
             reading = ""
@@ -552,7 +516,7 @@ import VoiceMacCore
 
     private func doNotSpeak(_ line: Int, because reason: String) {
         muted = line
-        setMark(.marinUnavailable(reason: reason), of: line)
+        lines.mark(.marinUnavailable(reason: reason), of: line)
     }
 
     private func finishWriting(_ line: Int?) { voices.first { $0.line == line }?.writer.finish() }
@@ -566,8 +530,8 @@ import VoiceMacCore
         switch outcome.end {
         case .finished: if outcome.failedParts > 0 { notHeard(voice, voice.reason) }
         case .interruptedByUser, .replaced:
-            if answering?.line == voice.line { cutAnswer(because: "") } else { markUnlessSet(.notSpokenToEnd, voice.line) }
-        case .stopped, .conversationEnded: markUnlessSet(.notSpokenToEnd, voice.line)
+            if answering?.line == voice.line { cutAnswer(because: "") } else { lines.markUnlessSet(.notSpokenToEnd, of: voice.line) }
+        case .stopped, .conversationEnded: lines.markUnlessSet(.notSpokenToEnd, of: voice.line)
         case .gaveUp: notHeard(voice, voice.reason ?? outcome.unheard?.localizedDescription)
         case .playbackFailed(let cause): notHeard(voice, outcome.unheard?.localizedDescription ?? cause.message)
         }
@@ -579,13 +543,9 @@ import VoiceMacCore
         }
     }
 
-    private func notHeard(_ voice: Voice, _ reason: String?) {
+    private func notHeard(_ voice: LiveVoice, _ reason: String?) {
         let reason = reason ?? "Marin made no sound."
         if voice.hasBegun { note = reason }
-        markUnlessSet(voice.hasBegun ? .notSpokenToEnd : .marinUnavailable(reason: reason), voice.line)
-    }
-
-    private func markUnlessSet(_ mark: ConversationState.Turn.Mark, _ line: Int) {
-        if turns.first(where: { $0.id == line })?.mark == nil { setMark(mark, of: line) }
+        lines.markUnlessSet(voice.hasBegun ? .notSpokenToEnd : .marinUnavailable(reason: reason), of: voice.line)
     }
 }
