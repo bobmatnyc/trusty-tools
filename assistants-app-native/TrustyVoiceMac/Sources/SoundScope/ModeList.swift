@@ -3,9 +3,10 @@ import VoiceMacCore
 
 /// Why: each mode of Full is one click away, with its name, and the shown one is seen at once.
 /// What: a sidebar that is always there: a row for each mode, and the heading "Beta" above the last two. The arrow keys go through it, and
-/// VoiceOver finds it as "Navigation". The chosen row differs by its shape and its weight too, not by its colour alone. The letters
+/// VoiceOver finds it as "Navigation". The chosen row differs by its shape and its weight too, not by its colour alone. A line in
+/// the row shows the keyboard focus, also when Tab goes through the rows. The first click from another app chooses a mode. The letters
 /// follow the sidebar size in the settings of macOS and the text size.
-/// Test: `FullPictureTests`, `FullLayoutTests`; the keys and VoiceOver by hand on a Mac.
+/// Test: `FullPictureTests`, `FullLayoutTests`, `oneRowShowsTheFocus`; the keys, the first click and VoiceOver by hand on a Mac.
 package struct ModeList: View {
     let section: FullSection
     let choose: @MainActor (FullSection) -> Void
@@ -14,7 +15,10 @@ package struct ModeList: View {
     @Environment(\.appearsActive) private var isActive
     @Environment(\.sidebarRowSize) private var rowSize
     @Environment(\.dynamicTypeSize) private var textSize
+    /// The list itself, for the arrow keys.
     @FocusState private var isFocused: Bool
+    /// With "Keyboard navigation" in the settings of macOS, Tab goes to each row.
+    @FocusState private var focusedRow: FullSection?
 
     package init(section: FullSection, choose: @escaping @MainActor (FullSection) -> Void) {
         self.section = section
@@ -41,7 +45,7 @@ package struct ModeList: View {
         .background(Color(colors.ground))
         .focusable()
         .focused($isFocused)
-        // The chosen row shows it.
+        // The rows show it. This also takes the ring of macOS away from them.
         .focusEffectDisabled()
         .onMoveCommand { direction in
             switch direction {
@@ -56,6 +60,11 @@ package struct ModeList: View {
 
     private var colors: ModeColors { .of(scheme, hasMoreContrast: contrast == .increased) }
     private var text: CGFloat { ModeText.points(rowSize, textSize) }
+
+    /// Whether `mode` has the line of the focus. Without a row of its own the focus is at the chosen one.
+    package static func showsFocus(_ mode: FullSection, chosen: FullSection, focusedRow: FullSection?, isListFocused: Bool) -> Bool {
+        if let focusedRow { mode == focusedRow } else { isListFocused && mode == chosen }
+    }
 
     private func row(_ mode: FullSection) -> some View {
         let isChosen = mode == section, shape = RoundedRectangle(cornerRadius: 7)
@@ -77,11 +86,16 @@ package struct ModeList: View {
                 if isChosen { shape.fill(Color(isActive ? colors.chosen : colors.inactive)) }
             }
             .overlay {
-                if isChosen, isFocused { shape.inset(by: 2).strokeBorder(Color(words), lineWidth: 1) }
+                if Self.showsFocus(mode, chosen: section, focusedRow: focusedRow, isListFocused: isFocused) {
+                    shape.inset(by: 2).strokeBorder(Color(words), lineWidth: 2)
+                }
             }
             .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .focused($focusedRow, equals: mode)
+        // While the user dictates into another app, Full is not the active window, and the first click must do it.
+        .allowsWindowActivationEvents()
         .help("\(mode.name) (⌘\(mode.key))")
         .accessibilityLabel(mode.name)
         .accessibilityAddTraits(isChosen ? .isSelected : [])

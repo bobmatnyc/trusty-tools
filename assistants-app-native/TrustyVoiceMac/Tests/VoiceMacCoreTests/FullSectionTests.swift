@@ -29,6 +29,15 @@ import Testing
         #expect(FullSection.dictation.moved(by: -1) == .dictation && FullSection.meeting.moved(by: 1) == .meeting)
     }
 
+    @Test func oneRowShowsTheFocus() {
+        func rows(_ focused: FullSection?, isListFocused: Bool) -> [FullSection] {
+            FullSection.allCases.filter { ModeList.showsFocus($0, chosen: .file, focusedRow: focused, isListFocused: isListFocused) }
+        }
+        #expect(rows(.words, isListFocused: true) == [.words] && rows(.words, isListFocused: false) == [.words], "a row reached with Tab")
+        #expect(rows(nil, isListFocused: true) == [.file])
+        #expect(rows(nil, isListFocused: false).isEmpty)
+    }
+
     @Test func anOldSavedValueStillOpensAMode() {
         let old: [(String?, FullSection)] = [("dictation", .dictation), ("file", .file), ("history", .history), ("words", .words),
                                              ("beta", .conversation), (nil, .dictation), ("", .dictation), ("unknown", .dictation)]

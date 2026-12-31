@@ -93,7 +93,7 @@ import Testing
         var inside = 0, outside = 0
         for x in stride(from: CGFloat(1), to: 48, by: 1) {
             for y in stride(from: CGFloat(1), to: 24, by: 1) {
-                let around = [(-1, 0), (1, 0), (0, -1), (0, 1)].map { (dx: CGFloat, dy: CGFloat) -> Bool in
+                let around = ([(-1, 0), (1, 0), (0, -1), (0, 1)] as [(CGFloat, CGFloat)]).map { (dx: CGFloat, dy: CGFloat) -> Bool in
                     mini.contains(CGPoint(x: (x + dx) / scale, y: side / 2 + (y + dy) / scale))
                 }
                 let isDrawn = points.alpha(at: CGPoint(x: x, y: y)) > 0.5

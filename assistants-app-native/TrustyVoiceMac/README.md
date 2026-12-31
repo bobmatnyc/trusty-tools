@@ -125,6 +125,7 @@ Texts and lists have a plain ground.
 Meeting. `ModeList` shows it at the left, below the wave, because the wave has the whole width of the window. The list cannot be hidden
 and never scrolls. View in the menu bar has the same lines on Command-1 to Command-6 with a check mark. A
 dictation shortcut with one of these keys goes first, and View then shows no key at that mode. The arrow keys go through the list. The
+row with the keyboard focus has a line inside it, also with Tab. The
 mode is saved (`fullSection`) and shown after a restart. A change of the mode stops no dictation, meeting or conversation; it takes away
 only the questions before a meeting.
 
@@ -144,12 +145,13 @@ To look at in the real window, at 720, at 760 and wide, in light and dark:
 
 1. The Mini button stands beside the window buttons, there is no "»", and one click changes to Mini, also from behind another app.
 2. Six names with symbols are seen, one is marked, and "Beta" stands above the last two.
-3. A click, Command-1 to Command-6 and the arrow keys each change the mode; View has the check mark at the same one.
+3. A click, also the first one from another app, Command-1 to Command-6 and the arrow keys each change the mode; View has the check mark at the same one.
 4. Start a dictation, go through all modes and stop: the wave reaches both edges, the list does not move, and the text arrives.
 5. Record a meeting and go to another mode and back: it goes on. The notice before it is whole at 720 by 560, also with a kept text above it.
 6. Click into another app: the names stay easy to read. Then try Increase Contrast, Reduce Transparency and the largest sidebar icon size.
-7. With VoiceOver, "Navigation" has six buttons, and the shown mode is called selected.
-8. Quit and start again: the mode is the same.
+7. With "Keyboard navigation" on in the settings of macOS, Tab goes through the rows, and a line shows where it is.
+8. With VoiceOver, "Navigation" has six buttons, and the shown mode is called selected.
+9. Quit and start again: the mode is the same.
 
 ### The cue "Ready to dictate"
 
