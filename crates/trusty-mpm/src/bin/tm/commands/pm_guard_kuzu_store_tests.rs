@@ -723,7 +723,7 @@ fn the_text_rule_denies_a_call_naming_both_outside_a_slot() {
 // other spelling keeps a `kuzu-store-read` deny.
 
 /// A session scratchpad path, in the macOS `/private/tmp` spelling.
-const SCRATCH: &str = "/private/tmp/claude-502/-Users-masa-p/f6b52bfc-73b3/scratchpad";
+const SCRATCH: &str = "/private/tmp/claude-502/-Users-user-p/f6b52bfc-73b3/scratchpad";
 
 #[test]
 fn allows_the_dry_run_export_and_review_forms() {
@@ -742,7 +742,7 @@ fn allows_the_dry_run_export_and_review_forms() {
             "trusty-memory import kuzu --dry-run --discover 2>&1".into(),
             format!("{env} --dry-run --discover 2>&1 | tee {SCRATCH}/r.txt"),
             format!(
-                "{env} --dry-run --discover | tee /tmp/claude-502/-Users-masa-p/f6b52bfc/scratchpad/a/r.txt"
+                "{env} --dry-run --discover | tee /tmp/claude-502/-Users-user-p/f6b52bfc/scratchpad/a/r.txt"
             ),
             format!("{env} --dry-run --discover | tee {home}/{TOOLS_DIR_NAME}/kuzu-review/r.txt"),
             format!("{env} --dry-run --discover --root ~/a --root ~/b --bridge-timeout-secs 600"),
