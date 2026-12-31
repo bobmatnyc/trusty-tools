@@ -96,7 +96,11 @@ fn a_sample_sends_one_byte_below_the_cpu_count() -> io::Result<()> {
     // SAFETY: sysconf reads a constant; it has no pointer arguments.
     let cpus = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_CONF) };
     assert!(cpus > 0, "sysconf: {cpus}");
-    assert!(libc::c_long::from(got[0]) < cpus, "cpu {} of {cpus}", got[0]);
+    assert!(
+        libc::c_long::from(got[0]) < cpus,
+        "cpu {} of {cpus}",
+        got[0]
+    );
     assert!(sender.is_connected());
     Ok(())
 }
