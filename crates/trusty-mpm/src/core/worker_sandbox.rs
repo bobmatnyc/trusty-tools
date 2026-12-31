@@ -11,32 +11,56 @@
 //! What: [`memory_store_deny_paths`] lists the store paths under a
 //! trusty-memory data dir; [`resolve_memory_store_deny`] resolves that dir as
 //! the store does (`TRUSTY_DATA_DIR_OVERRIDE`, else the platform data dir).
-//! [`worker_launch_sandbox`] is the payload a worker launch carries whether
-//! or not the operator opted in: the agent role's policy, which denies those
-//! paths ([`crate::core::session_launch::project_policy`]).
+//! [`worker_launch_sandbox`] is the payload a worker launch carries: with
+//! no opt-in, the narrow [`worker_policy`], which denies those paths and
+//! keeps every other capability the worker had unsandboxed (Architect ruling
+//! 2026-12-31, decision 1); with `TM_CLAUDE_SANDBOX=1`, the agent role.
 //! [`seatbelt_profile`] renders the filesystem deny of a `--settings`
 //! payload as a macOS seatbelt profile, for a test stand-in that is not
 //! Claude Code (`tm scope worker-seatbelt`).
 //!
 //! The deny reaches only what Claude Code puts in its sandbox: its Bash tool
 //! and every child of it (forked, `setsid` or `nohup`, which inherit the
-//! seatbelt), and its Read/Edit/Write tools through `permissions.deny`. A
-//! process started through launchd (`launchctl submit`, `launchctl asuser`,
-//! a LaunchAgent plist) is launchd's child, not the sandbox's, and is not
-//! confined: that escape stays open (#14843 named gap). A palace directory
-//! created at the data dir root after launch, when `palaces/` does not
-//! exist, is not denied either.
+//! seatbelt), and its Read and Edit tools through `permissions.deny` (an
+//! Edit rule covers Write). Named gaps (#14843), out of this change:
+//!
+//! - (d) A worker resumed after a daemon restart launches without the worker
+//!   sandbox: the worker kind lives only in tm's memory
+//!   (`crate::scope::ScopeRegistry::is_worker`). Plan: persist the kind on
+//!   the session record (as `claude_sandbox` is), OR it with the registry,
+//!   and deny the session store to the worker so it cannot clear the flag.
+//! - (e) A process started through launchd (`launchctl submit`, `launchctl
+//!   asuser`, a LaunchAgent plist) is launchd's child, not the sandbox's, and
+//!   is not confined; no seatbelt rule closes XPC to launchd. Plan: run the
+//!   trusty-memory daemon as its own user with a 0700 store, or encrypt the
+//!   store with a key only the daemon's signature can read; a `launchctl`
+//!   Bash deny plus a `~/Library/LaunchAgents` write deny only raise the bar.
+//!
+//! A palace directory created at the data dir root after launch, when
+//! `palaces/` does not exist, is not denied either.
 //! Test: `worker_sandbox_tests.rs`.
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::core::claude_sandbox::{OptInSandboxError, direct_child_sandbox_payload};
-use crate::core::session_launch::SandboxRole;
+use crate::core::claude_sandbox::{NoHomeForSandbox, OptInSandboxError};
+use crate::core::session_launch::{SandboxInputs, SandboxRole};
 
 /// The app name trusty-memory resolves its data dir with.
 pub const MEMORY_APP: &str = "trusty-memory";
+
+/// Set to `1` in a worker pane's environment, so the pane's own in-place
+/// relaunch keeps the worker sandbox (#14843 fix c).
+pub const WORKER_SANDBOX_ENV: &str = "TM_WORKER_SANDBOX";
+
+/// Whether `value` (the raw [`WORKER_SANDBOX_ENV`] value) marks a worker.
+///
+/// What: exactly `1`; unset or any other value is not a worker.
+/// Test: `only_exactly_one_marks_a_worker_14843`.
+pub fn worker_marked(value: Option<&std::ffi::OsStr>) -> bool {
+    value == Some(std::ffi::OsStr::new("1"))
+}
 
 /// The store paths under the trusty-memory data dir `data_dir`.
 ///
@@ -73,7 +97,7 @@ pub fn memory_store_deny_paths(data_dir: &Path) -> Vec<PathBuf> {
 /// What: the dir goes through [`real_path`], so every deny path is the
 /// one the seatbelt matches. An unresolvable dir is logged and denies
 /// nothing: the daemon cannot resolve a store there either.
-/// Test: `the_agent_payload_denies_the_store_under_the_override_14843`,
+/// Test: `a_worker_payload_denies_the_store_under_the_override_14843`,
 /// `an_override_under_a_symlinked_parent_denies_the_real_path_14843`.
 pub fn resolve_memory_store_deny() -> Vec<PathBuf> {
     match trusty_common::resolve_data_dir_no_create(MEMORY_APP) {
@@ -112,23 +136,119 @@ pub fn real_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// The `permissions.deny` rules that keep the Read and Edit tools off each
+/// `store` path (an `Edit` rule also covers Write) (#14843).
+///
+/// Test: `a_worker_launch_gets_the_narrow_policy_14843`.
+fn store_tool_rules(store: &[PathBuf]) -> Vec<String> {
+    let mut rules = Vec::new();
+    for path in store {
+        for tool in ["Read", "Edit"] {
+            rules.push(format!("{tool}(/{})", path.display()));
+            rules.push(format!("{tool}(/{}/**)", path.display()));
+        }
+    }
+    rules
+}
+
+/// The narrow worker policy for `inputs` (#14843, Architect decision 1).
+///
+/// Why: a worker loses direct access to the trusty-memory store and nothing
+/// else it had unsandboxed.
+/// What: `sandbox.enabled`, with `allowUnsandboxedCommands: false` (no
+/// command may leave the sandbox, which would skip the deny) and
+/// `failIfUnavailable: false`, so no launch that works today is refused
+/// (a host with no sandbox runs the worker unconfined, as before);
+/// `credentials.preset: "none"`, so Claude Code's own credential-store deny
+/// (`~/.ssh`, `~/.aws` and others) is off; `denyRead` and `denyWrite` the
+/// [`SandboxInputs::memory_store_deny`] paths only; `allowWrite` the home,
+/// `/tmp` and the temp dir (real paths) and the target dir; every unix
+/// socket (tmux included) and local binding allowed; the store's Read and
+/// Edit rules in `permissions.deny`. No `env` key and no user tier: the
+/// credential env and `RUSTC_WRAPPER` stay as they are. The network cannot
+/// be opened fully: `allowedDomains` takes no bare `*`, so it lists
+/// [`crate::core::session_launch::ALLOWED_DOMAINS`] with no
+/// `strictAllowlist`, and another host is asked for on a prompt.
+/// Test: `a_worker_launch_gets_the_narrow_policy_14843`,
+/// `the_narrow_policy_denies_only_the_store_14843`.
+pub fn worker_policy(inputs: &SandboxInputs) -> Value {
+    let store = &inputs.memory_store_deny;
+    let mut writable = vec![
+        inputs.home.clone(),
+        real_path(Path::new("/tmp")),
+        real_path(&std::env::temp_dir()),
+    ];
+    writable.extend(inputs.cargo_target_dir.iter().cloned());
+    let text = |list: &[PathBuf]| -> Vec<String> {
+        list.iter().map(|p| p.display().to_string()).collect()
+    };
+    json!({
+        "permissions": { "deny": store_tool_rules(store) },
+        "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": false,
+            "allowUnsandboxedCommands": false,
+            "autoAllowBashIfSandboxed": true,
+            "credentials": { "preset": "none" },
+            "filesystem": {
+                "disabled": false,
+                "denyRead": text(store),
+                "denyWrite": text(store),
+                "allowWrite": text(&writable),
+            },
+            "network": {
+                "allowAllUnixSockets": true,
+                "allowLocalBinding": true,
+                "allowedDomains": crate::core::session_launch::ALLOWED_DOMAINS,
+            },
+        },
+    })
+}
+
+/// Appends the `store` deny to an agent-role `payload`: each path to
+/// `denyRead` and `denyWrite`, and its Read and Edit rules to
+/// `permissions.deny` (#14843).
+///
+/// Test: `a_worker_payload_denies_the_store_under_the_override_14843`.
+fn add_store_deny(payload: &mut Value, store: &[PathBuf]) {
+    let entries: Vec<Value> = store
+        .iter()
+        .map(|p| json!(p.display().to_string()))
+        .collect();
+    for key in ["denyRead", "denyWrite"] {
+        if let Some(list) = payload
+            .pointer_mut(&format!("/sandbox/filesystem/{key}"))
+            .and_then(Value::as_array_mut)
+        {
+            list.extend(entries.iter().cloned());
+        }
+    }
+    if let Some(list) = payload
+        .pointer_mut("/permissions/deny")
+        .and_then(Value::as_array_mut)
+    {
+        list.extend(store_tool_rules(store).into_iter().map(Value::from));
+    }
+}
+
 /// The sandbox payload a worker launch in `workspace` carries (#14843).
 ///
 /// Why: the worker deny is on by default, so a worker launch is sandboxed
 /// even when the operator did not opt in.
-/// What: the [`SandboxRole::Agent`] payload, for every worker launch. With
-/// `opted_in` it is exactly the opt-in launch
-/// ([`crate::core::claude_sandbox::opted_in_launch_sandbox`], which refuses
-/// off the workspace tmux server). Without it there is no tmux refusal: the
-/// agent policy allows no tmux socket, so the server the pane runs on is
-/// unreachable from the sandbox either way.
+/// What: without `opted_in`, [`worker_policy`] over
+/// [`crate::core::session_launch::launch_sandbox_inputs`] and
+/// [`resolve_memory_store_deny`]; there is no tmux refusal, since every
+/// socket is allowed. With `opted_in`, the opt-in launch of the agent role
+/// ([`crate::core::claude_sandbox::opted_in_launch_sandbox`], unchanged)
+/// plus the store deny.
 ///
 /// # Errors
 ///
 /// [`OptInSandboxError`] as the opt-in launch refuses; with no `home` the
 /// launch is refused, never started unsandboxed.
 ///
-/// Test: `a_worker_launch_is_sandboxed_without_the_opt_in_14843`,
+/// Test: `a_worker_launch_gets_the_narrow_policy_14843`,
+/// `a_worker_payload_denies_the_store_under_the_override_14843`,
 /// `a_worker_launch_with_no_home_is_refused_14843`.
 pub fn worker_launch_sandbox(
     opted_in: bool,
@@ -136,25 +256,21 @@ pub fn worker_launch_sandbox(
     workspace: &Path,
     home: Option<&Path>,
 ) -> Result<Value, OptInSandboxError> {
-    let role = SandboxRole::Agent;
-    let payload = if opted_in {
-        crate::core::claude_sandbox::opted_in_launch_sandbox(
-            true,
-            workspace_tmux,
-            role,
-            workspace,
-            home,
-        )?
-    } else {
-        direct_child_sandbox_payload(true, role, workspace, home)?
+    let no_home = || NoHomeForSandbox {
+        workspace: workspace.to_path_buf(),
     };
-    // Both arms build a payload once they pass; `None` is unreachable here.
-    payload.ok_or_else(|| {
-        crate::core::claude_sandbox::NoHomeForSandbox {
-            workspace: workspace.to_path_buf(),
-        }
-        .into()
-    })
+    let store = resolve_memory_store_deny();
+    if !opted_in {
+        let home = home.ok_or_else(no_home)?;
+        let mut inputs = crate::core::session_launch::launch_sandbox_inputs(workspace, home);
+        inputs.memory_store_deny = store;
+        return Ok(worker_policy(&inputs));
+    }
+    let role = SandboxRole::Agent;
+    let opt_in = crate::core::claude_sandbox::opted_in_launch_sandbox;
+    let mut payload = opt_in(true, workspace_tmux, role, workspace, home)?.ok_or_else(no_home)?;
+    add_store_deny(&mut payload, &store);
+    Ok(payload)
 }
 
 /// A macOS seatbelt profile with the filesystem deny of `settings`, a
@@ -167,7 +283,9 @@ pub fn worker_launch_sandbox(
 /// What: `(allow default)`, then one `(deny file-read* (subpath ..))` per
 /// `sandbox.filesystem.denyRead` entry and one `(deny file-write* ..)` per
 /// `denyWrite` entry, each path escaped. It mirrors the deny only: Claude
-/// Code's write allowlist and network proxy are not in it.
+/// Code's write allowlist and network proxy are not in it. For the narrow
+/// worker policy the entries are the store paths alone, so the kit's probe
+/// is `ls <data dir>/palaces`: refused inside, listed outside.
 ///
 /// # Errors
 ///

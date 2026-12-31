@@ -4,7 +4,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::{memory_store_deny_paths, real_path, seatbelt_profile, worker_launch_sandbox};
+use super::{
+    memory_store_deny_paths, real_path, seatbelt_profile, worker_launch_sandbox, worker_marked,
+    worker_policy,
+};
+use crate::core::session_launch::SandboxInputs;
 
 /// A canonical temp dir: the seatbelt and the deny list see real paths.
 fn scratch() -> (tempfile::TempDir, PathBuf) {
@@ -85,27 +89,82 @@ fn a_root_layout_denies_each_palace_and_the_future_palaces_dir_14843() {
     );
 }
 
-/// #14843: a worker launch is sandboxed without `TM_CLAUDE_SANDBOX`, as the
-/// agent role (no tmux socket), and needs no workspace tmux server.
+/// #14843 (Architect decision 1): a worker launch without the opt-in is
+/// sandboxed with the narrow policy: no command leaves the sandbox, and it
+/// keeps every socket, local binding, `~/.ssh`, a home-wide write, its env
+/// and an unfiltered host list (no `strictAllowlist`).
+/// Red at 86cf7922ad: the launch carried the full agent role, which allows
+/// only tm's sockets, denies `~/.ssh` and sets `strictAllowlist`.
 #[test]
-fn a_worker_launch_is_sandboxed_without_the_opt_in_14843() {
+fn a_worker_launch_gets_the_narrow_policy_14843() {
     let (_dir, root) = scratch();
     let (ws, home) = (root.join("ws"), root.join("home"));
     for dir in [&ws, &home] {
         std::fs::create_dir_all(dir).expect("mkdir");
     }
     let payload = worker_launch_sandbox(false, None, &ws, Some(&home)).expect("a payload");
-    assert_eq!(payload.pointer("/sandbox/enabled"), Some(&json!(true)));
-    assert_eq!(
-        payload.pointer("/sandbox/allowUnsandboxedCommands"),
-        Some(&json!(false)),
-        "the model cannot retry outside the sandbox"
-    );
-    let sockets = strings(&payload, "/sandbox/network/allowUnixSockets");
-    assert!(
-        !sockets.iter().any(|s| s.contains("tmux")),
-        "the agent role reaches no tmux server: {sockets:?}"
-    );
+    for (pointer, want) in [
+        ("/sandbox/enabled", json!(true)),
+        ("/sandbox/allowUnsandboxedCommands", json!(false)),
+        ("/sandbox/failIfUnavailable", json!(false)),
+        ("/sandbox/credentials/preset", json!("none")),
+        ("/sandbox/network/allowAllUnixSockets", json!(true)),
+        ("/sandbox/network/allowLocalBinding", json!(true)),
+    ] {
+        assert_eq!(
+            payload.pointer(pointer),
+            Some(&want),
+            "{pointer}: {payload}"
+        );
+    }
+    for absent in [
+        "/sandbox/network/strictAllowlist",
+        "/env",
+        "/sandbox/network/allowUnixSockets",
+    ] {
+        assert!(payload.pointer(absent).is_none(), "{absent}: {payload}");
+    }
+    let read = strings(&payload, "/sandbox/filesystem/denyRead");
+    assert!(!read.iter().any(|p| p.contains(".ssh")), "{read:?}");
+    let write = strings(&payload, "/sandbox/filesystem/allowWrite");
+    assert!(write.contains(&home.display().to_string()), "{write:?}");
+}
+
+/// #14843: the narrow policy denies exactly the store paths it is given, on
+/// both channels, and nothing else.
+#[test]
+fn the_narrow_policy_denies_only_the_store_14843() {
+    let (_dir, root) = scratch();
+    let store = root.join("data/trusty-memory/palaces");
+    let mut inputs = SandboxInputs::new(root.join("ws"), root.join("home"));
+    inputs.memory_store_deny = vec![store.clone()];
+    let payload = worker_policy(&inputs);
+    let text = store.display().to_string();
+    for key in ["denyRead", "denyWrite"] {
+        let list = strings(&payload, &format!("/sandbox/filesystem/{key}"));
+        assert_eq!(list, vec![text.clone()], "{key}");
+    }
+    let rules = strings(&payload, "/permissions/deny");
+    let want: Vec<String> = ["Read", "Edit"]
+        .iter()
+        .flat_map(|tool| [format!("{tool}(/{text})"), format!("{tool}(/{text}/**)")])
+        .collect();
+    assert_eq!(rules, want);
+}
+
+/// #14843 fix c: only exactly `1` marks a worker.
+#[test]
+fn only_exactly_one_marks_a_worker_14843() {
+    use std::ffi::OsStr;
+    assert!(worker_marked(Some(OsStr::new("1"))));
+    for value in [
+        None,
+        Some(OsStr::new("")),
+        Some(OsStr::new("0")),
+        Some(OsStr::new("true")),
+    ] {
+        assert!(!worker_marked(value), "{value:?}");
+    }
 }
 
 /// #14843: a worker launch with no home is refused, never started

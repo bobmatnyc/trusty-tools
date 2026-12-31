@@ -47,7 +47,9 @@ pub(crate) enum ScopeAction {
     /// Why: only Claude Code applies a `--settings` sandbox, so the memory
     /// proof's scripted stand-in worker runs under `sandbox-exec -f` with
     /// this profile, built from the payload tm launched it with. Not for
-    /// operators.
+    /// operators. The worker policy denies only the store, so the probe is
+    /// `ls <data dir>/palaces`: "Operation not permitted" inside the profile,
+    /// a listing outside it.
     /// Test: `cli_parses_every_scope_verb`,
     /// `worker_seatbelt_prints_the_profile_of_the_payload_14843`.
     #[command(name = "worker-seatbelt", hide = true)]

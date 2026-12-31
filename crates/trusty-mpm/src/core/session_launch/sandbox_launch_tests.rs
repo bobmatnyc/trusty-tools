@@ -748,82 +748,98 @@ fn denied_paths(payload: &Value) -> Vec<String> {
     out
 }
 
-/// #14843: a worker's (agent role's) launch payload denies the trusty-memory
-/// store to the sandbox and to the Read, Edit and Write tools (an `Edit`
-/// rule covers Write), under the
-/// `TRUSTY_DATA_DIR_OVERRIDE` set at launch; the daemon socket, its lock and
-/// `start.lock` stay reachable, and the socket stays allowed.
-/// Red at b3fa606e56: the agent policy denied only `~/.ssh`, `~/.aws` and
-/// `.env`.
+/// #14843: a worker's launch payload denies the trusty-memory store to the
+/// sandbox and to the Read and Edit tools (an `Edit` rule covers Write),
+/// under the `TRUSTY_DATA_DIR_OVERRIDE` set at launch, with and without the
+/// opt-in; the daemon socket, its lock and `start.lock` stay reachable, and
+/// the socket stays allowed.
+/// Red at b3fa606e56: no launch denied the store.
 #[test]
 #[serial_test::serial]
-fn the_agent_payload_denies_the_store_under_the_override_14843() {
-    use crate::core::claude_sandbox::inline_sandbox_settings;
+fn a_worker_payload_denies_the_store_under_the_override_14843() {
+    use crate::core::worker_sandbox::worker_launch_sandbox;
     let fx = Fx::new();
     let data = fx.root.join("data");
     let store = memory_store_under(&data);
     let _env = sockets_under(&data);
-    let inputs = launch_sandbox_inputs(&fx.root.join("ws"), &fx.root.join("home"));
-    let agent = inline_sandbox_settings(SandboxRole::Agent, &inputs);
+    let (ws, home) = (fx.root.join("ws"), fx.root.join("home"));
     let palaces = store.join("palaces").display().to_string();
     let backups = store.join("backups").display().to_string();
-    for key in ["denyRead", "denyWrite"] {
-        let list = agent
-            .pointer(&format!("/sandbox/filesystem/{key}"))
-            .and_then(Value::as_array)
-            .expect("a list");
-        for want in [&palaces, &backups] {
-            assert!(list.contains(&json!(want)), "{key} lacks {want}: {list:?}");
+    for opted_in in [false, true] {
+        let worker =
+            worker_launch_sandbox(opted_in, Some("1"), &ws, Some(&home)).expect("a payload");
+        for key in ["denyRead", "denyWrite"] {
+            let list = worker
+                .pointer(&format!("/sandbox/filesystem/{key}"))
+                .and_then(Value::as_array)
+                .expect("a list");
+            for want in [&palaces, &backups] {
+                assert!(
+                    list.contains(&json!(want)),
+                    "{opted_in} {key} lacks {want}: {list:?}"
+                );
+            }
         }
-    }
-    let rules = agent
-        .pointer("/permissions/deny")
-        .and_then(Value::as_array)
-        .expect("permissions.deny");
-    // An `Edit` rule covers the Write tool too.
-    for tool in ["Read", "Edit"] {
-        let rule = format!("{tool}(/{palaces}/**)");
-        assert!(rules.contains(&json!(rule)), "{rule}: {rules:?}");
-    }
-    let denied = denied_paths(&agent);
-    for client in [
-        "trusty-memory.sock",
-        "trusty-memory.sock.lock",
-        "start.lock",
-        "",
-    ] {
-        let path = store.join(client);
+        let rules = worker
+            .pointer("/permissions/deny")
+            .and_then(Value::as_array)
+            .expect("permissions.deny");
+        for tool in ["Read", "Edit"] {
+            let rule = format!("{tool}(/{palaces}/**)");
+            assert!(rules.contains(&json!(rule)), "{opted_in} {rule}: {rules:?}");
+        }
+        let denied = denied_paths(&worker);
+        for client in [
+            "trusty-memory.sock",
+            "trusty-memory.sock.lock",
+            "start.lock",
+            "",
+        ] {
+            let path = store.join(client);
+            assert!(
+                !denied.iter().any(|d| path.starts_with(d)),
+                "{opted_in}: `{}` must stay reachable: {denied:?}",
+                path.display()
+            );
+        }
+        let socket = store.join("trusty-memory.sock").display().to_string();
+        let all = worker.pointer("/sandbox/network/allowAllUnixSockets") == Some(&json!(true));
         assert!(
-            !denied.iter().any(|d| path.starts_with(d)),
-            "`{}` must stay reachable: {denied:?}",
-            path.display()
+            all || sockets(&worker).contains(&socket),
+            "{opted_in}: the socket"
         );
     }
-    assert!(
-        sockets(&agent).contains(&store.join("trusty-memory.sock").display().to_string()),
-        "the daemon socket stays allowed"
-    );
 }
 
-/// #14843: a PM launch is unchanged: its payload names no store path, under
-/// the same override and store.
+/// #14843: the PM and agent roles are unchanged: neither payload names a
+/// store path, under the same override and store.
+/// Red at 86cf7922ad: the agent role denied the store.
 #[test]
 #[serial_test::serial]
-fn a_pm_payload_names_no_store_path_14843() {
+fn the_pm_and_agent_payloads_name_no_store_path_14843() {
     use crate::core::claude_sandbox::inline_sandbox_settings;
     let fx = Fx::new();
     let data = fx.root.join("data");
     let store = memory_store_under(&data);
     let _env = sockets_under(&data);
     let inputs = launch_sandbox_inputs(&fx.root.join("ws"), &fx.root.join("home"));
-    let pm = inline_sandbox_settings(SandboxRole::Pm, &inputs);
     let store_text = store.display().to_string();
-    assert!(
-        !denied_paths(&pm).iter().any(|d| d.starts_with(&store_text)),
-        "{pm}"
-    );
-    let rules = pm.pointer("/permissions/deny").expect("permissions.deny");
-    assert!(!rules.to_string().contains(&store_text), "{rules}");
+    for role in [SandboxRole::Pm, SandboxRole::Agent] {
+        let payload = inline_sandbox_settings(role, &inputs);
+        assert!(
+            !denied_paths(&payload)
+                .iter()
+                .any(|d| d.starts_with(&store_text)),
+            "{role:?}: {payload}"
+        );
+        let rules = payload
+            .pointer("/permissions/deny")
+            .expect("permissions.deny");
+        assert!(
+            !rules.to_string().contains(&store_text),
+            "{role:?}: {rules}"
+        );
+    }
 }
 
 /// #14843: an override under a symlinked parent, whose data dir does not
@@ -834,13 +850,13 @@ fn a_pm_payload_names_no_store_path_14843() {
 #[cfg(unix)]
 #[serial_test::serial]
 fn an_override_under_a_symlinked_parent_denies_the_real_path_14843() {
-    use crate::core::claude_sandbox::inline_sandbox_settings;
+    use crate::core::worker_sandbox::worker_launch_sandbox;
     let fx = Fx::new();
     std::fs::create_dir_all(fx.root.join("real")).expect("mkdir");
     std::os::unix::fs::symlink(fx.root.join("real"), fx.root.join("link")).expect("symlink");
     let _env = sockets_under(&fx.root.join("link/data"));
-    let inputs = launch_sandbox_inputs(&fx.root.join("ws"), &fx.root.join("home"));
-    let agent = inline_sandbox_settings(SandboxRole::Agent, &inputs);
+    let (ws, home) = (fx.root.join("ws"), fx.root.join("home"));
+    let agent = worker_launch_sandbox(false, None, &ws, Some(&home)).expect("a payload");
     let real = fx.root.join("real/data/trusty-memory/palaces");
     let real = real.display().to_string();
     let link = fx.root.join("link").display().to_string();
