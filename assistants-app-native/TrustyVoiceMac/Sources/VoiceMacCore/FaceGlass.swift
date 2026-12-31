@@ -37,6 +37,8 @@ public enum FaceGlass {
     public static let wordLight = 1.0
     /// Red, green and blue of the sign before "Recording"; a stronger red is too dark for a white desktop.
     public static let recordingSymbol = SIMD3<Double>(1, 0.7, 0.7)
+    /// Black under the small numerals of the version.
+    public static let versionPlate = 0.55
     /// White added under a button.
     public static let buttonLight = 0.15
     /// How much of a symbol is left while its button is off; its shadow gets weaker with it.

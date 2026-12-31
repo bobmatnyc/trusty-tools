@@ -3,7 +3,7 @@ import Foundation
 /// Why: nothing may cover the wave, whatever the state.
 /// What: the places on the round face, from its middle, with y downwards. The words and the wave, or a kept text with its
 /// buttons, have the upper half, the controls the lower one.
-/// Test: `FaceLayoutTests`, `HeldFaceTests`
+/// Test: `FaceLayoutTests`, `HeldFaceTests`, `AppVersionTests`
 public enum FaceLayout {
     public static let words = CGRect(x: -62, y: -127, width: 124, height: 16)
     /// Wider than the face at this height: the wave runs from edge to edge, and only the circle cuts it.
@@ -19,6 +19,9 @@ public enum FaceLayout {
     public static let heldRadius: CGFloat = 142
     public static let heldEnd: CGFloat = -2
     public static let main = CGRect(x: -30, y: 16, width: 60, height: 60)
+    /// The running version, between the edge of the folded face and the large button. No state draws there, so it is never hidden.
+    public static let version = CGRect(x: -34, y: 3, width: 68, height: 12)
+    public static let versionSize: CGFloat = 10, versionPadding: CGFloat = 5
     /// The caret that says "Ready to dictate" on the folded face, right of the large button.
     public static let ready = CGRect(x: 45, y: 27, width: 22, height: 22)
     /// The rim of that cue, thinner than the red edge.

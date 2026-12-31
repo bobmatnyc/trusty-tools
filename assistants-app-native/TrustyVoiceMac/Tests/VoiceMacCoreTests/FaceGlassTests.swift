@@ -38,6 +38,14 @@ struct FaceGlassTests {
         #expect(FaceGlass.disabledSymbol <= 0.7, "it must look different from a button that is on")
     }
 
+    /// The plate alone does it: strokes this thin get too little of a soft shadow.
+    @Test func theVersionIsClearOnEachDesktop() {
+        for (desktop, clearness) in desktops.flatMap({ desktop in choices.map { (desktop, $0) } }) {
+            let ground = desktop * clearness * (1 - FaceGlass.versionPlate), word = FaceGlass.wordLight
+            #expect(contrast(light(word, word, word), light(ground, ground, ground)) >= 4.5)
+        }
+    }
+
     /// Against the dark line inside it.
     @Test func theRimOfTheReadyCueIsClearOnEachDesktop() {
         let rim = FaceGlass.readyRim

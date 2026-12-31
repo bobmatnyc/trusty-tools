@@ -3,7 +3,7 @@ import SwiftUI
 import VoiceMacCore
 
 /// Why: the user wants the dictation as a small round instrument that is in nobody's way.
-/// What: the state, the time and the wave in the upper half, or a kept text with its buttons (`HeldFace`), one large button and five small ones in the lower half.
+/// What: the state, the time and the wave in the upper half, or a kept text with its buttons (`HeldFace`), one large button with the version above it and five small ones in the lower half.
 /// Dragging the face moves the window. A right click or Control click opens the menu of the robot (`MiniWindow`), and for
 /// VoiceOver each button has the action Show Menu, because this window never has the keyboard.
 /// Test: by hand on a Mac; `FaceLayoutTests`, `ViewModeTests`.
@@ -33,6 +33,7 @@ struct MiniView: View {
                 .transition(.opacity)
             }
             if app.isReadyToDictate { ReadyCaret().at(FaceLayout.ready) }
+            VersionMark(.running).at(FaceLayout.version)
             buttons
         }
         .frame(width: FacePlace.diameter, height: FacePlace.diameter)

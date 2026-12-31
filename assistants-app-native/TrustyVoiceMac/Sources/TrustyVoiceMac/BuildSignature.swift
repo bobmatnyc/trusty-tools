@@ -18,7 +18,7 @@ enum BuildSignature {
     }
 
     private static func look() -> UpdateAnswer {
-        guard let team = ownTeam(), let running = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap({ Int($0) })
+        guard let team = ownTeam(), let running = AppVersion.running.build.flatMap({ Int($0) })
         else { return .failed }
         let system = ProcessInfo.processInfo.operatingSystemVersion
         return UpdateFolder(folder, running: running, system: [system.majorVersion, system.minorVersion, system.patchVersion],

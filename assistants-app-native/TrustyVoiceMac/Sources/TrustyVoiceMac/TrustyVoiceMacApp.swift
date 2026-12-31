@@ -141,8 +141,7 @@ import VoiceMacCore
         return true
     }
 
-    private static let version = ["CFBundleShortVersionString", "CFBundleVersion"]
-        .compactMap { Bundle.main.object(forInfoDictionaryKey: $0) as? String }.joined(separator: ", build ")
+    private static let version = AppVersion.running.line
 
     /// Fast user switching ends the session; the screen lock does not, and only a distributed
     /// notification of macOS, which Apple does not document, tells about it. A dark screen is the

@@ -70,6 +70,9 @@ window. The panels for engine, shortcut and past
 texts slide out at their own button, above the folded face or below the open one, and never cover the wave. With Reduce Motion
 all of this happens at once. The open face is moved onto the screen when its place is too near an edge.
 
+Above the large button Mini shows the version and build of the running app, such as "0.1 (18)", folded and open in the same place
+(`AppVersion`, `VersionMark`). It takes no click, and a drag there moves Mini. `VersionPictureTests` draws it.
+
 The menu of the robot opens in three more ways: a right click or Control click anywhere on Mini, the round button with three points in
 Full, and the VoiceOver action Show Menu on each button of Mini. Mini never has the keyboard; with keys only, Control-F8 reaches the
 robot in the menu bar. The menu has the version with its build and Quit. Every quit goes through `prepareToQuit`: a kept text refuses
