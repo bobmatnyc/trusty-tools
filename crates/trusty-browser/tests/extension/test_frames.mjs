@@ -291,7 +291,7 @@ function inspect(count, text, options) {
   const els = Array.from({length:count}, (_, i) => ({nodeType:1, localName:"button", isConnected:true,
     // #11359: hasAttribute and parentElement feed the hidden-state walk.
     ownerDocument:doc, shadowRoot:null, innerText:"Button number " + i, labels:[], getAttribute:() => null,
-    hasAttribute:() => false, parentElement:null,
+    hasAttribute:() => false, parentElement:null, childNodes:[{nodeType:3, data:"Button number " + i}],
     getRootNode:() => doc, getClientRects:() => [{}], getBoundingClientRect:() => ({left:0, right:9, top:0, bottom:9}),
     matches:css => css !== "[draggable=true]"}));
   doc.querySelectorAll = () => els;
