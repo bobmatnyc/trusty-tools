@@ -24,7 +24,7 @@ use crate::service::server::SearchAppState;
 use crate::service::storage_layout::REDB_FILE;
 
 /// Write `count` one-function files under `root`; returns their names.
-fn write_files(root: &Path, count: usize) -> Vec<String> {
+pub(super) fn write_files(root: &Path, count: usize) -> Vec<String> {
     (0..count)
         .map(|i| {
             let name = format!("f{i:03}.rs");
@@ -79,14 +79,14 @@ async fn registered(
     (dir, registry, handle, state)
 }
 
-fn rollback() -> StagingResolution {
+pub(super) fn rollback() -> StagingResolution {
     StagingResolution::Rollback {
         reason: "test".into(),
     }
 }
 
 /// Restores "no index memory limit" when the test ends, pass or fail.
-struct NoIndexLimit;
+pub(super) struct NoIndexLimit;
 impl Drop for NoIndexLimit {
     fn drop(&mut self) {
         set_index_memory_limit_mb(None);
@@ -160,9 +160,9 @@ async fn a_reindex_after_a_memory_stop_indexes_every_file() {
 }
 
 /// Panics on the marker file while armed, after the first batch committed.
-struct FaultyEmbedder {
-    inner: MockEmbedder,
-    armed: AtomicBool,
+pub(super) struct FaultyEmbedder {
+    pub(super) inner: MockEmbedder,
+    pub(super) armed: AtomicBool,
 }
 
 #[async_trait::async_trait]
@@ -221,7 +221,7 @@ async fn a_reindex_after_a_failed_run_indexes_every_file() {
 }
 
 /// The files whose chunks in the attached corpus contain `text`.
-async fn files_with_text(handle: &Arc<IndexHandle>, text: &str) -> Vec<String> {
+pub(super) async fn files_with_text(handle: &Arc<IndexHandle>, text: &str) -> Vec<String> {
     let corpus = handle.indexer.read().await.corpus_store().expect("corpus");
     let chunks = corpus.load_all_chunks().expect("load chunks");
     let mut files: Vec<String> = chunks
