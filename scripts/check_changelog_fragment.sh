@@ -138,7 +138,7 @@
 #     crates/trusty-mpm/src/core/testdata/pm-prompt-*.md tripped exactly that.
 #   - the path is instruction content ADDED or MODIFIED under the Cargo-inert
 #     asset roots (is_inert_instruction_asset in lib/source_class.sh, the same
-#     list scripts/detect-docs-only.sh reads). Owner ruling 2026-09-27: these
+#     list scripts/detect-docs-only.sh reads). Since 2026-09-27 (#8830) these
 #     assets count as docs. A DELETE or type change there is still source.
 #
 #   There is deliberately NO "trivial change" escape hatch: adding a fragment is
