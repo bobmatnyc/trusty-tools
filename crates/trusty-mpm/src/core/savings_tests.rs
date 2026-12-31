@@ -893,6 +893,37 @@ fn session_row_percents_skip_a_row_with_no_before_figure() {
     );
 }
 
+/// Why (#14766): the statusline drops a linked session's figure by this
+/// timestamp, so it must be the session's own newest per-call row.
+/// Test: itself.
+#[test]
+fn last_per_call_ts_is_the_sessions_newest_per_call_row() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let ledger = savings_log_in(dir.path());
+    assert_eq!(last_per_call_ts(&ledger, "sess-a"), None, "missing ledger");
+    for (session, technique, ts) in [
+        ("sess-a", TECHNIQUE_COMPRESS, "2026-12-29T01:00:00Z"),
+        ("sess-a", TECHNIQUE_COMPRESS, "2026-12-29T02:00:00Z"),
+        (
+            "sess-a",
+            TECHNIQUE_INSTRUCTION_COMPRESSION,
+            "2026-12-29T03:00:00Z",
+        ),
+        ("sess-b", TECHNIQUE_COMPRESS, "2026-12-29T04:00:00Z"),
+    ] {
+        let mut built = compress_row(session, 3_000, 10_000);
+        built.technique = technique.to_string();
+        built.ts = ts.to_string();
+        append_row(&ledger, &built).expect("append");
+    }
+    assert_eq!(
+        last_per_call_ts(&ledger, "sess-a").as_deref(),
+        Some("2026-12-29T02:00:00Z"),
+        "another session's row and an instruction row must not count"
+    );
+    assert_eq!(last_per_call_ts(&ledger, "sess-c"), None);
+}
+
 /// Why (#7867 + #8063): both figures the segment renders come from THIS
 /// session's per-call rows. Another session's row, or a launch-time
 /// instruction fold, must reach neither.

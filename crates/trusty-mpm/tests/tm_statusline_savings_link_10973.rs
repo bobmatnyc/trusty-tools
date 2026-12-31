@@ -17,9 +17,18 @@ use std::process::Stdio;
 const OPEN: &str = "\u{1b}]8;;";
 const SESSION: &str = "sess-10973";
 
-/// The raw line `tm statusline` prints for [`SESSION`] under `home`.
-fn statusline(home: &Path) -> String {
-    let mut child = common::tm_command_in(home)
+/// The raw line `tm statusline` prints for [`SESSION`] under `home`, with the
+/// automatic Bash rewrite on or off for the child.
+fn statusline(home: &Path, rewrite_on: bool) -> String {
+    let mut command = common::tm_command_in(home);
+    // #14766: the segment depends on the rewrite switch; set it on the child
+    // so the host's own value cannot decide the result.
+    if rewrite_on {
+        command.env("TRUSTY_MPM_BASH_REWRITE", "1");
+    } else {
+        command.env_remove("TRUSTY_MPM_BASH_REWRITE");
+    }
+    let mut child = command
         .arg("statusline")
         .current_dir(home)
         // macOS ignores `$HOME` for the data dir that holds the console address.
@@ -91,7 +100,7 @@ fn the_savings_sign_links_to_the_savings_view_of_the_recorded_console() {
     );
 
     assert_sign_links(
-        &statusline(home.path()),
+        &statusline(home.path(), true),
         "\u{1f4b8}25%/25%",
         "http://127.0.0.1:9911",
     );
@@ -107,5 +116,18 @@ fn the_empty_savings_sign_links_to_the_default_console() {
         "http://{}",
         trusty_mpm::core::discovery::DEFAULT_CONSOLE_ADDR
     );
-    assert_sign_links(&statusline(home.path()), "\u{1f4b8}\u{2014}", &base);
+    assert_sign_links(&statusline(home.path(), true), "\u{1f4b8}\u{2014}", &base);
+}
+
+/// Why (#14766, AC1): with the rewrite off and no rows the sign says `off`,
+/// read through the hook's own switch in the built binary.
+/// Test: itself.
+#[test]
+fn the_savings_sign_reads_off_when_the_rewrite_is_off() {
+    let home = tempfile::tempdir().expect("temp home");
+    let base = format!(
+        "http://{}",
+        trusty_mpm::core::discovery::DEFAULT_CONSOLE_ADDR
+    );
+    assert_sign_links(&statusline(home.path(), false), "\u{1f4b8}off", &base);
 }
