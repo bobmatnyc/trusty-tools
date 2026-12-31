@@ -47,6 +47,7 @@ struct ConversationStateTests {
         #expect(make(.error("No network")).buttons == [.start])
         for phase in Self.running { #expect(make(phase).buttons == [.stop], "\(phase)") }
         #expect(Self.running.filter { !make($0).isStopEnabled } == [.closing])
+        #expect(Self.all.allSatisfy { make($0, isOpen: true).isStopEnabled }, "an open microphone can always be stopped")
     }
 
     @Test(arguments: ConversationStateTests.all) func anOpenMicrophoneAlwaysHasStop(phase: ConversationState.Phase) {
@@ -57,10 +58,67 @@ struct ConversationStateTests {
     /// The page with Start is the page with the lines, and they name every place that a text goes to.
     @Test func startIsOnlyOnThePageThatSaysWhereTheTextsGo() {
         for phase in Self.all { #expect(make(phase).buttons.contains(.start) == (make(phase).page == .beforeStart), "\(phase)") }
-        let text = ConversationTexts.before.joined(separator: " ")
-        for word in ["on this Mac", "stays here", "provider of its model", "OpenAI", "saved in Trusty Assistants", "8 to 12 US cents per turn"] {
+        let text = make(.off).linesBeforeStart.joined(separator: " ")
+        for word in ["on this Mac", "stays here", "provider of its model", "OpenAI", "saved in Trusty Assistants", "It costs money."] {
             #expect(text.contains(word), "\(word)")
         }
+    }
+
+    @Test func thePriceAndTheLimitComeFromTheState() {
+        var state = make(.off)
+        let plain = state.linesBeforeStart
+        #expect(plain.suffix(2) == [
+            "It costs money.",
+            "New conversations stop after a daily limit for the Marin voice, on all your devices together. A running conversation may finish."
+        ])
+        #expect(!plain.joined().contains(where: \.isNumber))
+        state.centsPerTurn = 8...12
+        state.dailyLimit = 20
+        #expect(state.linesBeforeStart.suffix(2) == [
+            "It costs money. Estimated: about 8 to 12 US cents per turn.",
+            "New conversations stop after $20 of Marin voice in one day, on all your devices together. A running conversation may finish."
+        ])
+        #expect(ConversationTexts.limit(12.5).contains("after $12.50 of"))
+        #expect(ConversationTexts.limit(.nan) == ConversationTexts.limit(nil) && ConversationTexts.limit(0) == ConversationTexts.limit(nil))
+    }
+
+    @Test func thePairingTellsWhatTheKeyCanDoAndWhatTheAppDoes() {
+        for word in ["read every saved chat", "rename and delete chats", "send messages and files", "answer their questions", "Marin voice",
+                     "your profile", "usage costs", "accounts", "switch of their own"] {
+            #expect(ConversationTexts.pairingAllows.contains(word), "\(word)")
+        }
+        #expect(ConversationTexts.pairingUse.contains("only to open one new chat"))
+        for text in [ConversationTexts.touchIDNext, ConversationTexts.approval("AB12")] {
+            #expect(text.contains("with Touch ID in Trusty Assistants on this Mac"))
+        }
+    }
+
+    @Test func aPastedLinkIsTakenOnce() {
+        var link = PastedLink(text: " sample-link\n")
+        let first = link.take()
+        #expect(first == "sample-link" && link.text.isEmpty)
+        let second = link.take()
+        #expect(second == nil)
+        #expect(PastedLink.life <= .seconds(300))
+    }
+
+    @Test func aPastedLinkGoesWithItsField() {
+        func isKept(_ change: (inout ConversationState) -> Void) -> Bool {
+            var link = PastedLink(text: "sample-link"), state = make(.needsPairing)
+            change(&state)
+            link.drop(ifUselessIn: state)
+            return !link.text.isEmpty
+        }
+        #expect(isKept { _ in })
+        #expect(!isKept { $0.canUseTouchID = false })
+        #expect(!isKept { $0.pairing = .confirm(address: "mac.example") })
+        #expect(!isKept { $0.phase = .off })
+    }
+
+    @Test func anErrorIsAnnouncedAlsoWithAnOpenMicrophone() {
+        #expect(make(.error("No network"), isOpen: true).announcement == "Microphone open. Not running. No network.")
+        #expect(make(.error("No network")).announcement == "Microphone closed. Not running. No network.")
+        #expect(Self.running.allSatisfy { make($0, isOpen: true).announcement == nil })
     }
 
     @Test func pairingGoesFromTheCodeToTouchIDToTheApproval() {

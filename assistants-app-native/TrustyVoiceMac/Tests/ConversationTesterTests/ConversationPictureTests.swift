@@ -25,7 +25,10 @@ struct ConversationShot: Sendable {
         .init("02-pairing-address", .needsPairing) { $0.pairing = .confirm(address: "mac.example") },
         .init("03-pairing-approval", .needsPairing) { $0.pairing = .approval(fingerprint: "AB12 CD34 EF56 7890") },
         .init("04-pairing-no-touch-id", .needsPairing) { $0.canUseTouchID = false },
-        .init("05-off", .off),
+        .init("05-off", .off) {
+            $0.centsPerTurn = 8...12
+            $0.dailyLimit = 20
+        },
         .init("06-opening", .opening),
         .init("07-listening", .listening) {
             $0.isMicrophoneOpen = true
@@ -86,7 +89,7 @@ struct ConversationShot: Sendable {
                 let name = "conversation-\(shot.name)-\(scheme == .dark ? "dark" : "light")"
                 let image = try picture(ConversationView(state: shot.state, isPicture: true) { _ in }, scheme)
                 #expect(try ink(image) > Self.leastInk, "\(name) is empty")
-                let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                let data = try png(image)
                 let isNew = pictures.insert(data).inserted
                 #expect(isNew, "\(name) looks like another state")
                 if let folder { try data.write(to: folder.appending(path: name + ".png")) }
@@ -95,13 +98,34 @@ struct ConversationShot: Sendable {
         #expect(pictures.count == 2 * ConversationShot.all.count)
     }
 
-    /// The check above can fail: a view that draws nothing is found.
+    /// The lines before Start are drawn, and in the smallest window too: other lines give another picture. Without the lines
+    /// all three pictures are the same.
+    @Test func theLinesBeforeStartAreDrawn() throws {
+        func drawn(_ change: (inout ConversationState) -> Void) throws -> Data {
+            var state = ConversationState(phase: .off)
+            change(&state)
+            return try png(picture(ConversationView(state: state, isPicture: true) { _ in }, .light))
+        }
+        let plain = try drawn { _ in }
+        let again = try drawn { _ in }
+        let price = try drawn { $0.centsPerTurn = 8...12 }
+        let limit = try drawn { $0.dailyLimit = 20 }
+        #expect(plain == again, "the same lines give the same picture")
+        #expect(plain != price, "the line on the price is not drawn")
+        #expect(plain != limit, "the line on the limit is not drawn")
+    }
+
+    /// The check for ink can fail: a view that draws nothing is found.
     @Test(arguments: [ColorScheme.light, .dark]) func anEmptyPictureIsFound(scheme: ColorScheme) throws {
         #expect(try ink(picture(Color.clear, scheme)) <= Self.leastInk)
     }
 
     /// The part of the points that must differ from the ground.
     private static let leastInk = 0.005
+
+    private func png(_ image: CGImage) throws -> Data {
+        try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+    }
 
     private func picture(_ view: some View, _ scheme: ColorScheme) throws -> CGImage {
         let renderer = ImageRenderer(content: view

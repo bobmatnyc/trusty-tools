@@ -72,6 +72,10 @@ public struct ConversationState: Equatable, Sendable {
     public var notice: String?
     /// Nil: there is no figure, and nothing is shown.
     public var cost: Cost?
+    /// The estimated price of one turn in US cents, for the lines before Start. Nil: they name no number.
+    public var centsPerTurn: ClosedRange<Int>?
+    /// The daily limit for the voice Marin in US dollars, for all devices together. Nil: the line names no number.
+    public var dailyLimit: Double?
     public var pairing = PairingStep.enterCode
     /// False: no fingerprint is set up, the sensor cannot be reached, or it is locked.
     public var canUseTouchID = true

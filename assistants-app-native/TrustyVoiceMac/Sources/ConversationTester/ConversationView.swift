@@ -44,9 +44,8 @@ public struct ConversationView: View {
         }
         .foregroundStyle(colors.text.color)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // Only with a closed microphone, which would hear VoiceOver.
         .onChange(of: state.phase) {
-            if case .error = state.phase, !state.isMicrophoneOpen { AccessibilityNotification.Announcement(state.spokenState).post() }
+            if let words = state.announcement { AccessibilityNotification.Announcement(words).post() }
         }
     }
 
@@ -89,7 +88,7 @@ public struct ConversationView: View {
 
     @ViewBuilder private var beforeStart: some View {
         Text(ConversationTexts.beforeTitle).font(.headline).accessibilityAddTraits(.isHeader)
-        ForEach(ConversationTexts.before, id: \.self) { line in
+        ForEach(state.linesBeforeStart, id: \.self) { line in
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("•").accessibilityHidden(true)
                 Text(line).fixedSize(horizontal: false, vertical: true)

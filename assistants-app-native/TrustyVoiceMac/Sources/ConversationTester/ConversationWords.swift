@@ -52,8 +52,8 @@ extension ConversationState {
         }
     }
 
-    /// Stop was pressed already, and the microphone is closing.
-    var isStopEnabled: Bool { phase != .closing }
+    /// As long as the microphone is open, Stop can be pressed again.
+    var isStopEnabled: Bool { phase != .closing || isMicrophoneOpen }
 
     // MARK: What happens now
 
@@ -106,6 +106,11 @@ extension ConversationState {
         ([microphoneWords, title].map(Self.sentence) + [detail].compactMap { $0 }).joined(separator: " ")
     }
 
+    /// What VoiceOver says without being asked: an error, also while the microphone is still open.
+    var announcement: String? {
+        if case .error = phase { spokenState } else { nil }
+    }
+
     static let meterBars = 5
     /// How many bars of the meter are full.
     var fullBars: Int {
@@ -120,6 +125,12 @@ extension ConversationState {
         let amount = cost.dollars < 0.01 ? "less than US$0.01"
             : "about US$" + String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), cost.dollars)
         return "\(turns). Estimate, not a bill: \(amount)."
+    }
+
+    /// Where the sound and the texts go, and what it costs. Start stands below these lines only.
+    var linesBeforeStart: [String] {
+        let price = centsPerTurn.map { " Estimated: about \($0.lowerBound) to \($0.upperBound) US cents per turn." } ?? ""
+        return ConversationTexts.before + ["It costs money." + price, ConversationTexts.limit(dailyLimit)]
     }
 
     /// A reason from elsewhere, with a full stop at its end.
@@ -164,23 +175,32 @@ extension ConversationState.Turn {
 /// The longer texts of the view.
 enum ConversationTexts {
     static let beforeTitle = "Before you start"
-    /// Where the sound and the texts go, and what it costs. Start stands below these lines only.
+    /// The part of `linesBeforeStart` that is always the same.
     static let before = [
         "Your speech is turned into text on this Mac. The recording of your voice stays here and is not saved.",
         "The text of each turn goes to your assistant and to the provider of its model. The assistant can use its tools.",
         "The text of each answer goes to OpenAI, which makes the voice Marin, an AI voice.",
-        "The conversation is saved in Trusty Assistants, as a new chat with your default assistant.",
-        "It costs money. Measured: about 8 to 12 US cents per turn."
+        "The conversation is saved in Trusty Assistants, as a new chat with your default assistant."
     ]
+    static func limit(_ dollars: Double?) -> String {
+        var amount = "a daily limit for the Marin voice"
+        if let dollars, dollars.isFinite, dollars > 0 {
+            let format = dollars == dollars.rounded() ? "%.0f" : "%.2f"
+            amount = "$" + String(format: format, locale: Locale(identifier: "en_US_POSIX"), dollars) + " of Marin voice in one day"
+        }
+        return "New conversations stop after \(amount), on all your devices together. A running conversation may finish."
+    }
     static let noTurns = "Your words and the answers are shown here."
     static let lastTitle = "Last conversation"
     static let lastNote = "Gone from here at the next Start or when you quit. The chat stays in Trusty Assistants."
 
     static let pairingTitle = "Pair Trusty Voice with your assistants"
-    static let pairingAllows = "Pairing allows this app to send the text of your turns to your assistants on your Mac, and to get their answers and the voice Marin. It gets a key of its own that stays on this Mac."
+    /// Everything that the gateway lets a paired key do: `routes` in gateway.py, mobile_gateway.py and phone_reads.py.
+    static let pairingAllows = "Pairing makes Trusty Voice a device of its own, like a paired iPhone. Its key can read every saved chat of all your assistants. It can start, rename and delete chats and sort them into projects. It can send messages and files to your assistants, cancel and rate their answers, answer their questions, and ask for the Marin voice. It can also read your profile, your usage costs and which accounts your assistants are signed in to. Files of a workspace and the knowledge of an assistant need a switch of their own in Paired Devices."
+    static let pairingUse = "Trusty Voice uses the key only to open one new chat with your default assistant, to send your turns, to read and cancel its answers, and to get their sound. The key stays in the Secure Enclave of this Mac and works only with Touch ID."
     static let codeSource = "In Trusty Assistants, open Workspace, Settings, Paired devices, and choose Pair device. Copy the pairing link there and paste it here. It works for 5 minutes and for one device."
     static let codeLabel = "Pairing code or link"
-    static let touchIDNext = "Next step: Touch ID."
+    static let touchIDNext = "Next step: Touch ID here. Then you approve this device with Touch ID in Trusty Assistants on this Mac."
     static let revoke = "To take the pairing back: in Trusty Assistants, open Workspace, Settings, Paired devices, and choose Revoke for this device."
     static let noTouchID = "Touch ID cannot be used on this Mac now, so Trusty Voice cannot be paired. Open the lid, or connect a keyboard with Touch ID, and set up a fingerprint in System Settings, Touch ID & Password. A password is not enough."
 
@@ -188,6 +208,26 @@ enum ConversationTexts {
         "Pair with \(address)? This address gets the text of your turns. Go on only if you made the code yourself just now."
     }
     static func approval(_ fingerprint: String) -> String {
-        "Now approve it in Trusty Assistants, under Paired devices, but only if you see the same characters there: \(fingerprint)"
+        "Now approve it with Touch ID in Trusty Assistants on this Mac, under Paired devices, but only if you see the same characters there: \(fingerprint)"
+    }
+}
+
+/// Why: a pairing link is a secret for 5 minutes, and nobody can see at the link when it was made.
+/// What: the pasted link. It goes when it is used, when its field goes, and `life` after the first character.
+/// Test: `aPastedLinkGoesWithItsField`, `aPastedLinkIsTakenOnce`
+struct PastedLink: Equatable, Sendable {
+    static let life = Duration.seconds(60)
+    var text = ""
+
+    /// Nil without a link. Afterwards the field is empty.
+    mutating func take() -> String? {
+        let link = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        text = ""
+        return link.isEmpty ? nil : link
+    }
+
+    /// The field is not on the page, for example because Touch ID cannot be used any more.
+    mutating func drop(ifUselessIn state: ConversationState) {
+        if state.page != .pairing || !state.buttons.contains(.useCode) { text = "" }
     }
 }

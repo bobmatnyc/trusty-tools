@@ -9,11 +9,18 @@ struct ConversationPairing: View {
     let isPicture: Bool
     let colors: ConversationColors
     let act: @MainActor (ConversationAction) -> Void
-    @State private var code = ""
+    @State private var code = PastedLink()
 
     var body: some View {
         Text(ConversationTexts.pairingTitle).font(.headline).accessibilityAddTraits(.isHeader)
+            // On the title, because it is there in every step.
+            .onChange(of: state) { code.drop(ifUselessIn: state) }
+            .task(id: code.text.isEmpty) {
+                guard !code.text.isEmpty, (try? await Task.sleep(for: PastedLink.life)) != nil else { return }
+                code.text = ""
+            }
         line(ConversationTexts.pairingAllows)
+        line(ConversationTexts.pairingUse)
         if !state.canUseTouchID {
             Label(ConversationTexts.noTouchID, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(colors.warning.color)
@@ -31,7 +38,7 @@ struct ConversationPairing: View {
                 HStack(spacing: 10) {
                     field
                     ConversationKey(button: .useCode, fill: colors.start, colors: colors, action: useCode)
-                        .disabled(trimmed.isEmpty && !isPicture)
+                        .disabled(code.text.isEmpty && !isPicture)
                 }
                 line(ConversationTexts.touchIDNext)
             }
@@ -61,7 +68,7 @@ struct ConversationPairing: View {
             if isPicture {
                 Text(ConversationTexts.codeLabel).frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                TextField(ConversationTexts.codeLabel, text: $code,
+                TextField(ConversationTexts.codeLabel, text: $code.text,
                           prompt: Text(ConversationTexts.codeLabel).foregroundStyle(colors.quiet.color))
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
@@ -72,14 +79,8 @@ struct ConversationPairing: View {
         .overlay { shape.strokeBorder(colors.quiet.color) }
     }
 
-    private var trimmed: String { code.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    /// The code works once, so it does not stay in the field.
     private func useCode() {
-        let code = trimmed
-        guard !code.isEmpty else { return }
-        self.code = ""
-        act(.useCode(code))
+        if let link = code.take() { act(.useCode(link)) }
     }
 
     private func line(_ text: String) -> some View { Text(text).fixedSize(horizontal: false, vertical: true) }
