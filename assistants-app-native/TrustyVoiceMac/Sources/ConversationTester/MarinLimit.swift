@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // #14837: what the gateway says about the daily limit for Marin. Every amount and time here is one that it sent.
 
@@ -12,6 +13,45 @@ public struct MarinConversation: Equatable, Sendable {
     public init(id: String, idleSeconds: Int) {
         self.id = id
         self.idleSeconds = idleSeconds
+    }
+}
+
+/// Why: the model is tried without a gateway.
+/// What: the three requests of the gateway about a conversation with Marin; `MarinConversations` in GatewayLink has the rules.
+@MainActor public protocol MarinService: Sendable {
+    /// Throws a `MarinRefusal`, or `CancellationError`.
+    func start() async throws -> MarinConversation
+    @discardableResult func end(id: String) async -> MarinRefusal?
+    func usage() async throws -> MarinUsage
+}
+
+/// Why: the voice of a running conversation is one object, but the gateway ends an id after a time without speech.
+/// What: the id for the next request for speech, and when the last one began.
+/// Test: `aLongSilenceStartsAnotherMarinConversation`
+public final class MarinTicket: Sendable {
+    private struct State { var conversation: MarinConversation; var used: ContinuousClock.Instant }
+    private let state: OSAllocatedUnfairLock<State>
+
+    public init(_ conversation: MarinConversation, at now: ContinuousClock.Instant = .now) {
+        state = OSAllocatedUnfairLock(initialState: State(conversation: conversation, used: now))
+    }
+
+    public var id: String { state.withLock { $0.conversation.id } }
+
+    /// The id for a request that goes out now.
+    public func use(at now: ContinuousClock.Instant = .now) -> String {
+        state.withLock { state in
+            state.used = now
+            return state.conversation.id
+        }
+    }
+
+    public func isIdle(at now: ContinuousClock.Instant = .now) -> Bool {
+        state.withLock { now - $0.used >= .seconds($0.conversation.idleSeconds) }
+    }
+
+    public func renew(_ conversation: MarinConversation, at now: ContinuousClock.Instant = .now) {
+        state.withLock { $0 = State(conversation: conversation, used: now) }
     }
 }
 

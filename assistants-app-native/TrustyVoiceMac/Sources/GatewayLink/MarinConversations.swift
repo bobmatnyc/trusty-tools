@@ -5,7 +5,7 @@ import Foundation
 /// What: the three requests of `marin_usage.py` in the gateway (#14837), in the session of the turns. Only an answer
 /// that was read completely starts a conversation. It repeats no request, calculates no amount and writes no log.
 /// Test: `MarinConversationsTests`
-@MainActor public struct MarinConversations {
+@MainActor public struct MarinConversations: MarinService {
     let link: AssistantLink
 
     /// Throws a `MarinRefusal`, or `CancellationError` after a cancel or a lock. The gateway may have opened a

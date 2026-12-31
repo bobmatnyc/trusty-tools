@@ -24,6 +24,8 @@ import TrustyVoiceKit
         mac[FakeMac.turnPath] = receipt(#","spoken":true"#)
     }
 
+    let ticket = MarinTicket(MarinConversation(id: "0123456789abcdef0123456789abcdef", idleSeconds: 600))
+
     private let counter: Counter
     var touches: Int { counter.value }
     @MainActor private final class Counter { var value = 0 }
@@ -63,7 +65,7 @@ import TrustyVoiceKit
     func sound(_ text: String = "It is noon.") async -> (samples: [Float], error: (any Error)?) {
         var samples: [Float] = []
         do {
-            for try await part in gateway.voice.audio(for: text) { samples += part }
+            for try await part in gateway.voice(in: ticket).audio(for: text) { samples += part }
             return (samples, nil)
         } catch { return (samples, error) }
     }
@@ -695,9 +697,9 @@ struct MarinVoiceTests {
         let sound = await rig.sound()
         #expect(sound.samples == [0.5, -1])
         #expect(sound.error == nil)
-        #expect(rig.gateway.voice.sampleRate == 24_000)
+        #expect(rig.gateway.voice(in: rig.ticket).sampleRate == 24_000)
         let request = try #require(rig.mac.requests.last)
-        #expect(try JSONDecoder().decode([String: String].self, from: request.body) == ["text": "It is noon."])
+        #expect(try JSONDecoder().decode([String: String].self, from: request.body) == ["text": "It is noon.", "conversation": rig.ticket.id])
         #expect(request.headers["X-TA-Session"] == FakeMac.handle)
     }
 
@@ -711,6 +713,21 @@ struct MarinVoiceTests {
         #expect(error == LinkProblem(problem))
         #expect(rig.mac.count("/api/speech") == 1)
         #expect(rig.gateway.state == .ready, "the written answer goes on")
+    }
+
+    /// #14837: only an answer with this code is the limit. The amounts are those of the gateway.
+    @Test func theDailyLimitIsNamedWithItsAmounts() async throws {
+        let rig = try await Rig.ready()
+        let body = #"{"error":"x","code":"marin_daily_limit","spent_today_usd":20.5,"limit_usd":20,"resets_at":"2026-12-31T00:00:00-05:00"}"#
+        rig.mac["/api/speech"] = .json(429, body)
+        let limit = await rig.sound().error as? LinkProblem
+        #expect(limit?.message == MarinRefusal(status: 429, body: Data(body.utf8)).message())
+        #expect(limit?.endsListening == false && limit != LinkProblem(MarinProblem.busy))
+        rig.mac["/api/speech"] = .json(503, #"{"error":"x","code":"marin_usage_unavailable"}"#)
+        #expect(await rig.sound().error as? LinkProblem == LinkProblem(MarinRefusal.usageUnreadable.message(), turn: .sent, endsListening: false))
+        rig.mac["/api/speech"] = .json(429, #"{"code":"other"}"#)
+        #expect(await rig.sound().error as? LinkProblem == LinkProblem(MarinProblem.busy))
+        #expect(rig.gateway.state == .ready)
     }
 
     @Test func aTimeOutIsNamedForTheKit() async throws {

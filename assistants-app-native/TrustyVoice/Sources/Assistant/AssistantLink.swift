@@ -347,9 +347,10 @@ final class AssistantLink {
     /// Asks the Mac for the sound of an answer. It uses the session of the turns, so a lock ends it. A session that the
     /// Mac no longer accepts, or whose sign-in window ended, is over for the turns too: the app asks for the unlock and sends nothing more.
     /// A request that this app closed, by a lock or by leaving the screen, throws `CancellationError`: nothing has failed.
-    func speak(_ answer: String, receive: MarinClient.Receive) async throws {
+    /// `conversation` is the id from the gateway (#14837); the iPhone app has none.
+    func speak(_ answer: String, conversation: String? = nil, receive: MarinClient.Receive) async throws {
         guard let session else { throw notConnected }
-        do { try await MarinClient(session: session).speak(answer, receive: receive) } catch {
+        do { try await MarinClient(session: session).speak(answer, conversation: conversation, receive: receive) } catch {
             // The closed connection reports it as an error of the network.
             guard self.session === session else { throw CancellationError() }
             if MarinProblem(error) == .sessionEnded { end(session) }

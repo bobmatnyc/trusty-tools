@@ -35,7 +35,6 @@ enum ApprovalGuard: Sendable {
 /// for nothing. It writes no log.
 /// Test: `GatewayPairingTests`, `GatewayTurnTests`, `MarinVoiceTests`; Touch ID, Keychain and gateway: by hand.
 @MainActor @Observable public final class PairedGateway: ConversationLink {
-    public let voice: any SpeechSource
     /// #14837: ask it before a conversation with Marin.
     public let marinConversations: MarinConversations
     private let link: AssistantLink
@@ -55,11 +54,14 @@ enum ApprovalGuard: Sendable {
 
     init(link: AssistantLink) {
         self.link = link
-        voice = MarinVoice(link: link)
         marinConversations = MarinConversations(link: link)
     }
 
     static let surface = "macos"
+
+    public var marin: any MarinService { marinConversations }
+    public func voice(in ticket: MarinTicket) -> any SpeechSource { MarinVoice(link: link, ticket: ticket) }
+    public let heldWords = HeldWords(problem: LinkProblem(LinkError.approval)) { HeldTurn.matches($0) }
 
     /// Before a key is made and before each session. There is no way with a password.
     private static func confirmOwner(_ context: LAContext) async throws {

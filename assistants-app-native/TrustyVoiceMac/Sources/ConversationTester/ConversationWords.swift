@@ -229,14 +229,14 @@ enum ConversationTexts {
         PairingPoint(name: "Only with a switch in Paired Devices, both off at first", text: "read and edit workspace files and download files from chats; read the knowledge of an assistant, which is not its memory.")
     ]
     static let pairingLimits = "The key itself cannot change your settings, browse the memory of your assistants, or pair or remove devices. Your assistants still use what they remember when they answer, and a message can ask an assistant to make a change, which a \"yes\" then approves."
-    static let pairingUse = "Trusty Voice uses the key only to open one new chat with your default assistant, to send your turns, to read and cancel its answers, to get their sound, to start and end the conversation with the Marin voice, and to check the daily limit. It does not send a spoken \"yes\": you approve actions in Trusty Assistants. The key stays in the Secure Enclave of this Mac and works only with Touch ID."
+    static let pairingUse = "Trusty Voice uses the key only to open one new chat with your default assistant, to send your turns, to read and cancel its answers, to get their sound, to start and end the conversation with the Marin voice, and to check the daily limit. It does not send a spoken \"yes\" or a spoken decline: you approve or decline actions in Trusty Assistants. The key stays in the Secure Enclave of this Mac and works only with Touch ID."
     /// All of it, one line for each part.
     static let pairingAccess = ([pairingIntro] + pairingAllows.map(\.line) + [pairingLimits, pairingUse]).joined(separator: "\n")
     static let codeSource = "In Trusty Assistants, open Workspace, Settings, Paired devices, and choose Pair device. Copy the pairing link there and paste it here. It works for 5 minutes and for one device."
     static let codeLabel = "Pairing code or link"
     static let touchIDNext = "Next step: Touch ID here. Then you approve this device with Touch ID in Trusty Assistants on this Mac."
     static let revoke = "To take the pairing back: in Trusty Assistants, open Workspace, Settings, Paired devices, and choose Revoke for this device."
-    static let noTouchID = "Touch ID cannot be used on this Mac now, so Trusty Voice cannot be paired. Open the lid, or connect a keyboard with Touch ID, and set up a fingerprint in System Settings, Touch ID & Password. A password is not enough."
+    static let noTouchID = "Touch ID cannot be used on this Mac now, and Trusty Voice pairs and connects with Touch ID only. Open the lid, or connect a keyboard with Touch ID, and set up a fingerprint in System Settings, Touch ID & Password. After too many wrong tries, lock this Mac and unlock it with the password."
 
     // In the head of the page, above the list of what pairing allows.
     static let pairNow = "You can pair now with Touch ID. Scroll down: first comes what pairing allows, then the field for the code."

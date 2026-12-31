@@ -54,11 +54,29 @@ import TrustyVoiceKit
     /// this app holds back a "yes". It sends no turn. Throws a `SpokenTurnRefusal`, or `CancellationError` after a cancel or a lock.
     func openConversation() async throws -> any AssistantTurn
 
-    /// Marin. One request for each part; a cancelled reading ends it. A failure is a `LinkProblem` with the reason, or
-    /// `SpeechSourceError.timedOut`. There is no other voice behind it.
-    var voice: any SpeechSource { get }
+    /// Which turns are never sent, for a page that must know it before.
+    var heldWords: HeldWords { get }
+
+    /// #14837: start a conversation with Marin before the microphone opens, and end it before `lock` or `leave`.
+    var marin: any MarinService { get }
+    /// Marin, in the conversation of `ticket`. One request for each part; a cancelled reading ends it. A failure is a
+    /// `LinkProblem` with the reason, or `SpeechSourceError.timedOut`. There is no other voice behind it.
+    func voice(in ticket: MarinTicket) -> any SpeechSource
     /// Asks the gateway to open the connection for the next sound. A failure means nothing.
     func warmVoice() async
+}
+
+/// Why: #14811: a short "yes" and a decline are not sent, so they must neither end an answer nor be joined to other words.
+/// What: the rule of the link, and the sentence for such a turn. The link itself also refuses to send one.
+/// Test: `aYesAndADeclineAreHeldAndTheAnswerGoesOn`
+public struct HeldWords: Sendable {
+    public let problem: LinkProblem
+    public let matches: @Sendable (String) -> Bool
+
+    public init(problem: LinkProblem, matches: @escaping @Sendable (String) -> Bool) {
+        self.problem = problem
+        self.matches = matches
+    }
 }
 
 public enum LinkState: Equatable, Sendable {
@@ -132,5 +150,5 @@ public enum PairingText {
     public static let access = ConversationTexts.pairingAccess
     public static let revoke = "To end the access, open Paired Devices in Trusty Assistants and choose Revoke. Remove Pairing here deletes only the key of Trusty Voice on this Mac; the pairings of Trusty Assistants and of your iPhone stay."
     public static let compare = "Approve in Paired Devices in Trusty Assistants, only if it shows the same characters."
-    public static let noTouchID = "Touch ID cannot be used on this Mac now, and Trusty Voice pairs and connects with Touch ID only. Open the lid, or set up Touch ID in System Settings, Touch ID & Password. After too many wrong tries, lock this Mac and unlock it with the password. Then try again."
+    public static let noTouchID = ConversationTexts.noTouchID
 }

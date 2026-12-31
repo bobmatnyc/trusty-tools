@@ -27,14 +27,31 @@ enum MarinProblem: LocalizedError, Equatable {
         // Refused before the signature: the sign-in is over.
         case is SignInExpiry: .sessionEnded
         case is URLError: .unreachable
+        case let refusal as SpeechRefusal: refusal.status == 429 ? .busy : .refused
         default: .broken
         }
     }
 }
 
+/// Why: #14837: the gateway says in the body of a 429 or 503 why Marin does not speak, such as the daily limit.
+/// What: such an answer with a `code`. Without a code it is a `MarinProblem`, and a 429 then means busy.
+/// Test: `aRefusalSaysWhy`, `theDailyLimitIsNamedWithItsAmounts` of Trusty Voice for the Mac
+struct SpeechRefusal: Error {
+    let status: Int
+    let body: Data
+
+    init?(status: Int, body: Data) {
+        struct Code: Decodable { let code: String }
+        guard (try? JSONDecoder().decode(Code.self, from: body)) != nil else { return nil }
+        self.status = status
+        self.body = body
+    }
+}
+
 /// Why: only the Mac has the key for the voice, so the phone asks it for the sound.
 /// What: the two requests of the gateway for a spoken answer, signed as every other request (`ChatAPI.swift` of
-/// Trusty Assistants has the same shapes). The body is the text of the answer and nothing else. It writes no log.
+/// Trusty Assistants has the same shapes). The body is the text of the answer, and the id of the conversation if there is
+/// one (#14837). It writes no log.
 /// Test: `MarinClientTests`
 struct MarinClient: Sendable {
     typealias Receive = @Sendable ([Float]) -> Void
@@ -45,13 +62,17 @@ struct MarinClient: Sendable {
     static let textLimit = 9_000
     /// Bytes of a line of the answer. The gateway sends about 11 KB in one.
     static let lineLimit = 64 * 1024
+    /// Bytes that are read of a refusal.
+    static let refusalLimit = 4 * 1024
     let session: NativeSession
 
-    static func body(for text: String) throws -> Data {
+    static func body(for text: String, conversation: String? = nil) throws -> Data {
         guard text.utf8.count <= textLimit else { throw MarinProblem.tooLong }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
-        return try encoder.encode(["text": text])
+        var fields = ["text": text]
+        fields["conversation"] = conversation
+        return try encoder.encode(fields)
     }
 
     /// The Mac opens a connection for the next answer and keeps it for 30 s. Another device may take it, and
@@ -65,12 +86,12 @@ struct MarinClient: Sendable {
 
     /// `receive` gets the sound in order. Returns only after the Mac said that all of it was sent: a gap, or an end
     /// without a word, throws. The request is closed when this returns, also after a cancel.
-    func speak(_ text: String, receive: Receive) async throws {
+    func speak(_ text: String, conversation: String? = nil, receive: Receive) async throws {
         var request = URLRequest(url: session.base.appending(path: "speech"),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 65)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try Self.body(for: text)
+        request.httpBody = try Self.body(for: text, conversation: conversation)
         let (bytes, response) = try await session.transport.bytes(for: session.signed(request))
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw MarinProblem.broken }
@@ -78,7 +99,11 @@ struct MarinClient: Sendable {
         case 200: guard http.mimeType == "application/x-ndjson" else { throw MarinProblem.broken }
         case 401: throw MarinProblem.sessionEnded
         case 413: throw MarinProblem.tooLong
-        case 429: throw MarinProblem.busy
+        case 429, 503:
+            var body = Data()
+            for try await byte in bytes.prefix(Self.refusalLimit) { body.append(byte) }
+            if let refusal = SpeechRefusal(status: http.statusCode, body: body) { throw refusal }
+            throw http.statusCode == 429 ? MarinProblem.busy : .refused
         default: throw MarinProblem.refused
         }
         struct Frame: Decodable { let audio: Data?; let done: Bool?; let error: String?; let skipped: Int? }
