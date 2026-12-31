@@ -33,7 +33,9 @@ MAX_FIELDS = 32
 # USD per spoken minute. #14837: no source for it is cited in this repository; it is the setting
 # `price_per_minute_usd` in SETTINGS.
 PRICE_PER_MINUTE = 0.024
-DEFAULTS = {"price_per_minute_usd": PRICE_PER_MINUTE, "spend_limit_usd": None}
+OWNER_LIMIT_USD = 20  # #14837: owner limit 20 USD/day when no setting exists
+# An explicit `"spend_limit_usd": null` in SETTINGS means no limit; a missing file or key never does.
+DEFAULTS = {"price_per_minute_usd": PRICE_PER_MINUTE, "spend_limit_usd": OWNER_LIMIT_USD}
 # A usage field name, flattened one level: "output_tokens", "output_token_details.audio_tokens".
 FIELD = re.compile(r"[a-z_]{1,48}(\.[a-z_]{1,48})?")
 CONVERSATION = re.compile(r"[0-9a-f]{32}")
@@ -254,20 +256,22 @@ class Ledger:
     def check_new(self):
         """Raise Refused when today's estimated spend reached the limit; OSError or ValueError when it is unknown.
 
-        An unset limit reads nothing, so a request without a conversation works as before the limit existed.
-        With a limit set, use whose save failed is saved first; while that fails, every new request is refused.
+        The limit is OWNER_LIMIT_USD unless SETTINGS names one; a damaged or unreadable SETTINGS raises, so it
+        never means no limit. Only an explicit null reads nothing more and refuses nothing.
+        With a limit, use whose save failed is saved first; while that fails, every new request is refused.
         """
         settings = self.settings()
         limit = settings["spend_limit_usd"]
         if limit is None:
             return
         self.save()  # #14837: an unsavable count refuses new requests, never admits them below a stale total
+        today = self.today()  # one reading: the day counted and the reset named are the same day
         with self.lock():
-            day = self.load().get(self.today().isoformat(), {"seconds": 0})
+            day = self.load().get(today.isoformat(), {"seconds": 0})
         spent = round(day["seconds"] / 60 * settings["price_per_minute_usd"], 4)
         if spent >= limit:
             # The next local midnight, with this host's offset.
-            resets = datetime.datetime.combine(self.today() + datetime.timedelta(days=1), datetime.time())
+            resets = datetime.datetime.combine(today + datetime.timedelta(days=1), datetime.time())
             raise Refused(429, {"error": f"Marin reached today's limit of ${limit:.2f}. New conversations start "
                                          "again after midnight.", "code": "marin_daily_limit",
                                 "spent_today_usd": spent, "limit_usd": limit,
@@ -354,7 +358,8 @@ class Ledger:
             self.write(state["days"], conversations)
 
     def settings(self):
-        """The price and the limit, from SETTINGS beside the ledger; DEFAULTS when there is no such file."""
+        """The price and the limit, from SETTINGS beside the ledger; DEFAULTS (the owner's limit) when there is no
+        such file. ValueError or OSError when the file is damaged or unreadable."""
         try:
             value = json.loads((self.folder / SETTINGS).read_text())
         except FileNotFoundError:
@@ -371,11 +376,20 @@ class Ledger:
         """Today's and this month's totals, each with an estimated cost, and whether today's limit is reached.
 
         The cost is delivered seconds times the price. Passages the provider spoke but the check refused add
-        no seconds, so it reads low then; the `usage` numbers include them.
+        no seconds, so it reads low then; the `usage` numbers include them. Use whose save failed counts in
+        today's totals, as in `check_new`.
         """
         settings, today = self.settings(), self.today()
         with self.lock():
             days = self.load()
+        with self.memory:
+            if self.unsaved["sessions"]:
+                saved = days.get(today.isoformat(), {"sessions": 0, "seconds": 0, "usage": {}})
+                usage = dict(saved["usage"])
+                for name, count in self.unsaved["usage"].items():
+                    usage[name] = usage.get(name, 0) + count
+                days[today.isoformat()] = {"sessions": saved["sessions"] + self.unsaved["sessions"],
+                                           "seconds": saved["seconds"] + self.unsaved["seconds"], "usage": usage}
         price, limit = settings["price_per_minute_usd"], settings["spend_limit_usd"]
 
         def total(prefix):
@@ -389,7 +403,7 @@ class Ledger:
                     "usage": usage, "estimated_usd": round(seconds / 60 * price, 4)}
 
         month, day = total(today.strftime("%Y-%m-")), total(today.isoformat())
-        # #14837: a daily limit; above it `check_new` refuses new conversations. Unset (null) never reports reached.
+        # #14837: a daily limit; above it `check_new` refuses new conversations. An explicit null never reports reached.
         reached = limit is not None and day["estimated_usd"] >= limit
         return {"today": {"date": today.isoformat(), **day}, "month": {"month": today.strftime("%Y-%m"), **month},
                 "price_per_minute_usd": price, "spend_limit_usd": limit, "limit_usd": limit, "limit_reached": reached}

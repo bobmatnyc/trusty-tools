@@ -13,7 +13,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_ids import prefix  # noqa: E402
-from marin_usage import SETTINGS as MARIN_SETTINGS  # noqa: E402
+from marin_usage import OWNER_LIMIT_USD, SETTINGS as MARIN_SETTINGS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path.home() / "Library/Application Support/Trusty Mobile Gateway"
@@ -28,8 +28,8 @@ PYTHON = "/opt/homebrew/bin/python3"
 MODULES = ("access_log.py", "gateway.py", "marin_speech.py", "marin_usage.py", "mobile_gateway.py",
            "mobile_sessions.py", "okg_reads.py", "okg_switch.py", "phone_reads.py", "speech_pauses.py", "spoken_numbers.py",
            "upstream_peer.py")
-# #14837: owner limit 20 USD/day
-MARIN_LIMIT_USD = 20
+# #14837: owner limit 20 USD/day, from the one constant in marin_usage.py
+MARIN_LIMIT_USD = OWNER_LIMIT_USD
 
 
 def set_marin_limit(state):

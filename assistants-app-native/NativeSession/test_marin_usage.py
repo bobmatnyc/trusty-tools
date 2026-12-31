@@ -36,7 +36,7 @@ class Ledger(unittest.TestCase):
                   "usage": {"output_tokens": 12, "output_token_details.audio_tokens": 8}}
         self.assertEqual(report["today"], {"date": "2026-01-30", **totals})
         self.assertEqual(report["month"], {"month": "2026-01", **totals})
-        self.assertEqual((report["price_per_minute_usd"], report["spend_limit_usd"]), (0.024, None))
+        self.assertEqual((report["price_per_minute_usd"], report["spend_limit_usd"]), (0.024, 20))
         stored = json.loads((self.folder / marin_usage.LEDGER).read_text())
         self.assertEqual(stored["days"]["2026-01-30"]["sessions"], 2)
         self.assertEqual(list(self.folder.glob(".marin-usage-*")), [])  # the atomic write left no temp file
@@ -70,9 +70,10 @@ class Ledger(unittest.TestCase):
             self.ledger.record(1.0, {})
         self.assertEqual(path.read_text(), '{"days": []}')
 
-    def test_limit_unset_never_reports_reached(self):
+    def test_no_settings_file_means_the_owner_limit_and_null_means_none(self):
         self.ledger.record(600000.0, {})
-        self.assertFalse(self.ledger.report()["limit_reached"])
+        report = self.ledger.report()
+        self.assertEqual((report["limit_usd"], report["limit_reached"]), (20, True))
         self.settings(spend_limit_usd=None)
         report = self.ledger.report()
         self.assertEqual((report["spend_limit_usd"], report["limit_reached"]), (None, False))
@@ -161,7 +162,7 @@ class Route(test_mobile_gateway.GatewayHarness):
         totals = {"sessions": 1, "seconds": 30.0, "usage": {"output_tokens": 5}, "estimated_usd": 0.012}
         self.assertEqual(self.request("GET", path, headers=headers), (200, {
             "today": {"date": "2026-03-04", **totals}, "month": {"month": "2026-03", **totals},
-            "price_per_minute_usd": 0.024, "spend_limit_usd": None, "limit_usd": None, "limit_reached": False}))
+            "price_per_minute_usd": 0.024, "spend_limit_usd": 20, "limit_usd": 20, "limit_reached": False}))
         self.assertEqual(self.request("GET", path, headers=headers), (409, None))
         self.assertEqual(self.request("POST", path, headers=self.headers(session, path, "POST")), (404, None))
         (self.server.marin_usage.folder / marin_usage.LEDGER).write_text('{"version": 1, "days": {"x": 1}}')
@@ -233,8 +234,9 @@ class DailyLimit(test_mobile_gateway.GatewayHarness):
         self.assertLimited(self.speak("0" * 32), spent=0.24)  # an unknown id is a new start, checked
 
     def test_a_request_without_an_id_works_below_the_limit_and_gets_429_above_it(self):
+        self.limit(None)  # an explicit "no limit"
         self.ledger.record(600000.0, {})
-        self.assertAdmitted(self.speak())  # no limit set: as today
+        self.assertAdmitted(self.speak())
         self.limit(0.024)
         self.ledger.today = lambda: datetime.date(2026, 3, 5)  # a new local day starts at zero
         self.assertAdmitted(self.speak())
@@ -287,10 +289,45 @@ class DailyLimit(test_mobile_gateway.GatewayHarness):
             status, body = self.start()
             self.assertEqual((status, body["code"]), (503, "marin_usage_unavailable"))
             self.assertAdmitted(self.speak(conversation))
+            self.assertEqual(self.ledger.report()["today"]["seconds"], 90.0)  # the unsaved cost is shown
         self.assertAdmitted(self.speak())  # the store took the save again
         today = self.ledger.report()["today"]
         self.assertEqual((today["sessions"], today["seconds"], today["usage"]), (2, 90.0, {"output_tokens": 7}))
         self.assertEqual(self.start()[0], 200)
+
+    def test_a_missing_settings_file_means_20_usd_a_day(self):
+        """#14837: the owner's limit holds on a host where the installer wrote no settings."""
+        self.assertFalse((self.ledger.folder / marin_usage.SETTINGS).exists())
+        self.assertEqual(self.start()[0], 200)
+        self.ledger.record(50000.0, {})  # 50000 s at 0.024 USD a minute is 20 USD
+        self.assertLimited(self.start(), spent=20.0, limit=20)
+        self.assertLimited(self.speak(), spent=20.0, limit=20)
+
+    def test_a_damaged_settings_file_refuses_new_requests_only(self):
+        """Never "no limit": bad JSON, a wrong type, a negative value or an unreadable file is a 503 (#14837)."""
+        conversation = self.start()[1]["id"]
+        path = self.ledger.folder / marin_usage.SETTINGS
+        for content, mode in (("{", 0o600), ('{"spend_limit_usd": "20"}', 0o600), ("[20]", 0o600),
+                              ('{"spend_limit_usd": -1}', 0o600), ('{"spend_limit_usd": 20}', 0o000)):
+            with self.subTest(content=content, mode=oct(mode)):
+                path.write_text(content)
+                path.chmod(mode)
+                try:
+                    status, body = self.start()
+                    self.assertEqual((status, body["code"]), (503, "marin_usage_unavailable"))
+                    self.assertEqual(self.speak()[1]["code"], "marin_usage_unavailable")
+                    self.assertAdmitted(self.speak(conversation))
+                finally:
+                    path.chmod(0o600)
+
+    def test_an_explicit_setting_wins(self):
+        self.ledger.record(50000.0, {})
+        self.limit(None)
+        self.assertAdmitted(self.speak())
+        self.limit(100)
+        self.assertAdmitted(self.speak())
+        self.limit(1)
+        self.assertLimited(self.speak(), spent=20.0, limit=1)
 
     def test_prepare_is_not_a_conversation(self):
         self.limit(0.024)
