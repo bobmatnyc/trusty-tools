@@ -31,9 +31,13 @@ let package = Package(
         .target(name: "FileTranscript", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")]),
         // SpeechResampler.swift and TailDrain.swift are links to TrustyVoiceKit, where they are not public.
         .executableTarget(name: "TrustyVoiceMac", dependencies: ["VoiceMacCore", "SpeechEngines", "FileTranscript", "SoundScope", "ScriptGate",
-                                                           "ConversationTester", "MeetingTester"]),
+                                                           "ConversationTester", "GatewayLink", "MeetingTester"]),
         // The Beta section of Full: one target for each tester, with its view and its model.
         .target(name: "ConversationTester", dependencies: ["VoiceMacCore", .product(name: "TrustyVoiceKit", package: "TrustyVoiceKit")]),
+        // The assistant behind ConversationLink: this app as a paired device. Its links lead to the iPhone apps and Trusty
+        // Assistants; see README.md. TEST_KEYS replaces the Secure Enclave for the tests, so a debug build never pairs.
+        .target(name: "GatewayLink", dependencies: ["ConversationTester", .product(name: "TrustyVoiceKit", package: "TrustyVoiceKit")],
+                swiftSettings: [.define("PAIRED_DEVICE"), .define("TEST_KEYS", .when(configuration: .debug))]),
         // The remembered voices: the rules, and the sealed file with its key.
         .target(name: "NamedVoices"),
         .target(name: "MeetingTester", dependencies: [
@@ -54,6 +58,10 @@ let package = Package(
         .executableTarget(name: "gate-probe", dependencies: ["ScriptGate"], path: "Sources/GateProbe"),
         .testTarget(name: "ConversationTesterTests", dependencies: [
             "ConversationTester", "VoiceMacCore", .product(name: "TrustyVoiceKit", package: "TrustyVoiceKit")
+        ]),
+        // FakeMac.swift is a link to the tests of the iPhone app.
+        .testTarget(name: "GatewayLinkTests", dependencies: [
+            "GatewayLink", "ConversationTester", .product(name: "TrustyVoiceKit", package: "TrustyVoiceKit")
         ]),
         .testTarget(name: "MeetingTesterTests", dependencies: [
             "MeetingTester", "VoiceMacCore", "FileTranscript", "NamedVoices",

@@ -26,6 +26,7 @@ scripts/remote-speaker-test.sh <tar> <sha256>   # there too, optional: speaker l
 | `Resources` | The icon and the menu mark, made by `scripts/make-icon.sh` |
 | `Sources/SoundScope`, `Sources/ScopePreview` | The round and the wide picture of the sound; a tool that draws them into files, not in the app |
 | `Sources/ConversationTester`, `Sources/MeetingTester` | The two testers of the Beta section |
+| `Sources/GatewayLink` | The assistant and Marin over the phone gateway: pairing, session, turns and sound |
 | `Sources/NamedVoices` | Remembered voices: the rules, and the sealed file with its key |
 | `Sources/TrustyVoiceMac` | The real shortcut, focus, clipboard, microphone, transcriber and pane |
 
@@ -142,6 +143,24 @@ interruption, the echo check and the choice of the voice are TrustyVoiceKit's, a
 - `MicrophoneDesk` gives the microphone to a dictation or to one tester. The dictation shortcut ends a conversation and starts
   nothing; the next press dictates. Closing or leaving Full, sleep and a locked screen end it too.
 - Recognition is Apple's, on this Mac only. The texts are in memory until the next Start.
+
+## The way to the assistant
+
+`GatewayLink` makes this app a paired device of the phone gateway, as the iPhone app is. The conversation knows only the
+protocol `ConversationLink`; `PairedGateway` is the real one.
+
+- Nine files are links: six of `TrustyVoice/Sources/Assistant`, `MobilePairing.swift`, `RequestSigning.swift` and
+  `SignInWindow.swift`. A change there changes the other apps too. `StandIns.swift` has what differs on a Mac.
+- The key is made in the Secure Enclave and works only with the fingerprints that this Mac has at that time. There is no way
+  with a password. The Keychain item is `io.trusty.voice.mac.mobile-pairing`; Trusty Assistants and the iPhone app have others.
+- A turn is posted once at most. If the connection fails during the post, the app says "Not confirmed" and never sends it again.
+- Every turn is marked as spoken, so the assistant takes no approval from it (#14811). `requireSpokenTurns` asks before a start
+  whether the assistant knows the mark; anything but a clear yes starts nothing. A turn whose receipt does not repeat the mark or the chat is
+  cancelled and gets no stream. A short "yes" is still not sent at all.
+- `MarinConversations` asks the gateway before a conversation with Marin starts, and ends it there. Above the daily limit the
+  gateway refuses a new one; a running one finishes. The amounts and the reset time are the gateway's own (#14837).
+- No key for OpenAI and no owner token is in this app. It writes nothing about the link, the session or the texts into a log.
+- `TEST_KEYS` is set in a debug build only. There a key in memory stands for the Secure Enclave, and `PairedGateway()` refuses to pair.
 
 ## Icon
 

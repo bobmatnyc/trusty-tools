@@ -30,7 +30,8 @@ if [ $# -eq 5 ]; then
 fi
 cd "$(dirname "$0")/.."
 if [ -n "$ready" ]; then
-  parts=(. ../TrustyVoiceParakeet ../TrustyVoiceKit ../TrustyVoice/Sources ../TrustyVoice/Licenses ../TrustyVoice/scripts ../TrustyVoice/SpeakerModels.sha256)
+  parts=(. ../TrustyVoiceParakeet ../TrustyVoiceKit ../TrustyVoice/Sources ../TrustyVoice/Licenses ../TrustyVoice/scripts ../TrustyVoice/SpeakerModels.sha256
+    ../iPhone/Views/MobilePairing.swift ../Sources/TrustyDesktop/RequestSigning.swift ../Sources/TrustyDesktop/SignInWindow.swift)
   git diff --quiet "$commit" -- "${parts[@]}" || fail "the files here are not those of the commit $commit."
   [ -z "$(git ls-files --others --exclude-standard -- "${parts[@]}")" ] || fail "there are files here that are not in the commit."
 fi
