@@ -260,4 +260,49 @@ mod tests {
             ]
         );
     }
+
+    /// Why (#11795): a tm session declares no trusty-review server, but
+    /// `ensure` added one whenever the binary was on the host, and replaced a
+    /// hand-edited entry with the standard one.
+    /// What: (a) with every binary present, an empty folder gets exactly the
+    /// memory, mpm and search keys; (b) a file holding the three current
+    /// entries plus an edited review entry is byte-for-byte unchanged.
+    /// Test: This is the test.
+    #[test]
+    fn ensure_never_declares_trusty_review_11795() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let outcomes = patch_all_in_with(dir.path(), |_| true);
+        assert!(outcomes.iter().all(|o| o.ok), "{outcomes:?}");
+        let text = std::fs::read_to_string(dir.path().join(MCP_FILE)).expect("read");
+        let v: serde_json::Value = serde_json::from_str(&text).expect("json");
+        let mut keys: Vec<&str> = v["mcpServers"]
+            .as_object()
+            .expect("mcpServers")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["trusty-memory", "trusty-mpm", "trusty-search"]);
+
+        let seeded = tempfile::tempdir().expect("tempdir");
+        let path = seeded.path().join(MCP_FILE);
+        let edited = serde_json::json!({
+            "command": "/opt/review/bin/trusty-review",
+            "args": ["serve", "--stdio", "--verbose"],
+            "env": { "REVIEW_MODE": "strict" }
+        });
+        let before = serde_json::to_string_pretty(&serde_json::json!({
+            "mcpServers": {
+                "trusty-search": mcp_server_entry("trusty-search", &["serve"]),
+                "trusty-memory": mcp_server_entry("trusty-memory", &["serve", "--stdio"]),
+                "trusty-review": edited,
+                "trusty-mpm": mcp_server_entry("tm", &["serve", "--stdio"]),
+            }
+        }))
+        .expect("serialize");
+        std::fs::write(&path, &before).expect("seed");
+        let outcomes = patch_all_in_with(seeded.path(), |_| true);
+        assert!(outcomes.iter().all(|o| o.ok), "{outcomes:?}");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), before);
+    }
 }
