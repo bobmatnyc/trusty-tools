@@ -94,9 +94,9 @@ fn a_sample_sends_one_byte_below_the_cpu_count() -> io::Result<()> {
     let got = accept_bytes(&listener)?;
     assert_eq!(got.len(), 1, "{got:?}");
     // SAFETY: sysconf reads a constant; it has no pointer arguments.
-    let cpus = i64::from(unsafe { libc::sysconf(libc::_SC_NPROCESSORS_CONF) });
+    let cpus = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_CONF) };
     assert!(cpus > 0, "sysconf: {cpus}");
-    assert!(i64::from(got[0]) < cpus, "cpu {} of {cpus}", got[0]);
+    assert!(libc::c_long::from(got[0]) < cpus, "cpu {} of {cpus}", got[0]);
     assert!(sender.is_connected());
     Ok(())
 }
