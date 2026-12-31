@@ -1433,3 +1433,25 @@ the live Rust poller; `tests/runtime_selftest_checks.rs` covers those.
 ```sh
 python3 -B tests/fixtures/replay/gen_runtime_selftest.py $FROZEN/scripts trusty-architect-replay
 ```
+
+## Dashboard re-freeze at architect `bf50404ff8`
+
+The dashboard sets were re-recorded from one Architect commit, `bf50404ff8`,
+exported with `git archive` to a temp directory: `architect_mcp`,
+`dashboard-db`, `dashboard_add`, `dashboard_attach`, `dashboard_derive`,
+`dashboard_ids`, `dashboard_jsonl`, `dashboard_qual`, `dashboard_schema`,
+`dashboard_store`, `dashboard_updates`, `ids36`, `owner_answers`,
+`pending-answers`, `questions_rc` (each recording re-run through `record`
+with its own recorded argv, stdin, env, files, fake stubs and clock, and the
+program its section names), `dashboard_feed` and `board_feed`
+(`gen_feeds.py`), and `../dashboard-db/frozen-schemas.json` (that commit's
+`schemas/dashboard`). This replaces the commits named in the sections above
+for the recordings that replay the same at that commit. The 33 recordings
+whose output changed there (in `architect_mcp`, `dashboard-db`,
+`dashboard_derive`, `dashboard_store`, `owner_answers` and
+`dashboard_updates`) keep their earlier recordings and commits, each named in
+its own `sources.json` row, as does `dashboard-db/help-top.json` (the help
+at `bf50404ff8` names a private brief path). The owner-answer text in
+`dashboard_updates` comes from `dashboard_updates/driver.py`: before the run
+it replaces the owner name in `item_entries` with `$REPLAY_OWNER_NAME`
+(default `Owner`).
