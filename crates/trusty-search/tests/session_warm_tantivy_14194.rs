@@ -60,6 +60,32 @@ async fn poll(
     }
 }
 
+/// Wait until the forced reindex of `id` has committed.
+///
+/// Why (#14194): until then the word files follow the empty staging corpus, so
+/// a stop saves files that the restarted daemon must rebuild.
+/// What: an accepted reindex reads `indexing` from its answer until its task
+/// ends, which is after the staging corpus is renamed over the live one;
+/// `ready` then means it committed. Panics after `BOUND`.
+async fn wait_for_commit(client: &DaemonClient, id: &str) {
+    let give_up = Instant::now() + BOUND;
+    loop {
+        let answer = client
+            .call("search.index.status", json!({ "index_id": id }))
+            .await;
+        let last = match answer {
+            Ok(s) if s["status"] == "ready" => return,
+            Ok(s) => format!("status {}", s["status"]),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            Instant::now() < give_up,
+            "the forced reindex of {id} did not commit within {BOUND:?}: {last}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// Both indexes are registered and neither is loaded: the daemon lists a loaded
 /// index in `indexes` and a cold one in `parked`.
 fn parks_both(answer: &Value) -> bool {
@@ -108,6 +134,8 @@ async fn serve_warms_only_its_own_index_with_both_switches_on() {
         let reindex = json!({ "index_id": id, "body": { "force": true } });
         // A create may already be indexing; ask again until this one starts.
         poll(&client, "search.index.reindex", reindex, |_| true).await;
+        // #14194: a stop before the commit leaves word files for staging.
+        wait_for_commit(&client, id).await;
         let query = json!({ "index_id": id, "body": { "text": WORD } });
         poll(&client, "search.query", query, |a| {
             a["results"].as_array().is_some_and(|r| !r.is_empty())
