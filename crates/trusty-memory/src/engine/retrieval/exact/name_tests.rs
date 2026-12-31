@@ -207,15 +207,21 @@ async fn with_the_switch_off_recall_is_unchanged() {
     assert!(plain.iter().all(|r| r.drawer.id != holder));
     assert_eq!(plain.iter().map(row).collect::<Vec<_>>(), want);
     assert_eq!(want_matches.len(), 10, "ten matches: {want:?}");
+    assert_eq!(want_context.len(), 1, "one identity row: {want:?}");
     assert_eq!(asked, want_matches);
     assert_eq!(asked_context, want_context);
 
     let lane = retrieve_l3(handle, embedder, "#5290", None, 10).await;
     let mut want = merge_lane(handle, &RecallScope::All, lane.expect("l3"));
     keep_matches(&mut want, 10);
-    let deep = recall_deep(handle, embedder, "#5290", 10).await;
+    let deep = recall_deep(handle, embedder, "#5290", 10)
+        .await
+        .expect("deep");
+    assert_eq!(deep.len(), 11, "ten matches and the identity row");
+    let deep_matches = deep.iter().filter(|r| r.layer >= FIRST_MATCH_LAYER).count();
+    assert_eq!(deep_matches, 10, "ten matches");
     assert_eq!(
-        deep.expect("deep").iter().map(row).collect::<Vec<_>>(),
+        deep.iter().map(row).collect::<Vec<_>>(),
         want.iter().map(row).collect::<Vec<_>>()
     );
 

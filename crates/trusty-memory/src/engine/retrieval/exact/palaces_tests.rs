@@ -47,6 +47,7 @@ async fn a_drawer_in_two_palaces_is_counted_and_shown_once() {
     let ids: Vec<_> = got.hits.iter().map(|(_, h)| h.result.drawer.id).collect();
     // mm-T0r: `top_k` counts the matches; the identity row follows them once.
     let layers: Vec<u8> = got.hits.iter().map(|(_, h)| h.result.layer).collect();
+    assert_eq!(layers.len(), 11, "{layers:?}");
     assert_eq!(matches_in(&layers), 10, "{layers:?}");
     assert_eq!(identity_rows(&layers), 1, "{layers:?}");
     assert_eq!(ids.iter().filter(|i| **i == id).count(), 1);
@@ -142,6 +143,7 @@ async fn the_older_cross_palace_function_finds_the_holder() {
         let got = got.expect("recall").results;
         // mm-T0r: `top_k` counts the matches; the identity row appears once.
         let layers: Vec<u8> = got.iter().map(|r| r.result.layer).collect();
+        assert_eq!(layers.len(), 11, "on={on}: {layers:?}");
         assert_eq!(matches_in(&layers), 10, "on={on}: {layers:?}");
         assert_eq!(identity_rows(&layers), 1, "on={on}: {layers:?}");
         assert_eq!(got[0].result.drawer.id == holder, on);
