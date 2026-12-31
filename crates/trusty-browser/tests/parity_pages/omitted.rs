@@ -4,7 +4,7 @@ use super::*;
 
 const FOUND7: &str =
     r#"{"document":"d1","origin":"https://example.test","matches":[],"truncated":false}"#;
-const COUNTS: &str = r#"[{"kind":"closed_shadow","count":2},{"kind":"hidden_frame","count":1}]"#;
+const COUNTS: &str = r#"[{"kind":"closed_shadow","count":2},{"kind":"hidden_frame","count":1},{"kind":"offscreen_text","count":3}]"#;
 const MARKED: &str = r#","text_marker":"0123abcdef""#;
 
 /// An older extension's read passes without the field, a newer one's counts

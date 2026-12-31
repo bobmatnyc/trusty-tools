@@ -553,3 +553,69 @@ def test_a_control_that_skips_its_content_gives_no_text(show, tag, display):
 
 def test_a_form_with_a_field_named_host_keeps_its_text(show):
     assert "DIRECT" in read(show(f'<form>DIRECT{UNDRAWN}<input type="hidden" name="host"></form>'))["text"]
+
+
+# #14812: `content-visibility:auto` content far below the viewport is skipped; its three elements each hold a text.
+FAR = '<p style="height:9000px">TOP</p>'
+SECTION = '<div style="content-visibility:auto">OWN<p>KID</p><span>TAIL</span></div>'
+
+
+@pytest.mark.parametrize("body, count", [
+    (FAR + SECTION, 3), (FAR + shadow(SECTION), 3), (FAR + framed(SECTION), 3), (framed(FAR + SECTION), 3),
+    (FAR + shadow('<div style="content-visibility:auto"><slot></slot></div>', light="OWN<p>KID</p>"), 2),
+    (shadow('<div style="content-visibility:auto"><slot></slot></div>', light="OWN<p>KID</p>") + FAR, 0),
+    (FAR + SECTION.replace("</div>", UNDRAWN + "</div>"), 2), (FAR + shadow("OWN<p>KID</p>", attrs='style="content-visibility:auto"'), 1),
+    (FAR + '<button style="content-visibility:auto">OWN</button>', 1),
+    (SECTION + FAR, 0), (shadow(SECTION) + FAR, 0), (FAR + SECTION.replace("auto", "visible"), 0),
+    (FAR + SECTION.replace("auto", "auto;visibility:hidden"), 0), (FAR + SECTION.replace("auto", "auto;display:none"), 0),
+    (FAR + SECTION.replace("auto", "hidden"), 0), (FAR + SECTION.replace("<div", f"<div {S}"), 0),
+    (FAR + framed(SECTION, 'style="visibility:hidden"'), 0),
+    (FAR + '<div style="content-visibility:auto">' + framed("<p>KID</p>") + "</div>", 0),
+], ids=["document", "root", "far-frame", "in-frame", "slotted", "slotted-on-screen", "own-text-read", "host", "button", "on-screen",
+        "root-on-screen", "not-skipped", "invisible", "undisplayed", "hidden", "secret", "hidden-frame", "frame-read"])
+def test_text_skipped_off_screen_is_counted(show, body, count):
+    result = read(show(body))
+    counts = {entry["kind"]: entry["count"] for entry in result.get("text_omitted", [])}
+    assert "TOP" in result["text"] and counts.get("offscreen_text", 0) == count, result
+
+
+def test_a_scoped_read_counts_the_skipped_text_of_its_scope_only(show):
+    tab = show(FAR + SECTION + f'<div role="button" aria-label="SCOPE">HERE{SECTION}</div>')
+    ref = next(e["ref"] for e in read(tab)["elements"] if e["name"] == "SCOPE")
+    assert read(tab)["text_omitted"] == [{"kind": "offscreen_text", "count": 6}]
+    assert read(tab, scope_ref=ref)["text_omitted"] == [{"kind": "offscreen_text", "count": 3}]
+
+
+# #14812: <use> draws a definition elsewhere; a definition that no shown <use> draws gives no text.
+SYMBOL = '<svg width=9 height=9>{}<symbol id="s"><text y=9>WORD<tspan style="display:none">LEAK</tspan></text></symbol>{}</svg>'
+USE = '<svg width=90 height=30><use href="#{}" y=9 /></svg>'
+
+
+@pytest.mark.parametrize("wrap", [lambda s: s, shadow], ids=["document", "root"])
+@pytest.mark.parametrize("body, drawn", [
+    (SYMBOL.format("", "") + USE.format("s"), True), (SYMBOL.format("<defs>", "</defs>") + USE.format("s"), True),
+    (SYMBOL.format("", '<symbol id="outer"><use href="#s" /></symbol>') + USE.format("outer"), True),
+    (SYMBOL.format("", ""), False), (SYMBOL.format("", "") + USE.format("other"), False),
+    (SYMBOL.format("", '<symbol id="outer"><use href="#s" /></symbol>'), False),
+    (SYMBOL.format("", "") + '<div style="display:none">' + USE.format("s") + "</div>", False),
+    (SYMBOL.format("", "") + '<div style="visibility:hidden">' + USE.format("s") + "</div>", False),
+], ids=["used", "in-defs", "through-another", "unused", "other-used", "unused-user", "undisplayed-use", "invisible-use"])
+def test_a_symbol_gives_its_text_only_when_a_shown_use_draws_it(show, wrap, body, drawn):
+    text = read(show("<p>TOP</p>" + wrap(body)))["text"]
+    assert "TOP" in text and "LEAK" not in text and text.count("WORD") == drawn, text
+
+
+# #14812: a closed root's slot is known only through chrome.dom, which a bare page lacks, so the test supplies it.
+@pytest.mark.parametrize("root, light, shown", [
+    (f"<div {SKIPS}><slot></slot></div>", "WORD<b>WORD</b>" + UNDRAWN, False),
+    ("<details><summary>SUM</summary><slot></slot></details>", f"<span {CONTENTS}>WORD{UNDRAWN}</span>", False),
+    ("<p>x</p>", f"<span {CONTENTS}>WORD{UNDRAWN}</span>", False),
+    ("<p><slot></slot></p>", f"WORD<span {CONTENTS}>WORD{UNDRAWN}</span>", True),
+], ids=["skipped", "closed-details", "unslotted", "shown"])
+def test_light_text_that_a_closed_root_skips_is_withheld(show, root, light, shown):
+    tab = show(f'<p>TOP</p><div id="host">{light}</div>')
+    tab.evaluate("""html => { const host = document.getElementById("host"), root = host.attachShadow({mode:"closed"});
+      root.innerHTML = html;
+      globalThis.chrome = {dom:{openOrClosedShadowRoot:el => el === host ? root : null}}; }""", root)
+    text = read(tab)["text"]
+    assert "TOP" in text and text.count("WORD") == (2 if shown else 0), text

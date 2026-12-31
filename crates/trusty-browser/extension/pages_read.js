@@ -426,6 +426,27 @@ globalThis.TrustyPageRead = (() => {
       }
     }
     const styleOf = el => el.ownerDocument.defaultView.getComputedStyle(el);
+    // The shadow root of `el`; a closed one only where chrome.dom is, so never in a bare page.
+    function rootOf(el) {
+      if (el.shadowRoot) return el.shadowRoot;
+      try { return globalThis.chrome?.dom?.openOrClosedShadowRoot?.(el) ?? null; } catch { return null; }
+    }
+    // #14812: the slot that draws `node`, or null. assignedSlot is null for a slot in a closed root, so such a root's
+    // slots are asked for their nodes, once for each host.
+    const closedSlots = new Map();
+    function slotOf(node) {
+      const host = node.parentElement;
+      if (node.assignedSlot || !host || host.shadowRoot) return node.assignedSlot ?? null;
+      if (!closedSlots.has(host)) {
+        const root = rootOf(host);
+        closedSlots.set(host, root && new Map([...root.querySelectorAll("slot")]
+          .flatMap(slot => slot.assignedNodes().map(assigned => [assigned, slot]))));
+      }
+      return closedSlots.get(host)?.get(node) ?? null;
+    }
+    // The flat-tree parent of `node`; null for an unslotted child of a shadow host, which is never drawn.
+    const above = node => slotOf(node) ?? (node.parentElement ? rootOf(node.parentElement) ? null : node.parentElement :
+      node.getRootNode().host ?? null);
     // #14810: false when `el` is not rendered, where innerText answers the raw text of everything under it. An element
     // with display:contents has no box of its own, so its flat-tree parent answers; an unslotted one is never drawn.
     // `inside` asks for what stands directly in `el`: an element that skips its content is itself rendered (#14812).
@@ -435,9 +456,8 @@ globalThis.TrustyPageRead = (() => {
         node.ownerDocument.defaultView.getComputedStyle(node, "::details-content").contentVisibility !== "visible";
       while (node.ownerDocument?.defaultView && styleOf(node).display === "contents") {
         if (shut()) return false;
-        const parent = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host;
-        if (!parent) return true;
-        if (parent.shadowRoot && parent === node.parentElement && !node.assignedSlot) return false;
+        const parent = above(node);
+        if (!parent) return !node.parentElement;
         child = node;
         node = parent;
       }
@@ -448,8 +468,8 @@ globalThis.TrustyPageRead = (() => {
     }
     // #14810: false when a same-origin frame that holds `el` is not shown; the document inside cannot tell.
     function onPage(el) {
-      const above = node => node.ownerDocument?.defaultView?.frameElement;
-      for (let frame = above(el); frame; frame = above(frame)) if (!shown(frame) || !rendered(frame, true)) return false;
+      const holder = node => node.ownerDocument?.defaultView?.frameElement;
+      for (let frame = holder(el); frame; frame = holder(frame)) if (!shown(frame) || !rendered(frame, true)) return false;
       return true;
     }
     // #14810: true when a secret field holds `el`, through every shadow host and frame element above it:
@@ -464,6 +484,48 @@ globalThis.TrustyPageRead = (() => {
     // #14812: SVG containers whose content is a definition, never drawn in place; innerText returns their text.
     const UNDRAWN = ["defs","symbol","clipPath","mask","pattern","marker"];
     const undrawn = UNDRAWN.map(name => name + " text").join(",");
+    // #14812: the elements of `root` that a shown <use> draws, also through another one. <use> gives no text itself, so
+    // the text of such an element comes where it is defined, as innerText gives it.
+    const usedIn = new Map();
+    function usedElements(root) {
+      if (usedIn.has(root)) return usedIn.get(root);
+      const found = new Set(), draws = use => rendered(use) && styleOf(use).visibility === "visible";
+      const next = [...root.querySelectorAll("use")].filter(use => !use.closest(UNDRAWN.join()) && draws(use));
+      for (const use of next) {
+        const href = use.href?.baseVal ?? "", el = href.startsWith("#") ? root.getElementById(href.slice(1)) : null;
+        if (!el || found.has(el)) continue;
+        found.add(el);
+        for (const inner of el.querySelectorAll("use")) if (draws(inner)) next.push(inner);
+      }
+      usedIn.set(root, found);
+      return found;
+    }
+    // The text of what is drawn of `node`, an SVG definition or an element in one.
+    function usedText(node, whole) {
+      const found = usedElements(node.getRootNode());
+      if (!found.size) return "";
+      return found.has(node) ? rendered(node) ? shownText(node, whole) : "" : [...node.children].map(el => usedText(el, whole)).join("");
+    }
+    // #14812: true when `el` is shown and holds text of its own that no read returned, because an off-screen
+    // content-visibility:auto skips it. Asks only for the state; the text is neither read nor laid out for this.
+    const returned = new WeakSet();
+    function offscreen(el) {
+      const text = [...el.childNodes].find(node => node.nodeType === 3 && /\S/.test(node.data) && !returned.has(node));
+      if (!text || ["textarea","canvas","iframe","object","audio","video"].includes(el.localName)) return false;
+      const slot = slotOf(text);
+      if (!slot && rootOf(el)) return false;
+      let box = slot ?? el;
+      while (box && styleOf(box).display === "contents") box = above(box);
+      if (!box) return false;
+      if (box.checkVisibility?.({contentVisibilityAuto:true}) !== false) {
+        // An element that skips its content is itself visible; then innerText leaves out what stands directly in it.
+        if (styleOf(box).contentVisibility !== "auto" || el.innerText === undefined) return false;
+        const plain = string => string.replace(/\s+/g, "").toLowerCase();
+        if (slot ? plain(el.innerText).includes(plain(text.data)) : el.innerText.trim()) return false;
+      }
+      return styleOf(slot ?? el).visibility === "visible" && rendered(slot ?? el, true, text) &&
+        !el.closest(UNDRAWN.join()) && !guarded(el) && onPage(el);
+    }
     // The text `node` draws: its innerText, or drawnText where innerText is missing (an SVG) or holds undrawn text.
     // A secret field gives none unless `whole`: its drawn text is neither its innerText nor its textContent (#14812).
     const shownText = (node, whole = false) => !whole && secret(node) ? "" :
@@ -472,7 +534,7 @@ globalThis.TrustyPageRead = (() => {
     // removes what repeats a secret of any root, from the whole text of this one. `box` is the element that draws
     // `parent`: a shadow root's host, else `parent` itself.
     function drawnText(parent, whole = false, box = parent) {
-      const css = styleOf(box), draws = node => whole || rendered(node.assignedSlot ?? box, true, node);
+      const css = styleOf(box), draws = node => whole || rendered(slotOf(node) ?? box, true, node);
       // #14812: `last` is the end of `out`, since looking into a growing string costs its whole length each time. `gap`:
       // white space without a box followed, as where a line wraps; it still parts the words beside it.
       let out = "", last = "", gap = false;
@@ -482,16 +544,23 @@ globalThis.TrustyPageRead = (() => {
         if (node.nodeType === 3) {
           const range = node.ownerDocument.createRange();
           range.selectNodeContents(node);
-          if ((node.assignedSlot ? styleOf(node.assignedSlot) : css).visibility !== "visible") continue;
+          const slot = slotOf(node);
+          if ((slot ? styleOf(slot) : css).visibility !== "visible") continue;
           if (!range.getClientRects().length) {
-            if (/\S/.test(last) && !/\S/.test(node.data) && (node.assignedSlot || !parent.shadowRoot) && draws(node)) gap = true;
+            if (/\S/.test(last) && !/\S/.test(node.data) && (slot || parent.nodeType === 11 || !rootOf(parent)) && draws(node)) gap = true;
             continue;
           }
           if (!draws(node)) continue;
+          if (!whole) returned.add(node);
           if (/^(pre|break)/.test(css.whiteSpace)) put(node.data); else inline(node.data.replace(/\s+/g, " "));
           continue;
         }
-        if (node.nodeType !== 1 || ["style","script","template","noscript",...UNDRAWN].includes(node.localName)) continue;
+        if (node.nodeType !== 1 || ["style","script","template","noscript"].includes(node.localName)) continue;
+        if (UNDRAWN.includes(node.localName)) {
+          const text = usedText(node, whole);
+          if (text) inline(text);
+          continue;
+        }
         if (node.localName === "br") { put("\n"); continue; }
         const text = rendered(node) ? shownText(node, whole) : "";
         if (!text) continue;
@@ -506,12 +575,14 @@ globalThis.TrustyPageRead = (() => {
     //   counting these parts, `mark` the worker's random value, which the page cannot learn (#14812). Slotted text belongs to its host's document only. Undrawn text and secret fields are left out in
     //   every root. `omitted` counts what was not collected: `closed_shadow` roots (known only where chrome.dom is, so
     //   never in a bare page), `hidden_frame` and `unreadable_frame`, a shown frame or object not entered; pages.js
-    //   replaces that last count when it read child frames too. A scoped read reads no cross-origin frame, so it
+    //   replaces that last count when it read child frames too; `offscreen_text`, one for each element that
+    //   offscreen() names. A scoped read reads no cross-origin frame, so it
     //   counts the hidden ones as well. Stops collecting past `max` characters.
     // Test: tests/extension/test_read_text_roots.py `test_each_entered_root_gives_its_text_once_after_a_marker`,
-    //   `test_every_secret_stays_withheld_in_each_root`, `test_text_not_collected_is_counted_without_a_cut`.
+    //   `test_every_secret_stays_withheld_in_each_root`, `test_text_not_collected_is_counted_without_a_cut`,
+    //   `test_text_skipped_off_screen_is_counted`.
     function pageText(scope, max) {
-      const counts = {closed_shadow:0, hidden_frame:0, unreadable_frame:0};
+      const counts = {closed_shadow:0, hidden_frame:0, offscreen_text:0, unreadable_frame:0};
       const main = scope ?? document.body;
       let text = main && rendered(main) && onPage(main) && !(scope && guarded(scope)) ?
         withheld(shownText(main) ?? "") : "", parts = 0;
@@ -533,8 +604,7 @@ globalThis.TrustyPageRead = (() => {
         unentered(el) {
           if (el.localName === "object") { if (el.contentWindow && shown(el)) counts.unreadable_frame++; return; }
           if (el === globalThis.trustyOverlay?.host) return; // #12983: our own marks are not the page's.
-          let root = null;
-          try { root = globalThis.chrome?.dom?.openOrClosedShadowRoot?.(el); } catch { root = null; }
+          const root = rootOf(el);
           if (root?.hasChildNodes() && styleOf(el).visibility === "visible" && rendered(el)) counts.closed_shadow++;
         },
         skipped(inner, visible) {
@@ -542,7 +612,7 @@ globalThis.TrustyPageRead = (() => {
           else if (inner ? inner.body?.hasChildNodes() : scope) counts.hidden_frame++;
         },
       };
-      for (const el of walk(scope ?? document, seen)) void el;
+      for (const el of walk(scope ?? document, seen)) if (offscreen(el)) counts.offscreen_text++;
       const omitted = Object.entries(counts).filter(([, count]) => count > 0).map(([kind, count]) => ({kind, count}));
       return {text, omitted};
     }

@@ -94,13 +94,14 @@ pub const OMITTED: Shape = &[("kind", &[Ty::Str]), ("count", &[Ty::Int])];
 pub const OMITTED_KINDS: &[&str] = &[
     "closed_shadow",
     "hidden_frame",
+    "offscreen_text",
     "unplaced_frame",
     "unreadable_frame",
 ];
 /// The length of a `text_marker`, in lowercase hex digits (#14812).
 pub const MARKER_LEN: usize = 10;
 
-/// One to four entries, each exactly [`OMITTED`] with a kind of
+/// One entry or more, each exactly [`OMITTED`] with a kind of
 /// [`OMITTED_KINDS`] named once and a count above 0 (#14810).
 fn omitted_ok(list: &Json) -> Result<bool, Refusal> {
     let mut kinds: Vec<&str> = Vec::new();
@@ -354,7 +355,7 @@ mod tests {
     fn a_read_may_count_omitted_text_and_nothing_else() {
         let old = parse(&format!("{{{READ}}}"));
         assert_eq!(text_fields(&old, true), Ok((old.clone(), Vec::new())));
-        let list = r#"[{"kind":"closed_shadow","count":2},{"kind":"unreadable_frame","count":1}]"#;
+        let list = r#"[{"kind":"closed_shadow","count":2},{"kind":"offscreen_text","count":1}]"#;
         let new = parse(&format!(r#"{{{READ},"text_omitted":{list}}}"#));
         let fields = vec![("text_omitted".to_string(), parse(list))];
         assert_eq!(text_fields(&new, true), Ok((old, fields)));

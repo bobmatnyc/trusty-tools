@@ -12,8 +12,8 @@ import {plain} from "./fixture.mjs";
 const files = ["pages_read.js", "cancel.js", "emulation.js", "pages_frames.js", "timing.js", "pages.js"];
 const sources = await Promise.all(files.map(f => readFile(new URL("../../extension/" + f, import.meta.url), "utf8")));
 const TOP = "https://a.test", CHILD = "https://b.test", GONE = "https://c.test", MAIL = "qa@example.org";
-const omitted = (closed_shadow, hidden_frame, unreadable_frame, unplaced_frame = 0) => Object.entries({closed_shadow,
-  hidden_frame, unplaced_frame, unreadable_frame}).filter(([, count]) => count).map(([kind, count]) => ({kind, count}));
+const omitted = (closed_shadow, hidden_frame, unreadable_frame, unplaced_frame = 0, offscreen_text = 0) => Object.entries({
+  closed_shadow, hidden_frame, offscreen_text, unplaced_frame, unreadable_frame}).filter(([, count]) => count).map(([kind, count]) => ({kind, count}));
 
 // The pageFrames record of one frame element: at `place`, with `more` fields.
 const at = (place, more = {}) => ({place, boxed:true, shown:true, origin:CHILD, unread:true, ...more});
@@ -57,14 +57,14 @@ test("a reply that left nothing out has no text_omitted field", async () => {
 test("the counts of every document read are summed, and a frame that was read is not counted", async () => {
   const frames = {place:"", frames:[at("0"), at("1", {origin:GONE}), at("2", {origin:null})]};
   const w = worker([
-    {id:0, origin:TOP, text:"TOP", frames, text_omitted:omitted(1, 1, 3)},
-    {id:5, origin:CHILD, text:"CHILD", frames:{place:"0", frames:[]}, text_omitted:omitted(2, 0, 0)},
+    {id:0, origin:TOP, text:"TOP", frames, text_omitted:omitted(1, 1, 3, 0, 4)},
+    {id:5, origin:CHILD, text:"CHILD", frames:{place:"0", frames:[]}, text_omitted:omitted(2, 0, 0, 0, 1)},
   ]);
   const r = await w.read();
   assert.match(r.text_marker, /^[0-9a-f]{10}$/);
   assert.deepEqual([...w.marks], [r.text_marker]);
   assert.equal(r.text, `TOP\n\n${r.text_marker} [frame 5]\nCHILD`);
-  assert.deepEqual(r.text_omitted, omitted(3, 1, 2));
+  assert.deepEqual(r.text_omitted, omitted(3, 1, 2, 0, 5));
   assert.equal(r.truncated, false);
   const bare = await w.read({include_text:false});
   assert.equal("text_omitted" in bare || "text_marker" in bare, false);

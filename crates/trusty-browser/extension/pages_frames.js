@@ -135,7 +135,7 @@ globalThis.TrustyFrameActs = (() => {
   // The `text_omitted` field of a read, summed by kind from the lists of its documents, or no field when all is zero.
   // `unread`, when given, replaces their unreadable_frame counts (#14810).
   function tally(lists, unread = null) {
-    const text_omitted = ["closed_shadow", "hidden_frame", "unplaced_frame", "unreadable_frame"].map(kind => ({kind,
+    const text_omitted = ["closed_shadow", "hidden_frame", "offscreen_text", "unplaced_frame", "unreadable_frame"].map(kind => ({kind,
       count:kind === "unreadable_frame" && unread !== null ? unread :
         lists.flatMap(list => list ?? []).reduce((sum, e) => e.kind === kind ? sum + e.count : sum, 0)}))
       .filter(e => e.count > 0);
