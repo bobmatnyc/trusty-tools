@@ -48,6 +48,15 @@ import Testing
         }
     }
 
+    /// The app itself cannot be drawn here, so this reads its source. The whole line with its indent counts: as a comment, or inside an
+    /// `if` of the face, it is another line.
+    @Test func miniShowsTheVersionInEachState() throws {
+        let package = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: package.appending(path: "Sources/TrustyVoiceMac/MiniView.swift"), encoding: .utf8)
+        let lines = source.components(separatedBy: "\n")
+        #expect(lines.filter { $0 == "            VersionMark(.running).at(FaceLayout.version)" }.count == 1)
+    }
+
     @Test func aLongNumberHasRoom() throws {
         let short = try #require(AppVersion(number: "0.10", build: "118").short)
         let font = NSFont.monospacedDigitSystemFont(ofSize: FaceLayout.versionSize, weight: .semibold)

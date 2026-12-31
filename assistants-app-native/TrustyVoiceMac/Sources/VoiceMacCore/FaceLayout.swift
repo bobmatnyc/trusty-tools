@@ -19,7 +19,8 @@ public enum FaceLayout {
     public static let heldRadius: CGFloat = 142
     public static let heldEnd: CGFloat = -2
     public static let main = CGRect(x: -30, y: 16, width: 60, height: 60)
-    /// The running version, between the edge of the folded face and the large button. No state draws there, so it is never hidden.
+    /// The running version, between the edge of the folded face and the large button. It is never hidden: only the dark
+    /// line of the ready cue reaches in here, down to 5, and it lies behind the plate.
     public static let version = CGRect(x: -34, y: 3, width: 68, height: 12)
     public static let versionSize: CGFloat = 10, versionPadding: CGFloat = 5
     /// The caret that says "Ready to dictate" on the folded face, right of the large button.
