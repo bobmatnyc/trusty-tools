@@ -44,7 +44,7 @@
 #   at the point a version is actually tagged or published, when the ambiguity
 #   is gone.
 #
-# WHOSE FRAGMENT (#14694). Only a fragment on the PR's OWN head counts as
+# WHOSE FRAGMENT (#14694). Only a fragment on the PR's OWN head can count as
 #   forgotten. A pull_request run (the runner sets GITHUB_REF=refs/pull/N/merge)
 #   checks out GitHub's merge of base and head, which also holds what the base
 #   gained after the branch was cut; there the PR's head is the second parent.
@@ -52,6 +52,21 @@
 #   branch looks the same. Everywhere else the working tree is judged whole,
 #   uncommitted fragments included: locally HEAD is the PR's head, and on a
 #   merge_group run it is the queue's merge commit, so base fragments count too.
+#
+# MERGED-IN FRAGMENTS (#14694). A release branch that merges the base takes the
+#   base's newer fragments onto its own head. Such a fragment is not forgotten
+#   when BOTH hold: the base's tip has it with the same content, and it appears
+#   nowhere in the history of the commit that wrote the section, that commit's
+#   own tree included. "Nowhere in the history" also catches a fragment that was
+#   deleted before the section was written and added again after it.
+#   The section's commit must be clear: exactly one commit on the first-parent
+#   line from the base to the PR's head changes the version headings from this
+#   section down, and it is not a merge. A section that was reworded in its
+#   heading, moved, removed and added again, or brought in by a merge, and a
+#   CHANGELOG.md with uncommitted changes, make it unclear; then every fragment
+#   counts. A later edit of the section's text does not.
+#   On a merge_group run nothing is excused: the queue's commit has the base in
+#   its history, or brings the section in by a merge.
 #
 # Usage:
 #   bash scripts/check-pr-changelog-assembled.sh                  # base: origin/main
@@ -65,7 +80,8 @@
 # Test: scripts/check-pr-changelog-assembled-selftest.sh builds synthetic
 #   repos with a real assemble commit (clean) and a hand-authored section that
 #   left a fragment behind (stranded), and asserts both outcomes. Real merge
-#   commits cover base-only, own and merged-in fragments, in CI and locally.
+#   commits cover base-only, own and merged-in fragments, in CI and locally, and
+#   each way the section's commit can be unclear.
 #
 # Portability: POSIX tools only, bash 3.2 (macOS) and bash 5 (Linux CI).
 
@@ -123,6 +139,85 @@ case "${GITHUB_REF:-}" in
     ;;
 esac
 
+# headings_from <rev> <changelog> <version> — the version headings from this
+# section to the end of the file. They change when the section is written,
+# removed, moved, or reworded in its heading. Fails when git cannot read it.
+headings_from() {
+  local text
+  text="$(git show "$1:$2")" || return 1
+  printf '%s\n' "$text" | awk -v "h=## [$3]" 'index($0, h) == 1 { on = 1 } on && /^## \[/'
+}
+
+# find_section <changelog> <version> — sets SECTION to the commit that wrote the
+# section, or UNCLEAR to the reason why there is no single such commit (#14694).
+find_section() {
+  local tip="${PR_HEAD:-HEAD}" commits c now before parents
+  SECTION="" UNCLEAR=""
+  if [[ -z "$PR_HEAD" ]] && ! git diff --quiet HEAD -- "$1"; then
+    UNCLEAR="CHANGELOG.md has uncommitted changes, or git cannot compare it with HEAD"
+    return
+  fi
+  # No path here: with one, git leaves out a merge whose first parent is on the
+  # base and whose file matches the merged side.
+  commits="$(git rev-list --first-parent "${BASE}..${tip}" --)" || {
+    UNCLEAR="git cannot list the commits of the branch"
+    return
+  }
+  while IFS= read -r c; do
+    [[ -z "$c" ]] && continue
+    if ! now="$(headings_from "$c" "$1" "$2")" || ! before="$(headings_from "${c}^1" "$1" "$2")"; then
+      UNCLEAR="cannot read CHANGELOG.md at ${c} and at its parent"
+      return
+    fi
+    [[ "$now" == "$before" ]] && continue
+    if [[ -n "$SECTION" ]]; then
+      UNCLEAR="more than one commit wrote, moved or reworded the section: ${c} and ${SECTION}"
+      return
+    fi
+    SECTION="$c"
+  done <<<"$commits"
+  if [[ -z "$SECTION" ]]; then
+    UNCLEAR="no commit on the branch wrote the section"
+    return
+  fi
+  parents="$(git rev-list --parents -n 1 "$SECTION")" || {
+    UNCLEAR="git cannot read the parents of ${SECTION}"
+    return
+  }
+  [[ "$parents" != *" "*" "* ]] || UNCLEAR="the section arrived through the merge commit ${SECTION}"
+}
+
+# blob_id <rev> <path> — the file's blob id at <rev>, empty when it is not there;
+# with an empty <rev>, the id of the file in the working tree.
+blob_id() {
+  local entry id
+  if [[ -z "$1" ]]; then
+    git hash-object -- "$2"
+    return
+  fi
+  entry="$(git ls-tree "$1" -- "$2")" || return 1
+  read -r _ _ id _ <<<"$entry"
+  printf '%s' "$id"
+}
+
+# why_counted <fragment> — sets WHY to the reason the fragment counts as
+# forgotten, or to nothing when it only came in from the base (#14694).
+why_counted() {
+  local base_id own_id seen
+  base_id="$(blob_id "$BASE" "$1")" || die "cannot read ${1} on '${BASE}'."
+  own_id="$(blob_id "$PR_HEAD" "$1")" || die "cannot read ${1} on the PR's own head."
+  WHY=""
+  if [[ -z "$base_id" || "$base_id" != "$own_id" ]]; then
+    WHY="not on '${BASE}' with this content"
+  elif [[ -n "$UNCLEAR" ]]; then
+    WHY="the section's commit is unclear: ${UNCLEAR}"
+  else
+    seen="$(git --literal-pathspecs rev-list --full-history -n 1 "$SECTION" -- "$1")" ||
+      die "cannot read the history of ${1} up to ${SECTION}."
+    [[ -z "$seen" ]] || WHY="already there when, or before, ${SECTION} wrote the section"
+  fi
+}
+
 CHANGED="$(git diff --name-only --no-renames "${MERGE_BASE}" HEAD -- 'crates/*/CHANGELOG.md')" ||
   die "git diff ${MERGE_BASE} HEAD failed."
 
@@ -178,20 +273,40 @@ while IFS= read -r path; do
     out=""
     rc=0
     out="$(bash "${REPO_ROOT}/scripts/check-changelog-assembled.sh" "${crate}" "${version}" 2>&1)" || rc=$?
-    # #14694: on a merge commit, keep only what the PR's own head holds.
-    if [[ "$rc" -eq 1 && -n "$PR_HEAD" && "$out" == *STRANDED-FRAGMENTS* && "$out" != *"FAIL: NO-SECTION"* ]]; then
-      tree="$(git ls-tree --name-only "$PR_HEAD" -- "crates/${crate}/changelog.d/")" ||
-        die "git ls-tree failed on the PR's own head ${PR_HEAD}."
-      # `"?`: git quotes a name with special characters. Only grep's exit 1
-      # means "no match"; any other failure must not read as "holds none".
-      own="$(printf '%s\n' "$tree" | { grep -E '\.md"?$' || [[ $? -eq 1 ]]; } | { grep -vE '/README\.md$' || [[ $? -eq 1 ]]; })" ||
-        die "cannot filter the fragments on the PR's own head ${PR_HEAD}."
-      if [[ -z "$own" ]]; then
-        echo "OK   ${crate} ${version}: every fragment in changelog.d/ is from the base;" \
-          "the PR's own head ${PR_HEAD} holds none."
+    # #14694: keep only what the PR's own head holds, then drop what it merely
+    # merged in from the base after the section was written.
+    if [[ "$rc" -eq 1 && "$out" == *STRANDED-FRAGMENTS* && "$out" != *"FAIL: NO-SECTION"* ]]; then
+      where="the working tree"
+      if [[ -n "$PR_HEAD" ]]; then
+        where="the PR's own head ${PR_HEAD}"
+        tree="$(git ls-tree --name-only "$PR_HEAD" -- "crates/${crate}/changelog.d/")" ||
+          die "git ls-tree failed on the PR's own head ${PR_HEAD}."
+        # `"?`: git quotes a name with special characters. Only grep's exit 1
+        # means "no match"; any other failure must not read as "holds none".
+        own="$(printf '%s\n' "$tree" | { grep -E '\.md"?$' || [[ $? -eq 1 ]]; } | { grep -vE '/README\.md$' || [[ $? -eq 1 ]]; })" ||
+          die "cannot filter the fragments on the PR's own head ${PR_HEAD}."
+        if [[ -z "$own" ]]; then
+          echo "OK   ${crate} ${version}: every fragment in changelog.d/ is from the base;" \
+            "the PR's own head ${PR_HEAD} holds none."
+          continue
+        fi
+      else
+        own="$(find "crates/${crate}/changelog.d" -maxdepth 1 -type f -name '*.md' ! -name 'README.md' | LC_ALL=C sort)" ||
+          die "cannot list the fragments of ${crate}."
+        [[ -n "$own" ]] || die "the fragments of ${crate} changed during the run."
+      fi
+      find_section "$path" "$version"
+      counted=""
+      while IFS= read -r fragment; do
+        why_counted "$fragment"
+        [[ -z "$WHY" ]] || counted+=$'\n'"${fragment} (${WHY})"
+      done <<<"$own"
+      if [[ -z "$counted" ]]; then
+        echo "OK   ${crate} ${version}: every fragment on the PR's own head came in from" \
+          "'${BASE}' after ${SECTION} wrote the section."
         continue
       fi
-      out="STRANDED-FRAGMENTS on the PR's own head ${PR_HEAD}:"$'\n'"$own"
+      out="STRANDED-FRAGMENTS on ${where}:${counted}"
     fi
     if [[ "$rc" -ne 0 ]] && printf '%s' "$out" | grep -q 'STRANDED-FRAGMENTS'; then
       echo "FAIL ${crate} ${version}: new CHANGELOG.md section, but changelog.d/ still" >&2
