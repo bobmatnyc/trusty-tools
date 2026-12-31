@@ -268,7 +268,7 @@ pub(super) async fn spawn_managed_on_main(
     // #12077: the record carries the sandbox opt-in.
     // #13775: a micro launch's version probe runs off the async worker.
     let adapter =
-        crate::runtime::build_launch_adapter(&record, tmux_arc, state.framework_root()).await;
+        super::worker_spawn::launch_adapter(&mgr, &record, tmux_arc, state.framework_root()).await;
     let gh_env = resolve_gh_env(state, local_path).await;
     if let Err(e) = adapter.spawn(
         &record.tmux_name,

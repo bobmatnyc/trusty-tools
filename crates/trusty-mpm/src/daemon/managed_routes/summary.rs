@@ -40,8 +40,10 @@ use crate::session_manager::tmux_route::{LiveSet, observe_workspace_servers, rou
 /// `GET /api/v1/sessions/managed` path already exposes (#1733).
 /// What: maps the record to a JSON object including the derived `attach_cmd`
 /// and `source_id` (null when the session has no project identity). The
-/// `parent_session_id` key appears only when the record has one (#10476).
-/// Test: `serializers_include_source_id`, `record_to_json_and_summary_carry_parent`
+/// `parent_session_id` key appears only when the record has one (#10476),
+/// and `sandbox_not_enforcing` likewise (#14843).
+/// Test: `serializers_include_source_id`, `record_to_json_and_summary_carry_parent`,
+/// `a_worker_launch_with_no_sandbox_backend_is_reported_14843`
 /// in `super::tests`; also covered by `crate::daemon::mcp_session` tests that
 /// assert echoed fields.
 pub fn record_to_json(r: &SessionRecord) -> serde_json::Value {
@@ -69,6 +71,10 @@ pub fn record_to_json(r: &SessionRecord) -> serde_json::Value {
     // #10476: omitted when absent, as on `SessionSummary`.
     if let (Some(parent), Some(obj)) = (r.parent_session_id, json.as_object_mut()) {
         obj.insert("parent_session_id".into(), parent.to_string().into());
+    }
+    // See #14843: a worker whose sandbox is not enforcing says so.
+    if let (Some(why), Some(obj)) = (&r.sandbox_not_enforcing, json.as_object_mut()) {
+        obj.insert("sandbox_not_enforcing".into(), why.clone().into());
     }
     json
 }
@@ -137,6 +143,7 @@ pub(crate) fn record_to_summary(r: &SessionRecord) -> SessionSummary {
         unresumable: false,
         stale_assets: false,
         stale_assets_unchecked: false,
+        sandbox_not_enforcing: r.sandbox_not_enforcing.clone(), // See #14843
         // `attached` is a live-tmux reconciliation only the list handler
         // computes (see [`super::list_managed_sessions`]); every other summary
         // builder leaves it at its `false` default.
@@ -398,6 +405,7 @@ pub(super) fn tombstone_summary(slot: u32) -> SessionSummary {
         unresumable: false,
         stale_assets: false,
         stale_assets_unchecked: false,
+        sandbox_not_enforcing: None,
         attached: false,
         slot,
         deleted: true,

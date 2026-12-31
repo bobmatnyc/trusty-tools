@@ -336,16 +336,26 @@ pub fn build_record_adapter(
 /// take up to ten seconds, and `RuntimeAdapter::spawn` is sync.
 /// What: for `tcode-micro`, [`TcodeAdapter::new_micro_probed`], whose probe
 /// runs on tokio's blocking pool; every other runtime is
-/// [`build_record_adapter`] unchanged.
+/// [`build_record_adapter`] unchanged. #14843: a Claude Code `worker`
+/// session's adapter carries [`ClaudeCodeAdapter::with_worker_sandbox`];
+/// a `tcode` worker gets no Claude Code sandbox (named gap).
 /// Test: `the_micro_probe_runs_off_the_async_worker`,
-/// `a_micro_request_starts_a_new_session_beside_any_live_session`.
+/// `a_micro_request_starts_a_new_session_beside_any_live_session`,
+/// `a_worker_launch_gets_the_narrow_policy_14843`.
 pub async fn build_launch_adapter(
     record: &crate::session_manager::SessionRecord,
     tmux: Arc<dyn ManagedTmuxDriver + Send + Sync>,
     framework_root: &std::path::Path,
+    worker: bool,
 ) -> Box<dyn RuntimeAdapter> {
     match record.runtime {
         RuntimeKind::TcodeMicro => Box::new(TcodeAdapter::new_micro_probed(tmux).await),
+        // See #14843: the daemon's in-memory worker kind, never the record.
+        RuntimeKind::ClaudeCode => Box::new(
+            ClaudeCodeAdapter::new(tmux, framework_root)
+                .with_claude_sandbox(record.claude_sandbox)
+                .with_worker_sandbox(worker),
+        ),
         _ => build_record_adapter(record, tmux, framework_root),
     }
 }

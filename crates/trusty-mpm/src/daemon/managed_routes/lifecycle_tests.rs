@@ -152,6 +152,7 @@ fn stub_record(
             stop_cause: None,
             kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     }
 }
 
@@ -1558,4 +1559,68 @@ async fn a_spawn_with_an_unknown_kind_is_refused_and_starts_nothing() {
 
     let sessions = fx.state.session_manager().await.list().await;
     assert!(sessions.is_empty(), "a session was created: {sessions:?}");
+}
+
+/// #14843 fix b: a worker spawn on a runtime other than Claude Code is
+/// refused with a message that names the runtime, and no session starts:
+/// only Claude Code carries the worker sandbox.
+/// Red at 86cf7922ad: the worker spawn went ahead on `tcode`.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_worker_on_another_runtime_is_refused_and_starts_nothing_14843() {
+    let fx = decommissioned_widget_on_main().await;
+    for runtime in ["tcode", "tcode-micro"] {
+        let mut params = on_main_params(&fx.checkout);
+        params.runtime = Some(runtime.to_owned());
+        let id = ManagedSessionId::new();
+        let got = super::super::worker_spawn::spawn_managed_with_kind(
+            &fx.state,
+            id,
+            params,
+            Some("worker"),
+        )
+        .await;
+        let err = got.expect_err("a non-claude-code worker is refused");
+        assert!(
+            err.contains("only on the claude-code runtime") && err.contains(runtime),
+            "{runtime}: {err}"
+        );
+        let mgr = fx.state.session_manager().await;
+        assert!(
+            !mgr.scope().is_worker(&id),
+            "{runtime}: a reservation was left"
+        );
+    }
+    let sessions = fx.state.session_manager().await.list().await;
+    assert!(sessions.is_empty(), "a session was created: {sessions:?}");
+}
+
+/// #14843 (Architect ruling 05:03Z): a worker launch whose sandbox cannot
+/// start is not silent: the note lands on the session record, in the
+/// summary `tm session ls` renders and in the session JSON; a launch that
+/// finds a backend clears it.
+/// Red at a7fa726777: the record had no note and nothing was reported.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_worker_launch_with_no_sandbox_backend_is_reported_14843() {
+    let fx = decommissioned_widget_on_main().await;
+    let mgr = fx.state.session_manager().await;
+    let record = crate::session_manager::tests::make_active_test_record("tm-w", "t", "/tmp");
+    mgr.store
+        .write()
+        .await
+        .upsert(record.clone())
+        .await
+        .expect("store");
+    let why = "no /usr/bin/sandbox-exec on this host".to_owned();
+    super::super::worker_spawn::note_sandbox_enforcement(&mgr, &record.id, Some(why.clone())).await;
+    let stored = mgr.get(&record.id).await.expect("record");
+    assert_eq!(stored.sandbox_not_enforcing.as_deref(), Some(why.as_str()));
+    let summary = super::super::summary::record_to_summary(&stored);
+    assert_eq!(summary.sandbox_not_enforcing.as_deref(), Some(why.as_str()));
+    let json = super::super::summary::record_to_json(&stored);
+    assert_eq!(json["sandbox_not_enforcing"], serde_json::json!(why));
+    super::super::worker_spawn::note_sandbox_enforcement(&mgr, &record.id, None).await;
+    let cleared = mgr.get(&record.id).await.expect("record");
+    assert_eq!(cleared.sandbox_not_enforcing, None);
 }

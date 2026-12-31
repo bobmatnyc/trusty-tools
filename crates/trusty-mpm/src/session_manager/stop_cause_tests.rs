@@ -81,6 +81,7 @@ fn record_at(
         stop_cause,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     }
 }
 

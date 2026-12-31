@@ -506,6 +506,7 @@ impl SessionManager {
                 stop_cause: None,
                 kind: role.map_or(super::SessionKind::Ordinary, |r| r.kind),
                 claude_sandbox: false,
+                sandbox_not_enforcing: None,
             };
             // #8942: the Architect's directory is `tm fleet init`'s to repair.
             if role.is_none() {

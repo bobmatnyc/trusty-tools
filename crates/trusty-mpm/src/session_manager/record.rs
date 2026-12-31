@@ -753,6 +753,20 @@ pub struct SessionRecord {
     /// Test: `claude_sandbox_round_trips_and_old_records_read_false_12077`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub claude_sandbox: bool,
+
+    /// Why a worker launch of this session runs without an enforced sandbox,
+    /// when tm found that at launch (#14843).
+    ///
+    /// Why: a worker's sandbox fails permissive (`failIfUnavailable: false`),
+    /// so a launch on a host with no sandbox backend runs with no store deny;
+    /// the owner rule is that this is reported, never silent.
+    /// What: set by [`super::SessionManager::set_sandbox_not_enforcing`] from
+    /// [`crate::core::worker_sandbox::sandbox_backend_gap`]; cleared by the
+    /// next worker launch that finds a backend. `None` loads for every older
+    /// record and is not written.
+    /// Test: `a_worker_launch_with_no_sandbox_backend_is_reported_14843`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_not_enforcing: Option<String>,
 }
 
 impl SessionRecord {

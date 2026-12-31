@@ -84,6 +84,7 @@ async fn seed_live(
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     };
     mgr.tmux
         .create_session(tmux_name, "/tmp")

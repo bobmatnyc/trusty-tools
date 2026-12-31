@@ -129,6 +129,9 @@ struct Inner {
     grants: HashMap<String, Grant>,
     /// Sessions a spawn asked to be workers, not yet registered.
     workers_pending: HashSet<ManagedSessionId>,
+    /// #14843: every session a spawn reserved as a worker, kept for this
+    /// daemon's life whether or not its binding registered.
+    workers: HashSet<ManagedSessionId>,
 }
 
 impl Inner {
@@ -212,7 +215,25 @@ impl ScopeRegistry {
             return false;
         }
         state.workers_pending.insert(session);
+        state.workers.insert(session); // See #14843
         true
+    }
+
+    /// Whether a spawn reserved `session` as a worker during this daemon's
+    /// life (#14843).
+    ///
+    /// Why: the launch decides the worker sandbox from it, and a binding that
+    /// failed to register must not turn a worker into a PM.
+    /// What: `true` once [`Self::reserve_worker`] accepted `session`, also
+    /// after the reservation is taken; a poisoned lock reads `true` (fail
+    /// closed). A daemon restart forgets it, as it forgets every binding:
+    /// named gap (d), a worker resumed after a restart launches without the
+    /// worker sandbox. Plan: persist the kind on the session record and OR it
+    /// in here (`crate::core::worker_sandbox` module doc).
+    /// Test: `a_worker_stays_a_worker_after_its_reservation_is_taken_14843`.
+    pub fn is_worker(&self, session: &ManagedSessionId) -> bool {
+        self.state()
+            .is_none_or(|state| state.workers.contains(session))
     }
 
     /// Consume `session`'s worker reservation: whether one was made. A

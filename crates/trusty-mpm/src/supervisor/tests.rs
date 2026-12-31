@@ -263,6 +263,7 @@ async fn seed_sessions(
             stop_cause: None,
             kind: Default::default(),
             claude_sandbox: false,
+            sandbox_not_enforcing: None,
         };
         store.upsert(rec).await.expect("seed upsert");
         ids.push(id);
@@ -500,6 +501,7 @@ fn rec(state: ManagedSessionState, pending: Option<&str>) -> SessionRecord {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     }
 }
 

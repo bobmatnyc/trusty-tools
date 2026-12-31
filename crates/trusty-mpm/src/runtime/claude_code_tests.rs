@@ -2473,6 +2473,106 @@ fn an_opted_in_spawn_and_resume_carry_the_sandbox_inline_12077() {
     assert!(!home.home().join(".claude/settings.local.json").exists());
 }
 
+/// #14843 fix c: a worker's spawn and resume specs set `TM_WORKER_SANDBOX=1`
+/// for the pane's in-place relaunch, and with no opt-in unset the switch the
+/// carried payload would set, so the relaunch rebuilds the narrow policy; a
+/// non-worker spec unsets the marker.
+/// Red at 86cf7922ad: no spec named the marker, and a worker set the switch.
+#[test]
+#[serial_test::serial]
+fn a_worker_spec_carries_the_marker_and_the_honest_switch_14843() {
+    let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let home = HomeGuard::set();
+    let bin_dir = home.home().join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    plant_fake_claude(&bin_dir);
+    let _path = PathGuard::prepend(&bin_dir);
+    let root = home.home().join(MPM_DIR_NAME);
+    let marker = crate::core::worker_sandbox::WORKER_SANDBOX_ENV.to_owned();
+    let (switch, _) = sandbox_switch();
+    for worker in [false, true] {
+        let spawned = FakeTmux::new();
+        ClaudeCodeAdapter::new(spawned.clone(), &root)
+            .with_worker_sandbox(worker)
+            .spawn("tm-sess", home.home(), "task", TEST_SESSION_ID, &[])
+            .expect("spawn");
+        let resumed = FakeTmux::new();
+        ClaudeCodeAdapter::new(resumed.clone(), &root)
+            .with_worker_sandbox(worker)
+            .spawn_resume(
+                "tm-sess",
+                None,
+                home.home(),
+                "task",
+                None,
+                TEST_SESSION_ID,
+                &[],
+            )
+            .expect("resume");
+        for fake in [&spawned, &resumed] {
+            let spec = sent_spec(&only_line(fake));
+            let marked = spec.env_set.contains(&(marker.clone(), "1".to_owned()));
+            assert_eq!(marked, worker, "{:?}", spec.env_set);
+            assert_eq!(
+                spec.env_unset.contains(&marker),
+                !worker,
+                "{:?}",
+                spec.env_unset
+            );
+            assert!(
+                spec.env_set.iter().all(|(k, _)| k != &switch),
+                "{:?}",
+                spec.env_set
+            );
+            if worker {
+                let inline = inline_settings(&spec.args).expect("an inline --settings");
+                assert_eq!(
+                    inline.pointer("/sandbox/enabled"),
+                    Some(&serde_json::json!(true))
+                );
+            }
+        }
+    }
+}
+
+/// #14843 fix c: the in-place relaunch honours the worker marker: with
+/// `TM_WORKER_SANDBOX=1` and no opt-in it carries the narrow worker policy
+/// inline; with the marker unset it carries no sandbox.
+/// Red at 86cf7922ad: the relaunch ignored the marker and carried none.
+#[test]
+#[serial_test::serial]
+fn the_inplace_relaunch_keeps_the_worker_sandbox_14843() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let home = HomeGuard::set();
+    let bin_dir = home.home().join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    plant_fake_claude(&bin_dir);
+    let _path = PathGuard::prepend(&bin_dir);
+    let _switch = EnvVarGuard::unset(crate::core::claude_sandbox::SANDBOX_OPT_IN_ENV);
+    let fw = FrameworkPaths::from_root(home.home().join(MPM_DIR_NAME));
+    let marker = crate::core::worker_sandbox::WORKER_SANDBOX_ENV;
+    for worker in [false, true] {
+        let _marker = if worker {
+            EnvVarGuard::set(marker, "1")
+        } else {
+            EnvVarGuard::unset(marker)
+        };
+        let cmd = build_inplace_resume_command_under(&fw, home.home(), None).expect("relaunch");
+        let sandbox = inline_settings(&cmd.args).and_then(|v| v.get("sandbox").cloned());
+        if worker {
+            let sandbox = sandbox.expect("the worker sandbox inline");
+            assert_eq!(
+                sandbox.pointer("/network/allowAllUnixSockets"),
+                Some(&serde_json::json!(true)),
+                "{sandbox}"
+            );
+        } else {
+            assert!(sandbox.is_none(), "{:?}", cmd.args);
+        }
+    }
+}
+
 /// #12077 (d): `build_record_adapter` hands the record's opt-in to the
 /// adapter, so a daemon resume makes the spawn's choice again.
 #[test]

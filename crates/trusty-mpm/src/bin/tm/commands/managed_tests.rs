@@ -1528,6 +1528,7 @@ fn ls_session(name: &str, slot: u32) -> trusty_mpm::client::ManagedSessionSummar
         unresumable: false,
         stale_assets: false,
         stale_assets_unchecked: false,
+        sandbox_not_enforcing: None,
         attached: false,
         slot,
         deleted: false,
@@ -2032,5 +2033,25 @@ fn decommission_ephemeral_reports_a_confirmed_dry_run() {
     assert_eq!(
         ephemeral_sweep_line(&body, true).expect("a confirmed preview renders"),
         "would decommission 3 ephemeral session(s) (dry run)"
+    );
+}
+
+/// #14843: a worker row whose sandbox is not enforcing ends with the reason,
+/// so the fail-permissive launch is never silent; another row is unchanged.
+/// Red at a7fa726777: the summary had no such field and the row said nothing.
+#[test]
+fn ls_row_says_a_worker_sandbox_is_not_enforcing_14843() {
+    let mut json = serde_json::json!({ "id": "a", "name": "tm-x-01", "state": "active" });
+    let row = |json: &serde_json::Value| {
+        let s: trusty_mpm::client::ManagedSessionSummary =
+            serde_json::from_value(json.clone()).expect("summary");
+        format_ls_row(&s, false, 14, None)
+    };
+    assert!(!row(&json).contains("not enforcing"), "{}", row(&json));
+    json["sandbox_not_enforcing"] = "no sandbox backend on this host".into();
+    let row = row(&json);
+    assert!(
+        row.ends_with("[sandbox not enforcing: no sandbox backend on this host]"),
+        "{row}"
     );
 }
