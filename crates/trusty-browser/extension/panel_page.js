@@ -2,10 +2,10 @@
 // Why: the panel shows a page, and exactly that page must go with the message; the owner must also hear what became of
 //   it. The broker keeps the page in its memory only, so nothing here writes it to disk.
 // What: `card(window)` reads the active tab of the panel's window into a page or the reason it cannot be attached.
-//   `check` reads it again at the send and refuses PageChanged, with the new card, when tab, document or address is not
-//   the one shown. `sent` keeps the page of a sent message in the browser's session storage, and `states` joins it with
-//   the broker's `panel_pages` answer and with what the tab shows now. No new permission: it reads only tabs the owner's
-//   Connect already opened to the extension. `shown` adds to a page how many other sites have a frame in it that no
+//   `check` reads it again at the send and refuses PageChanged, with the new card, when tab, document, address or the
+//   number of closed frames is not the one shown. `sent` keeps the page of a sent message in the browser's session
+//   storage, and `states` joins it with the broker's `panel_pages` answer and with what the tab shows now. No new
+//   permission: it reads only tabs the owner's Connect already opened to the extension. `shown` adds to a page how many other sites have a frame in it that no
 //   read may enter: a number, so no word of the page reaches the panel with it.
 // Test: tests/js/panel_page.test.mjs; the panel in tests/extension/test_panel_page.mjs.
 globalThis.TrustyPanelPage = ({request, deniedFrames}) => {
@@ -64,11 +64,25 @@ globalThis.TrustyPanelPage = ({request, deniedFrames}) => {
   const shaped = p => !!p && typeof p === "object" && Object.keys(p).length === 5 && Number.isInteger(p.tab)
     && ["document", "url", "origin", "title"].every(key => typeof p[key] === "string");
 
-  // Throws unless `page` is what the window's active tab shows now; answers it as the frame's `page`.
-  async function check(window, page) {
-    if (!shaped(page) || !Number.isInteger(window)) throw new Error("InvalidRequest");
-    const now = await card(window);
-    if (!same(now.page, page)) throw Object.assign(new Error("PageChanged"), {card:await shown(window)});
+  let unsure = null; // The last document whose send was refused because its frames did not answer.
+  // Throws unless `page`, with `denied` as `shown` has it, is what the window's active tab shows now; answers it as the
+  //   frame's `page`, without the count. A page whose frames answer now and then cannot refuse for ever: after one refusal
+  //   for want of an answer, an unknown count on either side refuses this document no more.
+  // Test: `a send goes only with the number of closed frames that is true at the send`,
+  //   `an unknown number of closed frames never blocks a message for ever`.
+  async function check(window, page, denied = 0) {
+    const counted = denied === null || (Number.isInteger(denied) && denied >= 0);
+    if (!shaped(page) || !Number.isInteger(window) || !counted) throw new Error("InvalidRequest");
+    const now = await shown(window), {denied:count = 0} = now;
+    const refuse = card => { throw Object.assign(new Error("PageChanged"), {card}); };
+    if (!same(now.page, page)) refuse(now);
+    const unknown = count === null || denied === null;
+    if (count !== denied && !(unknown && unsure === page.document)) {
+      if (count === null) unsure = page.document;
+      refuse(now);
+    }
+    // The frames can take a while to answer, and the page can go meanwhile.
+    if (!same((await card(window)).page, page)) refuse(await shown(window));
     const {tab, document, url, origin, title} = page;
     return {tab, document, url, origin, title};
   }

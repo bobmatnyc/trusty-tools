@@ -132,6 +132,73 @@ test("a tab, document or address that is not the one shown sends and stores noth
   assert.equal((await send(f, thread, ALPHA)).reply.ok, true);
 });
 
+// Sends with `denied` as the count on screen; the broker takes what goes out.
+async function sendWith(f, thread, denied) {
+  const count = sends(f).length;
+  const reply = ask(f, {type:"panel_send", thread, text:"look", page:ALPHA, window:1, ...(denied === undefined ? {} : {denied})});
+  await settle();
+  if (sends(f).length > count) await answer(f, "owner_panel_send", {ok:true, task_id:"pn-T01@1", row_id:"row-" + count});
+  return reply;
+}
+
+test("a send goes only with the number of closed frames that is true at the send", async () => {
+  const {f, thread, messages} = await panel();
+  f.perms.closed = ["https://one.test", "https://two.test"];
+  const refused = async (denied, card, what) => {
+    const reply = await sendWith(f, thread, denied);
+    assert.deepEqual([reply.ok, reply.error, reply.card], [false, "PageChanged", card], what);
+    assert.deepEqual([sends(f).length, messages().length], [0, 0], what);
+  };
+  const holds = (...children) => { f.tabs.get(7).children = children; };
+  holds("https://one.test");
+  await refused(undefined, {page:ALPHA, denied:1}, "one was added");
+  holds("https://one.test", "https://two.test");
+  await refused(1, {page:ALPHA, denied:2}, "another was added");
+  holds();
+  await refused(2, {page:ALPHA}, "all were removed");
+  for (const denied of ["1", -1, 1.5, {}]) assert.equal((await sendWith(f, thread, denied)).error, "InvalidRequest");
+  holds("https://one.test");
+  assert.equal((await sendWith(f, thread, 1)).ok, true);
+  const [frame] = sends(f).map(plain);
+  assert.deepEqual(frame, {id:frame.id, op:"owner_panel_send", thread, text:"look", page:ALPHA});
+});
+
+test("an unknown number of closed frames never blocks a message for ever", async () => {
+  const {f, thread} = await panel();
+  f.perms.closed = ["https://one.test"];
+  f.tabs.get(7).children = ["https://one.test"];
+  let deaf = true;
+  const inject = f.chrome.scripting.executeScript;
+  f.chrome.scripting.executeScript = async call => {
+    if (deaf && call.func?.name === "pageFrames") throw new Error("gone");
+    return inject(call);
+  };
+  // Shown as unknown and still unknown: it goes.
+  assert.equal((await sendWith(f, thread, null)).ok, true);
+  // A page whose frames answer now and then: the owner sends what the last refusal showed, and that ends.
+  deaf = false;
+  let shown = null, tries = 0;
+  for (;;) {
+    const reply = await sendWith(f, thread, shown);
+    if (reply.ok) break;
+    assert.equal(reply.error, "PageChanged");
+    shown = reply.card.denied;
+    deaf = !deaf;
+    assert.ok(++tries < 5, "refused again and again");
+  }
+  assert.ok(tries > 0, "an unknown number that became known is shown first");
+  // The panel's own poll can show the number again before each send that then gets no answer: one refusal, no more.
+  const again = await panel();
+  again.f.perms.closed = ["https://one.test"];
+  again.f.chrome.scripting.executeScript = (real => async call => {
+    if (call.func?.name === "pageFrames") throw new Error("gone");
+    return real(call);
+  })(again.f.chrome.scripting.executeScript);
+  const first = await sendWith(again.f, again.thread, 1);
+  assert.deepEqual([first.error, first.card], ["PageChanged", {page:ALPHA, denied:null}]);
+  assert.equal((await sendWith(again.f, again.thread, 1)).ok, true);
+});
+
 test("a page of another shape is refused", async () => {
   const {f, thread} = await panel();
   for (const page of [{}, "x", {...ALPHA, html:"<p>"}, {...ALPHA, tab:"7"}, {...ALPHA, url:null}]) {

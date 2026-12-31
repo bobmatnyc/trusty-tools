@@ -31,10 +31,11 @@ const IN_PAGE = `async ({tab, what, args}) => (await chrome.scripting.executeScr
   func:async (what, args) => {
     if (what === "arm") { armed = args[0]; return null; }
     if (what === "reset") { log.length = 0; return null; }
+    if (what === "top") { scrollTo(0, 0); return null; }
     if (what === "log") return [...log];
     if (what === "text") return $(args[0]).value ?? $(args[0]).textContent;
     if (what === "checked") return $("check").checked;
-    return (await ({go, dialog, cover})[what](...args)) ?? null;
+    return (await ({go, dialog, cover, framed})[what](...args)) ?? null;
   }}))[0].result`;
 // Sets the guard by hand, as `guarded` does, at `point`.
 const GUARD = `async ({tab, url, point}) => (await chrome.scripting.executeScript({target:{tabId:tab},
@@ -255,6 +256,63 @@ chromium("a hover ends where the page changes its address", async ({run, url}) =
   const got = await p.ask("page_hover", {ref:p.ref("hov2")});
   assert.deepEqual(outcome(got), MOVED, JSON.stringify(got));
   assert.deepEqual(await hovers(), ["mouseout hov1 /"]);
+});
+
+// Off the frame's centre, which a half turn and a mirror leave where it is.
+const IN_FRAMED = {x:480 + 150 + 60, y:120 + 100 + 30};
+const TURNED = ["rot3", "rot30", "rot180", "skew", "mirror", "rotate property", "scale property", "offset-path", "ancestor",
+  "perspective", "outer frame", "around a shadow root", "slot in a closed root", "svg"];
+const STRAIGHT = ["bordered", "zoom", "larger", "moved", "scaled ancestor", "in a closed root"];
+
+for (const kind of [...TURNED, ...STRAIGHT]) {
+  chromium("a frame, " + kind + ": the click is ok on the attached address and stopped on another", async ({run, press, url}) => {
+    const p = await attached({run, url});
+    await p.page("framed", kind);
+    await sleep(300);
+    const seen = await p.ask("page_read", {scope_ref:null, max_chars:50000, viewport_only:false, include_text:false, attributes:true});
+    const ref = seen.result.elements.find(e => e.id === "in")?.ref, clicks = async () => (await p.page("log")).filter(line => line.startsWith("click"));
+    // A read does not enter a closed root, so nothing in there has a ref.
+    assert.equal(ref === undefined, kind === "in a closed root");
+    const results = {}, ok = [true, undefined, ["click in /"]];
+    for (const [op, act] of [["page_click_at", () => p.at(IN_FRAMED)], ...(ref ? [["page_click", () => p.ask("page_click", {ref, dialog:"dismiss"})]] : [])]) {
+      await p.page("reset");
+      const got = await act();
+      results[op] = [got.ok, got.error, await clicks()];
+      await p.page("top"); // A click on a ref scrolls to it.
+    }
+    await p.page("reset");
+    await run(INTO_PAGE, {tab:p.tab, at:"mousePressed", arg:{route:"/raced"}});
+    const raced = await p.at(IN_FRAMED);
+    await run(INTO_PAGE, {tab:p.tab, at:null});
+    results.raced = [...outcome(raced), await p.page("log")];
+    assert.deepEqual(results, {page_click_at:ok, ...(ref ? {page_click:ok} : {}), raced:[...NOTHING, []]});
+    // The owner, while the agent clicked elsewhere: this frame is not under its point.
+    await p.page("go", p.pin.url);
+    assert.deepEqual(await run(GUARD, {tab:p.tab, url:p.pin.url, point:SAVE}), {ok:true});
+    await p.page("go", "/two");
+    await press(new URL("/two", url).href, IN_FRAMED);
+    assert.deepEqual(await clicks(), ["click in /two"], "the owner's click");
+    // The agent's point is in the frame: the owner's click beside it arrives when the point can be placed; one outside
+    //   the frame always does.
+    await p.page("go", p.pin.url);
+    assert.deepEqual(await run(GUARD, {tab:p.tab, url:p.pin.url, point:IN_FRAMED}), {ok:true});
+    await p.page("go", "/two");
+    await p.page("reset");
+    await press(new URL("/two", url).href, {x:IN_FRAMED.x - 40, y:IN_FRAMED.y});
+    await press(new URL("/two", url).href, SAVE);
+    assert.deepEqual(await clicks(), [...(STRAIGHT.includes(kind) ? ["click in /two"] : []), "click save /two"]);
+  });
+}
+
+chromium("the box around a turned frame is not the frame: beside it the owner's click arrives", async ({run, press, url}) => {
+  const p = await attached({run, url});
+  await p.page("framed", "rot30");
+  const corner = {x:470, y:75}; // In the frame's box, above its left edge.
+  assert.deepEqual(await run(GUARD, {tab:p.tab, url:p.pin.url, point:corner}), {ok:true});
+  await p.page("go", "/two");
+  await press(new URL("/two", url).href, IN_FRAMED);
+  assert.ok((await p.page("log")).includes("click in /two"));
+  assert.deepEqual(await run(GUARD, {tab:p.tab, url:null, point:null}), {ok:true, passed:0, stopped:0, late:false});
 });
 
 chromium("the guard knows the agent's press in a pinch-zoomed page", async ({run, url}) => {

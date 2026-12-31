@@ -18,8 +18,9 @@ globalThis.TrustyPin = (() => {
   //   cannot watch; then listens first in the capture phase, in this window and every same-origin frame. A trusted pointer
   //   or mouse event at `point`, which each frame has in its own coordinates, is taken for the agent's: on another address
   //   it is stopped before the page's elements get it. Every other event is the owner's and passes, and so does a press on
-  //   the Cancel of our marks, wherever they are. With `url` null it ends and tells what passed, what was stopped, and
-  //   with `late` that the first event it stopped was no press. It ends by itself after 6 s. Self-contained for injection.
+  //   the Cancel of our marks, wherever they are. In a frame that is turned, skewed or mirrored the point cannot be
+  //   placed; there every trusted event is taken for the agent's while the point hits the frame. With `url`
+  //   null it ends and tells what passed, what was stopped, and with `late` that the first event it stopped was no press. It ends by itself after 6 s. Self-contained for injection.
   // Test: tests/extension/test_attached_page.mjs `a route change just before the trusted press stops the click`;
   //   tests/extension/test_attached_guard.mjs.
   function pageGuard(url, point) {
@@ -43,14 +44,42 @@ globalThis.TrustyPin = (() => {
       return {x:(x - at.left) / sx - frame.clientLeft - parseFloat(css.paddingLeft),
         y:(y - at.top) / sy - frame.clientTop - parseFloat(css.paddingTop), near:near / Math.min(sx, sy, 1)};
     };
+    // Why: a frame's box has the same edges for a turned, a mirrored and a plain frame, so `inside` is right only when
+    //   nothing around the frame turns, skews or mirrors it.
+    // What: goes up what the frame is drawn in: parents, slots and shadow hosts, closed ones too. SVG counts as turned,
+    //   since its animations are in no computed style.
+    // Test: tests/extension/test_attached_guard.mjs `a frame, ancestor: the click is ok on the attached address and
+    //   stopped on another` and its siblings.
+    const rootOf = el => { try { return globalThis.chrome.dom.openOrClosedShadowRoot(el); } catch { return el?.shadowRoot ?? null; } };
+    const slotOf = el => el.assignedSlot
+      ?? [...rootOf(el.parentElement)?.querySelectorAll("slot") ?? []].find(slot => slot.assignedNodes().includes(el));
+    const upright = frame => {
+      for (let el = frame; el; el = slotOf(el) ?? el.parentElement ?? el.getRootNode().host) {
+        if (el.namespaceURI !== "http://www.w3.org/1999/xhtml") return false;
+        const {transform, rotate, scale, offsetPath} = el.ownerDocument.defaultView.getComputedStyle(el);
+        if (rotate !== "none" || offsetPath !== "none") return false;
+        if (scale !== "none" && !scale.split(" ").every(n => parseFloat(n) > 0)) return false;
+        if (transform === "none") continue;
+        const [a, b, c, d] = transform.startsWith("matrix(") ? transform.slice(7).split(",").map(parseFloat) : [];
+        if (!(a > 0 && d > 0 && Math.abs(b) < 1e-4 && Math.abs(c) < 1e-4)) return false;
+      }
+      return true;
+    };
     // `point` as `view` has it now, so a frame that moved or came to lie there counts too; null once it left the page.
+    //   `unsure` when the point hits a turned frame, or a frame in one: it can be anywhere in there. It stays so when the
+    //   press moves the frame away.
     //   Chrome counts an input point from the corner of what a pinch-zoomed page shows.
+    const turned = new Set();
     const pointIn = view => {
       const shown = globalThis.visualViewport;
       if (view === window) return {x:point.x + (shown?.offsetLeft ?? 0), y:point.y + (shown?.offsetTop ?? 0), near:2};
       const frame = view.frameElement, outer = frame?.ownerDocument.defaultView;
       const at = outer ? pointIn(outer) : null;
-      return at && inside(frame, at);
+      if (!at || at.unsure) return at;
+      if (upright(frame)) return inside(frame, at);
+      const n = at.near, around = [[0, 0], [n, 0], [-n, 0], [0, n], [0, -n]];
+      if (around.some(([x, y]) => atPoint(frame.getRootNode(), at.x + x, at.y + y) === frame)) turned.add(view);
+      return turned.has(view) ? {unsure:true} : null;
     };
     let at = pointIn(window), hit = atPoint(document, at.x, at.y);
     for (let depth = 0; hit && depth < 32; depth++) {
@@ -68,6 +97,16 @@ globalThis.TrustyPin = (() => {
       try { if (!view.document) return; } catch { return; }
       views.push(view);
       for (let i = 0; i < view.length; i++) reach(view[i]);
+      hidden(view.document);
+    };
+    // A window does not list the frames in its shadow roots.
+    const hidden = tree => {
+      for (const el of tree.querySelectorAll("*")) {
+        const root = rootOf(el);
+        if (!root) continue;
+        for (const frame of root.querySelectorAll("iframe,frame,object")) if (frame.contentWindow) reach(frame.contentWindow);
+        hidden(root);
+      }
     };
     reach(window);
     const state = {passed:0, stopped:0, late:false, end() {
@@ -87,7 +126,7 @@ globalThis.TrustyPin = (() => {
     const watch = event => {
       if (!event.isTrusted || onCancel(event)) return;
       const at = pointIn(event.currentTarget);
-      if (!at || Math.abs(event.clientX - at.x) > at.near || Math.abs(event.clientY - at.y) > at.near) return;
+      if (!at || (!at.unsure && (Math.abs(event.clientX - at.x) > at.near || Math.abs(event.clientY - at.y) > at.near))) return;
       if (event.type.endsWith("down")) clicked = false;
       if (location.href === url) { state.passed++; clicked ||= event.type === "click"; return; }
       if (clicked && event.type === "click") return; // Chrome's click on the control of the label that was clicked.

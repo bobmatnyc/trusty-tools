@@ -115,7 +115,7 @@ chromium("a page that changed before the send sends nothing", async env => {
     await sleep(300);
     await type(page, "for the page shown, " + what);
     await submit(page);
-    const view = await until(page, what + " was not refused", v => v.text !== "" && /shows another page now/.test(v.notice));
+    const view = await until(page, what + " was not refused", v => v.text !== "" && /page or its frames changed/.test(v.notice));
     assert.deepEqual([view.title, view.text, view.sent], ["Synthetic two", "for the page shown, " + what, 0], what);
     assert.equal((await frames("owner_panel_send")).length, 0, what);
   }
@@ -238,6 +238,60 @@ chromium("the composer says how many sites have frames that stay closed", async 
     await page.run("denied => { AttachedPage.show({page:AttachedPage.attached(), denied}); }", denied);
     assert.ok((await page.run(VIEW)).frames.includes(words), words);
   }
+});
+
+// Adds a frame of another site to the page in `tab`, or with `off` removes them all. Chrome reports neither.
+const FRAME = `async ({tab, src, off}) => { await chrome.scripting.executeScript({target:{tabId:tab}, world:"MAIN", args:[src ?? null, !!off],
+  func:async (src, off) => {
+    if (off) for (const frame of [...document.querySelectorAll("iframe")]) frame.remove();
+    if (src) await new Promise(done => { const frame = document.createElement("iframe"); frame.onload = done; frame.src = src; document.body.append(frame); });
+  }}); }`;
+const ONE = "The Architect cannot read the frames of 1 other site in this page.";
+
+chromium("the frames line corrects itself while the owner writes, without a tab event", async env => {
+  const {page, tabs, url, run} = await opened(env, ["one"]);
+  assert.equal((await titled(page, "Synthetic one")).frames, "");
+  await sleep(500);
+  await type(page, "half a sentence");
+  const events = "() => { globalThis.__tabs = 0; for (const on of ['onUpdated', 'onActivated']) chrome.tabs[on].addListener(() => { __tabs++; }); }";
+  await run(events);
+  const within = async (want, what) => {
+    let view;
+    for (let i = 0; i < 170; i++) { view = await page.run(VIEW); if (view.frames === want) break; await sleep(100); }
+    assert.deepEqual([view.frames, view.text], [want, "half a sentence"], what);
+  };
+  await run(FRAME, {tab:tabs[0], src:url.replace("127.0.0.1", "localhost") + "one"});
+  await within(ONE, "added");
+  await run(FRAME, {tab:tabs[0], off:true});
+  await within("", "removed");
+  assert.equal(await run("() => __tabs"), 0, "Chrome told of neither");
+});
+
+chromium("a send whose frames line is not true any more is refused with the new line", async env => {
+  const {page, tabs, url, frames, run} = await opened(env, ["one"]);
+  await titled(page, "Synthetic one");
+  await sleep(500);
+  const far = url.replace("127.0.0.1", "localhost") + "one";
+  // The panel hears of no change, as in the seconds before its next poll.
+  await page.run(`() => { window.__ask = chrome.runtime.sendMessage; chrome.runtime.sendMessage = m =>
+    m.type === "panel_page" ? new Promise(() => {}) : __ask.call(chrome.runtime, m); }`);
+  for (const [what, change, line] of [["added", {src:far}, ONE], ["removed", {off:true}, ""]]) {
+    await run(FRAME, {tab:tabs[0], ...change});
+    await type(page, "frame " + what);
+    await submit(page);
+    const view = await until(page, what + " was not refused", v => v.text !== "" && /frames changed/.test(v.notice));
+    assert.deepEqual([view.frames, view.title, view.text, view.sent], [line, "Synthetic one", "frame " + what, 0], what);
+    assert.equal((await frames("owner_panel_send")).length, 0, what);
+  }
+  await run(FRAME, {tab:tabs[0], src:far});
+  await submit(page);
+  await until(page, "the line is not back", v => v.frames === ONE && v.text !== "");
+  // The owner has seen the line; the same text goes, and the broker's frame keeps its fields.
+  await submit(page);
+  await until(page, "the second send did not go", v => v.states.length === 1);
+  const [frame] = await frames("owner_panel_send");
+  assert.deepEqual([Object.keys(frame).sort(), Object.keys(frame.page).sort()],
+    [["id", "op", "page", "text", "thread"], ["document", "origin", "tab", "title", "url"]]);
 });
 
 chromium("the attached page fits a narrow panel, in words a screen reader gets", async env => {

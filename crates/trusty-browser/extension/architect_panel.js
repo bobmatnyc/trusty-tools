@@ -29,7 +29,7 @@ const REFUSED = new Map([
   ["PanelTaskIdsExhausted", "The service has no task id left for a new chat."],
   ["InvalidRequest", "The text is too long or holds characters that cannot be sent."],
   ["UnknownThread", "This chat is no longer stored."],
-  ["PageChanged", "The tab shows another page now. Check the page shown, then send again."], // #14813
+  ["PageChanged", "The page or its frames changed. Check what is shown, then send again."], // #14813
 ]);
 const UNCONFIRMED = "No confirmation came back, so this message may have reached the Architect. Check before you send it again.";
 const failText = error => REFUSED.has(error) ? "Not sent. " + REFUSED.get(error) : UNCONFIRMED;
@@ -391,8 +391,8 @@ function putBack(to, text, why) {
 //   chat; then the notice says it.
 // Test: `a refused send keeps the text and says it was not sent`, `a lost answer never says the message was not sent`,
 //   `a first chat that cannot be made keeps the text and says so`, `the result of a send shows while the history is open`.
-// #14813: `page` is the one the composer showed at the send. A tab that shows another one by then sends nothing: the text
-//   comes back and the composer shows the new page. Test: `a page that changed before the send sends nothing`.
+// #14813: `page` is the one the composer showed at the send. A tab that shows another one, or other frames, by
+//   then sends nothing: the text comes back and the composer shows what is there. Test: `a page that changed before the send sends nothing`.
 async function sendText(to, text, page) {
   if (to === null) {
     creating = true;
@@ -419,7 +419,7 @@ $("composer").addEventListener("submit", event => {
   const text = $("text").value;
   if (!text.trim() || busy) return;
   busy = true;
-  const page = AttachedPage.attached(), along = page ? {page, window:AttachedPage.window()} : undefined;
+  const page = AttachedPage.attached(), along = page ? {page, ...AttachedPage.beside()} : undefined;
   note = "";
   say("");
   setText("");

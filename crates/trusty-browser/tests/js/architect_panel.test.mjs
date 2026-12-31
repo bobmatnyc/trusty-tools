@@ -194,7 +194,7 @@ async function panelPage({data, state = "online", clock = {now:0}, f, onSend, on
     local.set = change => f.chrome.storage.local.set(change);
     local.get = keys => f.chrome.storage.local.get(keys);
   }
-  const chrome = {storage:{local, onChanged:{addListener(fn) { heard.push(fn); }}},
+  const chrome = {windows:{getCurrent:async () => ({id:1})}, storage:{local, onChanged:{addListener(fn) { heard.push(fn); }}},
     runtime:{sendMessage:async msg => {
       if (["panel_page", "panel_pages"].includes(msg.type)) return null;
       sent.push(plain(msg));

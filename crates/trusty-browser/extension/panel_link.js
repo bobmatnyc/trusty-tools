@@ -116,14 +116,15 @@ globalThis.TrustyPanelLink = ({origin, storageReady, send, architect, deniedFram
   // Why: a failed send must show its error, a sent one its task id.
   // What: checks thread and text as the broker does, stores the message as `sending`, sends `owner_panel_send`,
   //   then stores `sent` with the task id or `failed` with the error code.
-  //   #14813: `page` is the page the composer shows. It is checked against the window's active tab first; when that
-  //   changed, nothing is stored or sent and the answer carries the new card. A message without one is sent as before.
+  //   #14813: `page` is the page the composer shows, `denied` its number of closed frames. Both are checked
+  //   against the window's active tab first; when one changed, nothing is stored or sent and the answer carries the new
+  //   card. A message without a page is sent as before.
   // Test: `a send stores sending, then sent with its task id`, `each send error code is stored on the message`.
-  async function sendText({thread, text, page:shown = null, window = null}) {
+  async function sendText({thread, text, page:shown = null, window = null, denied}) {
     if (typeof thread !== "string" || !THREAD.test(thread) || typeof text !== "string" || !text.trim()
       || [...text].length > MAX_TEXT || control(text)) return {ok:false, error:"InvalidRequest"};
     let page = null;
-    try { page = shown === null ? null : await attached.check(window, shown); } catch (error) {
+    try { page = shown === null ? null : await attached.check(window, shown, denied); } catch (error) {
       return {ok:false, error:error.message, ...(error.card ? {card:error.card} : {})};
     }
     const key = "m-" + random(8);

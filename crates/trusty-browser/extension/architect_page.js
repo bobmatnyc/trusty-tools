@@ -88,6 +88,12 @@ const AttachedPage = (() => {
     card = next;
     draw();
   }
+  // Why: Chrome tells of no frame that a page adds or removes. What: a poll of the panel reads the card again too.
+  // Test: `the frames line corrects itself while the owner writes, without a tab event`.
+  function polled() {
+    void refresh();
+    return poll();
+  }
   // What the broker says about pages, on every poll and after a send. A broker that does not answer changes nothing.
   async function poll() {
     const reply = await ask({type:"panel_pages"});
@@ -129,5 +135,7 @@ const AttachedPage = (() => {
     chrome.tabs.onDetached.addListener(rewindowed);
     void refresh();
   });
-  return {attached, line, poll, show, window:() => window_};
+  // What goes to the worker beside the page: the panel's window and the number of closed frames on screen.
+  const beside = () => ({window:window_, denied:card?.denied});
+  return {attached, beside, line, poll:polled, show};
 })();
