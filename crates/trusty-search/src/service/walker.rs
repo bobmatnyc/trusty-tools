@@ -807,6 +807,23 @@ pub fn should_skip_content(path: &Path, content: &str) -> bool {
     content.lines().any(|l| l.len() > MAX_LINE_LEN_FOR_MINIFIED)
 }
 
+/// [`should_skip_content`] with the `debug` line every content-indexing path logs.
+///
+/// Why (#14864): only the full reindex skipped minified content, so a restart
+/// over an unchanged tree let the start-up rescan index files the reindex left out.
+/// What: answers [`should_skip_content`]; on `true` logs
+/// `"{op}: skipping minified content in {path}"` at `debug`.
+/// Test: `a_rescan_after_a_full_reindex_indexes_no_minified_file`,
+/// `a_watcher_save_of_minified_content_indexes_nothing`,
+/// `boot_reconcile_delta_skips_minified_content`.
+pub(crate) fn skip_minified_content(op: &str, path: &Path, content: &str) -> bool {
+    let skip = should_skip_content(path, content);
+    if skip {
+        tracing::debug!("{op}: skipping minified content in {}", path.display());
+    }
+    skip
+}
+
 /// Helper: return `true` when `stem` ends with `-<8+ alnum chars>`, which is
 /// the naming convention used by Vite, webpack, and Rollup for hashed bundles
 /// (e.g. `index-ahKOasfG`, `vendor-1a2b3c4d5e6f7a8b`).
