@@ -1,9 +1,10 @@
 // #14813: the attached page in the Architect side panel: what the composer shows, and what became of it.
 // Why: the owner must see which page goes with a message before it goes, be able to take it off, and read why a page
 //   cannot go along. What is shown is what is sent.
-// What: follows the active tab of this panel's window. `attached()` is the page on screen, or null. `line(message)` is the
-//   state of a sent message's page. The worker (panel_page.js) reads the tab and the broker; this page reads neither.
-//   A title is page text: it goes through textContent, in its own isolated run, and the site stands on its own line.
+// What: follows the active tab of this panel's window. `attached()` is the page on screen, or null. `line(message)` is
+//   what a sent message says of its page. The worker (panel_page.js) reads the tab and the broker; this page reads neither.
+//   A title is page text: it goes through textContent into a line of its own, without the characters that change the
+//   direction of text. The site and the panel's own words each stand in another element.
 //   Loaded before architect_panel.js, whose `resized` and `renderMessages` it calls.
 // Test: tests/extension/test_panel_page.mjs.
 const AttachedPage = (() => {
@@ -19,6 +20,13 @@ const AttachedPage = (() => {
     old:"Update Trusty Browser on this machine to attach pages.",
     no_session:"No Architect session may open pages yet. Set architect_session in panel.json.",
   };
+  // The frames no read may enter; a number is all that comes from the page.
+  const MOST = 20; // pages.js DENIED_FRAMES
+  const closed = count => count === undefined ? "" : count === null ? "Trusty Browser could not check the frames in this page."
+    : "The Architect cannot read the frames of " + (count === 1 ? "1 other site" : (count < MOST ? count : MOST + " or more") + " other sites") + " in this page.";
+  // Without these a title could turn round the text after it, or end the run it is isolated in.
+  const TURNS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+  const words = title => title.replace(TURNS, "").trim() || "Untitled page";
   const AGAIN = " To share it again, attach it to a new message.";
   const ENDED = {
     DocumentChanged:"The page changed, so the Architect cannot use it any more." + AGAIN,
@@ -47,7 +55,7 @@ const AttachedPage = (() => {
     const why = pages !== "ready" ? BLOCKED[pages] : BLOCKED[card?.blocked];
     const view = !known ? {} : why ? {title:"No page attached", note:why}
       : removed ? {title:"No page attached", button:"Attach page"}
-      : {title:card.page.title || "Untitled page", site:host(card.page.origin), note:RULE, button:"Remove page"};
+      : {title:words(card.page.title), site:host(card.page.origin), note:RULE, frames:closed(card.denied), button:"Remove page"};
     const next = JSON.stringify(view);
     if (next === drawn) return;
     drawn = next;
@@ -58,6 +66,7 @@ const AttachedPage = (() => {
       el("page-title").title = view.site ? view.title : "";
       el("page-site").textContent = view.site ?? "";
       el("page-note").textContent = view.note ?? "";
+      el("page-frames").textContent = view.frames ?? "";
       const button = el("page-toggle");
       button.hidden = !view.button;
       button.ariaLabel = button.title = view.button ?? "Remove page";
@@ -88,17 +97,19 @@ const AttachedPage = (() => {
     draw();
     renderMessages(current());
   }
-  // Test: `the panel says what became of a message's page`.
+  // Why: a title can read like the panel's own words. What: {title, site, state}: the page's name, its site and what
+  //   became of it; `state` alone is the panel's. null for a message without a page, no `title` when the page is not known.
+  // Test: `the panel says what became of a message's page`, `a title cannot pass for the panel's own words`.
   function line(message) {
     if (typeof message.page !== "string") return null;
     const row = states[message.page];
-    if (!row) return "Attached page: its link has ended.";
-    const name = "Attached page: " + (row.title || "Untitled page") + " (" + host(row.origin) + "). ";
-    if (row.state === "ended") return name + (ENDED[row.error] ?? "Its link has ended (" + row.error + ").");
-    if (row.now) return name + NOW[row.now];
-    if (row.state === "opened") return name + "The Architect opened it.";
-    if (row.state === "waiting") return name + (WAITING[row.error] ?? "The Architect has not opened it yet.");
-    return name + "Its state is unknown while the browser is not connected.";
+    if (!row) return {state:"The link to the attached page has ended."};
+    const said = state => ({title:words(row.title ?? ""), site:host(row.origin), state});
+    if (row.state === "ended") return said(ENDED[row.error] ?? "Its link has ended (" + row.error + ").");
+    if (row.now) return said(NOW[row.now]);
+    if (row.state === "opened") return said("The Architect opened it.");
+    if (row.state === "waiting") return said(WAITING[row.error] ?? "The Architect has not opened it yet.");
+    return said("Its state is unknown while the browser is not connected.");
   }
 
   document.addEventListener("DOMContentLoaded", () => {

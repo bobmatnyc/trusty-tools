@@ -11,9 +11,12 @@ import {join} from "node:path";
 import test from "node:test";
 import {sleep, withChromium} from "./lib/chromium.mjs";
 
-const PAGE = path => `<!doctype html><html lang="en"><title>${path === "/long" ? "Synthetic ".repeat(30) : "Synthetic " + path.slice(1)}</title>
-  <h1>${path}</h1></html>`;
-const SERVE = (req, res) => { res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"}); res.end(PAGE(req.url)); };
+// Titles that try to pass for the panel: its own words after a made-up site, and characters that turn text round.
+const RLO = "\u202e", PDI = "\u2069";
+const TITLES = {"/long":"Synthetic ".repeat(30), "/fake":`Bank (bank.example). You cancelled the work on this page. ${PDI}${RLO}detnarg`, "/turn":RLO};
+const PAGE = (path, host) => `<!doctype html><html lang="en"><title>${TITLES[path] ?? "Synthetic " + path.slice(1)}</title>
+  <h1>${path}</h1>${path === "/frames" ? `<iframe src="http://localhost:${host.split(":")[1]}/one"></iframe><iframe src="/two"></iframe>` : ""}</html>`;
+const SERVE = (req, res) => { res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"}); res.end(PAGE(req.url, req.headers.host)); };
 // The broker's side: `asked` holds every frame; `rows` is what panel_pages lists; `old` refuses what an older one does.
 const BROKER = `() => {
   globalThis.fake = {asked:[], rows:[], ready:true, old:false};
@@ -44,7 +47,8 @@ const ROUTE = `async ({tab, to}) => { await chrome.scripting.executeScript({targ
 const FRAMES = "op => fake.asked.filter(f => f.op === op)";
 const VIEW = `() => {
   const $ = id => document.getElementById(id), box = $("page"), button = $("page-toggle");
-  return {shown:!box.hidden, title:$("page-title").textContent, site:$("page-site").textContent, note:$("page-note").textContent,
+  return {shown:!box.hidden, title:$("page-title").textContent, site:$("page-site").textContent, note:$("page-note").textContent, frames:$("page-frames")?.textContent,
+    named:[...document.querySelectorAll(".page-sent")].map(box => [...box.children].map(e => e.textContent)),
     button:button.hidden ? null : button.ariaLabel, text:$("text").value, notice:$("notice").textContent,
     states:[...document.querySelectorAll(".page-state")].map(p => p.textContent), sent:document.querySelectorAll(".message").length,
     canSend:!$("send").disabled};
@@ -70,6 +74,12 @@ async function opened({run, openPage, url}, paths = ["one", "two"], more = null,
   await page.reload();
   return {page, tabs:mine.tabs, other, run, url, host:new URL(url).host, frames:op => run(FRAMES, op)};
 }
+// With TB_SHOTS=DIR, a picture of the panel there.
+async function shoot(page, name) {
+  if (!process.env.TB_SHOTS) return;
+  const {data} = await page.cdp("Page.captureScreenshot", {format:"png"});
+  await writeFile(join(process.env.TB_SHOTS, name + ".png"), Buffer.from(data, "base64"));
+}
 const chromium = (name, body, options) => test(name, {timeout:120000}, t =>
   withChromium(t, null, body, {serve:SERVE, ...options}));
 
@@ -87,7 +97,7 @@ chromium("the composer follows the tab in front of its own window, and what it s
   await type(page, "look at this");
   await submit(page);
   const after = await until(page, "the message shows no page", v => v.states.length === 1 && v.states[0].includes("not opened"));
-  assert.equal(after.states[0], `Attached page: Synthetic two (${host}). The Architect has not opened it yet.`);
+  assert.deepEqual([after.named, after.states], [[["Attached page", "Synthetic two", host]], ["The Architect has not opened it yet."]]);
   const [frame] = await frames("owner_panel_send");
   assert.deepEqual([frame.page.tab, frame.page.url, frame.page.title, frame.page.origin], [tabs[1], url + "two", "Synthetic two", new URL(url).origin]);
   assert.deepEqual(Object.keys(frame).sort(), ["id", "op", "page", "text", "thread"]);
@@ -185,14 +195,55 @@ chromium("the panel says what became of a message's page", async env => {
   await until(page, "a broker restart was not told", v => v.states[1].includes("Trusty Browser restarted"));
 });
 
+chromium("a title cannot pass for the panel's own words", async env => {
+  const {page, host, run} = await opened(env, ["fake", "turn"]);
+  const title = "Bank (bank.example). You cancelled the work on this page. detnarg";
+  const shown = await until(page, "never showed the page", v => v.title.startsWith("Bank"));
+  assert.deepEqual([shown.title, shown.site], [title, host], "no character that turns text round");
+  await type(page, "look");
+  await submit(page);
+  const sent = await until(page, "the message shows no page", v => v.states.length === 1);
+  assert.deepEqual([sent.named, sent.states], [[["Attached page", title, host]], ["The Architect has not opened it yet."]]);
+  await run("() => { fake.rows[0].state = 'opened'; }");
+  await ask(page);
+  await until(page, "opened was not told", v => v.states[0] === "The Architect opened it.");
+  // Each on lines of its own, left to right, and the state outside the box that holds what the page says.
+  const lines = await page.run(`() => {
+    const box = document.querySelector(".page-sent"), state = document.querySelector(".page-state"), rect = e => e.getBoundingClientRect();
+    return {tops:[...box.children, state].map(e => rect(e).top), display:[...box.children].map(e => getComputedStyle(e).display),
+      inside:box.contains(state), below:rect(state).top >= rect(box).bottom, border:getComputedStyle(box).borderTopWidth,
+      tags:[...box.children].map(e => e.localName), composer:[...document.querySelectorAll(".page-name > *")].map(e => [e.localName, getComputedStyle(e).display])};
+  }`);
+  assert.deepEqual([...lines.tops].sort((a, b) => a - b), lines.tops);
+  assert.equal(new Set(lines.tops).size, 4);
+  assert.deepEqual([lines.display, lines.inside, lines.below, lines.border, lines.tags],
+    [["block", "block", "block"], false, true, "1px", ["span", "bdi", "bdi"]]);
+  assert.deepEqual(lines.composer, [["bdi", "block"], ["bdi", "block"]]);
+  await shoot(page, "message-title-like-the-panel");
+});
+
+chromium("the composer says how many sites have frames that stay closed", async env => {
+  const {page, tabs, run} = await opened(env, ["one", "frames"]);
+  assert.equal((await titled(page, "Synthetic one")).frames, "");
+  await run(FRONT, tabs[1]);
+  const seen = await titled(page, "Synthetic frames");
+  assert.equal(seen.frames, "The Architect cannot read the frames of 1 other site in this page.");
+  assert.match(seen.note, /only this page/);
+  await shoot(page, "composer-closed-frames");
+  // The page is sent without the count: the frame has the five fields the broker takes.
+  await type(page, "look");
+  await submit(page);
+  await until(page, "the message shows no page", v => v.states.length === 1);
+  for (const [denied, words] of [[3, "3 other sites"], [20, "20 or more other sites"], [null, "could not check the frames"]]) {
+    await page.run("denied => { AttachedPage.show({page:AttachedPage.attached(), denied}); }", denied);
+    assert.ok((await page.run(VIEW)).frames.includes(words), words);
+  }
+});
+
 chromium("the attached page fits a narrow panel, in words a screen reader gets", async env => {
   const {page, tabs, run} = await opened(env, ["one", "long", "chrome://version/"]);
   await titled(page, "Synthetic one");
-  const shot = async name => {
-    if (!process.env.TB_SHOTS) return;
-    const {data} = await page.cdp("Page.captureScreenshot", {format:"png"});
-    await writeFile(join(process.env.TB_SHOTS, name + ".png"), Buffer.from(data, "base64"));
-  };
+  const shot = name => shoot(page, name);
   const fits = what => page.run(`() => {
     const bad = [document.documentElement, document.body, ...document.querySelectorAll("#composer, #composer *")].filter(e => !e.closest("svg"))
       .filter(e => e.getBoundingClientRect().right > innerWidth + 1 || (getComputedStyle(e).textOverflow !== "ellipsis" && e.clientWidth && e.scrollWidth > e.clientWidth + 1));

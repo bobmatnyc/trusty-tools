@@ -5,10 +5,12 @@
 //   `check` reads it again at the send and refuses PageChanged, with the new card, when tab, document or address is not
 //   the one shown. `sent` keeps the page of a sent message in the browser's session storage, and `states` joins it with
 //   the broker's `panel_pages` answer and with what the tab shows now. No new permission: it reads only tabs the owner's
-//   Connect already opened to the extension.
+//   Connect already opened to the extension. `shown` adds to a page how many other sites have a frame in it that no
+//   read may enter: a number, so no word of the page reaches the panel with it.
 // Test: tests/js/panel_page.test.mjs; the panel in tests/extension/test_panel_page.mjs.
-globalThis.TrustyPanelPage = ({request}) => {
+globalThis.TrustyPanelPage = ({request, deniedFrames}) => {
   const KEY = "architect_pages", KEEP = 50, MAX_URL = 8192, MAX_TITLE = 200;
+  const FRAMES_MS = 1500; // A frame that never loads would hold the answer.
   const LIFE_MS = 30 * 60000; // panel_pages.rs LIFE_SECS
   // Injected; a page that cannot run it cannot be read by the page tools either.
   function pageCard() { return [location.href, location.origin, document.title]; }
@@ -45,6 +47,19 @@ globalThis.TrustyPanelPage = ({request}) => {
     }
     return url.length > MAX_URL ? {blocked:"too_long"} : {page};
   }
+  // Why: a page can hold frames the Architect gets nothing of, and the owner sees them as part of the page.
+  // What: `card`, and beside a page `denied`: the number of sites whose frames stay closed, null when that is not known.
+  //   A page without such a frame has no `denied`.
+  // Test: `the card counts the sites whose frames stay closed`.
+  async function shown(window) {
+    const now = await card(window);
+    if (!now.page) return now;
+    let timer;
+    const late = new Promise(done => { timer = setTimeout(done, FRAMES_MS, null); });
+    const denied = await Promise.race([deniedFrames(now.page.tab).catch(() => null), late]);
+    clearTimeout(timer);
+    return denied === 0 ? now : {...now, denied};
+  }
   const same = (a, b) => ["tab", "document", "url", "origin"].every(key => a?.[key] === b?.[key]);
   const shaped = p => !!p && typeof p === "object" && Object.keys(p).length === 5 && Number.isInteger(p.tab)
     && ["document", "url", "origin", "title"].every(key => typeof p[key] === "string");
@@ -53,7 +68,7 @@ globalThis.TrustyPanelPage = ({request}) => {
   async function check(window, page) {
     if (!shaped(page) || !Number.isInteger(window)) throw new Error("InvalidRequest");
     const now = await card(window);
-    if (!same(now.page, page)) throw Object.assign(new Error("PageChanged"), {card:now});
+    if (!same(now.page, page)) throw Object.assign(new Error("PageChanged"), {card:await shown(window)});
     const {tab, document, url, origin, title} = page;
     return {tab, document, url, origin, title};
   }
@@ -109,5 +124,5 @@ globalThis.TrustyPanelPage = ({request}) => {
     }
     return {pages, states:out};
   }
-  return {card, check, sent, states};
+  return {shown, check, sent, states};
 };

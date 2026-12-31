@@ -12,19 +12,22 @@ globalThis.TrustyPin = (() => {
   // Injected into the tab's top document. The address itself never goes back to the worker.
   function pagePin(url) { return {ok:location.href === url}; }
 
-  // Why: CDP input goes to whatever the tab shows when the event arrives, a moment after the worker's last check.
+  // Why: CDP input goes to whatever the tab shows when the event arrives, a moment after the worker's last check. The
+  //   owner uses the same tab meanwhile, and the user's Cancel must never wait.
   // What: with `url`, checks the address and that `point` is not in a frame of another site, whose document this one
-  //   cannot watch; then listens first in the capture phase, in this window and every same-origin frame. A trusted pointer or
-  //   mouse event on another address is stopped before the page's elements get it. The agent's own marks, with the
-  //   user's Cancel, are left alone. With `url` null it ends and tells what passed and what was stopped. It ends by
-  //   itself after 6 s. Self-contained for injection.
-  // Test: `a route change just before the trusted press stops the click` in tests/extension/test_attached_page.mjs.
+  //   cannot watch; then listens first in the capture phase, in this window and every same-origin frame. A trusted pointer
+  //   or mouse event at `point`, which each frame has in its own coordinates, is taken for the agent's: on another address
+  //   it is stopped before the page's elements get it. Every other event is the owner's and passes, and so does a press on
+  //   the Cancel of our marks, wherever they are. With `url` null it ends and tells what passed, what was stopped, and
+  //   with `late` that the first event it stopped was no press. It ends by itself after 6 s. Self-contained for injection.
+  // Test: tests/extension/test_attached_page.mjs `a route change just before the trusted press stops the click`;
+  //   tests/extension/test_attached_guard.mjs.
   function pageGuard(url, point) {
     const KEY = "__trustyPinGuard", last = globalThis[KEY];
     if (url === null) {
       last?.end();
       delete globalThis[KEY];
-      return last ? {ok:true, passed:last.passed, stopped:last.stopped} : {ok:false};
+      return last ? {ok:true, passed:last.passed, stopped:last.stopped, late:last.late} : {ok:false};
     }
     last?.end();
     if (location.href !== url) return {error:"DocumentChanged"};
@@ -32,18 +35,33 @@ globalThis.TrustyPin = (() => {
       const own = globalThis.trustyOverlay;
       return typeof own?.at === "function" ? own.at(root, x, y) : root?.elementFromPoint?.(x, y);
     };
-    let {x, y} = point, hit = atPoint(document, x, y);
+    // A point of the document around `frame` in the frame's own viewport; a scaled frame has larger or smaller pixels.
+    const inside = (frame, {x, y, near}) => {
+      const at = frame.getBoundingClientRect(), css = frame.ownerDocument.defaultView.getComputedStyle(frame);
+      const scale = (shown, laid) => shown > 0 && laid > 0 ? shown / laid : 1;
+      const sx = scale(at.width, frame.offsetWidth), sy = scale(at.height, frame.offsetHeight);
+      return {x:(x - at.left) / sx - frame.clientLeft - parseFloat(css.paddingLeft),
+        y:(y - at.top) / sy - frame.clientTop - parseFloat(css.paddingTop), near:near / Math.min(sx, sy, 1)};
+    };
+    // `point` as `view` has it now, so a frame that moved or came to lie there counts too; null once it left the page.
+    //   Chrome counts an input point from the corner of what a pinch-zoomed page shows.
+    const pointIn = view => {
+      const shown = globalThis.visualViewport;
+      if (view === window) return {x:point.x + (shown?.offsetLeft ?? 0), y:point.y + (shown?.offsetTop ?? 0), near:2};
+      const frame = view.frameElement, outer = frame?.ownerDocument.defaultView;
+      const at = outer ? pointIn(outer) : null;
+      return at && inside(frame, at);
+    };
+    let at = pointIn(window), hit = atPoint(document, at.x, at.y);
     for (let depth = 0; hit && depth < 32; depth++) {
-      const inner = atPoint(hit.shadowRoot, x, y);
+      const inner = atPoint(hit.shadowRoot, at.x, at.y);
       if (inner && inner !== hit) { hit = inner; continue; }
       if (!("contentWindow" in hit)) break;
       let doc = null;
       try { doc = hit.contentDocument; } catch { /* another site */ }
       if (!doc) return {error:"FrameUnreachable"};
-      const at = hit.getBoundingClientRect(), css = hit.ownerDocument.defaultView.getComputedStyle(hit);
-      x -= at.left + hit.clientLeft + parseFloat(css.paddingLeft);
-      y -= at.top + hit.clientTop + parseFloat(css.paddingTop);
-      hit = atPoint(doc, x, y);
+      at = inside(hit, at);
+      hit = atPoint(doc, at.x, at.y);
     }
     const TYPES = ["pointerdown","mousedown","pointerup","mouseup","click","dblclick","auxclick"], views = [];
     const reach = view => {
@@ -52,15 +70,28 @@ globalThis.TrustyPin = (() => {
       for (let i = 0; i < view.length; i++) reach(view[i]);
     };
     reach(window);
-    const state = {passed:0, stopped:0, end() {
+    const state = {passed:0, stopped:0, late:false, end() {
       clearTimeout(timer);
       for (const view of views) for (const type of TYPES) {
         try { view.removeEventListener(type, watch, true); } catch { /* The frame is gone. */ }
       }
     }};
+    // With the marks in a shadow root of the page the event's target is an element around that root (indicator_content.js `met`).
+    const onCancel = event => {
+      const host = globalThis.trustyOverlay?.host;
+      if (!host || event.currentTarget !== window) return false;
+      const root = host.getRootNode();
+      return event.target === host || (root !== document && root.elementFromPoint?.(event.clientX, event.clientY) === host);
+    };
+    let clicked = false; // The click of the last press arrived.
     const watch = event => {
-      if (!event.isTrusted || (event.target && event.target === globalThis.trustyOverlay?.host)) return;
-      if (location.href === url) { state.passed++; return; }
+      if (!event.isTrusted || onCancel(event)) return;
+      const at = pointIn(event.currentTarget);
+      if (!at || Math.abs(event.clientX - at.x) > at.near || Math.abs(event.clientY - at.y) > at.near) return;
+      if (event.type.endsWith("down")) clicked = false;
+      if (location.href === url) { state.passed++; clicked ||= event.type === "click"; return; }
+      if (clicked && event.type === "click") return; // Chrome's click on the control of the label that was clicked.
+      if (!state.stopped && !event.type.endsWith("down")) state.late = true;
       event.preventDefault();
       event.stopImmediatePropagation();
       state.stopped++;
@@ -155,7 +186,12 @@ globalThis.TrustyPin = (() => {
       } finally { chrome.tabs.onUpdated.removeListener(listener); }
     }
 
-    // Runs a trusted click `work` at `point` with the in-page guard. `pressed()` says whether the press was sent.
+    // Why: a press can reach a frame the page made after the guard was set, or a document that came in the same moment.
+    // What: runs a trusted click `work` at `point` with the in-page guard. `pressed()` says whether the press was sent.
+    //   Only a press that was not sent, or that the guard itself stopped, answers DocumentChanged; one the guard did not
+    //   see is `page_moved`, also when the address is still the attached one.
+    // Test: tests/js/pages_pin.test.mjs `a press the guard did not see is an unknown outcome`; real Chromium:
+    //   tests/extension/test_attached_guard.mjs `a press that lands in a frame made after the guard is an unknown outcome`.
     async function guarded(req, point, work, pressed) {
       const set = await inPage(req, pageGuard, [req.pin.url, {x:point.x, y:point.y}]);
       if (set?.result?.error === "FrameUnreachable") throw refused(req, "cross_origin_frame");
@@ -163,9 +199,11 @@ globalThis.TrustyPin = (() => {
       let error = null;
       try { await work(); } catch (thrown) { error = thrown; }
       const seen = (await inPage(req, pageGuard, [null, null]))?.result;
-      // A guard that went with its document cannot tell; then the press that was sent counts.
-      const began = seen?.ok === true ? seen.passed > 0 : pressed();
-      const moved = error?.message === CHANGED || (!error && seen?.stopped > 0);
+      const told = seen?.ok === true; // A guard that went with its document cannot tell; then the press that was sent counts.
+      const unseen = told && pressed() && seen.passed === 0 && seen.stopped === 0;
+      const began = told ? unseen || seen.passed > 0 || seen.late === true : pressed();
+      const moved = error?.message === CHANGED || (!error && seen?.stopped > 0)
+        || (unseen && !["OutcomeUnknown","UserCancelled"].includes(error?.message));
       if (moved) throw began ? unknown("page_moved", "act.guard") : changed(req);
       if (error) throw error;
     }

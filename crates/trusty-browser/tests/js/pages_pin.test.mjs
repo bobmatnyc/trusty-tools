@@ -206,6 +206,28 @@ test("a click the page stopped before its elements is DocumentChanged, a half-do
   assert.equal(cdpSteps(f).includes("Input.dispatchMouseEvent:mouseReleased"), false);
 });
 
+test("a press the guard did not see is an unknown outcome", async () => {
+  const moved = {ok:false, error:"OutcomeUnknown", reason:"page_moved"};
+  for (const op of ["page_click", "page_click_at", "page_type_at"]) {
+    // A frame made after the guard took it: on this address or another, and also when a later step was refused.
+    const {t, go} = await pinned();
+    t.guard = url => url === null ? {passed:0, stopped:0} : {};
+    assert.deepEqual(refusal(await go(op)), moved, op);
+  }
+  const {t, go} = await pinned();
+  t.guard = url => url === null ? {passed:0, stopped:0} : {};
+  t.byFunc.pageFocus = {error:"NotTypable"};
+  assert.deepEqual(refusal(await go("page_type_at")), moved, "a refusal of the typing does not hide the press");
+  // What the guard stopped was the end of a click whose press went elsewhere.
+  t.guard = url => url === null ? {passed:0, stopped:1, late:true} : {};
+  assert.deepEqual(refusal(await go("page_click")), moved);
+  // The guard went with its document after the press: the press counts.
+  const gone = await pinned();
+  gone.t.guard = url => url === null ? {ok:false} : {};
+  Object.assign(gone.t, {moveAt:"mousePressed", move:{doc:"doc-7-1"}});
+  assert.deepEqual(refusal(await gone.go("page_click")), moved);
+});
+
 test("a click whose own release changes the page is a click", async () => {
   const {t, go} = await pinned();
   Object.assign(t, {moveAt:"mouseReleased", move:{url:URL_B}});

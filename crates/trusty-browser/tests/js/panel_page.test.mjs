@@ -53,6 +53,24 @@ test("the card is the active tab of the panel's own window", async () => {
   assert.deepEqual((await ask(f, {type:"panel_page", window:3})).card, {blocked:"no_tab"});
 });
 
+test("the card counts the sites whose frames stay closed", async () => {
+  const {f} = await panel();
+  const card = async () => (await ask(f, {type:"panel_page", window:1})).card;
+  Object.assign(f.tabs.get(7), {children:["https://open.test", "https://one.test", "https://two.test"]});
+  assert.deepEqual(await card(), {page:ALPHA}, "every frame may be read");
+  f.perms.closed = ["https://one.test", "https://two.test"];
+  const seen = await card();
+  assert.deepEqual(seen, {page:ALPHA, denied:2});
+  assert.doesNotMatch(JSON.stringify(seen), /one\.test|two\.test/, "a number, no text of the page's choice");
+  // The page did not answer about its frames: the panel must not say there are none.
+  const inject = f.chrome.scripting.executeScript;
+  f.chrome.scripting.executeScript = async call => {
+    if (call.func?.name === "pageFrames") throw new Error("gone");
+    return inject(call);
+  };
+  assert.deepEqual(await card(), {page:ALPHA, denied:null});
+});
+
 test("a page that cannot be attached gives its reason and no address", async () => {
   const cases = [
     [{status:"loading"}, true, "loading"], [{origin:"chrome://settings"}, true, "restricted"], [{}, false, "no_access"],

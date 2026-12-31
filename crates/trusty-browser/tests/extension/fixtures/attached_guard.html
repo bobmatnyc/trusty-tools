@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Synthetic guard</title>
+<style>body{margin:0;height:3000px} body>button,body>input,body>label,body>div{position:absolute;left:300px;width:160px;height:28px} iframe{position:absolute;border:0}</style></head>
+<body>
+  <!-- #14813: a single-page site with same-origin frames and dialogs in shadow roots. `go(path)` changes the route without
+       a new document; `log` holds every trusted event an element got, with the route it got it on. -->
+  <button id="save" style="top:60px">Save</button>
+  <button id="nav" style="top:100px">Next route</button>
+  <input id="field" style="top:140px" aria-label="Name" value="before">
+  <button id="hov1" style="top:180px">One</button>
+  <button id="hov2" style="top:220px">Two</button>
+  <label id="label" style="top:260px">Accept <input id="check" type="checkbox"></label>
+  <div id="editor" contenteditable="true" role="textbox" aria-label="Editor" style="top:300px">old words</div>
+  <div id="linked" contenteditable="true" role="textbox" aria-label="Linked" style="top:340px"><a href="/x">old words</a></div>
+  <iframe id="same" title="Same site" style="left:480px;top:60px;width:260px;height:260px"></iframe>
+  <iframe id="small" title="Scaled" style="left:20px;top:60px;width:400px;height:200px;transform:scale(.5);transform-origin:0 0"></iframe>
+  <x-open id="open"></x-open><x-closed id="closed"></x-closed>
+  <script>
+    const log = [], $ = id => document.getElementById(id);
+    function go(path) { history.pushState({}, "", path); }
+    function watch(el, id = el.id) {
+      for (const type of ["pointerdown", "mousedown", "mouseup", "click"]) {
+        el.addEventListener(type, event => { if (event.isTrusted) log.push(type + " " + id + " " + location.pathname); });
+      }
+    }
+    for (const id of ["save", "nav", "field", "label", "check"]) watch($(id));
+    for (const id of ["hov1", "hov2"]) for (const type of ["mouseout", "mouseover", "mousemove"]) {
+      $(id).addEventListener(type, () => log.push(type + " " + id + " " + location.pathname));
+    }
+    $("nav").addEventListener("click", () => go("/nav"));
+    // Each of these leaves the page only when armed.
+    let armed = null;
+    const leaves = (id, type) => $(id).addEventListener(type, () => { if (armed === id) go("/left-" + id); });
+    leaves("field", "click");
+    leaves("hov1", "mouseout");
+    leaves("label", "click");
+    leaves("editor", "beforeinput");
+    leaves("linked", "paste");
+    // Same-origin frames: a button in each, and one at the place in its own frame that `nav` has in the page.
+    for (const [id, left, top] of [["same", 60, 100], ["small", 200, 100]]) {
+      const doc = $(id).contentDocument, button = doc.createElement("button");
+      doc.body.style.margin = "0";
+      button.id = "in-" + id;
+      button.textContent = "In " + id;
+      button.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:200px;height:40px`;
+      doc.body.append(button);
+      watch(button);
+    }
+    // A dialog in a component's shadow root; its button changes the route and keeps the page busy for `busy` ms.
+    const roots = {open:$("open").attachShadow({mode:"open"}), closed:$("closed").attachShadow({mode:"closed"})};
+    function slow(busy) {
+      go("/slow");
+      for (const end = performance.now() + busy; performance.now() < end;);
+    }
+    function dialog(kind, busy) {
+      const root = kind === "plain" ? document.body : roots[kind];
+      const button = document.createElement("button");
+      button.textContent = "Go";
+      button.addEventListener("click", () => slow(busy));
+      button.style.cssText = "position:fixed;left:300px;top:200px;width:160px;height:28px;z-index:5";
+      if (kind === "plain") { root.append(button); return; }
+      const box = document.createElement("dialog");
+      box.style.cssText = "margin:0;width:200px;height:60px;top:150px";
+      box.append(button);
+      root.append(box);
+      box.showModal();
+    }
+    // A frame over everything, of this site or another, with a button that fills it.
+    function cover(src) {
+      const frame = document.createElement("iframe");
+      frame.id = "cover";
+      frame.style.cssText = "position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:9";
+      if (src) frame.src = src;
+      document.body.append(frame);
+      // Chrome sends input to a frame of another site once that frame was drawn.
+      if (src) return new Promise(done => { frame.onload = () => setTimeout(done, 500, null); });
+      const button = frame.contentDocument.createElement("button");
+      button.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
+      frame.contentDocument.body.append(button);
+      watch(button, "cover");
+      return null;
+    }
+  </script>
+</body>
+</html>

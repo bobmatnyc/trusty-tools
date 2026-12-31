@@ -167,7 +167,8 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
     identity:{getProfileUserInfo:async()=>({email}), onSignInChanged:event()},
     permissions:{
       request:async()=>{ perms.requested++; perms.held = true; return true; },
-      contains:async()=>perms.held,
+      // #14813: `perms.closed` are origins without a grant although every other one has it.
+      contains:async query=>perms.held && !(perms.closed ?? []).some(o => query?.origins?.includes(o + "/*")),
       getAll:async()=>({permissions:[], origins:[...(perms.held ? ["https://*/*"] : []), ...perms.origins]}),
       remove:async({origins:drop = []} = {})=>{
         if (drop.some(o => refuse.includes(o))) throw new Error("You cannot remove required permissions.");
@@ -246,6 +247,8 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       // #14813: `t.url` is the address the pin checks compare; the in-page guard answers `t.guard`.
       const result = func.name === "pagePin" ? {ok:t.url === args[0]}
         : func.name === "pageGuard" ? {ok:true, ...(args[0] === null ? {passed:t.passed ?? 3, stopped:0} : {}), ...t.guard?.(args[0])}
+        // #14813: `t.children` are the origins of the page's cross-origin frames.
+        : func.name === "pageFrames" ? {origin:t.origin, url:t.url ?? t.origin + "/", root:true, children:t.children ?? []}
         : func.name === "pageCard" ? [t.url ?? t.origin + "/", t.origin, t.title]
         : func.name === "pageProbe" ? [t.origin, t.title, undefined, t.visibility]
         : func.name === "pageInspect" ? t.readResult ?? {origin:t.origin, url:t.origin + "/secret-path?q=1", title:t.title,

@@ -16,7 +16,7 @@ const storageReady = chrome.storage.local.setAccessLevel({accessLevel:"TRUSTED_C
 // #13300: the Architect side panel rides the active native port; `send` refuses until the broker acknowledged.
 const panel = TrustyPanelLink({origin, storageReady,
   send:frame => { if (!ready || !connection) return false; connection.postMessage(frame); return true; },
-  architect:tab => TrustyControlIndicator.architect(tab)});
+  architect:tab => TrustyControlIndicator.architect(tab), deniedFrames:tab => pageOps().deniedFrames(tab)});
 // #13300: the side panel is off by default and enabled per tab by the popup's Open Architect click, so it
 //   shows only in the tab the owner opened it for, never in every tab of every window.
 void chrome.sidePanel?.setOptions({enabled:false}).catch(() => {});

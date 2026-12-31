@@ -92,7 +92,14 @@ textarea::placeholder { color: var(--muted); opacity: 1; }
 #page-toggle { min-width: 28px; height: 28px; padding: 0 8px; border-radius: 8px; color: var(--accent); }
 .attached #page-toggle { padding: 0; font-size: 20px; line-height: 28px; color: var(--muted); }
 #page-toggle:hover { background: var(--soft); }
-#page-note { grid-column: 2 / -1; font-size: 12px; line-height: 17px; color: var(--muted); }
+#page-note, #page-frames { grid-column: 2 / -1; font-size: 12px; line-height: 17px; color: var(--muted); }
+#page-frames { font-weight: 600; }
+#page-frames:empty { display: none; }
+/* The page of a sent message: its title and site in a box, each on a line of its own, so neither reads as the panel's words. */
+.page-sent { box-sizing: border-box; max-width: 100%; margin-top: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 12px; line-height: 17px; }
+.page-sent > * { display: block; }
+.page-label, .page-site { color: var(--muted); }
+.page-title { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .page-state { margin-top: 5px; font-size: 12px; line-height: 1.4; text-align: right; color: var(--muted); }
 #send { flex: none; align-self: flex-end; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 50%; color: var(--on-accent); background: var(--accent); }
 #send:disabled { color: var(--surface); background: var(--idle); }

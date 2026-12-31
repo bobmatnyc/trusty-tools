@@ -6,7 +6,7 @@
 //   The worker is the one writer of KEY; the panel page reads it and re-renders on storage.onChanged, and asks the
 //   worker to save its selection (`selected`) and to clear a thread's `unread` (#13420). Message text is never logged.
 // Test: tests/js/architect_panel.test.mjs.
-globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
+globalThis.TrustyPanelLink = ({origin, storageReady, send, architect, deniedFrames}) => {
   const KEY = "architect_panel", THREAD = /^[A-Za-z0-9._-]{1,64}$/, ERROR = /^[A-Za-z]{1,40}$/;
   const MAX_TEXT = 4000, REQUEST_MS = 10000, KEEP_MESSAGES = 500, KEEP_SEEN = 1000;
   const PANEL_TYPES = ["panel_status", "panel_send", "panel_thread", "panel_select", "panel_read",
@@ -46,7 +46,7 @@ globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
     for (const [id, done] of [...pending]) { pending.delete(id); done({ok:false, error:"NotConnected"}); }
   }
 
-  const attached = TrustyPanelPage({request}); // #14813
+  const attached = TrustyPanelPage({request, deniedFrames}); // #14813
   const wellFormed = data => !!data && Array.isArray(data.threads) && Array.isArray(data.seen);
   let chain = Promise.resolve();
   // Serialized read-modify-write of KEY; resolves with edit's result once the write landed, rejects if it failed.
@@ -176,7 +176,7 @@ globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
     if (msg.type === "panel_select" || msg.type === "panel_read") return view(msg);
     if (msg.type === "panel_send") return sendText(msg);
     // #14813: the page of the panel's window, and what became of the pages sent before.
-    if (msg.type === "panel_page") return {ok:true, card:await attached.card(msg.window)};
+    if (msg.type === "panel_page") return {ok:true, card:await attached.shown(msg.window)};
     if (msg.type === "panel_pages") return {ok:true, ...await attached.states()};
     return {ok:true, state:stateOf(await request({op:"panel_status"}))};
   }

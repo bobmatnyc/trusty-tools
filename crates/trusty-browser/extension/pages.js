@@ -788,6 +788,7 @@ globalThis.TrustyPages = (() => {
         fire(last, [[PointerEvent, "pointerout"], [MouseEvent, "mouseout"]], true, el);
         for (const node of old.filter(n => !now.includes(n)))
           fire(node, [[PointerEvent, "pointerleave"], [MouseEvent, "mouseleave"]], false, el);
+        if (pin !== undefined && location.href !== pin) return {error:"PageMoved"}; // #14813: a handler left the page.
       }
       fire(el, [[PointerEvent, "pointerover"], [MouseEvent, "mouseover"]], true, last);
       for (const node of now.filter(n => !old.includes(n)).reverse())
@@ -2150,6 +2151,9 @@ TrustyPages.commands = deps => {
     const fields = Object.fromEntries(Object.entries(error.fields || {}).filter(([k]) => RELAYED.includes(k)));
     return {id:req.id, ok:false, error:error.message, ...fields};
   }
-  return {command:inTime, failure, probe, handles:op => Object.hasOwn(SPECS, op)};
+  // #14813: how many other sites have a frame in the tab that no read may enter, by the rules of a read; null when the
+  //   page did not answer. The origins stay here: a page chooses them, so they are no text for the panel.
+  const deniedFrames = async tabId => (await framesOf(tabId))?.denied.length ?? null;
+  return {command:inTime, failure, probe, deniedFrames, handles:op => Object.hasOwn(SPECS, op)};
 };
 

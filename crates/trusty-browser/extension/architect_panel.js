@@ -124,6 +124,14 @@ function setText(value) {
   $("text").value = value;
   fitText();
 }
+// #14813: the page's own name and site in a box of their own; what the panel says of it stands below, outside the box.
+function pageLines({title, site, state}) {
+  const said = node("p", "page-state", state);
+  if (title === undefined) return [said];
+  const box = node("div", "page-sent", "");
+  box.append(node("span", "page-label", "Attached page"), node("bdi", "page-title", title), node("bdi", "page-site", site));
+  return [box, said];
+}
 function messageItem(m) {
   const li = node("li", "message " + (m.role === "architect" ? "architect" : "owner") + (m.state === "failed" ? " failed" : "")
     + (settled(m) ? " settled" : ""));
@@ -137,7 +145,7 @@ function messageItem(m) {
   li.append(meta, node("div", "body", m.text));
   if (m.state === "failed") li.append(node("p", "note", failText(m.error)));
   const page = AttachedPage.line(m); // #14813
-  if (page) li.append(node("p", "page-state", page));
+  if (page) li.append(...pageLines(page));
   return li;
 }
 // Why: a new reply must be on screen for a reader at the end, and must not move one who scrolled up (#13420).
