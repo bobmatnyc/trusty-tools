@@ -307,8 +307,9 @@ fn mcp_keys(run: &Run) -> Vec<String> {
 
 /// Why (#13770): `tctl ensure` wired a `trusty-review` MCP server into
 /// `.mcp.json` on a host without the binary.
-/// What: absent, the file holds the other three keys only; with a broken
-/// review on the host, the entry is written.
+/// What: absent, the file holds the other three keys only. #11795: with a
+/// broken review on the host it holds the same three; `ensure` never writes
+/// a review entry.
 /// Test: This is the test.
 #[test]
 fn ensure_adds_no_review_entry_without_the_binary_13770() {
@@ -321,5 +322,8 @@ fn ensure_adds_no_review_entry_without_the_binary_13770() {
         ["trusty-memory", "trusty-mpm", "trusty-search"]
     );
     let broken = tctl(Review::Broken, &[], &["ensure"]);
-    assert!(mcp_keys(&broken).contains(&"trusty-review".to_owned()));
+    assert_eq!(
+        mcp_keys(&broken),
+        ["trusty-memory", "trusty-mpm", "trusty-search"]
+    );
 }
