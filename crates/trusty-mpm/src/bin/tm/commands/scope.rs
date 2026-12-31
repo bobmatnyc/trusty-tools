@@ -9,8 +9,9 @@
 //! `scope.grant_list` to the daemon socket and prints the answer. A refusal
 //! prints `tm scope: <message> (<code>)` and fails; a daemon that does not
 //! serve the method is named as too old.
+//! `worker-seatbelt` (#14843) prints a seatbelt profile and calls no daemon.
 //! Test: `cli_parses_every_scope_verb`, `render_grants_prints_one_row_per_grant`,
-//! `a_refusal_names_its_code`.
+//! `a_refusal_names_its_code`, `worker_seatbelt_prints_the_profile_of_the_payload_14843`.
 
 use std::time::Duration;
 
@@ -58,6 +59,7 @@ pub(crate) async fn run(action: ScopeAction) -> Result<()> {
                 serde_json::from_value(call(METHOD_GRANT_REVOKE, params).await?)?;
             println!("revoked {}", out.grant_id);
         }
+        ScopeAction::WorkerSeatbelt { settings } => print!("{}", worker_seatbelt(&settings)?),
         ScopeAction::Grants { json } => {
             let raw = call(METHOD_GRANT_LIST, json!({})).await?;
             if json {
@@ -68,6 +70,21 @@ pub(crate) async fn run(action: ScopeAction) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The seatbelt profile of the `--settings` JSON `settings` (#14843); reads
+/// no daemon and no file.
+///
+/// # Errors
+///
+/// JSON that does not parse, or a payload with no filesystem deny list.
+///
+/// Test: `worker_seatbelt_prints_the_profile_of_the_payload_14843`.
+fn worker_seatbelt(settings: &str) -> Result<String> {
+    let payload: Value = serde_json::from_str(settings)
+        .map_err(|e| anyhow!("tm scope worker-seatbelt: --settings is not JSON: {e}"))?;
+    trusty_mpm::core::worker_sandbox::seatbelt_profile(&payload)
+        .map_err(|e| anyhow!("tm scope worker-seatbelt: {e}"))
 }
 
 /// One request to the daemon; its `result`, or the refusal as an error.

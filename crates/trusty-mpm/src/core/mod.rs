@@ -617,6 +617,8 @@ pub mod update_check;
 pub mod version_staleness;
 // #11003: per-release highlights for `tm whats-new` and the doctor notice.
 pub mod whats_new;
+// See #14843: a worker's default sandbox denies the trusty-memory store.
+pub mod worker_sandbox;
 pub mod workspace_liveness;
 pub mod workspace_scan;
 // #7889: route (c) of the landing admission — HEAD inside a merged PR's history.

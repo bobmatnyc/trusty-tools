@@ -37,9 +37,12 @@ pub fn sandbox_role_for(profile: SessionProfile) -> SandboxRole {
 /// `trusty-mpm.sock` when it resolves, the [`client_daemon_sockets`]
 /// (#12077), an absolute `CARGO_TARGET_DIR`, and the sccache socket when
 /// `home`'s config opts in (`build.sccache: true`). A config that cannot be
-/// read leaves sccache off.
+/// read leaves sccache off. #14843: the trusty-memory store paths
+/// ([`crate::core::worker_sandbox::resolve_memory_store_deny`]), which only
+/// the agent role's policy names.
 /// Test: `a_launch_applies_and_verifies_the_policy`,
-/// `a_launch_allows_exactly_the_client_daemon_sockets`.
+/// `a_launch_allows_exactly_the_client_daemon_sockets`,
+/// `the_agent_payload_denies_the_store_under_the_override_14843`.
 pub fn launch_sandbox_inputs(workspace: &Path, home: &Path) -> SandboxInputs {
     let mut inputs = SandboxInputs::new(workspace, home);
     // #12077: the project root's server, the one the launch creates the pane on.
@@ -58,6 +61,7 @@ pub fn launch_sandbox_inputs(workspace: &Path, home: &Path) -> SandboxInputs {
         .then(|| crate::core::sccache_socket::socket_path_at(home));
     // #13351: a sandboxed launch's user-tier cleanup stays inside the sandbox.
     inputs.sandbox_scope = crate::core::launch_home::sandbox_scope();
+    inputs.memory_store_deny = crate::core::worker_sandbox::resolve_memory_store_deny(); // #14843
     inputs
 }
 

@@ -21,7 +21,8 @@ use super::RuntimeError;
 /// step is skipped ([`managed_sandbox_at`]). When `opted_in`, it returns the
 /// role's inline sandbox payload
 /// ([`crate::core::claude_sandbox::opted_in_launch_sandbox`]), still writing
-/// no file; otherwise `None`.
+/// no file; otherwise `None`. #14843: a `worker` launch takes
+/// [`worker_sandbox_at`] instead, sandboxed whatever `opted_in` says.
 /// Test: `spawn_writes_no_sandbox_settings_12077`,
 /// `spawn_and_resume_go_ahead_over_a_local_override_12077`,
 /// `a_split_config_base_launch_writes_no_sandbox_12077`,
@@ -31,6 +32,7 @@ pub(super) fn managed_sandbox(
     config_dir: &Path,
     profile: crate::core::session_profile::SessionProfile,
     opted_in: bool,
+    worker: bool,
 ) -> Result<Option<serde_json::Value>, RuntimeError> {
     // #10102: the real (sandbox-aware) home, never `fw.root`'s parent — that is
     // the config base, which can sit off `$HOME`.
@@ -39,7 +41,45 @@ pub(super) fn managed_sandbox(
     // the pane itself on an in-place relaunch) decides the tmux server.
     let tmux = crate::session_manager::launch_server::workspace_tmux_env();
     let (home, tmux) = (home.as_deref(), tmux.as_deref()); // #12077 AC3
+    if worker {
+        return worker_sandbox_at(cwd, home, tmux, config_dir, profile, opted_in);
+    }
     managed_sandbox_at(cwd, home, tmux, config_dir, profile, opted_in)
+}
+
+/// The sandbox step of a worker session's managed launch (#14843).
+///
+/// Why: a worker reaches memory only through the daemon, so its launch
+/// always carries the agent policy, which denies the trusty-memory store.
+/// What: [`crate::core::worker_sandbox::worker_launch_sandbox`] for the
+/// payload (refused with no home, never dropped), then the same no-write
+/// cleanup step as [`managed_sandbox_at`] for `profile`'s role and the
+/// operator's own `opted_in`.
+/// Test: `a_worker_launch_is_sandboxed_without_the_opt_in_14843`,
+/// `a_worker_launch_with_no_home_is_refused_14843`.
+pub(super) fn worker_sandbox_at(
+    cwd: &Path,
+    home: Option<&Path>,
+    workspace_tmux: Option<&str>,
+    config_dir: &Path,
+    profile: crate::core::session_profile::SessionProfile,
+    opted_in: bool,
+) -> Result<Option<serde_json::Value>, RuntimeError> {
+    use crate::core::session_launch as sl;
+    let payload =
+        crate::core::worker_sandbox::worker_launch_sandbox(opted_in, workspace_tmux, cwd, home)
+            .map_err(|err| RuntimeError::Spawn(err.to_string()))?;
+    if let Some(home) = home {
+        let inputs = sl::launch_sandbox_inputs(cwd, home);
+        sl::apply_launch_sandbox(
+            sl::sandbox_role_for(profile),
+            &inputs,
+            Some(config_dir),
+            opted_in,
+        )
+        .map_err(|err| RuntimeError::Spawn(err.to_string()))?;
+    }
+    Ok(Some(payload))
 }
 
 /// [`managed_sandbox`] with the home and the raw `TM_WORKSPACE_TMUX` value

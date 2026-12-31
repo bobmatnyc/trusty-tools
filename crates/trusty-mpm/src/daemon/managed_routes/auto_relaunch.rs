@@ -98,7 +98,7 @@ impl RuntimeRelauncher for DaemonRelauncher {
         // #12077: the record carries the sandbox opt-in.
         // #13775: a micro launch's version probe runs off the async worker.
         let adapter =
-            crate::runtime::build_launch_adapter(record, tmux.clone(), state.framework_root())
+            super::worker_spawn::launch_adapter(&mgr, record, tmux.clone(), state.framework_root())
                 .await;
         // #14511: a relaunch that cannot resume says so on the record.
         let claude_id = record.claude_session_id.as_deref();

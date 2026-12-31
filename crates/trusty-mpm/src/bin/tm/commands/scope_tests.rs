@@ -4,7 +4,7 @@ use clap::Parser;
 use trusty_common::uds::server::RpcError;
 use trusty_mpm::scope::wire::{GrantView, ListResult};
 
-use super::{refusal_text, render_grants};
+use super::{refusal_text, render_grants, worker_seatbelt};
 use crate::cli::{Cli, Command, ScopeAction};
 
 #[test]
@@ -50,6 +50,9 @@ fn cli_parses_every_scope_verb() {
     assert!(parse(&["grant", "--palace", "p", "--verbs", "read", "--ttl", "2h"]).is_err());
     assert!(parse(&["grant", "--to", "S", "--palace", "p", "--verbs", "read"]).is_err());
     assert!(parse(&["revoke"]).is_err());
+    // #14843: the hidden seatbelt verb needs its payload.
+    assert!(parse(&["worker-seatbelt", "--settings", "{}"]).is_ok());
+    assert!(parse(&["worker-seatbelt"]).is_err());
     // No flag names the issuer.
     assert!(
         parse(&[
@@ -89,4 +92,23 @@ fn a_refusal_names_its_code() {
         refusal_text(&e),
         "tm scope: only a PM session may do this; caller is micro (not_pm_session)"
     );
+}
+
+/// #14843: the verb renders the payload's deny, and refuses JSON that does
+/// not parse or names no deny list.
+#[test]
+fn worker_seatbelt_prints_the_profile_of_the_payload_14843() {
+    let settings =
+        r#"{"sandbox":{"filesystem":{"denyRead":["/s/palaces"],"denyWrite":["/s/palaces"]}}}"#;
+    let profile = worker_seatbelt(settings).expect("a profile");
+    assert!(
+        profile.contains(r#"(deny file-read* (subpath "/s/palaces"))"#),
+        "{profile}"
+    );
+    assert!(
+        profile.contains(r#"(deny file-write* (subpath "/s/palaces"))"#),
+        "{profile}"
+    );
+    assert!(worker_seatbelt("not json").is_err());
+    assert!(worker_seatbelt("{}").is_err());
 }

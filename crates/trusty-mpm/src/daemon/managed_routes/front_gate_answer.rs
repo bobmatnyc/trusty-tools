@@ -17,7 +17,7 @@ use std::sync::Arc;
 use tracing::warn;
 
 use crate::daemon::state::DaemonState;
-use crate::runtime::{RuntimeAdapter, build_launch_adapter};
+use crate::runtime::RuntimeAdapter;
 use crate::session_manager::{
     DecisionId, ManagedSessionId, ManagedSessionState, SessionManager, SessionRecord,
 };
@@ -40,7 +40,8 @@ pub async fn spawn_runtime_for(
     let tmux = mgr.tmux_driver_for(record).map_err(|e| e.to_string())?;
     // #12077: the record carries the sandbox opt-in.
     // #13775: a micro launch's version probe runs off the async worker.
-    let adapter = build_launch_adapter(record, tmux, state.framework_root()).await;
+    let adapter =
+        super::worker_spawn::launch_adapter(&mgr, record, tmux, state.framework_root()).await;
     let gh_env = super::lifecycle::resolve_gh_env(state, &launch_workspace(record)).await;
     let spec_dir = crate::runtime::launch_spec::LaunchSpec::root();
     launch_withheld(&mgr, record, adapter.as_ref(), &gh_env, spec_dir.as_deref()).await

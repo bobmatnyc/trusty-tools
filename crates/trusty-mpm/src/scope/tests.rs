@@ -1188,3 +1188,18 @@ fn a_bound_kind_never_changes() {
     ));
     assert_eq!(got, Err(Refusal::NotPm("worker")));
 }
+
+/// #14843: the worker sandbox reads [`ScopeRegistry::is_worker`] at launch,
+/// so a taken reservation (a failed registration takes it too) must not turn
+/// the worker back into a PM; a session never reserved is not a worker.
+#[test]
+fn a_worker_stays_a_worker_after_its_reservation_is_taken_14843() {
+    let registry = ScopeRegistry::new();
+    let (worker, pm) = (ManagedSessionId::new(), ManagedSessionId::new());
+    assert!(!registry.is_worker(&worker));
+    assert!(registry.reserve_worker(worker));
+    assert!(registry.is_worker(&worker));
+    assert!(registry.take_worker_reservation(&worker));
+    assert!(registry.is_worker(&worker), "taken, still a worker");
+    assert!(!registry.is_worker(&pm), "never reserved");
+}
