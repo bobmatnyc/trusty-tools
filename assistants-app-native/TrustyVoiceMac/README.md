@@ -277,7 +277,9 @@ target field as a loud one. Every other quiet text is kept, also when Whisper gi
 `scripts/remote-model-test.sh measure` prints the numbers for the limits. The rule is for Whisper only: Apple and Parakeet report no doubt, so
 their text goes in at every loudness, as before.
 
-Known risk: rarely, a sentence that nobody said can be inserted. Command-Z removes it.
+Known risk: rarely, a sentence that nobody said can be inserted. Command-Z removes it in most apps.
+The limits of the rule are starting values until they are measured with the real Whisper.
+A quiet recording over 30 seconds can go in incomplete, because Whisper may leave out an unclear part without telling the app.
 
 Whisper takes 30 seconds at once, and WhisperKit's own cut between two windows can lose a word. So the app cuts a
 recording over 30 seconds itself, in the middle of a silent pause: at least 0.2 seconds at or below 0.003. It takes
