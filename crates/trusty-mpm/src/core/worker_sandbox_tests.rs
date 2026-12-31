@@ -139,7 +139,7 @@ fn the_narrow_policy_denies_only_the_store_14843() {
     let store = root.join("data/trusty-memory/palaces");
     let mut inputs = SandboxInputs::new(root.join("ws"), root.join("home"));
     inputs.memory_store_deny = vec![store.clone()];
-    let payload = worker_policy(&inputs, &[]);
+    let payload = worker_policy(&inputs, &[], &[]);
     let text = store.display().to_string();
     for key in ["denyRead", "denyWrite"] {
         let list = strings(&payload, &format!("/sandbox/filesystem/{key}"));

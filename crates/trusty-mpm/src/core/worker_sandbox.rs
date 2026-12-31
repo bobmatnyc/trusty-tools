@@ -231,13 +231,14 @@ fn store_tool_rules(store: &[PathBuf], settings: &[PathBuf]) -> Vec<String> {
 /// unix socket (tmux included) and local binding allowed; the matching
 /// Read and Edit rules in `permissions.deny`. No `env` key and no user tier:
 /// the credential env and `RUSTC_WRAPPER` stay as they are. The network
-/// cannot be opened fully: `allowedDomains` takes no bare `*`, so it lists
-/// [`crate::core::session_launch::ALLOWED_DOMAINS`] with no
-/// `strictAllowlist`, and another host is asked for on a prompt.
+/// cannot be opened fully: `allowedDomains` takes no bare `*`, so it is
+/// `domains` ([`crate::core::worker_domains::worker_allowed_domains`], from
+/// data) with no `strictAllowlist`; another host is a known break.
 /// Test: `a_worker_launch_gets_the_narrow_policy_14843`,
 /// `the_narrow_policy_denies_only_the_store_14843`,
-/// `a_worker_cannot_write_its_settings_tiers_14843`.
-pub fn worker_policy(inputs: &SandboxInputs, settings: &[PathBuf]) -> Value {
+/// `a_worker_cannot_write_its_settings_tiers_14843`,
+/// `the_worker_payload_carries_the_list_14843`.
+pub fn worker_policy(inputs: &SandboxInputs, settings: &[PathBuf], domains: &[String]) -> Value {
     let store = &inputs.memory_store_deny;
     let text = |list: &[PathBuf]| -> Vec<String> {
         list.iter().map(|p| p.display().to_string()).collect()
@@ -261,7 +262,7 @@ pub fn worker_policy(inputs: &SandboxInputs, settings: &[PathBuf]) -> Value {
             "network": {
                 "allowAllUnixSockets": true,
                 "allowLocalBinding": true,
-                "allowedDomains": crate::core::session_launch::ALLOWED_DOMAINS,
+                "allowedDomains": domains,
             },
         },
     })
@@ -359,7 +360,8 @@ pub fn worker_launch_sandbox_in(
     if !opted_in {
         let mut inputs = crate::core::session_launch::launch_sandbox_inputs(workspace, home);
         inputs.memory_store_deny = store;
-        return Ok(worker_policy(&inputs, &settings));
+        let domains = crate::core::worker_domains::worker_allowed_domains(); // See #14843
+        return Ok(worker_policy(&inputs, &settings, &domains));
     }
     let role = SandboxRole::Agent;
     let opt_in = crate::core::claude_sandbox::opted_in_launch_sandbox;
