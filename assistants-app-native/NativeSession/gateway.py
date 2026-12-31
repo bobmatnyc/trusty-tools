@@ -21,6 +21,7 @@ sys.dont_write_bytecode = True
 # The app starts this script in isolated Python mode.
 sys.path.append(str(Path(__file__).resolve().parent))
 import marin_speech
+import marin_usage
 import upstream_peer
 
 from cryptography.exceptions import InvalidSignature
@@ -140,9 +141,10 @@ BEDROCK_RESULT_HEADERS = ("X-TA-Bedrock-Round", "X-TA-Bedrock-Status")
 segment = r"[A-Za-z0-9_.-]+"
 upload_route = re.compile(r"/api/assistants/([A-Za-z0-9_-]{1,64})/chat/attach/([A-Za-z0-9_-]{1,340})")
 # #14331: the owner may answer or dismiss an assistant's question from the Mac and from a paired phone.
+# #14797: and accept, dismiss or unlink a thread's suggested project.
 routes = {
     "GET": re.compile(rf"/api/(assistants|threads|assistants/{segment}/(projects|threads/{segment}|chat/stream/{segment}))"),
-    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback|turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss|claim|release|resend))|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
+    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|project/(accept|dismiss|unlink)|delete|feedback|turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss|claim|release|resend))|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
 }
 
 config_instance = r"(?!settings/)[A-Za-z0-9_-]{1,64}"
@@ -150,8 +152,10 @@ config_prefix = "/api/console/assistants/"
 # #14462: the owner's Apple contacts, for the console on this Mac. The phone service never serves these.
 contacts_route = re.compile(config_prefix + r"settings/contacts/(state|preview|apply|undo)")
 CONTACTS_LIMIT = 8 * 1024 * 1024
+# #14672: the memory browser reads one assistant's list and one drawer by UUID; no memory write is forwarded.
+memory_read = r"memory(/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})?"
 config_routes = {
-    "GET": re.compile(config_prefix + rf"(settings/(profile|projects)|{config_instance}/(project|search-indexes|skills|sign-ins))"),
+    "GET": re.compile(config_prefix + rf"(settings/(profile|projects)|{config_instance}/(project|search-indexes|skills|sign-ins|{memory_read}))"),
     "PUT": re.compile(config_prefix + config_instance + "/project"),
     "POST": re.compile(config_prefix + r"settings/(projects|contacts/(state|preview|apply|undo))"),
     "PATCH": re.compile(config_prefix + r"settings/(profile|projects)"),
@@ -277,6 +281,8 @@ class Gateway(BaseHTTPRequestHandler):
     speech_limit = 1024 * 1024
 
     def speak(self, body):
+        # #14837: the panel is a client without a conversation id by design: this gateway has no
+        # /api/speech/conversation route, so each of its speech requests is checked as a new start.
         return marin_speech.serve(self, body)
 
     def may_deliver(self):
@@ -497,6 +503,8 @@ def main():
         "ta-session-v1", challenge, enrolled["uid"], grant["key"]]))
     with ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as server:
         server.prepared_voice = marin_speech.PreparedVoice()
+        # #14837: the phone gateway's state folder; its GET /api/speech/usage reads this count too.
+        server.marin_usage = marin_usage.Ledger(Path.home() / "Library/Application Support/Trusty Mobile Gateway")
         server.owner_admin = not phone
         if sys.argv[1:] == ["--mac-unlock"]:
             server.mac_owner_file = Path.home() / "Library/Application Support/Trusty Mobile Gateway/owner-token"

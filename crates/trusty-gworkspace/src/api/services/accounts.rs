@@ -148,9 +148,10 @@ const ADD_ACCOUNT_TIMEOUT_MAX_SECS: u64 = 90;
 /// (fast-failing on a missing/malformed file with no network call), so the
 /// authorization that follows uses that client, and every later refresh for
 /// this profile reuses it automatically. `scopes` (optional, #10746 ok-T20)
-/// names a scope preset; the only one is `"readonly"`, and any other value,
-/// or a non-string, is refused before any side effect. `"readonly"` also
-/// needs an explicit `profile` other than the default (#10873). Omitted, the consent
+/// names a scope preset (`"readonly"`, `"readonly-calendar"` or `"personal"`,
+/// #14744), and any other value, or a non-string, is refused before any side
+/// effect. Every preset also needs an explicit `profile` other than the
+/// default (#10873). Omitted, the consent
 /// requests the full default set. Returns
 /// `{"status": "authorized", "auth_url", ...}` on success, or
 /// `{"status": "timed_out", "auth_url", "message"}` if the browser step
@@ -487,6 +488,11 @@ mod tests {
         assert_eq!(
             scope_preset_of(&json!({ "scopes": "readonly-calendar" })).unwrap(),
             ScopePreset::ReadOnlyCalendar
+        );
+        // #14744: personal preset
+        assert_eq!(
+            scope_preset_of(&json!({ "scopes": "personal" })).unwrap(),
+            ScopePreset::Personal
         );
     }
 

@@ -11,7 +11,9 @@
 //! `architect_get_reply`; [`verbs`] holds the Architect-side commands;
 //! [`cli`] is the argparse front; [`codex`] records which Codex thread asked
 //! and that a reply was read, [`wake`] sends that thread each `reply`, and
-//! [`frame`] writes the message (#14516). [`Deps`] carries what one run reads from
+//! [`frame`] writes the message, [`claims`] keeps it from being sent twice; [`owed`] keeps the task of each such message
+//! and finds the outcomes still owed, [`owners`] keeps the one owner of a task,
+//! [`route`] says who gets a reply, whoever owns the task, and [`missed`] the scheduled runs that found no assignment (#14516). [`Deps`] carries what one run reads from
 //! its surroundings, so the replay driver and the binary differ only there.
 //! No network listener (ADR-0032): stdio only.
 //! Divergences: a run that ends in a Python traceback (an unhashable tool
@@ -25,9 +27,14 @@
 //! Test: `tests/replay_architect_mcp.rs` (the recorded sessions),
 //! `tests/mcp_stub.rs` (the stub), and the unit tests in `tests.rs`.
 
+mod claims;
 pub mod cli;
 pub(crate) mod codex;
 mod frame;
+pub(crate) mod missed;
+pub(crate) mod owed;
+mod owners;
+mod route;
 pub(crate) mod rpc;
 pub(crate) mod tools;
 pub(crate) mod verbs;
@@ -38,6 +45,8 @@ pub use verify::default_verifier;
 
 #[cfg(test)]
 mod codex_tests;
+#[cfg(test)]
+mod stream_tests; // #14795: the heap bound of the stream reads
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

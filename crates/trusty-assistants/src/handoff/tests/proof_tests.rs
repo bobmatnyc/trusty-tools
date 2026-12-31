@@ -7,13 +7,15 @@ use std::cell::RefCell;
 use trusty_common::presence_local::PresenceOutcome;
 
 use super::super::approval_gate::{GateError, PasswdAnswer, account_name, prompt_text};
-use super::super::approvals::{ApprovalError, ApprovalRecord, Approvals, approve, propose};
+use super::super::approvals::{
+    ApprovalError, ApprovalRecord, Approvals, approve, approve_step, propose,
+};
 use super::super::proof::{
     AUDIENCE, ApprovalProof, Binding, Claims, MAX_CLOCK_SKEW_SECS, METHOD_LOCAL, Nonce,
     NonceSource, PROOF_LIFETIME_SECS, ProofError, ProofKey, TIER_0, UrandomNonces, VerifyError,
     seal, verify,
 };
-use super::super::{CallError, Clients, HandoffError, HandoffReport, Ledger, Target};
+use super::super::{CallError, Clients, HandoffError, HandoffReport, Ledger, Target, shown_result};
 use super::{FakeArchitect, FakeTc, FakeTm, NOW, TEST_KEY, TestGate, home};
 use crate::assistants::AssistantHome;
 
@@ -496,6 +498,55 @@ async fn a_refused_gate_records_and_sends_nothing() {
         assert!(architect.seen().is_empty(), "sent without a proof");
         assert!(decided(&home).is_empty(), "recorded without a proof");
         assert!(!Ledger::path_for(&home).exists());
+    }
+}
+
+// See #13004 criterion 2
+/// Why: criterion 2 — `ta approve --yes` exits non-zero naming the reason:
+/// `run_approve`'s own path (`approve_step` with `yes`, then `shown_result`)
+/// ends in an error, which `main` returns, so the process exits non-zero.
+/// Test: itself.
+#[tokio::test]
+async fn approve_yes_behind_a_refused_gate_returns_an_error_naming_the_reason() {
+    let ssh = TestGate::granted();
+    ssh.set_var("SSH_CONNECTION", Some("10.0.0.2 5000 10.0.0.1 22"));
+    let gates = [
+        (ssh, "presence refused: "),
+        (
+            TestGate::new(PresenceOutcome::Declined("denied".into())),
+            "presence declined: denied",
+        ),
+        (
+            TestGate::new(PresenceOutcome::Unavailable("no GUI session".into())),
+            "presence unavailable: no GUI session",
+        ),
+    ];
+    for (gate, reason) in gates {
+        let (_root, home) = home();
+        propose(&home, None, Target::Architect, Some("k"), BODY)
+            .await
+            .expect("propose");
+        let (tm, tc, architect) = (
+            FakeTm::default(),
+            FakeTc::default(),
+            FakeArchitect::default(),
+        );
+        let clients = Clients {
+            tm: &tm,
+            tc: &tc,
+            architect: &architect,
+        };
+        let step = approve_step(&home, None, "k", true, clients, &gate.gate()).await;
+        let err = shown_result(step.map_err(anyhow::Error::from)).expect_err("exits non-zero");
+        let text = format!("{err:#}");
+        assert!(
+            text.starts_with("proposal `k` was not approved: "),
+            "{text}"
+        );
+        assert!(text.contains(reason), "{reason}: {text}");
+        assert!(text.contains("nothing was approved"), "{text}");
+        assert!(architect.seen().is_empty(), "sent without a proof");
+        assert!(decided(&home).is_empty(), "recorded without a proof");
     }
 }
 

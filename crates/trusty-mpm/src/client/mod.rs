@@ -46,7 +46,10 @@ pub use proxy::{
     ActivityDigest, FocusOutcome, FocusTarget, FreeTextRoute, InjectOutcome, ManagedBackend,
     SessionProxy, SummarizeOutcome, route_free_text,
 };
-pub use resolver::{Resolvable, TargetMatch, classify_target, resolve_target};
+pub use resolver::{
+    Liveness, Resolvable, TargetMatch, classify_target, resolve_target, resolve_unique,
+    shared_name_refusal, without_tombstones,
+};
 pub(crate) use result::fleet_state_glyph;
 pub use result::{
     CommandResult, DecisionCounts, DiscoveredProjectSummary, HealthReport, ManagedSessionView,

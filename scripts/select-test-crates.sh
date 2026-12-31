@@ -940,10 +940,12 @@ classify_path() {
     # No crate reads these: other programs, their tests and containers, the
     # configuration of repository scripts and git hooks, and legal text. The
     # launchd and added-line rules still apply to them.
+    # #14830: testdata/rust-review/* are review fixtures for a recorded live run.
     LICENSE | LICENSE-* | Makefile | install.sh | cliff.toml | .pre-commit-config.yaml | .secrets.baseline | \
       .dev-dep-edge-allowlist.tsv | .doc-number-allowlist.tsv | .generation-artifact-allowlist.tsv | \
       .line-cap-allowlist.tsv | .test-pointer-allowlist.tsv | .claude-mpm/* | assistants-app/* | \
-      deploy/systemd/* | docker/* | python/trusty-browser/* | testdata/drift/* | tests/* | \
+      deploy/systemd/* | docker/* | python/trusty-browser/* | testdata/drift/* | \
+      testdata/rust-review/* | tests/* | \
       vmtest-harness/* | workers/okf-extract/*)
       CLASS="NONE"
       ;;

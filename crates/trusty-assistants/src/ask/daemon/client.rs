@@ -32,9 +32,6 @@ pub const START_BUDGET: Duration = Duration::from_secs(15);
 /// loses a bind race, or whose daemon exits before the connect, costs one.
 const MAX_STARTS: u32 = 5;
 
-/// A daemon log larger than this is truncated when a new daemon starts.
-const LOG_CAP_BYTES: u64 = 1024 * 1024;
-
 /// How to start an instance's daemon.
 ///
 /// Why: the CLI runs its own executable (`ta ask-daemon <id>`); a test runs
@@ -519,18 +516,17 @@ fn reap(mut child: Child) {
     });
 }
 
-/// Open the instance log (0600 when created) for appending, truncating it
-/// past [`LOG_CAP_BYTES`].
-fn open_log(log: &Path) -> Result<std::fs::File, AskDaemonError> {
-    let too_big = std::fs::metadata(log).is_ok_and(|m| m.len() > LOG_CAP_BYTES);
-    let mut options = std::fs::OpenOptions::new();
-    options.create(true).mode(0o600);
-    if too_big {
-        options.write(true).truncate(true);
-    } else {
-        options.append(true);
-    }
-    options
+/// Open the instance log (0600 when created) for appending.
+///
+/// Why: #12745 — the spawner truncated a log past 1 MiB, losing its lines and
+/// cutting it under any daemon still writing it; the daemon's own rotation
+/// (`log_rotation`) now bounds the file.
+/// Test: `log_rotation::tests::the_spawner_appends_to_an_oversized_log`.
+pub(super) fn open_log(log: &Path) -> Result<std::fs::File, AskDaemonError> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
         .open(log)
         .map_err(AskDaemonError::io("open the ask daemon log"))
 }

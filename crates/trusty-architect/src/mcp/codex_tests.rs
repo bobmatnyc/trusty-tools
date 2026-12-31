@@ -143,38 +143,33 @@ fn lines(path: &Path) -> usize {
     std::fs::read_to_string(path).unwrap().lines().count()
 }
 
-/// Criterion 1, and criterion 3: the message itself is the one a server with
-/// the switch off queues, and no other file appears.
+/// The switch decides about pushing alone: with it off, the thread is recorded
+/// all the same, whatever the sender calls itself, and no other file appears.
 #[test]
-fn codex_send_records_the_asking_thread() {
+fn a_send_records_the_asking_thread_whatever_the_switch_says() {
     let (on, off) = (Rig::new(true), Rig::new(false));
     let mut want = String::new();
-    for sender in ["codex", "Codex", "codex.1"] {
+    for sender in ["codex", "Codex", "codex.1", "script-a"] {
         let p = send_params("which branch?", sender, thread_meta());
         assert_eq!(on.call(&p), off.call(&p), "the answer does not change");
         let (mid, err) = on.send(&p);
         assert_eq!(err, "");
+        assert_eq!(off.send(&p), (mid.clone(), err));
         // Sent twice with one nonce, so the same id twice.
         want.push_str(&thread_row(&mid).repeat(2));
+        assert_eq!(off.text(THREADS), want);
     }
+    let names = [THREADS, "mcp-messages.jsonl", "pm-messages.jsonl"];
     assert_eq!(on.text(THREADS), want);
-    assert_eq!(
-        on.names(),
-        [
-            "codex-push.on",
-            THREADS,
-            "mcp-messages.jsonl",
-            "pm-messages.jsonl"
-        ]
-    );
+    assert_eq!(on.names(), [&["codex-push.on"][..], &names[..]].concat());
     let queued = on.text("pm-messages.jsonl");
     assert!(!queued.contains("thread"), "{queued}");
-    assert_eq!(off.names(), ["mcp-messages.jsonl", "pm-messages.jsonl"]);
+    assert_eq!(off.names(), names);
 }
 
 /// Criteria 2 and 3: every case in which a send records no thread.
 #[test]
-fn send_records_no_thread_without_switch_thread_id_or_codex_sender() {
+fn a_send_without_a_thread_id_records_none() {
     let rig = Rig::new(true);
     let (mid, _) = rig.send(&send_params("tracked", "codex", thread_meta()));
     let cases = [
@@ -184,9 +179,7 @@ fn send_records_no_thread_without_switch_thread_id_or_codex_sender() {
         ("meta without a thread", "codex", Some(json!({"other": 1}))),
         ("null thread", "codex", Some(json!({"threadId": null}))),
         ("empty thread", "codex", Some(json!({"threadId": ""}))),
-        ("another sender", "script-a", thread_meta()),
-        ("codex not first", "my-codex", thread_meta()),
-        ("short sender", "code", thread_meta()),
+        ("another sender", "script-a", None),
     ];
     for (what, sender, meta) in cases {
         let (_, err) = rig.send(&send_params(what, sender, meta));
@@ -194,9 +187,6 @@ fn send_records_no_thread_without_switch_thread_id_or_codex_sender() {
     }
     let (text, is_error, _) = rig.call(&send_params(" ", "codex", thread_meta()));
     assert!(is_error && text.starts_with("refused: "), "{text}");
-    std::fs::remove_file(rig.path("codex-push.on")).unwrap();
-    let (_, err) = rig.send(&send_params("switch off", "codex", thread_meta()));
-    assert_eq!(err, "");
     assert_eq!(rig.text(THREADS), thread_row(&mid), "only the tracked send");
 }
 
@@ -265,16 +255,15 @@ fn a_failed_thread_write_keeps_the_message_and_is_reported() {
     assert_eq!(lines(&rig.path("pm-messages.jsonl")), 1);
 }
 
-/// A switch file that cannot be checked is reported, not read as "off".
+/// The record does not look at the switch, so one that cannot be checked stops nothing.
 #[test]
-fn an_unreadable_switch_is_reported_and_the_message_is_queued() {
+fn an_unreadable_switch_does_not_stop_the_record() {
     let rig = Rig::new(false);
     let switch = rig.path("codex-push.on");
     std::os::unix::fs::symlink(&switch, &switch).unwrap();
     let (mid, err) = rig.send(&send_params("which branch?", "codex", thread_meta()));
-    let head = format!("architect-mcp: codex thread not recorded for {mid}: ");
-    assert!(err.starts_with(&head), "{err}");
-    assert_eq!(rig.text(THREADS), "");
+    assert_eq!(err, "");
+    assert_eq!(rig.text(THREADS), thread_row(&mid));
 }
 
 /// Criterion 1: the count returned, for any message and with no switch file.
@@ -464,6 +453,19 @@ fn an_ack_for_another_message_or_an_unknown_event_is_refused() {
     }
     assert_eq!(rig.text(ACKS), "");
     assert!(!rig.call(&ack_params(NO_ID, &json!(format!("{NO_ID}-1")))).1);
+}
+
+/// A last line without its end must not take the next row with it.
+#[test]
+fn an_ack_after_a_cut_line_end_stands_on_its_own_line() {
+    let rig = Rig::new(true);
+    rig.add_reply(NO_ID, "first answer");
+    let old = ack_row(NO_ID, 1);
+    std::fs::write(rig.path(ACKS), old.trim_end()).unwrap();
+    let event = format!("{NO_ID}-1");
+    assert!(!rig.call(&ack_params(NO_ID, &json!(event))).1);
+    let row = format!("{{\"id\": \"{NO_ID}\", \"event\": \"{event}\"}}\n");
+    assert_eq!(rig.text(ACKS), old + &row);
 }
 
 #[test]

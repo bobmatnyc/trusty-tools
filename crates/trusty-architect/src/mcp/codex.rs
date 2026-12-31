@@ -6,21 +6,24 @@
 //! into a thread, and no wake depends on a read reply.
 //! What: [`record_thread`] appends `{id, thread}` to `codex-threads.jsonl`;
 //! [`record_ack`] appends `{id, replies}` to `codex-acks.jsonl`. Neither
-//! returns an error, so neither can refuse a message or lose a reply: a
-//! record that was due and not written is one line on the server's stderr.
+//! refuses a message or loses a reply: a record that was due and not written
+//! is one line on the server's stderr, and for a thread also in the answer to
+//! the send. [`append_row`] gives each row a line of its own.
 //! [`record_event_ack`] appends `{id, event}` there for a thread that already
 //! has the text; that call has nothing else to deliver, so it does fail.
 //! Test: `mcp/codex_tests.rs`.
 
-use std::io::Write;
+use std::fs::File;
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::FileExt;
+use std::path::Path;
 
-use super::tools::append;
 use crate::inbox::cursor::Inbox;
-use crate::inbox::receipt::py_os_error;
+use crate::inbox::receipt::{append_read_back, py_os_error};
 use crate::profiles::odict::{dict, text};
 use crate::pyjson_load::{PyInt, PyValue};
 use crate::pystr::strip;
-use crate::pyval::{get, truthy};
+use crate::pyval::{dumps, get, truthy};
 
 /// Replies a get-reply call returned, to be recorded once the client has them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,14 +35,14 @@ pub struct Ack {
 }
 
 /// Whether a sender is Codex: the name starts with `codex`, in any case.
-fn is_codex(sender: &str) -> bool {
+pub(super) fn is_codex(sender: &str) -> bool {
     sender
         .get(..5)
         .is_some_and(|s| s.eq_ignore_ascii_case("codex"))
 }
 
 /// Whether `v` holds no thread id: null, empty or blank.
-fn is_blank(v: &PyValue) -> bool {
+pub(super) fn is_blank(v: &PyValue) -> bool {
     !truthy(v) || matches!(v, PyValue::Str(s) if strip(s).is_empty())
 }
 
@@ -52,47 +55,68 @@ pub(super) fn is_thread_id(s: &str) -> bool {
         })
 }
 
-/// Why: a reply can wake the thread that asked only if the thread is on record.
-/// What: appends `{id, thread}` when `codex-push.on` exists, `sender` is
-/// Codex and `meta` (the call's `_meta`) carries a `threadId`. A thread id
-/// that is no uuid, a switch file that cannot be checked and a failed write
-/// are reported on `err` by message id.
-/// Test: `codex_send_records_the_asking_thread`,
-/// `send_records_no_thread_without_switch_thread_id_or_codex_sender`,
+/// Why: a cut last line would swallow the next row, and a row that cannot be
+/// read holds every reply.
+/// What: appends `row` as a line of its own, ending a last line that has no
+/// line end first, and reads it back; `Err` is the `OSError` text.
+/// Test: `a_thread_row_after_a_cut_line_end_holds_no_reply`,
+/// `an_ack_after_a_cut_line_end_stands_on_its_own_line`.
+fn append_row(path: &Path, row: &PyValue) -> Result<(), String> {
+    let os = |e: std::io::Error| py_os_error(&e, Some(path));
+    let mut last = *b"\n";
+    match File::open(path) {
+        Ok(f) => {
+            let len = f.metadata().map_err(os)?.len();
+            if len > 0 {
+                f.read_exact_at(&mut last, len - 1).map_err(os)?;
+            }
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(os(e)),
+    }
+    let start = if last == *b"\n" { "" } else { "\n" };
+    let line = format!("{start}{}\n", dumps(row, None, false));
+    append_read_back(path, line.as_bytes())
+}
+
+/// Why: only the thread on record can get or fetch the reply, so it is recorded
+/// whatever `codex-push.on` says: the switch decides about pushing alone.
+/// What: appends `{id, thread}` when `meta` (the call's `_meta`) carries a
+/// `threadId`, whatever the sender calls itself. `Err` says why a given thread
+/// is not on record; it is reported on `err` by message id too.
+/// Test: `a_send_records_the_asking_thread_whatever_the_switch_says`,
+/// `a_send_without_a_thread_id_records_none`,
 /// `a_message_without_a_thread_is_not_listed_and_its_reply_is_delivered`,
 /// `a_malformed_thread_id_is_reported_and_not_recorded`,
 /// `a_failed_thread_write_keeps_the_message_and_is_reported`,
-/// `an_unreadable_switch_is_reported_and_the_message_is_queued`.
+/// `a_thread_that_is_not_recorded_is_told_so_at_once`.
 pub fn record_thread(
     inbox: &Inbox,
     id: &str,
-    sender: &str,
     meta: Option<&PyValue>,
     err: &mut dyn Write,
-) {
+) -> Result<(), String> {
     // #14516: every listed id is a send target, so no thread means no row, and no error.
     let Some(thread) = meta
         .and_then(|m| get(m, "threadId"))
-        .filter(|t| !is_blank(t) && is_codex(sender))
+        .filter(|t| !is_blank(t))
     else {
-        return;
+        return Ok(());
     };
-    let switch = inbox.path("codex-push.on");
-    let wrote = match (switch.try_exists(), thread) {
-        (Ok(false), _) => return,
-        (Err(e), _) => Err(py_os_error(&e, Some(&switch))),
-        (Ok(true), PyValue::Str(t)) if is_thread_id(t) => {
+    let wrote = match thread {
+        PyValue::Str(t) if is_thread_id(t) => {
             let row = dict(vec![("id", text(id)), ("thread", text(t))]);
-            append(&inbox.path("codex-threads.jsonl"), &row).map(drop)
+            append_row(&inbox.path("codex-threads.jsonl"), &row)
         }
-        (Ok(true), _) => Err("_meta.threadId is not a thread uuid".to_owned()),
+        _ => Err("_meta.threadId is not a thread uuid".to_owned()),
     };
-    if let Err(e) = wrote {
+    if let Err(e) = &wrote {
         let _ = writeln!(
             err,
             "architect-mcp: codex thread not recorded for {id}: {e}"
         );
     }
+    wrote
 }
 
 /// Why: the only record that the thread fetched its replies; it causes no wake and stops none.
@@ -106,7 +130,7 @@ pub fn record_ack(inbox: &Inbox, ack: &Ack, err: &mut dyn Write) {
         ("id", text(&ack.id)),
         ("replies", PyValue::Int(PyInt::Small(replies))),
     ]);
-    if let Err(e) = append(&inbox.path("codex-acks.jsonl"), &row) {
+    if let Err(e) = append_row(&inbox.path("codex-acks.jsonl"), &row) {
         let _ = writeln!(
             err,
             "architect-mcp: codex ack not recorded for {}: {e}",
@@ -121,5 +145,5 @@ pub fn record_ack(inbox: &Inbox, ack: &Ack, err: &mut dyn Write) {
 /// `an_ack_that_cannot_be_written_is_reported`.
 pub fn record_event_ack(inbox: &Inbox, id: &str, event: &str) -> Result<(), String> {
     let row = dict(vec![("id", text(id)), ("event", text(event))]);
-    append(&inbox.path("codex-acks.jsonl"), &row).map(drop)
+    append_row(&inbox.path("codex-acks.jsonl"), &row)
 }

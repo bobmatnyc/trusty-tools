@@ -764,6 +764,11 @@ pub(super) async fn apply_delta(
                     continue;
                 }
             };
+            // #14864: minified content is skipped, as the full reindex skips it.
+            if crate::service::walker::skip_minified_content("reconcile", &abs_path, &content) {
+                skipped += 1;
+                continue;
+            }
             // Acquire and drop per-call: gives writers a window between files.
             let result = {
                 // #3049: teardown-lock read side, per call. Reconcile

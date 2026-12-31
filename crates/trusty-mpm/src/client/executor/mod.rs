@@ -29,11 +29,11 @@ mod sessions;
 mod tests;
 
 // Re-export the pure helpers the executor tests reference by their historical
-// paths (`executor::resolve_session`, `executor::truncate_output`,
+// paths (`executor::label_of`, `executor::truncate_output`,
 // `executor::MAX_OUTPUT_CHARS`). Only the test module consumes these names, so
 // the re-export is test-gated to avoid an unused-import warning in lib builds.
 #[cfg(test)]
-pub(crate) use sessions::{MAX_OUTPUT_CHARS, decide_answer, resolve_session, truncate_output};
+pub(crate) use sessions::{MAX_OUTPUT_CHARS, decide_answer, label_of, truncate_output};
 
 /// Translates [`TrustyCommand`]s into daemon HTTP calls.
 ///

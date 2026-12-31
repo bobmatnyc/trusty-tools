@@ -280,11 +280,56 @@ class SessionRequests(unittest.TestCase):
     def test_unavailable_settings_do_not_reach_console_even_for_owner(self):
         self.server.owner_admin = True
         for route in ("instructions", "instructions/suggest", "channels", "connectors",
-                      "assistant-skills", "memory", "media/share"):
+                      "assistant-skills", "media/share"):
             path = "/api/console/assistants/writer/" + route
             for method in ("GET", "POST", "PUT", "PATCH"):
                 with self.subTest(route=route, method=method):
                     self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
+        self.upstream.assert_not_called()
+
+    def test_owner_reads_memory_list_and_one_drawer_from_the_console(self):
+        # #14672: the two memory reads reach the verified local console unchanged, as GETs without a body.
+        self.server.owner_admin = True
+        with patch("gateway.local_console_port", return_value=12345):
+            for tail in ("writer/memory", "writer/memory/7b0c1f2e-0000-4000-8000-000000000001",
+                         "writer/memory/7B0C1F2E-0000-4000-8000-00000000000A"):
+                with self.subTest(tail=tail):
+                    path = "/api/console/assistants/" + tail
+                    self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                    self.assertEqual(self.request("GET", path, self.headers("GET", path)), 200)
+                    self.assertEqual(self.upstream.call_args.args, ("127.0.0.1", 12345))
+                    sent = self.upstream.return_value.request.call_args
+                    self.assertEqual(sent.args, ("GET", path))
+                    self.assertIsNone(sent.kwargs["body"])
+                    self.assertEqual(sent.kwargs["headers"].get("Origin"), "http://127.0.0.1:12345")
+                    self.assertNotIn("X-TA-Owner-Token", sent.kwargs["headers"])
+
+    def test_every_other_memory_verb_stays_denied(self):
+        # #14672: no write, no other shape of drawer ID, no query and no nested path reaches the console.
+        drawer = "7b0c1f2e-0000-4000-8000-000000000001"
+        self.server.owner_admin = True
+        with patch("gateway.local_console_port", return_value=12345):
+            for tail in ("memory", "memory/" + drawer):
+                path = "/api/console/assistants/writer/" + tail
+                for method in ("POST", "PUT", "PATCH"):
+                    with self.subTest(method=method, tail=tail):
+                        headers = self.headers(method, path, b"{}")
+                        headers["Origin"] = "http://127.0.0.1:12345"
+                        self.assertEqual(self.request(method, path, headers, b"{}"), 404)
+            for tail in ("writer/memory/", "writer/memory/" + drawer + "/content", "writer/memory/" + drawer + "/",
+                         "writer/memory/not-a-drawer", "writer/memory/" + drawer[:-1], "writer/memory/" + drawer + "0",
+                         "writer/memory/7b0c1f2e000040008000000000000001", "writer/memory?limit=1",
+                         "writer/memory/search", "writer/memory/../project", "settings/memory", "writer/memories"):
+                with self.subTest(tail=tail):
+                    path = "/api/console/assistants/" + tail
+                    self.assertEqual(self.request("GET", path, self.headers("GET", path)), 404)
+        self.upstream.assert_not_called()
+
+    def test_memory_reads_need_the_local_signed_owner(self):
+        # #14672: like every console route, a session without the owner flag reads no memory.
+        for tail in ("writer/memory", "writer/memory/7b0c1f2e-0000-4000-8000-000000000001"):
+            path = "/api/console/assistants/" + tail
+            self.assertEqual(self.request("GET", path, self.headers("GET", path)), 404)
         self.upstream.assert_not_called()
 
     def test_console_discovery_requires_advertised_ipv4_loopback(self):
@@ -310,11 +355,23 @@ class SessionRequests(unittest.TestCase):
         tid = "thr_0123456789abcdef"
         for method, tail, body in [("GET", "projects", b""), ("POST", f"threads/{tid}/project", b'{"project":"notes"}'),
                                    ("POST", f"threads/{tid}/feedback", b'{"turn_id":"turn_1","feedback":"up"}'),
-                                   ("POST", f"threads/{tid}/delete", b"{}")]:
+                                   ("POST", f"threads/{tid}/delete", b"{}"),
+                                   # #14797: the owner accepts, dismisses or removes a thread's project
+                                   *(("POST", f"threads/{tid}/project/{action}", b"{}") for action in ("accept", "dismiss", "unlink"))]:
             path = "/api/assistants/assistant/" + tail
             self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
             self.assertEqual(self.request(method, path, {}, body), 401)
             self.assertEqual(self.request(method, path, self.headers(method, path, body), body), 200)
+
+    def test_paths_near_a_project_action_stay_refused(self):
+        # See #14797: only the three project actions are forwarded, spelled exactly.
+        base = "/api/assistants/izzie/threads/thr_0123456789abcdef/project/"
+        self.server.owner_admin = True
+        for path in (base + "acceptx", base + "accept/x", base + "remove", base, base + "accept?x=1", base + "%61ccept",
+                     base.replace("thr_0123456789abcdef", "..") + "accept"):
+            with self.subTest(path=path):
+                self.assertEqual(self.request("POST", path, self.headers("POST", path, b"{}"), b"{}"), 404)
+        self.upstream.return_value.request.assert_not_called()
 
     def test_a_question_is_answered_or_dismissed_by_a_signed_post_only(self):
         # See #14331: the same signature, owner token and body cap as the other thread posts.

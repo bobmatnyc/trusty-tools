@@ -1,0 +1,10 @@
+{
+  "note": "SYNTHETIC - not real data. Every value is made up.",
+  "as_of": "2026-11-18",
+  "results": {
+    "glucose_fasting": 92,
+    "a1c": 5.4,
+    "ldl": 108,
+    "hdl": 57
+  }
+}

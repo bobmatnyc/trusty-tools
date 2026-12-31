@@ -40,11 +40,11 @@ version = "0.1.0"
 
 [[member]]
 path = "agents/code-analyzer.md"
-version = "0.1.1"
+version = "0.1.2"
 
 [[member]]
 path = "agents/code-critic.md"
-version = "0.1.0"
+version = "0.1.1"
 
 [[member]]
 path = "agents/dart-engineer.md"
@@ -208,7 +208,7 @@ version = "0.1.0"
 
 [[member]]
 path = "agents/trusty-code/code-reviewer.md"
-version = "0.1.0"
+version = "0.1.1"
 
 [[member]]
 path = "agents/trusty-code/documentation.md"
@@ -565,6 +565,10 @@ version = "1.2.1"
 [[member]]
 path = "skills/rust-delivery-workflow.md"
 version = "1.0.1"
+
+[[member]]
+path = "skills/rust-review.md"
+version = "0.1.0"
 
 [[member]]
 path = "skills/rust-runtime-performance.md"
