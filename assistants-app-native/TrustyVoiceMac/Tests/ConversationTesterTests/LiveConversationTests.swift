@@ -120,6 +120,57 @@ struct LiveConversationTests {
         #expect(rig.lastMark == .marinUnavailable(reason: ConversationError.anotherAppRecords.localizedDescription))
     }
 
+    /// A short answer ends before the kit gives up, and then the kit knows only that there was no sound.
+    @Test(arguments: [1, 2, 5], [
+        MarinRefusal.dailyLimit(spent: 20, limit: 20, resets: Date(timeIntervalSince1970: 1_798_693_200)).localizedDescription,
+        "Your Mac is busy with other spoken answers.", "Your Mac cannot be reached."
+    ]) func theReasonOfTheGatewayComesBeforeThatOfTheSpeaker(parts: Int, reason: String) async {
+        await rig.begin()
+        await rig.ask("one")
+        rig.assistant.finish((1...parts).map { "Part \($0) here." }.joined(separator: " "))
+        await rig.wait { rig.talk.spoken.count == parts }
+        // The kit gives up after three.
+        let failed = min(parts, 3), silent = UnheardReply.noSound("Desk")
+        for part in rig.talk.spoken.prefix(failed) {
+            rig.talk.send(.replyPartFailed(SpeechPartFailure(text: part, reason: .failed(.init(LinkProblem(reason, turn: .sent, endsListening: false))))))
+        }
+        rig.spoken(ReplyOutcome(end: parts < 3 ? .playbackFailed(.init(silent)) : .gaveUp, failedParts: failed, unheard: silent))
+        await rig.wait { rig.phase == .listening }
+        #expect(rig.lastMark == .marinUnavailable(reason: reason))
+    }
+
+    /// The user can change these at the Mac, so they come before what the gateway said.
+    @Test(arguments: [UnheardReply.muted("Desk"), .volumeZero("Desk"), .noOutput("Desk")])
+    func theReasonOfTheSpeakerStays(unheard: UnheardReply) async {
+        await rig.begin()
+        await rig.ask("one")
+        rig.assistant.finish("First.")
+        await rig.wait { rig.talk.spoken.count == 1 }
+        rig.talk.send(.replyPartFailed(SpeechPartFailure(text: "First.", reason: .timedOut)))
+        rig.spoken(ReplyOutcome(end: .playbackFailed(.init(unheard)), failedParts: 1, unheard: unheard))
+        await rig.wait { rig.phase == .listening }
+        #expect(rig.lastMark == .marinUnavailable(reason: unheard.localizedDescription))
+    }
+
+    /// Words that were refused outside an interruption have their own line, and no other line takes their mark.
+    @Test func aRefusedTurnIsNotJoinedAndChangesNoOtherLine() async {
+        await rig.begin()
+        await rig.ask("one")
+        await rig.ask("two")
+        rig.assistant.fail(LinkProblem("Refused.", turn: .notSent, endsListening: false))
+        await rig.wait { rig.phase == .listening }
+        let marks = rig.marks
+        #expect(marks.last == .notSent(reason: "Refused.") && marks.first != marks.last)
+        await rig.ask("three")
+        #expect(rig.assistant.asked == ["one", "two", "three"] && rig.texts == ["one", "two", "three"])
+        rig.assistant.fail(LinkProblem("Refused.", turn: .notSent, endsListening: false))
+        await rig.wait { rig.phase == .listening }
+        rig.model.act(.stop)
+        await rig.wait { !rig.model.isRunning && rig.link.service.calls.last == "end id-1" }
+        await rig.assistant.waitUntilIdle()
+        #expect(Array(rig.marks.prefix(2)) == marks)
+    }
+
     @Test func aMutedSpeakerIsNamed() async {
         await rig.begin()
         await rig.ask("one")

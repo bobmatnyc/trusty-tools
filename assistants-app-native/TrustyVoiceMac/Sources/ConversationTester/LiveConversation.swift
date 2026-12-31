@@ -392,7 +392,7 @@ import VoiceMacCore
         await cutTask?.value
         await assistant.waitUntilIdle()
         guard !Task.isCancelled else { return }
-        // The turn before was cancelled before it had left, so its words belong to this one.
+        // The assistant does not have the turn before, so its words belong to this one.
         if let unsent = assistant.takeUnsent(), let earlier = cutUser, let waiting = pending {
             lines.remove(earlier)
             join(unsent + " " + waiting.text, to: waiting.line)
@@ -402,6 +402,7 @@ import VoiceMacCore
         guard !Task.isCancelled, step != .closing, let turn = pending else { return }
         pending = nil
         sending = nil
+        cutUser = nil
         answer(turn, by: assistant)
     }
 
@@ -533,7 +534,10 @@ import VoiceMacCore
             if answering?.line == voice.line { cutAnswer(because: "") } else { lines.markUnlessSet(.notSpokenToEnd, of: voice.line) }
         case .stopped, .conversationEnded: lines.markUnlessSet(.notSpokenToEnd, of: voice.line)
         case .gaveUp: notHeard(voice, voice.reason ?? outcome.unheard?.localizedDescription)
-        case .playbackFailed(let cause): notHeard(voice, outcome.unheard?.localizedDescription ?? cause.message)
+        case .playbackFailed(let cause):
+            let reason = outcome.unheard?.localizedDescription ?? cause.message
+            // The gateway sent no sound for a short answer, and it said why. The speaker is not the cause.
+            if case .noSound? = outcome.unheard { notHeard(voice, voice.reason ?? reason) } else { notHeard(voice, reason) }
         }
         settle()
         // The gateway no longer accepts the session, so no turn can be sent either.

@@ -320,6 +320,31 @@ struct GatewayTurnTests {
         #expect(rig.gateway.takeUnsent() == nil, "once only")
     }
 
+    /// The gateway refuses the post while the user speaks over it, so the assistant does not have the words.
+    @Test(arguments: [401, 404, 429]) func wordsOfARefusedPostAreGivenBack(status: Int) async throws {
+        let rig = try await Rig.ready()
+        rig.mac[FakeMac.turnPath] = .late(status, "{}")
+        let one = Task { await rig.turn("one") }
+        try await until { rig.mac.count(FakeMac.turnPath) == 1 }
+        one.cancel()
+        _ = await one.value
+        await rig.gateway.waitUntilIdle()
+        #expect(rig.mac.count(FakeMac.turnPath) == 1 && rig.mac.count(FakeMac.cancelPath) == 0)
+        #expect(rig.gateway.takeUnsent() == "one")
+    }
+
+    /// Nobody knows whether it arrived, so it is not sent again.
+    @Test func wordsOfAnUncertainPostAreNotGivenBack() async throws {
+        let rig = try await Rig.ready()
+        rig.mac[FakeMac.turnPath] = .late(503, "{}")
+        let one = Task { await rig.turn("one") }
+        try await until { rig.mac.count(FakeMac.turnPath) == 1 }
+        one.cancel()
+        _ = await one.value
+        await rig.gateway.waitUntilIdle()
+        #expect(rig.gateway.takeUnsent() == nil)
+    }
+
     @Test func aCancelWithoutAnAnswerIsShown() async throws {
         let rig = try await Rig.ready()
         rig.mac[FakeMac.streamPath] = .silence

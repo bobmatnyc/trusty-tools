@@ -173,7 +173,7 @@ Keychain and no microphone. `LiveConversation` makes the value and takes the but
 
 - Start works only with a session. The assistant and the gateway are asked first; the microphone opens after both agreed.
 - The next turn waits until the one before it has ended at the gateway. Words said meanwhile are joined to it, and so are the words of
-  a turn that was cancelled before it was posted. A held "yes", a decline and the app's own voice are shown and never joined.
+  an interrupted turn that was not posted yet, or that the gateway refused. A held "yes", a decline and the app's own voice are shown and never joined.
 - Speaking over an answer stops the voice, and the assistant if it still writes.
 - Only Marin speaks. If she cannot, the answer is written and its line says why.
 - The gateway ends a conversation with Marin after ten minutes without speech. From a minute before that the next turn asks for a new one.

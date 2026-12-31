@@ -42,7 +42,7 @@ enum ApprovalGuard: Sendable {
     /// Nobody reads the stream of a cancelled turn any more, so its uncertain end stays here.
     private var cancelProblem: LinkProblem?
     @ObservationIgnored private var turns: [UUID: Task<Void, Never>] = [:]
-    /// The words of the last turn, if it was cancelled before it was posted.
+    /// The words of the last turn, if it was cancelled before the post or refused.
     @ObservationIgnored private var unsent: String?
 
     public convenience init() {
@@ -161,7 +161,8 @@ enum ApprovalGuard: Sendable {
                 let cause = error as? LinkError ?? .noAnswer
                 let problem = LinkProblem(cause)
                 if Task.isCancelled, cause.wasSent, cause != .stopped { cancelProblem = problem }
-                if Task.isCancelled, cause == .cancelledBeforeSending { unsent = text }
+                // Also without a cancel: the refusal can come just before it. A "yes" or a decline is never joined to other words.
+                if !cause.wasSent, cause != .approval { unsent = text }
                 output.finish(throwing: problem)
             }
         }

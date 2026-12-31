@@ -92,7 +92,7 @@ private struct SilentVoice: SpeechSource {
     let cancelsRunningTurn = true
     private(set) var asked: [String] = []
     private(set) var cancels = 0
-    /// The next cancel comes before the post.
+    /// The next cancel comes before the post, or the post is refused.
     var losesNext = false
     /// The gateway has not answered the cancel yet.
     var isHeld = false
@@ -102,6 +102,7 @@ private struct SilentVoice: SpeechSource {
     func reply(to text: String) -> AsyncThrowingStream<String, any Error> {
         let (stream, output) = AsyncThrowingStream.makeStream(of: String.self, throwing: (any Error).self)
         asked.append(text)
+        unsent = nil
         self.output = output
         output.onTermination = { [weak self] reason in
             guard case .cancelled = reason else { return }
@@ -122,6 +123,7 @@ private struct SilentVoice: SpeechSource {
         output = nil
     }
     func fail(_ problem: LinkProblem) {
+        if problem.turn == .notSent { unsent = asked.last }
         output?.finish(throwing: problem)
         output = nil
     }
