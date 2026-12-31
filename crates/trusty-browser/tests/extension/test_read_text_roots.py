@@ -255,6 +255,33 @@ def test_svg_definitions_give_no_text(show, wrap, around):
     assert "HID" not in text and text.count("ok") == 1, text
 
 
+# #14812: the drawn text of such a field is neither its innerText nor its textContent, so no removal of those finds it.
+@pytest.mark.parametrize("field", [
+    f"<div {S}>12<svg width=9 height=9><defs><text>x</text></defs></svg>34<b>56</b></div>",
+    f"<div {S}>12<svg width=9 height=9><symbol><text>x</text></symbol></svg><div>34<p>56</p></div><div>78</div></div>",
+    f"<section><p {S}>12<b>34<svg width=9 height=9><mask><text>x</text></mask><text y=9>56</text></svg></b>78</p></section>",
+], ids=["defs", "symbol-blocks", "nested"])
+@pytest.mark.parametrize("wrap", [str, shadow, framed, lambda s: shadow(framed(s))], ids=["light", "shadow", "frame", "shadow-frame"])
+def test_a_secret_field_with_undrawn_svg_text_gives_nothing(show, wrap, field):
+    text = read(show(wrap("<p>a</p>" + field + "<p>z</p>")))["text"].replace("#1]", "").replace("#2]", "").strip()
+    assert "a" in text and text.endswith("z") and not re.search("[0-9x]", text), text
+
+
+@pytest.mark.parametrize("wrap", [str, shadow, framed], ids=["light", "shadow", "frame"])
+def test_the_drawn_text_of_a_secret_field_is_withheld_where_its_root_repeats_it(show, wrap):
+    field = f"<div {S}>12<svg width=9 height=9><defs><text>x</text></defs></svg>34<b>56</b></div>"
+    text = read(show(wrap(field + "<p>MIR 123456</p>")))["text"].replace("#1]", "")
+    assert "MIR" in text and not re.search("[0-9]", text), text
+
+
+@pytest.mark.parametrize("wrap", [str, shadow], ids=["light", "shadow"])
+def test_a_secret_body_or_wrapper_with_undrawn_svg_text_gives_nothing(show, wrap):
+    tab = show(wrap("12<svg width=9 height=9><defs><text>x</text></defs></svg>34<b>56</b>"))
+    tab.evaluate("""() => { const el = document.querySelector("body > div") ?? document.body;
+      el.setAttribute("autocomplete", "one-time-code"); el.contentEditable = "true"; }""")
+    assert read(tab)["text"] == ""
+
+
 def test_a_shown_object_is_counted(show):
     tab = show('<object type="text/html" data="about:blank" width=200 height=80></object>'
                '<object type="text/html" data="about:blank" style="display:none"></object>')

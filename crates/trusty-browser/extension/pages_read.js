@@ -70,7 +70,8 @@ globalThis.TrustyPageRead = (() => {
     // What: `text` without each place that a secret field in `root` (an element or a root node) also holds. All places
     //   are found in the whole text first, overlapping ones too, and then removed together.
     // Test: tests/extension/test_read_text_roots.py `test_a_secret_repeated_in_its_root_is_withheld`,
-    //   `test_a_short_secret_does_not_break_up_a_longer_one`.
+    //   `test_a_short_secret_does_not_break_up_a_longer_one`,
+    //   `test_the_drawn_text_of_a_secret_field_is_withheld_where_its_root_repeats_it`.
     function stripped(text, root) {
       // #12246 review: an <input> value is never in innerText, so it is never a replacement part.
       secretList ??= [...walk(document)].filter(el => el.localName !== "input" && secret(el));
@@ -78,7 +79,8 @@ globalThis.TrustyPageRead = (() => {
       for (const el of secretList) {
         if (el !== root && !root.contains(el)) continue;
         // #14496: a select's value is one short option and may equal unrelated text, so it is no part either.
-        for (const part of [el.innerText, el.textContent, el.localName === "select" ? null : el.value]) {
+        for (const part of [el.innerText, el.textContent, el.localName === "select" ? null : el.value,
+          el.querySelector?.(undrawn) ? drawnText(el, true) : null]) {
           if (typeof part === "string" && part.trim()) parts.add(part).add(part.trim());
         }
       }
@@ -392,10 +394,12 @@ globalThis.TrustyPageRead = (() => {
     const UNDRAWN = ["defs","symbol","clipPath","mask","pattern","marker"];
     const undrawn = UNDRAWN.map(name => name + " text").join(",");
     // The text `node` draws: its innerText, or drawnText where innerText is missing (an SVG) or holds undrawn text.
-    const shownText = node => node.innerText === undefined || node.querySelector?.(undrawn) ? drawnText(node) : node.innerText;
+    // A secret field gives none unless `whole`: its drawn text is neither its innerText nor its textContent (#14812).
+    const shownText = (node, whole = false) => !whole && secret(node) ? "" :
+      node.innerText === undefined || node.querySelector?.(undrawn) ? drawnText(node, whole) : node.innerText;
     // #14810: the text drawn under `parent`, read node by node, since a shadow root has no innerText. The caller
-    // removes the secrets, from the whole text of the root.
-    function drawnText(parent) {
+    // removes what repeats a secret, from the whole text of the root.
+    function drawnText(parent, whole = false) {
       const css = styleOf(parent.host ?? parent);
       let out = "";
       const spaced = () => /\s/.test(out.at(-1) ?? "");
@@ -410,7 +414,7 @@ globalThis.TrustyPageRead = (() => {
         }
         if (node.nodeType !== 1 || ["style","script","template","noscript",...UNDRAWN].includes(node.localName)) continue;
         if (node.localName === "br") { out += "\n"; continue; }
-        const text = rendered(node) ? shownText(node) : "";
+        const text = rendered(node) ? shownText(node, whole) : "";
         if (!text) continue;
         out += !styleOf(node).display.startsWith("inline") ? (out && !out.endsWith("\n") ? "\n" : "") + text + "\n" :
           spaced() ? text.trimStart() : text;
