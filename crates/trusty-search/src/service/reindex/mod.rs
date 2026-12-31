@@ -324,6 +324,9 @@ mod hash_withhold_tests;
 // #13888: a rollback must not leave its hashes in the cache.
 #[cfg(test)]
 mod rollback_hashes_13888_tests;
+// #13894: a rollback must not leave the staged run's chunk map behind.
+#[cfg(test)]
+mod stale_chunks_13894_tests;
 
 // #10738: a force reindex raises the index generation.
 #[cfg(test)]
