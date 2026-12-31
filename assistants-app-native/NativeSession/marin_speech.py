@@ -18,7 +18,7 @@ sys.path.append(str(Path(__file__).resolve().parent))  # the worker runs this fi
 from speech_pauses import ABBREVIATIONS, pause_parts, without_quotes  # noqa: E402, F401
 from spoken_numbers import (AMOUNT, CLOCK, MONEY, ORDINAL, ORDINALS, OUTSIDE, PLAIN, TENS, UNITS,  # noqa: E402, F401
                             cardinals, number_phrases, simple_pieces, spoken_number, with_unit)
-from marin_usage import UsageTally, add_usage, count_use, drained  # noqa: E402 - #14837
+from marin_usage import UsageTally, add_usage, admit, count_use, drained  # noqa: E402 - #14837
 
 MODEL = "gpt-realtime-2.1-mini"
 TM = Path.home() / ".cargo/bin/tm"
@@ -495,6 +495,11 @@ def serve(handler, body):
             return response(handler, 400, BAD_CONTROLS, "bad_controls", len(text))
         if controls:
             request["controls"] = controls
+    # #14837: the daily limit refuses a request outside a live conversation, before any speech work.
+    refusal = admit(handler, value.get("conversation"))
+    if refusal is not None:
+        log_end(refusal[1]["code"], refusal[0], characters=len(text))
+        return send_json(handler, *refusal)
 
     started = done = False
     proc = None

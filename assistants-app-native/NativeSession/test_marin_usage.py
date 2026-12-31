@@ -161,11 +161,133 @@ class Route(test_mobile_gateway.GatewayHarness):
         totals = {"sessions": 1, "seconds": 30.0, "usage": {"output_tokens": 5}, "estimated_usd": 0.012}
         self.assertEqual(self.request("GET", path, headers=headers), (200, {
             "today": {"date": "2026-03-04", **totals}, "month": {"month": "2026-03", **totals},
-            "price_per_minute_usd": 0.024, "spend_limit_usd": None, "limit_reached": False}))
+            "price_per_minute_usd": 0.024, "spend_limit_usd": None, "limit_usd": None, "limit_reached": False}))
         self.assertEqual(self.request("GET", path, headers=headers), (409, None))
         self.assertEqual(self.request("POST", path, headers=self.headers(session, path, "POST")), (404, None))
         (self.server.marin_usage.folder / marin_usage.LEDGER).write_text('{"version": 1, "days": {"x": 1}}')
         self.assertEqual(self.request("GET", path, headers=self.headers(session, path)), (503, None))
+
+
+class DailyLimit(test_mobile_gateway.GatewayHarness):
+    """Above the daily limit no new Marin conversation starts; a running one finishes (#14837)."""
+
+    START = "/api/speech/conversation"
+
+    def setUp(self):
+        super().setUp()
+        self.ledger, self.now = self.server.marin_usage, [1_800_000_000.0]
+        self.ledger.today, self.ledger.clock = (lambda: datetime.date(2026, 3, 4)), (lambda: self.now[0])
+        self.enroll()
+        self.session = self.unlock()
+
+    def limit(self, usd):
+        (self.ledger.folder / marin_usage.SETTINGS).write_text(json.dumps({"spend_limit_usd": usd}))
+
+    def start(self):
+        return self.request("POST", self.START, headers=self.headers(self.session, self.START, "POST"))
+
+    def end(self, conversation):
+        path = f"{self.START}/{conversation}/end"
+        return self.request("POST", path, headers=self.headers(self.session, path, "POST"))[0]
+
+    def speak(self, conversation=None):
+        """One signed speech request; the worker cannot start, so an admitted request answers 503 UNAVAILABLE."""
+        body = {"text": "Hello."} | ({} if conversation is None else {"conversation": conversation})
+        headers = self.headers(self.session, "/api/speech", "POST", json.dumps(body).encode())
+        with patch("marin_speech.open_worker", side_effect=OSError), patch("sys.stderr"):
+            return self.request("POST", "/api/speech", body, headers)
+
+    def assertAdmitted(self, reply):
+        self.assertEqual(reply, (503, {"error": marin_speech.UNAVAILABLE}))
+
+    def assertLimited(self, reply, spent=0.024, limit=0.024):
+        self.assertEqual(reply[0], 429)
+        resets = datetime.datetime(2026, 3, 5).astimezone().isoformat(timespec="seconds")
+        self.assertEqual({key: reply[1][key] for key in ("code", "spent_today_usd", "limit_usd", "resets_at")},
+                         {"code": "marin_daily_limit", "spent_today_usd": spent, "limit_usd": limit,
+                          "resets_at": resets})
+        self.assertIsInstance(reply[1]["error"], str)
+
+    def test_start_below_the_limit_and_refused_above_it(self):
+        self.limit(0.024)
+        self.ledger.record(30.0, {})
+        status, body = self.start()
+        self.assertEqual((status, body["expires_after_idle_s"]), (200, 600))
+        self.assertRegex(body["id"], r"^[0-9a-f]{32}$")
+        self.assertNotEqual(self.start()[1]["id"], body["id"])  # ids are never reused
+        self.ledger.record(30.0, {})
+        self.assertLimited(self.start())
+        self.assertEqual(self.request("POST", self.START)[0], 401)
+
+    def test_a_live_conversation_is_never_refused_for_the_limit(self):
+        self.limit(0.024)
+        conversation = self.start()[1]["id"]
+        self.ledger.record(600.0, {})
+        self.assertAdmitted(self.speak(conversation))
+        self.assertLimited(self.speak(), spent=0.24)
+        self.assertLimited(self.speak("0" * 32), spent=0.24)  # an unknown id is a new start, checked
+
+    def test_a_request_without_an_id_works_below_the_limit_and_gets_429_above_it(self):
+        self.ledger.record(600000.0, {})
+        self.assertAdmitted(self.speak())  # no limit set: as today
+        self.limit(0.024)
+        self.ledger.today = lambda: datetime.date(2026, 3, 5)  # a new local day starts at zero
+        self.assertAdmitted(self.speak())
+        self.ledger.record(60.0, {})
+        reply = self.speak()
+        self.assertLimited(reply)
+
+    def test_an_ended_or_idle_conversation_is_a_new_start(self):
+        self.limit(0.024)
+        ended, idle = self.start()[1]["id"], self.start()[1]["id"]
+        self.ledger.record(60.0, {})
+        self.assertEqual(self.end(ended), 204)
+        self.assertLimited(self.speak(ended))
+        self.now[0] += 599
+        self.assertAdmitted(self.speak(idle))  # each request restarts the idle time
+        self.now[0] += 599
+        self.assertAdmitted(self.speak(idle))
+        self.now[0] += 600
+        self.assertLimited(self.speak(idle))
+
+    def test_a_restart_keeps_the_live_conversations(self):
+        self.limit(0.024)
+        conversation = self.start()[1]["id"]
+        self.ledger.record(60.0, {})
+        restarted = marin_usage.Ledger(self.ledger.folder, today=self.ledger.today, clock=self.ledger.clock)
+        self.assertTrue(restarted.admit(conversation, test_mobile_gateway.fingerprint(self.key)))
+        with self.assertRaises(marin_usage.Refused):
+            restarted.admit(conversation, "another device")  # an id is bound to its device
+        self.server.marin_usage = restarted
+        self.assertAdmitted(self.speak(conversation))
+
+    def test_a_damaged_count_refuses_new_conversations_only(self):
+        self.limit(0.024)
+        conversation = self.start()[1]["id"]
+        (self.ledger.folder / marin_usage.LEDGER).write_text('{"version": 1, "days": []}')
+        status, body = self.start()
+        self.assertEqual((status, body["code"]), (503, "marin_usage_unavailable"))
+        self.assertEqual(self.speak()[1]["code"], "marin_usage_unavailable")
+        self.assertAdmitted(self.speak(conversation))
+
+    def test_prepare_is_not_a_conversation(self):
+        self.limit(0.024)
+        self.ledger.record(60.0, {})
+        before = (self.ledger.folder / marin_usage.LEDGER).read_bytes()
+        path = "/api/speech/prepare"
+        with patch.object(self.server.prepared_voice, "prepare") as prepare:
+            self.assertEqual(self.request("POST", path, headers=self.headers(self.session, path, "POST"))[0], 204)
+        prepare.assert_called_once()
+        self.assertEqual((self.ledger.folder / marin_usage.LEDGER).read_bytes(), before)
+        self.assertEqual(json.loads(before).get("conversations", {}), {})
+
+    def test_the_report_names_the_daily_limit(self):
+        self.limit(0.024)
+        self.ledger.record(60.0, {})
+        report = self.ledger.report()
+        self.assertEqual((report["limit_usd"], report["limit_reached"]), (0.024, True))
+        self.ledger.today = lambda: datetime.date(2026, 3, 5)
+        self.assertFalse(self.ledger.report()["limit_reached"])  # the month total alone is not the limit
 
 
 if __name__ == "__main__":

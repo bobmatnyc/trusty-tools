@@ -13,6 +13,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_ids import prefix  # noqa: E402
+from marin_usage import SETTINGS as MARIN_SETTINGS  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path.home() / "Library/Application Support/Trusty Mobile Gateway"
@@ -27,6 +28,24 @@ PYTHON = "/opt/homebrew/bin/python3"
 MODULES = ("access_log.py", "gateway.py", "marin_speech.py", "marin_usage.py", "mobile_gateway.py",
            "mobile_sessions.py", "okg_reads.py", "okg_switch.py", "phone_reads.py", "speech_pauses.py", "spoken_numbers.py",
            "upstream_peer.py")
+# #14837: owner limit 20 USD/day
+MARIN_LIMIT_USD = 20
+
+
+def set_marin_limit(state):
+    """Write MARIN_LIMIT_USD into the Marin settings in `state` when they name no limit; keep any other value."""
+    path = state / MARIN_SETTINGS
+    try:
+        settings = json.loads(path.read_text())
+    except FileNotFoundError:
+        settings = {}
+    if not isinstance(settings, dict):
+        raise SystemExit(f"Unreadable Marin settings: {path}")
+    if "spend_limit_usd" not in settings:
+        settings["spend_limit_usd"] = MARIN_LIMIT_USD
+        with tempfile.NamedTemporaryFile("w", dir=state, prefix=".marin-settings-", delete=False) as out:
+            json.dump(settings, out)
+        os.replace(out.name, path)
 
 
 def run(*args):
@@ -45,6 +64,7 @@ def main():
         raise SystemExit("Funnel port 8443 already belongs to a different route.")
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     RUNTIME.mkdir(mode=0o700, exist_ok=True)
+    set_marin_limit(STATE)
     resources = ROOT / "Trusty Assistants.app/Contents/Resources"
     files = {name: ROOT / "NativeSession" / name for name in MODULES}
     files.update({"approve.swift": ROOT / "iPhone/Tools/approve.swift",
