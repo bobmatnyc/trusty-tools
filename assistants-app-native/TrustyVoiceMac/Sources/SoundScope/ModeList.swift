@@ -29,7 +29,7 @@ package struct ModeList: View {
         VStack(alignment: .leading, spacing: FullLayout.listGap) {
             ForEach(FullSection.finished, id: \.self) { row($0) }
             Text(FullSection.betaName)
-                .font(.system(size: max(text - 2, 11), weight: .semibold))
+                .font(.system(size: FullLayout.smallText(text: text), weight: .semibold))
                 .foregroundStyle(Color(colors.quiet))
                 .padding(.leading, 10)
                 .padding(.bottom, 4)

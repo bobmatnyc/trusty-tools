@@ -99,6 +99,18 @@ struct FullLayoutTests {
         }
     }
 
+    /// With each size of the letters, in the smallest window and the usual one.
+    @Test func theVersionHasItsOwnRoomBelowTheList() {
+        for text in stride(from: FullLayout.listText.lowerBound, through: FullLayout.listText.upperBound, by: 1) {
+            for window in [FullLayout.windowHeight, 620] {
+                let place = FullLayout.version(window: window, text: text)
+                #expect(place.minY >= FullLayout.height + 1 + FullLayout.listHeight(text: text), "below the last mode")
+                #expect(place.minX >= 0 && place.maxX <= FullLayout.listWidth(text: text) && place.maxY <= window)
+            }
+        }
+        #expect(FullLayout.version(window: 560, text: 13) == CGRect(x: 8, y: 532, width: 160, height: 20))
+    }
+
     /// In Mini the circle cuts the wave; its line keeps its place.
     @Test func theWaveOfMiniKeepsItsMargin() { #expect(StandingWave.sideMargin(.dome) == 4) }
 }

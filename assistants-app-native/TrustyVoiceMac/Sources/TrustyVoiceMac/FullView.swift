@@ -6,7 +6,7 @@ import VoiceMacCore
 
 /// Why: some work needs room: a longer text to read, a sound file with its speakers, the lists of past texts and of own words.
 /// What: six modes in a list at the left, and the page of the chosen one. Above them, in every mode, is the running
-/// dictation: the wave from edge to edge, and below it the buttons and the words. Texts have a plain background.
+/// dictation: the wave from edge to edge, and below it the buttons and the words. The running version is below the list. Texts have a plain background.
 /// Test: by hand on a Mac; its rules in `ViewModeTests`, `FullSectionTests` and `FullLayoutTests`, its frame in `FullPictureTests`.
 struct FullView: View {
     let app: DictationController
@@ -20,7 +20,7 @@ struct FullView: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        FullFrame(section: app.section, choose: { app.choose($0) }) {
+        FullFrame(version: .running, section: app.section, choose: { app.choose($0) }) {
             Trace(app: app, isRound: false, isVisible: isVisible)
         } controls: {
             controls.buttonStyle(.glass)

@@ -80,6 +80,16 @@ public enum FullLayout {
         return 2 * listEdge + rows * rowHeight(text: text) + headingHeight(text: text) + rows * listGap
     }
 
+    /// The heading in the list and the version below it.
+    public static func smallText(text: CGFloat) -> CGFloat { max(text - 2, 11) }
+
+    /// The running version in the lower left corner of a window of this height, below the list. The list is always there, it does not
+    /// move, and it leaves this room free, so no mode, recording or message needs the place.
+    public static func version(window: CGFloat, text: CGFloat) -> CGRect {
+        let height = text + 7
+        return CGRect(x: listEdge, y: window - listEdge - height, width: listWidth(text: text) - 2 * listEdge, height: height)
+    }
+
     /// The page beside the list and the line between them.
     public static func pageWidth(window: CGFloat, text: CGFloat) -> CGFloat { window - listWidth(text: text) - 1 }
 }

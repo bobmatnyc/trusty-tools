@@ -77,7 +77,8 @@ texts slide out at their own button, above the folded face or below the open one
 all of this happens at once. The open face is moved onto the screen when its place is too near an edge.
 
 Above the large button Mini shows the version and build of the running app, such as "0.1 (18)", folded and open in the same place
-(`AppVersion`, `VersionMark`). It takes no click, and a drag there moves Mini. `VersionPictureTests` draws it.
+(`AppVersion`, `VersionMark`). It takes no click, and a drag there moves Mini. `VersionPictureTests` draws it. Full shows the same number
+in its lower left corner, below the list of the modes (`WindowVersion`), in every mode and at every size.
 
 The menu of the robot opens in three more ways: a right click or Control click anywhere on Mini, the round button with three points in
 Full, and the VoiceOver action Show Menu on each button of Mini. Mini never has the keyboard; with keys only, Control-F8 reaches the
@@ -138,7 +139,8 @@ only the questions before a meeting.
 
 A page needs 480 points at most, for a sound file. The list needs 226 points of height, 289 with the largest letters, and the smallest window
 leaves 415. The letters follow "Sidebar icon size" in the settings of macOS. The list has colours of its own (`ModeColors`), at least 4.5:1 also in a
-window that is not active, and no glass. The only item of the toolbar is the button to Mini, drawn with the outline of Mini (`MiniOutline`).
+window that is not active, and no glass. The version below it has the same colours and needs 28 points of height, 37 with the largest
+letters. The only item of the toolbar is the button to Mini, drawn with the outline of Mini (`MiniOutline`).
 `FullPictureTests` draws the window with sample pages.
 
 To look at in the real window, at 720, at 760 and wide, in light and dark:
@@ -152,6 +154,7 @@ To look at in the real window, at 720, at 760 and wide, in light and dark:
 7. With "Keyboard navigation" on in the settings of macOS, Tab goes through the rows, and a line shows where it is.
 8. With VoiceOver, "Navigation" has six buttons, and the shown mode is called selected.
 9. Quit and start again: the mode is the same.
+10. The version stands in the lower left corner in all six modes, in a recording, with a kept text and with the largest letters. VoiceOver reads it once.
 
 ### The cue "Ready to dictate"
 
