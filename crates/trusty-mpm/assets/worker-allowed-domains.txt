@@ -1,0 +1,17 @@
+# Hosts a worker session's Bash may reach through the Claude Code sandbox
+# network filter (#14843). Any other host is refused or asked for on a prompt.
+#
+# One host per line. Text after `#` and a blank line are ignored. A host
+# may start with `*.` (every subdomain) and end with `:port`, as
+# `sandbox.network.allowedDomains` accepts.
+#
+# tm embeds this file. To change the list without a new tm, put a file of the
+# same format at ~/.trusty-tools/trusty-mpm/worker-allowed-domains.txt; it
+# replaces this list. A bad or empty override falls back to this list and
+# is logged.
+github.com
+api.github.com
+crates.io
+static.crates.io
+index.crates.io
+registry.npmjs.org
