@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use super::RuntimeError;
-use super::launch_spec::LaunchSpec;
+use crate::runtime::launch_spec::LaunchSpec;
 
 /// Marks a launch `spec` for the pane's own in-place relaunch (#14843 fix c).
 ///
