@@ -211,16 +211,19 @@ ci_merge() {
 
 # run_ref <label> <ci|local> <expect-exit> <expect-substring> <absent|-> <repo> [broken-arg] [tool]
 # With <broken-arg>, <tool> (default git) exits 2 when its first or second
-# argument is exactly that, and runs normally otherwise.
+# argument, or the two with a space between, is exactly that, and runs normally otherwise. With LIMIT set, the gate
+# can write no file larger than that many blocks, its here-strings included.
 run_ref() {
   local label="$1" mode="$2" want_exit="$3" want_sub="$4" absent="$5" repo="$6" broken="${7:-}" tool="${8:-git}"
   local out rc=0 path="$PATH"
   local ref=(env -u GITHUB_REF)
   [ "$mode" = ci ] && ref=(env GITHUB_REF=refs/pull/7/merge)
+  # shellcheck disable=SC2016 # $0 and $@ expand in the inner shell
+  [ -n "${LIMIT:-}" ] && ref+=(sh -c 'trap "" XFSZ; ulimit -f "$0"; exec "$@"' "$LIMIT")
   if [ -n "$broken" ]; then
     mkdir -p "${repo}.bin"
     # shellcheck disable=SC2016 # $1, $2 and $@ expand in the stub
-    printf '#!/bin/sh\nfor a in "$1" "$2"; do\n  [ "$a" = '"'%s'"' ] && { echo "fatal: stub" >&2; exit 2; }\ndone\nexec "%s" "$@"\n' \
+    printf '#!/bin/sh\nfor a in "$1" "$2" "$1 $2"; do\n  [ "$a" = '"'%s'"' ] && { echo "fatal: stub" >&2; exit 2; }\ndone\nexec "%s" "$@"\n' \
       "$broken" "$(command -v "$tool")" > "${repo}.bin/${tool}"
     chmod +x "${repo}.bin/${tool}"
     path="${repo}.bin:${PATH}"
@@ -491,7 +494,40 @@ git|ls-tree|1-base.md on 'main'
 git|hash-object|1-base.md on the PR's own head
 git|--literal-pathspecs|cannot read the history of
 find|crates/rel-crate/changelog.d|cannot list the fragments of rel-crate
+git|ls-tree --name-only|cannot list the fragments at
+awk|/\.md"?$/ && !/\/README\.md$/|cannot list the fragments at
+sed|s#^crates/([^/]+)/CHANGELOG\.md$#\1#|cannot read the crate name in
+sed|s/^## \[([^]]+)\].*/\1/|cannot read the headings of
 EOF
+
+# 30. A hand-written section leaves 1-base.md behind, main renames it, and the
+#     branch merges main. The new path has no history before the section.
+repo="$(mkrepo left-renamed rel-crate 1.0.0)"
+g "$repo" branch -M main
+add_fragment "$repo" main 1-base.md
+g "$repo" checkout -q -b rel
+edit_log "$repo" "hand-written release" 's/^## \[0\.1\.0\].*/## [1.0.0] — 2026-01-02\n&/'
+g "$repo" checkout -q main
+g "$repo" mv "${FRAGS}/1-base.md" "${FRAGS}/2-base.md"
+g "$repo" commit -qm "rename fragment"
+merge_main "$repo"
+run_both "left-over fragment renamed on main" 1 "wrote the section and left fragments behind)" "$repo"
+
+# 31. A here-string that cannot be written must not read as an empty list. Each
+#     loop in turn is the first with a list over the limit. bash 3.2 writes every
+#     here-string to a file; newer ones may use a pipe and then find the fragment.
+repo="$(mkrelease here-string)"
+add_fragment "$repo" rel 2-own.md
+LIMIT=0 run_ref "here-string: changed files" local 1 "check-pr-changelog-assembled: " "-" "$repo"
+long="$(printf '%0200d' 0)"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  printf 'Fixed\n\n- a fix\n' > "${repo}/${FRAGS}/${i}-${long}.md"
+done
+g "$repo" add -A
+g "$repo" commit -qm "many fragments"
+LIMIT=2 run_ref "here-string: fragments" local 1 "check-pr-changelog-assembled: " "-" "$repo"
+edit_log "$repo" "long version" "s/^## \\[1\\.0\\.0\\]/## [1.0.0-$(printf '%03000d' 1)]/"
+LIMIT=2 run_ref "here-string: new headings" local 1 "check-pr-changelog-assembled: " "-" "$repo"
 
 echo
 echo "check-pr-changelog-assembled-selftest: ${PASSED} passed, ${FAILED} failed."

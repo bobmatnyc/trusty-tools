@@ -55,10 +55,12 @@
 #
 # MERGED-IN FRAGMENTS (#14694). A release branch that merges the base takes the
 #   base's newer fragments onto its own head. Such a fragment is not forgotten
-#   when BOTH hold: the base's tip has it with the same content, and it appears
-#   nowhere in the history of the commit that wrote the section, that commit's
-#   own tree included. "Nowhere in the history" also catches a fragment that was
-#   deleted before the section was written and added again after it.
+#   when BOTH hold: the base's tip has it with the same content, and its path
+#   appears nowhere in the history of the commit that wrote the section, that
+#   commit's own tree included. The history also catches a fragment that was
+#   deleted before the section was written and added again after it. A path does
+#   not follow a rename, so when the section's commit left any fragment of the
+#   crate in its tree, no fragment of that crate is excused.
 #   The section's commit must be clear: exactly one commit on the first-parent
 #   line from the base to the PR's head changes the version headings from this
 #   section down, and it is not a merge. A section that was reworded in its
@@ -203,7 +205,7 @@ blob_id() {
 # why_counted <fragment> — sets WHY to the reason the fragment counts as
 # forgotten, or to nothing when it only came in from the base (#14694).
 why_counted() {
-  local base_id own_id seen
+  local base_id own_id seen left
   base_id="$(blob_id "$BASE" "$1")" || die "cannot read ${1} on '${BASE}'."
   own_id="$(blob_id "$PR_HEAD" "$1")" || die "cannot read ${1} on the PR's own head."
   WHY=""
@@ -212,6 +214,9 @@ why_counted() {
   elif [[ -n "$UNCLEAR" ]]; then
     WHY="the section's commit is unclear: ${UNCLEAR}"
   else
+    left="$(git ls-tree --name-only "$SECTION" -- "${1%/*}/" | awk '/\.md"?$/ && !/\/README\.md$/')" ||
+      die "cannot list the fragments at ${SECTION}."
+    [[ -z "$left" ]] || WHY="${SECTION} wrote the section and left fragments behind"
     seen="$(git --literal-pathspecs rev-list --full-history -n 1 "$SECTION" -- "$1")" ||
       die "cannot read the history of ${1} up to ${SECTION}."
     [[ -z "$seen" ]] || WHY="already there when, or before, ${SECTION} wrote the section"
@@ -226,10 +231,14 @@ if [[ -z "${CHANGED//[$'\n' ]/}" ]]; then
   exit 0
 fi
 
+# #14694: bash 3.2 skips a loop whose here-string cannot be written and goes on,
+# so each loop below ends in `|| die`. That turns `set -e` off inside the loops:
+# every step there needs its own guard.
 FAIL=0
 while IFS= read -r path; do
   [[ -z "$path" ]] && continue
-  crate="$(printf '%s' "$path" | sed -E 's#^crates/([^/]+)/CHANGELOG\.md$#\1#')"
+  crate="$(printf '%s' "$path" | sed -E 's#^crates/([^/]+)/CHANGELOG\.md$#\1#')" ||
+    die "cannot read the crate name in ${path}."
   [[ "$crate" == "$path" ]] && continue
 
   # New headings only: lines the diff ADDS that are absent from the WHOLE
@@ -255,12 +264,12 @@ while IFS= read -r path; do
   # #7359: same narrowing here. `git show` gets its own guard because a path
   # that does not exist at the merge base is expected, not an error — that is
   # a crate whose CHANGELOG.md this PR ADDS, and it means "no prior headings".
-  # sed stays unguarded, so a genuine sed failure still fails the gate.
+  # sed gets no `|| true`, so a genuine sed failure still fails the gate.
   base_headings="$(
     { git show "${MERGE_BASE}:${path}" 2>/dev/null || true; } \
       | { grep -oE '^## \[[^]]+\]' || true; } \
       | sed -E 's/^## \[([^]]+)\].*/\1/'
-  )"
+  )" || die "cannot read the headings of ${path} at the merge base."
 
   while IFS= read -r version; do
     [[ -z "$version" ]] && continue
@@ -300,7 +309,7 @@ while IFS= read -r path; do
       while IFS= read -r fragment; do
         why_counted "$fragment"
         [[ -z "$WHY" ]] || counted+=$'\n'"${fragment} (${WHY})"
-      done <<<"$own"
+      done <<<"$own" || die "cannot go through the fragments of ${crate}."
       if [[ -z "$counted" ]]; then
         echo "OK   ${crate} ${version}: every fragment on the PR's own head came in from" \
           "'${BASE}' after ${SECTION} wrote the section."
@@ -324,8 +333,8 @@ while IFS= read -r path; do
     else
       echo "OK   ${crate} ${version}: assembled cleanly, no stranded fragments."
     fi
-  done <<<"$new_headings"
-done <<<"$CHANGED"
+  done <<<"$new_headings" || die "cannot go through the new headings of ${path}."
+done <<<"$CHANGED" || die "cannot go through the changed CHANGELOG.md files."
 
 if [[ "$FAIL" -ne 0 ]]; then
   cat >&2 <<'EOF'
