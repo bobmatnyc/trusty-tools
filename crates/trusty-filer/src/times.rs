@@ -7,9 +7,11 @@
 //! changes, with its mtime before the first step and after the last. `undo`
 //! sets the mtime before back, after its own last step, through the folder
 //! opened from the granted root without following a symlink. It keeps an
-//! mtime that changed after `apply`. The access time is never set.
+//! mtime that changed after `apply`, or that `apply` could not read after its
+//! last step. The access time is never set.
 //! Test: `undo_restores_the_mtimes_of_pre_existing_folders`,
 //! `undo_keeps_a_folder_mtime_the_user_changed_after_apply`,
+//! `undo_keeps_a_folder_whose_mtime_could_not_be_read_after_apply`,
 //! `a_receipt_holds_the_folder_mtimes_before_the_first_step`.
 
 use std::collections::HashSet;
@@ -17,7 +19,6 @@ use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{Timespec, Timestamps, UTIME_OMIT, futimens};
 use serde::{Deserialize, Serialize};
 
 use crate::error::FilerError;
@@ -42,7 +43,7 @@ pub struct FolderTime {
     /// Its mtime before the first step.
     pub before: Mtime,
     /// Its mtime after the last step. `None` when `apply` did not finish, or
-    /// the folder could not be read then.
+    /// the folder could not be read then; `Receipt::ended` tells which.
     pub after: Option<Mtime>,
 }
 
@@ -93,14 +94,19 @@ pub(crate) fn set_after(times: &mut [FolderTime], after: &[Option<Mtime>]) -> bo
 /// Decides, before `undo` changes anything, which mtime each folder gets.
 ///
 /// What: the mtime before `apply` when the folder still has the one `apply`
-/// left, has the one before already, or the receipt has none after (`apply`
-/// crashed). Otherwise the mtime changed after `apply`: the folder keeps the
-/// one found now and is reported. A folder that cannot be read is reported
-/// and left alone.
-/// Test: `undo_keeps_a_folder_mtime_the_user_changed_after_apply`.
+/// left, has the one before already, or `apply` did not end (`ended` is
+/// false: it crashed, and the receipt has no mtime after). The folder keeps
+/// the one found now, and is reported, when it changed after `apply`, or when
+/// `apply` ended without reading it, since a later change cannot be told
+/// then. A folder that cannot be read is reported and left alone.
+/// Test: `undo_keeps_a_folder_mtime_the_user_changed_after_apply`,
+/// `undo_keeps_a_folder_whose_mtime_could_not_be_read_after_apply`,
+/// `undo_reports_a_folder_whose_mtime_cannot_be_read_and_leaves_it`,
+/// `a_receipt_holds_the_folder_mtimes_before_the_first_step`.
 pub(crate) fn decide<'r>(
     facts: &Facts<'_>,
     times: &'r [FolderTime],
+    ended: bool,
     report: &mut UndoReport,
 ) -> Vec<(&'r FolderTime, Mtime)> {
     let mut targets = Vec::new();
@@ -108,25 +114,37 @@ pub(crate) fn decide<'r>(
         let found = match read(facts, &time.path) {
             Ok(found) => found,
             Err(e) => {
-                report.kept_times.push(kept(time, None, e.to_string()));
+                let reason = format!("its mtime cannot be read: {e}");
+                report.kept_times.push(kept(time, None, reason));
                 continue;
             }
         };
-        if found == time.before || time.after.is_none_or(|after| after == found) {
-            targets.push((time, time.before));
-        } else {
-            let reason = "its mtime changed after apply";
-            report
-                .kept_times
-                .push(kept(time, Some(found), reason.into()));
-            targets.push((time, found));
+        let keep = match time.after {
+            // #14734: `apply` ended but could not read it, so a later change
+            // cannot be told from its own; never overwrite it.
+            None if ended => Some("post-apply time unknown"),
+            None => None,
+            Some(after) if found == after || found == time.before => None,
+            Some(_) => Some("its mtime changed after apply"),
+        };
+        match keep {
+            None => targets.push((time, time.before)),
+            Some(reason) => {
+                report
+                    .kept_times
+                    .push(kept(time, Some(found), reason.into()));
+                targets.push((time, found));
+            }
         }
     }
     targets
 }
 
 /// Sets each folder's mtime as [`decide`] chose. Runs after the last step of
-/// `undo`, since a move or a removal sets the mtime again.
+/// `undo`, since a move or a removal sets the mtime again. A folder whose
+/// mtime cannot be set is reported, and the others are still set.
+///
+/// Test: `undo_reports_a_folder_mtime_it_cannot_set_and_sets_the_rest`.
 pub(crate) fn restore(
     facts: &Facts<'_>,
     targets: Vec<(&FolderTime, Mtime)>,
@@ -186,18 +204,10 @@ fn read(facts: &Facts<'_>, dir: &Path) -> Result<Mtime, FilerError> {
 /// Sets the mtime on the open folder; the access time stays as it is.
 fn set(facts: &Facts<'_>, dir: &Path, to: Mtime) -> Result<(), FilerError> {
     let folder = open(facts, dir)?;
-    let times = Timestamps {
-        last_access: Timespec {
-            tv_sec: 0,
-            tv_nsec: UTIME_OMIT,
-        },
-        last_modification: Timespec {
-            tv_sec: to.sec,
-            tv_nsec: to.nsec,
-        },
-    };
-    // #14734: `futimens` on the descriptor, never a path-based `utimes`.
-    futimens(&folder, &times).map_err(|e| FilerError::io(dir, e.into()))
+    facts
+        .host
+        .set_mtime(&folder, dir, to)
+        .map_err(|e| FilerError::io(dir, e))
 }
 
 fn kept(time: &FolderTime, found: Option<Mtime>, reason: String) -> KeptTime {

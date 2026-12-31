@@ -46,6 +46,13 @@ pub struct Receipt {
     // #14734: recorded before the first step, so a crash leaves them too.
     #[serde(default)]
     pub folder_times: Vec<FolderTime>,
+    /// Whether the file has its `end` line, written after the last step.
+    /// Without it `apply` did not finish, and `undo` sets a folder with no
+    /// mtime after back to the one before; with it, that mtime is unknown
+    /// and the folder keeps its own.
+    // #14734: the file format is unchanged; the `end` line was always there.
+    #[serde(default)]
+    pub ended: bool,
 }
 
 /// One step and what became of it.
@@ -94,6 +101,7 @@ impl Receipt {
                 .collect(),
             failure: None,
             folder_times,
+            ended: false,
         }
     }
 
@@ -142,7 +150,6 @@ impl Receipt {
         };
         let mut receipt = Self::new(&ops, folder_times.into_owned());
         let mut intent = vec![false; ops.len()];
-        let mut ended = false;
         for line in lines {
             let unknown = |step: usize| damaged(format!("it has no step {step}"));
             match serde_json::from_str::<Line<'_>>(line).map_err(|e| damaged(e.to_string()))? {
@@ -174,11 +181,11 @@ impl Receipt {
                             .state = *state;
                     }
                     receipt.failure = failure;
-                    ended = true;
+                    receipt.ended = true;
                 }
             }
         }
-        if !ended {
+        if !receipt.ended {
             let facts = Facts::new(host, scope);
             // Steps run in order, so one before a step that ran was not left out.
             // Test: `a_chain_without_its_intent_lines_is_not_complete_after_undo`.

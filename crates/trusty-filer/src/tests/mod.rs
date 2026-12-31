@@ -23,13 +23,13 @@ use tempfile::TempDir;
 use crate::host::{Entry, Host, Os, Volume};
 use crate::plan::plan_on;
 use crate::rules::{Match, Rule};
-use crate::{FilerError, Job, Op, Organize, Plan, Scope, SkipReason};
+use crate::{FilerError, Job, Mtime, Op, Organize, Plan, Scope, SkipReason};
 
 /// 2026-03-05T00:00:00Z.
 const MARCH: u64 = 1_772_668_800;
 
 type OnRename = Box<dyn Fn(usize, &Path, &Path) -> io::Result<()>>;
-type OnRemove = Box<dyn Fn(&Path) -> io::Result<()>>;
+type OnPath = Box<dyn Fn(&Path) -> io::Result<()>>;
 
 /// [`Os`] with set answers.
 #[derive(Default)]
@@ -44,7 +44,9 @@ struct Fake {
     after_rename: Option<OnRename>,
     renames: Cell<usize>,
     /// Runs before a folder is removed; an error replaces the removal.
-    before_remove: Option<OnRemove>,
+    before_remove: Option<OnPath>,
+    /// Runs before a folder's mtime is set; an error replaces the set.
+    before_set_mtime: Option<OnPath>,
     /// The number, from 0, of the receipt line that is cut in half and fails.
     torn_line: Option<usize>,
     lines: Cell<usize>,
@@ -105,6 +107,13 @@ impl Host for Fake {
             return Err(io::Error::other("disk full"));
         }
         Os.append(file, line)
+    }
+
+    fn set_mtime(&self, dir: &File, path: &Path, to: Mtime) -> io::Result<()> {
+        if let Some(hook) = &self.before_set_mtime {
+            hook(path)?;
+        }
+        Os.set_mtime(dir, path, to)
     }
 }
 

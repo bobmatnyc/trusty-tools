@@ -81,7 +81,7 @@ pub(crate) fn undo_on(
     let mut report = UndoReport::default();
     let chains = Chains::new(&receipt.steps);
     // #14734: decided before the first step, which sets the mtimes again.
-    let mtimes = times::decide(&facts, &receipt.folder_times, &mut report);
+    let mtimes = times::decide(&facts, &receipt.folder_times, receipt.ended, &mut report);
     for (i, step) in receipt.steps.iter().enumerate().rev() {
         if step.state == StepState::NotStarted {
             continue;

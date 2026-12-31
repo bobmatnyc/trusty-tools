@@ -63,14 +63,17 @@ pub(crate) fn apply_on(
     // #14734: as the steps left them, so `undo` can tell a later change.
     let after = times::read_after(&facts, &receipt.folder_times);
     times::set_after(&mut receipt.folder_times, &after);
-    if let Err(e) = journal.end(receipt.failure.clone(), &after)
-        && receipt.failure.is_none()
-    {
-        receipt.failure = Some(Failure {
-            step: None,
-            state: StepState::Done,
-            message: receipt_error(&e),
-        });
+    match journal.end(receipt.failure.clone(), &after) {
+        // #14734: as the file says, so `undo` tells an unread mtime from a crash.
+        Ok(()) => receipt.ended = true,
+        Err(e) if receipt.failure.is_none() => {
+            receipt.failure = Some(Failure {
+                step: None,
+                state: StepState::Done,
+                message: receipt_error(&e),
+            });
+        }
+        Err(_) => {}
     }
     Ok(receipt)
 }

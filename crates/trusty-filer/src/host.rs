@@ -15,7 +15,11 @@ use std::path::{Path, PathBuf};
 
 use crate::error::is_not_found;
 use crate::names::fold_key;
-use rustix::fs::{AtFlags, RenameFlags, renameat_with, statfs, unlinkat};
+use crate::times::Mtime;
+use rustix::fs::{
+    AtFlags, RenameFlags, Timespec, Timestamps, UTIME_OMIT, futimens, renameat_with, statfs,
+    unlinkat,
+};
 
 /// A name in a folder that is held open.
 ///
@@ -48,7 +52,7 @@ pub(crate) struct Volume {
     pub kind: VolumeKind,
 }
 
-/// The questions and the three changes that tests replace.
+/// The questions and the four changes that tests replace.
 pub(crate) trait Host {
     /// The volume that holds the folder `dir`.
     fn volume(&self, dir: &Path) -> Result<Volume, String>;
@@ -65,6 +69,10 @@ pub(crate) trait Host {
     fn remove_dir(&self, dir: Entry<'_>) -> io::Result<()>;
     /// Writes a line of the receipt file. An error can leave a part of it.
     fn append(&self, file: &mut File, line: &[u8]) -> io::Result<()>;
+    /// Sets the mtime of the open folder `dir`, and leaves its access time.
+    /// `path` is the same folder by path, for tests only.
+    // #14734: a seam, so a test can make the set fail.
+    fn set_mtime(&self, dir: &File, path: &Path, to: Mtime) -> io::Result<()>;
 }
 
 /// What a look below a folder found.
@@ -173,6 +181,21 @@ impl Host for Os {
 
     fn append(&self, file: &mut File, line: &[u8]) -> io::Result<()> {
         file.write_all(line)
+    }
+
+    fn set_mtime(&self, dir: &File, _path: &Path, to: Mtime) -> io::Result<()> {
+        let times = Timestamps {
+            last_access: Timespec {
+                tv_sec: 0,
+                tv_nsec: UTIME_OMIT,
+            },
+            last_modification: Timespec {
+                tv_sec: to.sec,
+                tv_nsec: to.nsec,
+            },
+        };
+        // #14734: `futimens` on the descriptor, never a path-based `utimes`.
+        futimens(dir, &times).map_err(io::Error::from)
     }
 }
 

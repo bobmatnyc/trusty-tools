@@ -2,6 +2,7 @@
 
 use std::os::unix::fs::symlink;
 
+use super::folder_times::{mtime, mtime_of, set_all};
 use super::*;
 use crate::undo::undo_on;
 use crate::{RECEIPT_FORMAT, Receipt, StepState, apply, undo};
@@ -197,5 +198,47 @@ fn a_parent_swapped_for_a_symlink_during_undo_keeps_outside_folders() {
     assert_eq!((&*state["aside"], &*state["in/a.pdf"]), ("<dir>", "1"));
     assert!(!state.contains_key("aside/2026"));
     // `Docs` is a link now, so it is kept and reported.
+    assert!(!report.is_complete());
+}
+
+// #14734: the set fails for the root, the first folder, and `in` is still set.
+#[test]
+fn undo_reports_a_folder_mtime_it_cannot_set_and_sets_the_rest() {
+    let tree = Tree::new(&[("in/a.pdf", "1")]);
+    let fixed = [
+        ("", mtime_of(1_609_462_861, 101_000_001)),
+        ("in", mtime_of(1_612_231_322, 202_000_002)),
+    ];
+    set_all(&tree, &fixed);
+    let plan = tree.plan(&[by_extension("pdf", "Docs")]);
+    let receipt = apply(&tree.scope(), &plan, &tree.receipt()).unwrap();
+    assert!(receipt.is_complete(), "{receipt:?}");
+    assert_eq!(receipt.folder_times[0].path, tree.root);
+    let root = tree.root.clone();
+    let host = Fake {
+        before_set_mtime: Some(Box::new(move |dir: &Path| {
+            if dir == root {
+                return Err(io::Error::other("read-only volume"));
+            }
+            Ok(())
+        })),
+        ..Fake::default()
+    };
+    let report = undo_on(&host, &tree.scope(), &receipt).unwrap();
+    assert_eq!(report.restored, [tree.at("in/a.pdf")], "{report:?}");
+    assert_eq!(
+        mtime(&tree, "in"),
+        fixed[1].1,
+        "undo went on after the root"
+    );
+    let [kept] = report.kept_times.as_slice() else {
+        panic!("one folder is reported: {report:?}");
+    };
+    assert_eq!((&kept.path, kept.found), (&tree.root, None));
+    assert!(
+        kept.reason.starts_with("its mtime cannot be set: ")
+            && kept.reason.contains("read-only volume"),
+        "{kept:?}"
+    );
     assert!(!report.is_complete());
 }
