@@ -1161,7 +1161,7 @@ fn every_command_the_skill_tells_a_pm_to_run_is_allowed() {
     assert!(SKILL.contains("Do not pass `--python`"));
 }
 
-/// Why: mm-T0r (Architect ruling 2026-12-30 14:54Z) — a kuzu import is an
+/// Why: mm-T0r, see #14699 — a kuzu import is an
 /// operator-only `trusty-memory-admin` action. Each skill command, spelled for
 /// the admin binary, must be denied to an agent.
 /// Catches: the #9794 exception widened to the admin binary.
