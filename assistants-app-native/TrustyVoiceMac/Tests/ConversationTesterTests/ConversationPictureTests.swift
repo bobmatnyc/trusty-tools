@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
+import VoiceMacCore
 @testable import ConversationTester
 
 /// One state with sample text only.
@@ -72,13 +73,21 @@ struct ConversationShot: Sendable {
 }
 
 /// Why: the look of each state can be judged without the app, a window or a screen capture.
-/// What: draws `ConversationView` at the room that the smallest window of Full leaves without a message, in light and dark. An
-/// empty picture and two equal pictures fail always. `TRUSTY_VOICE_PICTURES` names a folder for the files.
+/// What: draws `ConversationView` at the room that the smallest window of Full leaves beside the list of the modes and without a
+/// message, in light and dark. An empty picture, two equal pictures and a state that is too wide fail always.
+/// `TRUSTY_VOICE_PICTURES` names a folder for the files.
 /// A picture cannot hold a scroll view or a text field, so it has their content only.
 @MainActor struct ConversationPictureTests {
     nonisolated static let folder = ProcessInfo.processInfo.environment["TRUSTY_VOICE_PICTURES"]
-    /// 720 by 560, without the head of Full, the choice of the tester and the edges.
-    private static let size = CGSize(width: 688, height: 334)
+    private static let edge: CGFloat = 16
+    /// The page without its edges, in a window of 720 by 560 below the head of Full and beside the list: 511 by 383.
+    private static let size = room(text: 13)
+
+    /// `text` is the size of the letters in the list, which gets wider with them.
+    private static func room(text: CGFloat) -> CGSize {
+        CGSize(width: FullLayout.pageWidth(window: FullLayout.windowWidth, text: text) - 2 * edge,
+               height: FullLayout.windowHeight - FullLayout.height - 1 - 2 * edge)
+    }
 
     @Test func eachStateIsDrawnInLightAndDark() throws {
         let folder = Self.folder.map { URL(filePath: $0, directoryHint: .isDirectory) }
@@ -88,7 +97,9 @@ struct ConversationShot: Sendable {
             for scheme in [ColorScheme.light, .dark] {
                 let name = "conversation-\(shot.name)-\(scheme == .dark ? "dark" : "light")"
                 let image = try picture(ConversationView(state: shot.state, isPicture: true) { _ in }, scheme)
-                #expect(try ink(image) > Self.leastInk, "\(name) is empty")
+                let marks = try self.marks(image)
+                #expect(marks.share > Self.leastInk, "\(name) is empty")
+                #expect(marks.right <= Self.edge + Self.size.width, "\(name) is too wide")
                 let data = try png(image)
                 let isNew = pictures.insert(data).inserted
                 #expect(isNew, "\(name) looks like another state")
@@ -96,6 +107,18 @@ struct ConversationShot: Sendable {
             }
         }
         #expect(pictures.count == 2 * ConversationShot.all.count)
+    }
+
+    @Test func thePageHasTheRoomBesideTheList() { #expect(Self.size == CGSize(width: 511, height: 383)) }
+
+    /// The largest letters make the list wider, so the page is narrower.
+    @Test func eachStateFitsBesideTheWidestList() throws {
+        let size = Self.room(text: FullLayout.listText.upperBound)
+        #expect(size.width == 466)
+        for shot in ConversationShot.all {
+            let view = ConversationView(state: shot.state, isPicture: true) { _ in }.dynamicTypeSize(.accessibility1)
+            #expect(try marks(picture(view, .light, size)).right <= Self.edge + size.width, "\(shot.name) is too wide")
+        }
     }
 
     /// The lines before Start are drawn, and in the smallest window too: other lines give another picture. Without the lines
@@ -117,7 +140,13 @@ struct ConversationShot: Sendable {
 
     /// The check for ink can fail: a view that draws nothing is found.
     @Test(arguments: [ColorScheme.light, .dark]) func anEmptyPictureIsFound(scheme: ColorScheme) throws {
-        #expect(try ink(picture(Color.clear, scheme)) <= Self.leastInk)
+        #expect(try marks(picture(Color.clear, scheme)).share <= Self.leastInk)
+    }
+
+    /// So can the one for the width.
+    @Test func aStateThatIsTooWideIsFound() throws {
+        let wide = Color.black.frame(width: Self.size.width + 8, height: 20)
+        #expect(try marks(picture(wide, .light)).right > Self.edge + Self.size.width)
     }
 
     /// The part of the points that must differ from the ground.
@@ -127,18 +156,26 @@ struct ConversationShot: Sendable {
         try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
     }
 
-    private func picture(_ view: some View, _ scheme: ColorScheme) throws -> CGImage {
+    private func picture(_ view: some View, _ scheme: ColorScheme, _ size: CGSize = Self.size) throws -> CGImage {
         let renderer = ImageRenderer(content: view
-            .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
-            .padding(16)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .padding(Self.edge)
             .background(ConversationColors.of(scheme).ground.color)
             .environment(\.colorScheme, scheme))
         renderer.scale = 2
         return try #require(renderer.cgImage)
     }
 
-    /// How much of the picture is not its ground, which is the colour of the first point. Every seventh point is enough.
-    private func ink(_ image: CGImage) throws -> Double {
+    /// What is not the ground of a picture.
+    private struct Marks {
+        /// The part of the points.
+        var share = 0.0
+        /// The last place with a mark, from the upper left corner of the picture.
+        var right: CGFloat = 0
+    }
+
+    /// The ground is the colour of the first point. Every seventh point is enough.
+    private func marks(_ image: CGImage) throws -> Marks {
         let width = image.width, height = image.height
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         var points = [UInt8](repeating: 0, count: width * height * 4)
@@ -149,11 +186,15 @@ struct ConversationShot: Sendable {
             return true
         }
         try #require(isDrawn)
-        var seen = 0, marked = 0
+        var seen = 0, marked = 0, right = 0
         for start in stride(from: 0, to: points.count, by: 28) {
             seen += 1
-            if (0..<4).contains(where: { abs(Int(points[start + $0]) - Int(points[$0])) > 24 }) { marked += 1 }
+            if (0..<4).contains(where: { abs(Int(points[start + $0]) - Int(points[$0])) > 24 }) {
+                marked += 1
+                right = max(right, start / 4 % width)
+            }
         }
-        return Double(marked) / Double(max(seen, 1))
+        // Two points of the picture are one of the page.
+        return Marks(share: Double(marked) / Double(max(seen, 1)), right: CGFloat(right) / 2)
     }
 }

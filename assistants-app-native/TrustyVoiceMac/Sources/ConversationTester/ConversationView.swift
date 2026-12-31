@@ -60,13 +60,14 @@ public struct ConversationView: View {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: state.symbol).font(.title2).frame(width: 30)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(state.title).font(.title2.weight(.semibold))
+                    Text(state.title).font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    // Not beside the title: next to the list of the modes the smallest page is too narrow for both.
+                    microphone
                     if let detail = state.detail {
                         Text(detail).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
-                microphone
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(state.spokenState)
