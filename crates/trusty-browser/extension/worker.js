@@ -1,4 +1,7 @@
 importScripts("indicator.js", "pages.js", "codes.js", "panel_link.js");
+// #14662: the hash of the extension files this code came from; `status` returns it. The manifest cannot prove it.
+// Test: tests/js/assets_status.test.mjs `CODE_ID in worker.js and setup.js is the hash of the extension files`.
+const CODE_ID = "d3d7fce5fdba479f";
 // #14102: header rules outlive the worker that set them, so each start removes them first; connect waits for it.
 void TrustyHeaders.ready().catch(() => {});
 chrome.tabs?.onRemoved?.addListener(tab => { TrustyCancel.closed(tab); TrustyControlIndicator.forget(tab); void TrustyHeaders.closed(tab); });
@@ -307,10 +310,10 @@ chrome.runtime.onMessage.addListener((msg,sender,reply) => {
   if (sender.id !== chrome.runtime.id || sender.url !== origin + "/setup.html" || !codeTypes.includes(msg?.type)) return;
   // Owner ruling Dqw 2026-11-16: the broker's reason code reaches the popup.
   const reason = error => /^[a-z_]{1,40}$/.test(error.response?.reason ?? "") ? {reason:error.response.reason} : {};
-  // #12982: `status` also carries the stamp the broker expects (null when unknown).
-  const answer = result => msg.type === "status" ? {...result, expected_assets:expectedAssets} : result;
+  // #12982: `status` also carries the stamp the broker expects (null when unknown). #14662: and this code's id.
+  const answer = result => msg.type === "status" ? {...result, expected_assets:expectedAssets, code:CODE_ID} : result;
   storageReady.then(() => codes.setup(msg)).then(result => reply(answer(result)),
-    error => reply({ok:false,error:error.message,...reason(error)}));
+    error => reply(answer({ok:false,error:error.message,...reason(error)})));
   return true;
 });
 // #12437: each start retires what the removed per-site features left (per-site host permissions, the
