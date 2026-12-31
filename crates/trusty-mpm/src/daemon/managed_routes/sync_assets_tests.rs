@@ -117,6 +117,7 @@ fn base_record(id: ManagedSessionId, state: ManagedSessionState, cwd: PathBuf) -
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     }
 }
 

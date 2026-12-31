@@ -152,6 +152,7 @@ fn stub_record(
             stop_cause: None,
             kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     }
 }
 
@@ -1592,4 +1593,34 @@ async fn a_worker_on_another_runtime_is_refused_and_starts_nothing_14843() {
     }
     let sessions = fx.state.session_manager().await.list().await;
     assert!(sessions.is_empty(), "a session was created: {sessions:?}");
+}
+
+/// #14843 (Architect ruling 05:03Z): a worker launch whose sandbox cannot
+/// start is not silent: the note lands on the session record, in the
+/// summary `tm session ls` renders and in the session JSON; a launch that
+/// finds a backend clears it.
+/// Red at a7fa726777: the record had no note and nothing was reported.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_worker_launch_with_no_sandbox_backend_is_reported_14843() {
+    let fx = decommissioned_widget_on_main().await;
+    let mgr = fx.state.session_manager().await;
+    let record = crate::session_manager::tests::make_active_test_record("tm-w", "t", "/tmp");
+    mgr.store
+        .write()
+        .await
+        .upsert(record.clone())
+        .await
+        .expect("store");
+    let why = "no /usr/bin/sandbox-exec on this host".to_owned();
+    super::super::worker_spawn::note_sandbox_enforcement(&mgr, &record.id, Some(why.clone())).await;
+    let stored = mgr.get(&record.id).await.expect("record");
+    assert_eq!(stored.sandbox_not_enforcing.as_deref(), Some(why.as_str()));
+    let summary = super::super::summary::record_to_summary(&stored);
+    assert_eq!(summary.sandbox_not_enforcing.as_deref(), Some(why.as_str()));
+    let json = super::super::summary::record_to_json(&stored);
+    assert_eq!(json["sandbox_not_enforcing"], serde_json::json!(why));
+    super::super::worker_spawn::note_sandbox_enforcement(&mgr, &record.id, None).await;
+    let cleared = mgr.get(&record.id).await.expect("record");
+    assert_eq!(cleared.sandbox_not_enforcing, None);
 }

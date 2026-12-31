@@ -92,6 +92,27 @@ impl SessionManager {
         Ok(())
     }
 
+    /// Record why a worker launch of `id` runs without an enforced sandbox,
+    /// or clear it with `None` (#14843).
+    ///
+    /// Why: the worker sandbox fails permissive; the record and `tm session
+    /// ls` must say so.
+    /// What: writes `SessionRecord::sandbox_not_enforcing` when it changes.
+    /// Test: `a_worker_launch_with_no_sandbox_backend_is_reported_14843`.
+    pub async fn set_sandbox_not_enforcing(
+        &self,
+        id: &ManagedSessionId,
+        why: Option<String>,
+    ) -> Result<(), ManagedError> {
+        let mut record = self.get(id).await?;
+        if record.sandbox_not_enforcing == why {
+            return Ok(());
+        }
+        record.sandbox_not_enforcing = why;
+        self.store.write().await.upsert(record).await?;
+        Ok(())
+    }
+
     /// Strip the `[error: …]` notes [`SessionManager::mark_errored`] appended.
     ///
     /// Why (#8233 acceptance item 3): `mark_errored` APPENDS its message to

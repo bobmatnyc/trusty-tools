@@ -340,6 +340,7 @@ impl SessionManager {
             stop_cause: None,
             kind: super::SessionKind::Ordinary,
             claude_sandbox: false,
+            sandbox_not_enforcing: None,
         };
 
         // ── Guard 1: collision check (+ the no-collision persist) — the
@@ -570,6 +571,7 @@ mod tests {
             stop_cause: None,
             kind: Default::default(),
             claude_sandbox: false,
+            sandbox_not_enforcing: None,
         }
     }
 
@@ -612,6 +614,7 @@ mod tests {
             stop_cause: None,
             kind: Default::default(),
             claude_sandbox: false,
+            sandbox_not_enforcing: None,
         }
     }
 

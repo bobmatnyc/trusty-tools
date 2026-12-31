@@ -415,6 +415,7 @@ impl SessionManager {
             stop_cause: None,
             kind: super::SessionKind::Ordinary,
             claude_sandbox: false,
+            sandbox_not_enforcing: None,
         };
 
         // Persist the record. On failure the freshly-created tmux session has

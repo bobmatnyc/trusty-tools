@@ -1102,6 +1102,7 @@ fn ls_test_session(
         unresumable: false,
         stale_assets: false,
         stale_assets_unchecked: false,
+        sandbox_not_enforcing: None,
         attached: false,
         slot: 0,
         deleted: false,
