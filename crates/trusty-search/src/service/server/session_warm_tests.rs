@@ -275,6 +275,20 @@ async fn a_requested_parked_index_is_restored_without_a_search() {
     assert!(fx.state.cold_store.contains(&IndexId::new("p14194-other")));
 }
 
+/// Why: #14528 — a warm loads at a session start, so like an open it starts no
+/// repair; the first real use does.
+/// Test: this test. A full load leaves no owed row.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_warm_restore_leaves_the_owed_work_to_the_first_use_14528() {
+    let mut fx = Fixture::new().await;
+    fx.parked("p14528-warm");
+    fx.ask(&["p14528-warm"]);
+    fx.until("p14528-warm", "warmed").await;
+    let id = IndexId::new("p14528-warm");
+    assert!(fx.state.opened_idle.contains_key(&id));
+}
+
 /// Why: a worktree index has no vectors; a semantic query on it is served by
 /// the first sibling with vectors, so that one is warmed too, and no other.
 /// Test: this test.

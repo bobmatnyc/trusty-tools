@@ -322,8 +322,10 @@ fn kept_park_at(list: &Value, root: &Path) -> Option<(String, String)> {
 /// The state one `search.index.status` body describes (#14528).
 ///
 /// Why: Fail-Open Check — a field that is missing or malformed is a reported
-/// state, never `Ready`.
-/// Test: `each_index_state_is_reported_and_nothing_is_queued`.
+/// state, never `Ready`. An index whose word search cannot answer yet is not
+/// `Ready` either.
+/// Test: `each_index_state_is_reported_and_nothing_is_queued`,
+/// `an_open_is_not_ready_before_its_word_search_14528`.
 fn classify(status: &Value) -> ProjectIndexState {
     let field = |key: &str| status.get(key).filter(|v| !v.is_null());
     if let Some(failure) = field("corpus_open_failure") {
@@ -343,6 +345,18 @@ fn classify(status: &Value) -> ProjectIndexState {
             ""
         };
         return ProjectIndexState::Empty(why.to_string());
+    }
+    // #14528: the daemon can answer while the word files of #14194 are still
+    // opened or rebuilt on their own thread. A `memory` daemon names no state.
+    let words = field("lexical_state").and_then(Value::as_str);
+    let memory = field("lexical_state").is_none()
+        && field("lexical_engine").is_none_or(|engine| engine == "memory");
+    if !memory && words != Some("ready") {
+        return ProjectIndexState::Unavailable(format!(
+            "its word search cannot answer yet (word index {}); a search meanwhile \
+             has no word matches",
+            words.unwrap_or("state unknown")
+        ));
     }
     if !building && daemon_state != "ready" {
         let cause = field("degraded_reason").or(field("last_walk_error"));

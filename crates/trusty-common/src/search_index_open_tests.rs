@@ -134,6 +134,38 @@ fn each_index_state_is_reported_and_nothing_is_queued() {
     }
 }
 
+/// Why: #14528 — an open can answer while the Tantivy files are still opened or
+/// rebuilt; the daemon's `status` reads `ready` then.
+/// What: one row per word state; the id stays pinned in every one.
+/// Test: this test.
+#[test]
+fn an_open_is_not_ready_before_its_word_search_14528() {
+    let tmp = tempfile::tempdir().expect("root");
+    let root = tmp.path().to_path_buf();
+    let rows = [
+        ("tantivy", Some("ready"), true),
+        ("tantivy", Some("opening"), false),
+        ("tantivy", Some("rebuilding"), false),
+        ("tantivy", Some("failed"), false),
+        ("tantivy", Some("closed"), false),
+        ("tantivy", None, false),
+        ("memory", None, true),
+    ];
+    for (engine, words, ready) in rows {
+        let mut body = status(9, "ready", 1);
+        body["lexical_engine"] = json!(engine);
+        if let Some(words) = words {
+            body["lexical_state"] = json!(words);
+        }
+        let reply = opened(&root, body);
+        let (report, _) = open_against(&root, move |_| Ok(reply.clone()));
+        let case = format!("{engine} {words:?}: {report:?}");
+        assert_eq!(report.state == ProjectIndexState::Ready, ready, "{case}");
+        assert_eq!(report.problem().is_none(), ready, "{case}");
+        assert_eq!(report.index_id.as_deref(), Some("demo"), "{case}");
+    }
+}
+
 /// Why: rule 4 — an unpark or an ensure sent to an older daemon queues a
 /// reindex, so only its list and status may be asked.
 /// Test: this test.

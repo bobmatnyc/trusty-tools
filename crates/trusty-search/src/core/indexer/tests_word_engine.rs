@@ -281,3 +281,17 @@ async fn a_refused_redb_write_marks_the_answers() {
     };
     assert!(idx.word_search(&query, 5, None, None).await.unwrap().1);
 }
+
+/// Why: #14528 — a park between a warm's corpus step and its word step left
+/// nothing to wait on, and the warm reported the index ready.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn a_warm_of_an_unloaded_index_does_not_report_its_words_ready_14528() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut idx = seeded(dir.path(), WordEngine::Tantivy).await;
+    assert!(idx.reclaim_memory_now().await > 0, "setup: evicted");
+    drop(idx.take_corpus_store().expect("setup: a corpus"));
+    let idx = tokio::sync::RwLock::new(idx);
+    assert!(super::warm_words(&idx).await.is_err());
+}

@@ -572,7 +572,10 @@ async fn a_chat_after_an_open_picks_up_edits_and_deletes() {
         loop {
             let asked =
                 crate::service::ui::search_for_context(&fx.state, &fx.id.0, "chat_edit_symbol", 10);
-            let (_, sources) = asked.await.expect("context");
+            let Ok(found) = asked.await else {
+                panic!("chat got no context");
+            };
+            let sources = found.sources;
             let cited = |s: &serde_json::Value| {
                 let file = s["file"].as_str();
                 file.is_some_and(|f| f.ends_with("chat.rs"))

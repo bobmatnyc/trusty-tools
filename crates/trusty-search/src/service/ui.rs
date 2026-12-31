@@ -260,10 +260,10 @@ pub(crate) async fn chat_report(
 
 /// What [`search_for_context`] gives a chat.
 #[derive(Default)]
-struct Context {
+pub(crate) struct Context {
     /// The hits as text for the system prompt.
     snippet: String,
-    sources: Vec<serde_json::Value>,
+    pub(crate) sources: Vec<serde_json::Value>,
     /// #14194: the word index gave no answer, or one with older words.
     word_lane_degraded: bool,
     /// #14545: a lane that needs the maps was cut short while they are read back.
@@ -271,7 +271,7 @@ struct Context {
 }
 
 /// Why [`search_for_context`] has no context to give.
-enum NoContext {
+pub(crate) enum NoContext {
     /// The index is still loading, did not open or was unloaded (#14545).
     Refused((StatusCode, serde_json::Value)),
     /// Anything else, an unknown index included; the chat goes on without.
