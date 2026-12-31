@@ -28,6 +28,7 @@ These are distinct from [regression-testing/](../regression-testing/) (which tra
 - [`bm25-memory-2026-05-28.md`](bm25-memory-2026-05-28.md) — BM25 index memory-footprint investigation.
 - [`fjall-evaluation-2026-06-03.md`](fjall-evaluation-2026-06-03.md) — fjall LSM-tree vs. redb CoW B-tree: deeper evaluation and benchmark spike plan (refs #692, #694).
 - [`techniques-review-2026-12-18.md`](techniques-review-2026-12-18.md) — memory and search techniques review: five ranked candidates (drift-harness stage timings, memory BM25 A/B, ripgrep-lane gating, cross-encoder rerank, on-disk BM25 postings), refs #12742.
+- [`techniques-review-2026-12-31.md`](techniques-review-2026-12-31.md) — draft of the review due 2027-01-15: four candidates (drift-harness stage timings, off-worker and pre-warmed HNSW traversal, ripgrep-lane gating, cross-encoder rerank), refs [#12742](https://github.com/bobmatnyc/trusty-tools/issues/12742).
 
 ### Decision Documents
 
