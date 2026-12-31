@@ -15,7 +15,7 @@ enum SettingScope: Equatable {
         case .allAssistants: "All assistants"
         case .thisMac: Self.device
         case .project: "One project and its assigned assistants"
-        case .assistant(let name): "Only " + name
+        case .assistant(let name): "Only " + AssistantName.display(name)
         }
     }
 }
@@ -112,7 +112,7 @@ struct WorkspaceSettings: View {
                     if let activeAssistant {
                         let options = Set(store.assistants + [activeAssistant]).sorted()
                         Picker("Assistant", selection: Binding(get: { activeAssistant }, set: { chosenAssistant = $0 })) {
-                            ForEach(options, id: \.self) { Text($0).tag($0) }
+                            ForEach(options, id: \.self) { Text(AssistantName.display($0)).tag($0) }
                         }
                         AssistantSignIns(api: store.api, assistant: activeAssistant).id(activeAssistant)
                     }
@@ -309,7 +309,7 @@ struct AssistantProjectEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            WorkspaceHeader(title: "Project configuration", subtitle: assistant) {
+            WorkspaceHeader(title: "Project configuration", subtitle: AssistantName.display(assistant)) {
                 guard !saving else { return }
                 if dirty { confirmClose = true } else { close() }
             } actions: { EmptyView() }

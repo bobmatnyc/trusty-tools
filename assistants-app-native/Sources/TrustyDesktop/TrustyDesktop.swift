@@ -51,15 +51,17 @@ struct DesktopView: View {
                 Menu {
                     ForEach(store.assistants, id: \.self) { id in
                         Button { store.chooseAssistant(id) } label: {
-                            if store.activeAssistant == id { Label(id, systemImage: "checkmark") }
-                            else { Text(id) }
+                            // #14907: the name shows capitalized; the id stays the menu's value.
+                            if store.activeAssistant == id { Label(AssistantName.display(id), systemImage: "checkmark") }
+                            else { Text(AssistantName.display(id)) }
                         }
                     }
                 } label: {
                     HStack(spacing: 7) {
                         Image(systemName: "waveform").foregroundStyle(.white).padding(5)
                             .background(Foundry.accent, in: RoundedRectangle(cornerRadius: 7))
-                        Text(store.activeAssistant ?? "Choose assistant").font(.system(.title3, design: .serif).bold())
+                        Text(store.activeAssistant.map(AssistantName.display) ?? "Choose assistant")
+                            .font(.system(.title3, design: .serif).bold())
                         if store.busy.contains(where: { $0.assistant == store.activeAssistant }) {
                             ProgressView().controlSize(.small)
                         }
@@ -75,7 +77,7 @@ struct DesktopView: View {
                 .help("New thread").disabled(store.creating || store.activeAssistant == nil)
             }
             ToolbarItem(placement: .primaryAction) {
-                SettingsGear(avatar: store.userAvatar, open: openSettings)
+                AccountMenu(avatar: store.userAvatar, open: openSettings)
             }
             ToolbarItem(placement: .navigation) {
                 Button {
@@ -91,7 +93,6 @@ struct DesktopView: View {
             }
         }
         .task(id: store.directoryError == nil) { await store.loadUserName() } // runs again after a reconnect
-        .focusedSceneValue(\.openTrustySettings, openSettings)
         .onChange(of: handsFree) { _, enabled in
             wakeOnly = enabled
             if !enabled { keepQueuedVoice(); speech.stop() }
@@ -116,7 +117,7 @@ struct DesktopView: View {
         let items = store.threads.filter { $0.assistant == store.activeAssistant }.sorted(by: order.precedes)
         return VStack(spacing: 0) {
             HStack {
-                Text(store.activeAssistant ?? "Threads").font(.headline).lineLimit(1)
+                Text(store.activeAssistant.map(AssistantName.display) ?? "Threads").font(.headline).lineLimit(1)
                 Spacer()
                 Menu {
                     Picker("Sort threads", selection: $order) {
@@ -437,7 +438,8 @@ private struct OpenSettingsKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
-private extension FocusedValues {
+/// #14907: the workspace shell publishes it, so ⌘, works from chat and from inside Settings.
+extension FocusedValues {
     var openTrustySettings: (() -> Void)? {
         get { self[OpenSettingsKey.self] }
         set { self[OpenSettingsKey.self] = newValue }

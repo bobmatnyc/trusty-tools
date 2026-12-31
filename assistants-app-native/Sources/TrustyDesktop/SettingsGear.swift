@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The signed-in user beside the gear. Without a known name it is a neutral person symbol.
+/// The signed-in user, rightmost in the toolbar. Without a known name it is a neutral person symbol.
 struct UserAvatar: Equatable {
     let name: String
 
@@ -14,6 +14,9 @@ struct UserAvatar: Equatable {
     }
 
     var label: String { name.isEmpty ? "Account" : "Signed in as " + name }
+
+    /// What VoiceOver reads for the avatar menu.
+    var menuLabel: String { name.isEmpty ? "Account menu" : "Account menu, signed in as " + name }
 }
 
 extension ChatStore {
@@ -28,14 +31,35 @@ extension ChatStore {
     }
 }
 
+/// Why: #14907 the owner wants assistant names capitalized, while ids name threads, saved
+/// selections and service routes.
+/// What: display text only. Hyphens and underscores become spaces and each word starts with a
+/// capital: "cto-assistant" shows as "Cto Assistant". Never use the result as an id or tag.
+/// Test: `SettingsGearTests.testAssistantNamesShowCapitalizedAndIDsStay`.
+enum AssistantName {
+    static func display(_ id: String) -> String {
+        let words = id.split(whereSeparator: { $0 == "-" || $0 == "_" || $0.isWhitespace })
+        let shown = words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        return shown.isEmpty ? id : shown
+    }
+}
+
 #if os(macOS)
-/// #14212: the avatar only shows who is signed in; the gear is the one button that opens settings.
-struct SettingsGear: View {
+/// Why: #14907 the avatar is rightmost and its menu holds Settings; the gear is gone.
+/// What: a menu labelled with the avatar. It names the signed-in user and opens Settings,
+/// as ⌘, does.
+/// Test: `SettingsGearTests.testEverySettingHasOneEntryBehindTheAvatar`.
+struct AccountMenu: View {
     let avatar: UserAvatar
     let open: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        Menu {
+            Section(avatar.name.isEmpty ? "Account" : avatar.name) {
+                Button("Settings…", action: open)
+                    .accessibilityLabel("Settings").accessibilityIdentifier("desktop.settings")
+            }
+        } label: {
             ZStack {
                 Circle().fill(Foundry.accent)
                 if avatar.initials.isEmpty {
@@ -45,18 +69,12 @@ struct SettingsGear: View {
                 }
             }
             .foregroundStyle(Foundry.inverse).frame(width: 26, height: 26)
-            .help(avatar.label)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(avatar.label).accessibilityAddTraits(.isImage)
-            .accessibilityIdentifier("desktop.avatar")
-            Button(action: open) {
-                Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
-                    .frame(width: 28, height: 28).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Settings").accessibilityIdentifier("desktop.settings")
-            .help("Settings (⌘,)")
         }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help(avatar.label + " · Settings (⌘,)")
+        .accessibilityLabel(avatar.menuLabel)
+        .accessibilityHint("Opens the account menu with Settings")
+        .accessibilityIdentifier("desktop.avatar")
     }
 }
 

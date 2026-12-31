@@ -38,7 +38,7 @@ struct AssistantDirectoryList: View {
             List(names, id: \.self) { name in
                 let count = threads.filter { $0.assistant == name }.count
                 Button { select(name) } label: {
-                    AssetRow(title: name, subtitle: count.formatted() + (count == 1 ? " thread" : " threads"),
+                    AssetRow(title: AssistantName.display(name), subtitle: count.formatted() + (count == 1 ? " thread" : " threads"),
                              icon: name == selected ? "checkmark.circle.fill" : "person.crop.circle", disclosure: false)
                 }.buttonStyle(.plain)
                     .listRowBackground(name == selected ? Foundry.card : Color.clear)

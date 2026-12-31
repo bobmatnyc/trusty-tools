@@ -124,7 +124,7 @@ struct MemoryBrowser: View {
                 case .loading: ProgressView("Loading memory…").frame(maxHeight: .infinity)
                 case .empty:
                     ContentUnavailableView("No memories", systemImage: "brain",
-                                           description: Text(name + " has no saved memories to show."))
+                                           description: Text(AssistantName.display(name) + " has no saved memories to show."))
                 case .failed(let message):
                     ContentUnavailableView {
                         Label("Memory couldn’t load", systemImage: "exclamationmark.triangle")
