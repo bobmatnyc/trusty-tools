@@ -1,0 +1,33 @@
+[package]
+name = "trusty-filer"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Organizes large directory trees: a plan that can be read first, a separate apply with a receipt, and undo."
+# #14734: not published while the plan and receipt formats still move.
+publish = false
+
+# #14734: library only, for macOS and Linux. No binary, daemon, network,
+# Keychain or classifier.
+
+[dependencies]
+# Date conditions and the `{year}`, `{month}` and `{day}` fields of a rule.
+chrono = { workspace = true }
+# Path and name globs of a rule. Pure matching.
+globset = { workspace = true }
+# Exclusive rename, `statfs` and `lgetxattr` without `unsafe` in this crate.
+rustix = { workspace = true }
+# Plan and receipt formats.
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+# `integrity`: the workspace's one streamed SHA-256.
+trusty-common = { workspace = true, features = ["integrity"] }
+# Names that differ only in case or Unicode form are one name.
+unicode-normalization = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

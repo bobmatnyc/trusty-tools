@@ -18,9 +18,12 @@
 #            <bin> ask <instance> <question>
 #   with cwd <dir>/home. No other variable reaches `ta` or its daemon.
 #   FORWARDED (only when exported): RUST_LOG, TCODE_MOCK_LLM, LANG, LC_ALL,
-#   TMPDIR, TA_ASK_USAGE_LOG. `TCODE_MOCK_LLM=echo` answers offline with no
+#   TMPDIR, TA_ASK_USAGE_LOG, TA_ASK_NOW, TA_ASK_TOOL_FIXTURE. `TCODE_MOCK_LLM=echo` answers offline with no
 #   provider key. `TA_ASK_USAGE_LOG=<absolute path>` records the ask's token
 #   usage there, to measure a live check's cost (#12453).
+#   TA_ASK_NOW (RFC 3339) and TA_ASK_TOOL_FIXTURE (a fixture JSON path) are
+#   honoured by `ta` only under TRUSTY_SANDBOX=1: the date line's instant, and
+#   every tool answered from recorded results (#14169).
 #   Request record (#12655): with TCODE_MOCK_LLM=record exported, the launcher
 #   also sets TCODE_MOCK_LLM_RECORD_LOG=<dir>/mock-requests.log; the mock
 #   appends one line per model request,
@@ -200,7 +203,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/sandbox_plan_tick.sh
 . "$SCRIPT_DIR/lib/sandbox_plan_tick.sh"
 
-FORWARDED="RUST_LOG TCODE_MOCK_LLM LANG LC_ALL TMPDIR TA_ASK_USAGE_LOG"
+# #14169: TA_ASK_NOW and TA_ASK_TOOL_FIXTURE, the sandbox-only clock and tool fixture.
+FORWARDED="RUST_LOG TCODE_MOCK_LLM LANG LC_ALL TMPDIR TA_ASK_USAGE_LOG TA_ASK_NOW TA_ASK_TOOL_FIXTURE"
 # Forwarded by name when exported non-empty; their values are never printed.
 FORWARDED_SECRET="TCODE_OPENROUTER_BASE_URL OPENROUTER_API_KEY"
 SANDBOX_PATH="/usr/bin:/bin"

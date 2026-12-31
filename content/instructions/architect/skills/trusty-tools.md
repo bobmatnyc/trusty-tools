@@ -3,7 +3,7 @@ name: trusty-tools
 description: Architect skill, the trusty-tools reference. Load before answering any question about a trusty crate or binary (what it does, how to install, update or health-check it), and before reading or changing any trusty setting for the user. Holds one section per crate and the configuration map. Architect only.
 user-invocable: true
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 category: monitoring
 tags: [architect, trusty-tools, install, health, configuration]
 effort: medium
@@ -28,7 +28,7 @@ Operations:
 - Check that the stack is healthy: "Health sweep".
 - Read or change any setting: "Configuration map".
 
-Crates (35 workspace packages):
+Crates (36 workspace packages):
 
 - `tc-services`: library, Granola and Google Workspace adapters. "Libraries".
 - `trusty-agents-common`: library, the agent-plugin surface. "Libraries".
@@ -50,6 +50,7 @@ Crates (35 workspace packages):
 - `trusty-embedderd`: library, the embedding daemon built by trusty-search. "Libraries".
 - `trusty-embedderd-py`: library, the opt-in Python embedding sidecar. "Libraries".
 - `trusty-events`: the event bus daemon. "trusty-events".
+- `trusty-filer`: library, local file organizer: plan, apply and undo inside granted folders. "Libraries".
 - `trusty-gworkspace`: Google Workspace MCP server. "trusty-gworkspace".
 - `trusty-installer`: the installer and control plane, binary `tctl`. "trusty-installer".
 - `trusty-markdown`: converts local documents to Markdown. "trusty-markdown".
@@ -331,6 +332,7 @@ Nothing to install or configure; the binaries that use them carry them.
 - `trusty-delegation-guard`: wire types for the tm delegation guard.
 - `trusty-embedderd`: the embedding daemon; trusty-search builds its binary.
 - `trusty-embedderd-py`: the opt-in Python embedding sidecar for trusty-search.
+- `trusty-filer`: the organize primitive; plans, applies and undoes file moves inside the folders a caller grants. Not published yet.
 - `trusty-mcp`: shared JSON-RPC and MCP primitives.
 - `trusty-progress`: progress display for tctl and tm.
 - `trusty-websearch`: web search and page fetch.

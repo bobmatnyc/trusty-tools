@@ -24,7 +24,7 @@ use crate::service::server::SearchAppState;
 use crate::service::storage_layout::REDB_FILE;
 
 /// Write `count` one-function files under `root`; returns their names.
-fn write_files(root: &Path, count: usize) -> Vec<String> {
+pub(super) fn write_files(root: &Path, count: usize) -> Vec<String> {
     (0..count)
         .map(|i| {
             let name = format!("f{i:03}.rs");
@@ -79,14 +79,14 @@ async fn registered(
     (dir, registry, handle, state)
 }
 
-fn rollback() -> StagingResolution {
+pub(super) fn rollback() -> StagingResolution {
     StagingResolution::Rollback {
         reason: "test".into(),
     }
 }
 
 /// Restores "no index memory limit" when the test ends, pass or fail.
-struct NoIndexLimit;
+pub(super) struct NoIndexLimit;
 impl Drop for NoIndexLimit {
     fn drop(&mut self) {
         set_index_memory_limit_mb(None);
@@ -160,9 +160,9 @@ async fn a_reindex_after_a_memory_stop_indexes_every_file() {
 }
 
 /// Panics on the marker file while armed, after the first batch committed.
-struct FaultyEmbedder {
-    inner: MockEmbedder,
-    armed: AtomicBool,
+pub(super) struct FaultyEmbedder {
+    pub(super) inner: MockEmbedder,
+    pub(super) armed: AtomicBool,
 }
 
 #[async_trait::async_trait]
@@ -221,7 +221,7 @@ async fn a_reindex_after_a_failed_run_indexes_every_file() {
 }
 
 /// The files whose chunks in the attached corpus contain `text`.
-async fn files_with_text(handle: &Arc<IndexHandle>, text: &str) -> Vec<String> {
+pub(super) async fn files_with_text(handle: &Arc<IndexHandle>, text: &str) -> Vec<String> {
     let corpus = handle.indexer.read().await.corpus_store().expect("corpus");
     let chunks = corpus.load_all_chunks().expect("load chunks");
     let mut files: Vec<String> = chunks
@@ -238,8 +238,7 @@ async fn files_with_text(handle: &Arc<IndexHandle>, text: &str) -> Vec<String> {
 /// new file has none, so only the new file was lost.
 /// What: index `a.rs`, then change it and add 129 files; the run fails after
 /// its first batch commits. A non-forced retry must put the changed text and
-/// the new files' text in the live corpus. It does not check that the old
-/// text left: the rollback keeps the in-memory chunk map, a separate defect.
+/// the new files' text in the live corpus, and drop the old text (#13894).
 /// Test: this function IS the test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::parallel]
@@ -277,6 +276,10 @@ async fn a_retry_after_a_rollback_indexes_a_new_file_and_a_changed_one() {
         files_with_text(&handle, "changed_text_13888").await,
         vec!["a.rs"],
         "the changed file's new text is in the live corpus"
+    );
+    assert!(
+        files_with_text(&handle, "old_text_13888").await.is_empty(),
+        "the changed file's old text is gone"
     );
     assert_eq!(
         files_with_text(&handle, "f000_13888").await,

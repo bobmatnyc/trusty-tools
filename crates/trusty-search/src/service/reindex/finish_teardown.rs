@@ -276,9 +276,11 @@ pub(super) async fn resolve_hnsw_swap(
 /// Run Phase 3: rebuild the symbol graph and flip the graph stage to Ready.
 ///
 /// Why: extracted from `finish_reindex` to reduce function length.
-/// What: emits `kg_start` / `kg_complete` SSE events; rebuilds the KG; flips
-/// the graph stage. Returns the `KgRebuildOutcome` for logging.
-/// Test: `reindex_walks_directory_and_emits_events` exercises KG rebuild.
+/// What: emits `kg_start` / `kg_complete` SSE events; reloads evicted corpus
+/// caches; rebuilds the KG; flips the graph stage. Returns the
+/// `KgRebuildOutcome` for logging.
+/// Test: `reindex_walks_directory_and_emits_events` exercises KG rebuild,
+/// `a_memory_stop_over_a_slow_reload_leaves_the_graph_ready` the reload.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn rebuild_kg(
     handle: &Arc<IndexHandle>,
@@ -311,6 +313,12 @@ pub(super) async fn rebuild_kg(
         }))
         .await;
 
+    // #13894: a rollback leaves the caches evicted, and the rebuild waits only a
+    // query's budget for their reload before it defers, which no later pass
+    // short of a reindex makes good. Wait the reload out here, with no lock held.
+    if let Err(e) = crate::core::indexer::warm_corpus(&handle.indexer).await {
+        tracing::warn!("reindex[{}]: caches not reloaded: {e}", index_id.0);
+    }
     let outcome = rebuild_symbol_graph_for_reindex(handle).await;
 
     // Issue #401: emit `kg_complete` with timing + graph stats.

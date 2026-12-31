@@ -39,6 +39,12 @@ mod decline_reply_tests;
 mod engine_tests;
 // #13526: the printed answer is the final message; notices only when due.
 mod final_message_tests;
+// #14169: call markup the model wrote as text never reaches the answer.
+mod tool_markup_tests;
+// #14169: the sandbox-only fixed clock behind the date line.
+mod prompt_clock_tests;
+// #14169: the sandbox-only fixture tool layer.
+mod fixture_tools_tests;
 // #12453 M24: event and unknown-origin turns get a read-only registry.
 mod event_turn_tools_tests;
 // #13317: Google writes behind the approved-write wrapper, per-call classes.
