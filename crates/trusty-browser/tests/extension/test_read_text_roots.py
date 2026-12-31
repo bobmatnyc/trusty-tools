@@ -327,3 +327,53 @@ def test_a_scoped_read_withholds_a_secret_of_another_root(show):
     ref = next(e["ref"] for e in read(tab)["elements"] if e["name"].startswith("MIR"))
     text = read(tab, scope_ref=ref)["text"]
     assert text.count("MIR") == 2 and "hunter" not in text, text
+
+
+# #14812: a copy is often drawn with other white space than the field holds. Each secret is unlike its copy.
+def one_time(value):
+    return f'<textarea autocomplete="one-time-code">{value}</textarea>'
+
+
+@pytest.mark.parametrize("secret, copy", [
+    ("8841-2210\n5573-9012", "8841-2210\n5573-9012"), ("8841  2210", "8841  2210"), ("8841&nbsp;2210", "8841 2210"),
+    ("8841 2210", "8841&nbsp;2210"), ("8841 2210", "8841&#x2003;&#x202f;2210"), ("8841 2210", "8841<br><br>2210"),
+    ("8841 2210", "88412210"),
+], ids=["line-break", "double-space", "no-break-in-field", "no-break-in-copy", "unicode-spaces", "br-in-copy", "none-in-copy"])
+@pytest.mark.parametrize("build", [
+    lambda f, m: f + m, lambda f, m: f + shadow(m), lambda f, m: shadow(f) + m, lambda f, m: f + framed(m),
+    lambda f, m: framed(f) + m, lambda f, m: shadow(framed(f)) + shadow(m),
+], ids=["document", "document-to-root", "root-to-document", "document-to-frame", "frame-to-document", "frame-to-root"])
+def test_a_secret_repeated_with_other_white_space_is_withheld(show, build, secret, copy):
+    text = read(show(build(one_time(secret), f"<p>MIR {copy} END</p>")))["text"]
+    assert re.search(r"MIR\s+END", text) and not re.search("[0-9]{2}", text), text
+
+
+def test_a_no_break_space_directly_in_a_shadow_root_is_withheld(show):
+    text = read(show(one_time("8841&nbsp;2210") + shadow("MIR 8841&nbsp;2210 END")))["text"]
+    assert re.search(r"MIR\s+END", text) and "8841" not in text, text
+
+
+@pytest.mark.parametrize("content", ["8841-2210<br>5573-9012", "<p>8841-2210</p><p>5573-9012</p>"], ids=["br", "blocks"])
+@pytest.mark.parametrize("style", ["display:none", "visibility:hidden"])
+@pytest.mark.parametrize("wrap", [str, shadow, framed], ids=["document", "shadow", "frame"])
+def test_a_secret_broken_by_elements_in_a_hidden_frame_is_withheld(show, wrap, style, content):
+    copies = "<p>MIR 8841-2210<br>5573-9012 END</p><p>MIR 8841-2210 5573-9012 END</p>"
+    text = read(show(framed(f"<div {S}>{content}</div>", f'style="{style}"') + wrap(copies)))["text"]
+    assert len(re.findall(r"MIR\s+END", text)) == 2 and "8841" not in text and "5573" not in text, text
+
+
+@pytest.mark.parametrize("secret, before, after", [
+    ("12", "a 1 2 b 1\n2 c 12 d", "a 1 2 b 1\n2 c  d"), ("8841 2210", "x \n  8841\n 2210  \n y  z", "x \n    \n y  z"),
+    ("  \n&nbsp;", "a  b\n c", "a  b\n c"),
+], ids=["no-space-in-secret", "text-around", "only-white-space"])
+def test_white_space_counts_only_where_the_secret_has_it(show, secret, before, after):
+    assert read(show(one_time(secret) + f"<pre>{before}</pre>"))["text"] == after
+
+
+def test_a_long_repetitive_secret_does_not_slow_a_read(show):
+    tab = show('<textarea autocomplete="one-time-code"></textarea><p></p>')
+    tab.evaluate("""() => { document.querySelector("textarea").value = "a".repeat(100000);
+      document.querySelector("p").textContent = "a".repeat(250000); }""")
+    started = time.monotonic()
+    assert read(tab)["text"].strip() == ""
+    assert time.monotonic() - started < 3

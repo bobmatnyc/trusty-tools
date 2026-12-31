@@ -71,8 +71,60 @@ globalThis.TrustyPageRead = (() => {
     };
     // #14812: what the text of a read withholds: the secrets of every root and same-origin frame, hidden frames
     // included, since any root can repeat one. Built once, as a page can have thousands of roots.
-    let allParts = null;
-    const withheld = text => stripped(text, allParts ??= partsOf([...walk(document, null, true)].filter(field)));
+    // A copy is often drawn with other white space than its field holds. So where a secret has white space, any run of
+    // it matches, and a copy without any of it matches too. Elsewhere none may stand: "12" never matches "1 2".
+    // Test: tests/extension/test_read_text_roots.py `test_a_secret_repeated_in_its_root_is_withheld`,
+    //   `test_a_secret_repeated_in_another_root_is_withheld`, `test_a_short_secret_does_not_break_up_a_longer_one`,
+    //   `test_a_secret_repeated_with_other_white_space_is_withheld`,
+    //   `test_white_space_counts_only_where_the_secret_has_it`, `test_a_long_repetitive_secret_does_not_slow_a_read`.
+    let needles = null;
+    function withheld(text) {
+      if (!needles) {
+        const fields = [...walk(document, null, true)].filter(field);
+        needles = new Set([...partsOf(fields), ...fields.map(pieces)].map(part => part.trim().replace(/\s+/g, " "))
+          .flatMap(part => [part, part.replaceAll(" ", "")]).filter(Boolean));
+      }
+      if (!needles.size) return text;
+      // `flat` is `text` with each run of white space as one space; `at` holds where each of its characters stands.
+      const at = [], gone = [];
+      let flat = "";
+      for (let i = 0; i < text.length; i++) {
+        const char = /\s/.test(text[i]) ? " " : text[i];
+        if (char === " " && at.length && /\s/.test(text[i - 1])) continue;
+        flat += char;
+        at.push(i);
+      }
+      for (const part of needles) {
+        for (const start of places(flat, part)) gone.push([at[start], at[start + part.length - 1] + 1]);
+      }
+      return without(text, gone);
+    }
+    // The text nodes of `el`, a space between each two: textContent joins what a <br> or a block keeps apart, and
+    // innerText is no better in a frame that is not shown.
+    function pieces(el) {
+      const out = [], next = [el];
+      for (let node; (node = next.pop());) {
+        if (node.nodeType === 3) out.push(node.data);
+        for (let child = node.lastChild; child; child = child.previousSibling) next.push(child);
+      }
+      return out.join(" ");
+    }
+    // Every place of `part` in `text`, overlapping ones too (Knuth-Morris-Pratt): a repetitive secret stays linear.
+    function* places(text, part) {
+      if (!text.includes(part[0])) return;
+      const back = [0];
+      for (let i = 1, k = 0; i < part.length && i < text.length; i++) {
+        while (k && part[i] !== part[k]) k = back[k - 1];
+        back.push(part[i] === part[k] ? ++k : k);
+      }
+      for (let i = 0, k = 0; i < text.length; i++) {
+        while (k && text[i] !== part[k]) k = back[k - 1];
+        if (text[i] === part[k]) k++;
+        if (k < part.length) continue;
+        yield i + 1 - k;
+        k = back[k - 1];
+      }
+    }
     // The strings the secret `fields` hold.
     function partsOf(fields) {
       const parts = new Set();
@@ -85,17 +137,19 @@ globalThis.TrustyPageRead = (() => {
       }
       return parts;
     }
-    // Why: a secret is withheld wherever the page repeats it, and a short one must not break up a longer one (#14812).
+    // Why: a name carries no secret of a field inside it, and a short one must not break up a longer one (#14812).
     // What: `text` without each place that holds one of `parts`. All places are found in the whole text first,
     //   overlapping ones too, and then removed together.
-    // Test: tests/extension/test_read_text_roots.py `test_a_secret_repeated_in_its_root_is_withheld`,
-    //   `test_a_secret_repeated_in_another_root_is_withheld`, `test_a_short_secret_does_not_break_up_a_longer_one`,
-    //   `test_the_drawn_text_of_a_secret_field_is_withheld_where_its_root_repeats_it`.
+    // Test: tests/extension/test_secret_fields.py.
     function stripped(text, parts) {
       const gone = [];
       for (const part of parts) {
         for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) gone.push([at, at + part.length]);
       }
+      return without(text, gone);
+    }
+    // `text` without the [start, end) ranges in `gone`, which may overlap.
+    function without(text, gone) {
       let out = "", from = 0;
       for (const [start, end] of gone.sort((x, y) => x[0] - y[0])) {
         if (start > from) out += text.slice(from, start);
