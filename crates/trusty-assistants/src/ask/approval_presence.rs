@@ -1,19 +1,22 @@
 //! The presence step of an owner chat grant (#12975 PR 2b).
 //!
-//! Why: the daemon cannot verify the console that marks an ask as the
-//! verified owner's ([`AskOrigin::ChatOwner`]); any process of the same user
-//! can send that request. An answer at this Mac's Touch ID or password
-//! prompt is what proves the owner approved this one action.
+//! Why: #13321: the owner's chat yes
+//! ([`AskOrigin::ChatOwner`]) grants a mail, an invite copy, a calendar
+//! event, a file save, a Workspace edit and a memory change with no Touch ID.
+//! A kind outside [`CHAT_YES_KINDS`] still needs an answer at this Mac's
+//! Touch ID or password prompt. `ta approve` keeps Touch ID, and handoffs and
+//! `pa-` actions are unchanged: neither goes through this step.
 //! What: [`seal`] runs `PresenceGate::seal` for one pending action, without
-//! the store lock, with the stored display as the prompt, and binds the
-//! proof to the action: audience [`ACTION_AUDIENCE`], key the `wa-` id,
+//! the store lock, with the action and its stored facts as the prompt
+//! ([`super::prompt`]), and binds the proof to the action: audience [`ACTION_AUDIENCE`], key the `wa-` id,
 //! assistant the instance, sender `architect::sender`, kind the action kind
 //! and a body hash over [`ActionFacts::text`]. [`confirm`] runs under the
 //! store lock again: `proof::verify` must pass against the stored proposal
 //! at the clock now (120 s lifetime), the proof must name this id and
 //! instance, and the turn must still run. Every failure is
-//! [`Refused::Presence`] and consumes nothing. #13600: [`needed`] names the
-//! one kind a typed yes grants without this step, a memory change.
+//! [`Refused::Presence`] and consumes nothing. #13600, #13321: [`needed`] is
+//! false for the kinds an owner chat yes grants without this step
+//! ([`CHAT_YES_KINDS`]), so today the step runs only for a kind not listed.
 //! Production uses `LivePresence`: the LocalAuthentication prompt, the
 //! process's account, the Keychain key read without a dialog, urandom
 //! nonces and the system clock. Tests install a fake per instance home
@@ -26,9 +29,15 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use super::prompt::stored_line;
 use super::{ApprovalCtx, Entry, Refused};
+use crate::ask::invite::KIND_INVITE_PRIVATE_COPY;
+use crate::ask::mail::SEND_MAIL_KIND;
 use crate::ask::memory_change::CHANGE_KIND;
+use crate::ask::owner_event::KIND_OWNER_EVENT_RESCHEDULE;
+use crate::ask::save_markdown::gated::{KIND_PROJECT_SAVE, KIND_RESTORE};
 use crate::ask::tools::approved_write::ACTION_AUDIENCE;
+use crate::ask::workspace_edit::{KIND_DOC_APPEND, KIND_DOC_REPLACE, KIND_SHEET_WRITE};
 use crate::assistants::AssistantInstanceId;
 use crate::handoff::approval_gate::GateError;
 use crate::handoff::architect;
@@ -44,7 +53,7 @@ const ACTION_DOMAIN: &str = "trusty-assistants.write-approval\n";
 /// What: `seal` asks for presence and seals the proof of `binding`; `key`
 /// is the key proofs are sealed with; `now` is Unix seconds at the check
 /// under the store lock.
-/// Test: `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_yes_with_touch_id_approves_once`.
+/// Test: `crate::ask::tests::chat_owner_presence_tests::a_consumed_id_cannot_be_granted_again`.
 pub(crate) trait ActionPresence: Send + Sync {
     /// Ask the owner at this Mac to approve `request` as action `id` of
     /// `assistant`, then seal the proof of `binding`.
@@ -133,12 +142,33 @@ pub(crate) fn binding<'a>(sender: &'a str, kind: &'a str, text: &'a str) -> Bind
     }
 }
 
+/// The stored kinds an owner chat yes grants with no presence step.
+///
+/// Why: #13321: after the app is
+/// unlocked, the owner's chat yes is enough for a mail, an invite copy, a
+/// calendar event, a file save and a Workspace edit; #13600 a memory change.
+/// What: exact kind names. Handoffs and `pa-` actions use other stores and
+/// keep `ta approve` (PR 2).
+/// Test: `crate::ask::tests::chat_yes_tests::only_the_listed_kinds_skip_presence`.
+pub(crate) const CHAT_YES_KINDS: &[&str] = &[
+    SEND_MAIL_KIND,
+    KIND_INVITE_PRIVATE_COPY,
+    KIND_OWNER_EVENT_RESCHEDULE,
+    KIND_PROJECT_SAVE,
+    KIND_RESTORE,
+    KIND_DOC_APPEND,
+    KIND_DOC_REPLACE,
+    KIND_SHEET_WRITE,
+    CHANGE_KIND,
+];
+
 /// Whether an owner chat grant of an action of `kind`, the kind of the stored
-/// proposal, needs presence: every kind but [`CHANGE_KIND`] (#13600), so a
-/// new kind needs it.
-/// Test: `crate::ask::tests::chat_owner_presence_tests::every_kind_but_a_memory_change_needs_presence`.
+/// proposal, needs presence: every kind not in [`CHAT_YES_KINDS`] (#13600,
+/// #13321), so a new kind needs it.
+/// Test: `crate::ask::tests::chat_yes_tests::only_the_listed_kinds_skip_presence`,
+/// `crate::ask::tests::chat_owner_presence_tests::an_unlisted_kind_needs_presence`.
 pub(super) fn needed(kind: &str) -> bool {
-    kind != CHANGE_KIND
+    !CHAT_YES_KINDS.contains(&kind)
 }
 
 /// The proof sender of `ctx`'s instance, as `ta approve` names it.
@@ -153,11 +183,13 @@ fn sender(ctx: &ApprovalCtx) -> Result<String, String> {
 ///
 /// Why: #12975 — an owner chat yes to a kind that is [`needed`] grants only
 /// with the owner at the Mac.
-/// What: runs without the store lock. Shows the stored display as the
-/// prompt and seals the binding of `entry`'s [`ActionFacts::text`]. Every
+/// What: runs without the store lock. Shows the action and its facts
+/// ([`stored_line`]) from the stored payload, and refuses before the prompt
+/// when they cannot be read or do not match the stored hash; then seals the
+/// binding of `entry`'s [`ActionFacts::text`]. Every
 /// gate failure (SSH, no account, declined or timed out, unavailable, a
 /// missing key, a nonce or seal failure) is [`Refused::Presence`].
-/// Test: `crate::ask::tests::chat_owner_presence_tests::a_declined_presence_sends_nothing_and_consumes_nothing`,
+/// Test: `crate::ask::tests::chat_owner_presence_tests::the_prompt_text_comes_from_the_stored_action`,
 /// `crate::ask::tests::chat_owner_presence_tests::every_failed_presence_outcome_refuses_and_consumes_nothing`.
 pub(super) fn seal(ctx: &ApprovalCtx, id: &str, entry: &Entry) -> Result<ApprovalProof, Refused> {
     let refused = |reason: String| Refused::Presence {
@@ -165,10 +197,12 @@ pub(super) fn seal(ctx: &ApprovalCtx, id: &str, entry: &Entry) -> Result<Approva
         reason,
     };
     let who = sender(ctx).map_err(refused)?;
+    let shown = stored_line(&entry.kind, entry.payload.as_ref(), &entry.payload_sha256);
+    let shown = shown.map_err(refused)?;
     let text = ActionFacts::of(id, entry).text();
     let bound = binding(&who, &entry.kind, &text);
     presence_for(&ctx.home)
-        .seal(&ctx.instance, id, &entry.display, bound)
+        .seal(&ctx.instance, id, &shown, bound)
         .map_err(|e| refused(e.to_string()))
 }
 

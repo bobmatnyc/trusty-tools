@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use super::{AskEngine, AskKind, AskOrigin, Origin, ThreadRef, owner_turns, threads};
 use crate::assistants::AssistantHome;
+use crate::assistants::project::read_home_config;
 
 /// The chat turn an ask's tools run in (#12453).
 ///
@@ -98,5 +99,12 @@ impl AskEngine {
             can_answer,
             owner: can_answer && AskOrigin::is_owner_channel(self.origin),
         }
+    }
+
+    /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].
+    /// #14169: moved from `ask/mod.rs` for the SLOC cap, unchanged.
+    pub(super) fn project_root(&self) -> Result<PathBuf, super::AskError> {
+        let config = read_home_config(&self.home).map_err(super::AskError::Config)?;
+        Ok(project_root_of(&self.home, config.as_ref()))
     }
 }

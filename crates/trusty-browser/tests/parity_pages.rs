@@ -12,6 +12,8 @@ mod attributes;
 #[path = "parity_pages/cancel.rs"]
 mod cancel;
 mod common;
+#[path = "parity_pages/console.rs"]
+mod console;
 #[path = "parity_pages/headers.rs"]
 mod headers;
 #[path = "parity_pages/marks.rs"]

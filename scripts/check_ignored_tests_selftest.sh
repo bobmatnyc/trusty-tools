@@ -31,9 +31,10 @@ FAILURES=0
 
 # ── A throwaway repo: the gate resolves its manifest from its own git root ──
 REPO="${WORK}/repo"
-mkdir -p "${REPO}/scripts" "${WORK}/bin" "${WORK}/fx"
+mkdir -p "${REPO}/scripts/lib" "${WORK}/bin" "${WORK}/fx"
 git -C "$REPO" init -q
 cp "$GATE_SRC" "${REPO}/scripts/check_ignored_tests.sh"
+cp "${SCRIPT_DIR}/lib/require_full.sh" "${REPO}/scripts/lib/"
 GATE="${REPO}/scripts/check_ignored_tests.sh"
 
 # ── The stub cargo. Env: STUB_DEFAULT_JSON / STUB_DEFAULT_RC for the default

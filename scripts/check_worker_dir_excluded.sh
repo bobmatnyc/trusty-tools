@@ -18,6 +18,7 @@
 set -euo pipefail
 
 ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$ROOT" || exit 2 # #14249
 WORKER_DIRS=("workers/okf-extract" "workers/summarizer-convert")
 
 python3 -I - "$ROOT" "${WORKER_DIRS[@]}" <<'PY'

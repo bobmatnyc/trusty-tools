@@ -181,6 +181,8 @@ pub(crate) mod hook_session_taint;
 pub(crate) mod hook_post;
 // #11674: the SubagentStop ledger task round-trip check.
 pub(crate) mod hook_rewrite;
+// #11034: the subagent name a compressing rewrite hands to `tm compress`.
+pub(crate) mod hook_rewrite_agent;
 pub(crate) mod subagent_task_hook;
 // D60: the one chained form the compression rewrite accepts, `cd <dir> && <cmd>`.
 pub(crate) mod hook_rewrite_cd;
@@ -454,7 +456,7 @@ pub(crate) mod turns_cli;
 pub(crate) mod mcp_drift_hook;
 // #9389: `tm hook --capture-prompt`.
 pub(crate) mod prompt_capture_hook;
-// #11431: `tm hook --pm-guard-shadow`, the minimal fact-based guard, log-only.
+// #11431: `tm hook --pm-guard-shadow`, the minimal always-on guard.
 pub(crate) mod pm_guard_min;
 // #8025: `tm status`'s daemon line, derived from the SAME `/health` probe
 // `tm doctor` uses — see its module doc for why the two disagreed.

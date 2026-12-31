@@ -20,7 +20,9 @@ use super::memory_read_tests::{
 };
 use super::{Scripted, empty_servers, text, tool_call, tool_names, unbound};
 use crate::ask::about_me::AboutTurn;
-use crate::ask::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED, own_palace_in, own_palace_of};
+use crate::ask::memory_read::{
+    MEMORY_UNAVAILABLE, OwnPalace, READ_FAILED, checked_palace_in, own_palace_in, own_palace_of,
+};
 use crate::ask::memory_write::{MEMORY_WRITE_TOOLS, TEST_SOCKET, write_palace_in};
 use crate::ask::owner_turns::test_support::engine_turn;
 use crate::ask::owner_turns::{in_turn, plain_thread_id};
@@ -67,7 +69,7 @@ pub(super) fn remember_words(calls: &[(&str, Value)]) -> String {
 /// message is [`remember_words`] and whose model makes each of `calls`,
 /// against the daemon at `socket`. Returns the tool names offered and the tool
 /// results, in call order.
-async fn ask(
+pub(super) async fn ask(
     tmp: &tempfile::TempDir,
     home: &AssistantHome,
     origin: Option<AskOrigin>,
@@ -144,14 +146,14 @@ pub(super) fn rows(drawers: &Drawers) -> Vec<(String, String)> {
 }
 
 /// Whether `offered` holds every memory write tool.
-fn holds_writes(offered: &[String]) -> bool {
+pub(super) fn holds_writes(offered: &[String]) -> bool {
     MEMORY_WRITE_TOOLS
         .iter()
         .all(|tool| offered.iter().any(|n| n == tool))
 }
 
 /// Whether `offered` holds any memory write tool.
-fn holds_any_write(offered: &[String]) -> bool {
+pub(super) fn holds_any_write(offered: &[String]) -> bool {
     MEMORY_WRITE_TOOLS
         .iter()
         .any(|tool| offered.iter().any(|n| n == tool))
@@ -791,15 +793,19 @@ fn two_homes_sharing_a_palace_get_no_memory_write() {
     let (a, b) = (home("home-a"), home("home-b"));
     std::fs::write(a.config_path(), "[memory]\npalace = \"shared\"\n").expect("config a");
     assert_eq!(
-        write_palace_in(&dirs, &a, own_palace_in(&dirs, &a)),
+        write_palace_in(&dirs, &a, checked_palace_in(&dirs, &a)).map(|own| own.name),
         Ok("shared".to_string()),
         "control: an unshared palace is writable"
     );
 
     std::fs::write(b.config_path(), "[memory]\npalace = \"shared\"\n").expect("config b");
     for (me, other) in [(&a, "home-b"), (&b, "home-a")] {
-        let refused = write_palace_in(&dirs, me, Ok("shared".to_string()))
-            .expect_err("a shared palace is refused");
+        let shared = OwnPalace {
+            name: "shared".into(),
+            reached: "shared".into(),
+        };
+        let refused =
+            write_palace_in(&dirs, me, Ok(shared)).expect_err("a shared palace is refused");
         assert!(
             refused.contains(&format!("also bound to {other}")),
             "{refused}"

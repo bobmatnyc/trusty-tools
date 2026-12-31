@@ -1675,7 +1675,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #12453: a thread with no name of its own yet, and the empty view of an assistant with no thread.
   const UNTITLED = "Untitled thread";
   const threadName = (t) => (!t.name || t.name_source === "new" ? UNTITLED : t.name);
-  const HOW = { root: "from a document folder", "assistant-default": "the assistant's default", manual: "chosen by you", unsorted: "no folder or default" };
+  const HOW = { root: "from a document folder", "assistant-default": "the assistant's default", manual: "chosen by you", accepted: "a suggestion you accepted", unsorted: "no folder or default" };  // #14797: accepted
   // #12453: a tap on the title edits it in place; Enter saves it as the owner's title, Escape cancels.
   let titleEdit = null;
   function closeTitleEditor() {

@@ -9,8 +9,9 @@
 //! the forget. #14324: a daemon that can leave the room out itself is asked
 //! to, so that lookup, which grows with the room, is only the fallback. The
 //! pure helpers serve the ask's MCP reads
-//! (`crate::ask::memory_read`) too. [`ensure_palace`] provisions the own
-//! palace before a first write. #14052: [`own_palace_missing`] reads a list
+//! (`crate::ask::memory_read`) too. #13892: [`held_to_checked`] sends a save,
+//! list or forget to the checked palace id, and creates that palace before a
+//! first save. #14052: [`own_palace_missing`] reads a list
 //! or recall of an own palace not created yet as nothing saved.
 //! Test: `prompts_room_tests`, `exclude_room_tests`, `crate::ask::tests::prompts_room_tests`,
 //! `missing_palace_tests`.
@@ -366,7 +367,8 @@ pub(super) async fn rpc_outside_prompts(
 /// What: true only for a single-palace read (`memory_list`, `memory_recall`,
 /// `memory_recall_deep`) whose error chain holds a daemon error with code
 /// `CODE_NOT_FOUND` naming the own namespace, or the id it reached
-/// ([`crate::ask::memory_read::is_own_palace_missing`]). Another palace's
+/// ([`crate::ask::memory_read::is_own_palace_missing`]), or
+/// [`NotHeld::Missing`], which only the own palace gives. Another palace's
 /// absence, another code, or any other error is false.
 /// Test: `missing_palace_tests::a_read_of_an_own_palace_not_yet_created_finds_nothing_saved`,
 /// `missing_palace_tests::only_the_own_palace_not_found_reads_as_nothing_saved`.
@@ -378,34 +380,101 @@ pub(super) fn own_palace_missing(policy: &MemoryPolicy, method: &str, e: &anyhow
         method,
         "memory_list" | "memory_recall" | "memory_recall_deep"
     ) && e.chain().any(|cause| {
-        cause.downcast_ref::<MemoryRpcError>().is_some_and(|rpc| {
-            rpc.code == CODE_NOT_FOUND
-                && own
-                    .iter()
-                    .flatten()
-                    .any(|own| is_own_palace_missing(&rpc.message, own))
-        })
+        // #13892: the own palace is not listed, so the read was not sent.
+        matches!(cause.downcast_ref::<NotHeld>(), Some(NotHeld::Missing(_)))
+            || cause.downcast_ref::<MemoryRpcError>().is_some_and(|rpc| {
+                rpc.code == CODE_NOT_FOUND
+                    && own
+                        .iter()
+                        .flatten()
+                        .any(|own| is_own_palace_missing(&rpc.message, own))
+            })
     })
 }
 
-/// Create `policy`'s own palace when the daemon does not list it, without
-/// resetting an existing palace's metadata.
-pub(crate) async fn ensure_palace(socket: &Path, policy: &MemoryPolicy) -> anyhow::Result<()> {
+/// Why a save, list or forget of the own palace was not sent (#13892).
+#[derive(Debug, thiserror::Error)]
+pub(super) enum NotHeld {
+    /// The checked palace has no store of its own.
+    #[error("palace not found: {0}")]
+    Missing(String),
+    /// The checked palace could not be created under its own id.
+    #[error("refused: the own memory palace could not be created ({0}); nothing was saved")]
+    NotCreated(String),
+}
+
+/// `args` of `method`, sent to the palace id the sharing check approved.
+///
+/// Why: #13892 — the daemon resolves a name through its alias file at each
+/// call, so a name re-pointed after the check reaches another palace. It never
+/// redirects an id that has a store of its own.
+/// What: for a save, a list or a forget of `policy`'s own palace, `palace`
+/// becomes `policy.reached` (the namespace itself when no check ran), once
+/// `palace_list` lists that id. An unlisted one is created for a save
+/// ([`create_palace`]) and is [`NotHeld::Missing`] for the others. Any other
+/// call is returned as it stands.
+/// Test: `crate::tools::assistant_memory::m47_tests::a_save_list_and_forget_reach_the_checked_palace_after_its_name_moved`,
+/// `crate::tools::assistant_memory::m47_tests::a_list_or_forget_of_a_palace_without_a_store_is_not_sent`.
+pub(super) async fn held_to_checked(
+    socket: &Path,
+    policy: &MemoryPolicy,
+    method: &str,
+    mut args: Value,
+) -> anyhow::Result<Value> {
     use crate::memory::checked_rpc::call_with_timeout as rpc;
-    let timeout = Duration::from_secs(30);
-    // Serialize first-write provision within this assistant, without resetting existing metadata.
-    let list = rpc(socket, "palace_list", json!({}), timeout).await?;
+    let own = args.get("palace").and_then(Value::as_str) == Some(policy.namespace.as_str());
+    let save = method == "memory_remember";
+    if !own || !(save || matches!(method, "memory_list" | "memory_forget")) {
+        return Ok(args);
+    }
+    let id = policy.reached.as_deref().unwrap_or(&policy.namespace);
+    let list = rpc(socket, "palace_list", json!({}), PROVISION_TIMEOUT).await?;
     let palaces = list
         .get("palaces")
         .and_then(Value::as_array)
         .ok_or_else(|| anyhow::anyhow!("Invalid memory palace catalogue"))?;
-    if !palaces
-        .iter()
-        .any(|p| p.as_str() == Some(&policy.namespace))
-    {
-        rpc(socket,"palace_create",json!({"name":policy.namespace,"description":format!("Durable memory for assistant {}",policy.assistant_id),"force":true}),timeout).await?;
+    if !palaces.iter().any(|p| p.as_str() == Some(id)) {
+        if !save {
+            return Err(NotHeld::Missing(id.to_string()).into());
+        }
+        create_palace(socket, policy, id).await?;
     }
-    Ok(())
+    args["palace"] = json!(id);
+    Ok(args)
+}
+
+/// The limit of each call [`held_to_checked`] makes.
+const PROVISION_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Create palace `id` for the first save of `policy`'s assistant.
+///
+/// Why: #13892 — a save sent to an id without a store follows an alias of that
+/// name, so the store must be there first.
+/// What: `Ok` only when the daemon answers `created` or `exists` for `id` and
+/// names no alias. An error, an alias, and an answer without a status, as from
+/// an older daemon, are [`NotHeld::NotCreated`].
+/// Test: `crate::tools::assistant_memory::m47_tests::a_first_save_needs_a_palace_created_under_its_own_id`.
+async fn create_palace(socket: &Path, policy: &MemoryPolicy, id: &str) -> Result<(), NotHeld> {
+    let args = json!({
+        "name": id,
+        "description": format!("Durable memory for assistant {}", policy.assistant_id),
+        "force": true,
+    });
+    let made = crate::memory::checked_rpc::call_with_timeout(
+        socket,
+        "palace_create",
+        args,
+        PROVISION_TIMEOUT,
+    )
+    .await
+    .map_err(|e| NotHeld::NotCreated(format!("{e:#}")))?;
+    let stands = matches!(made["status"].as_str(), Some("created" | "exists"));
+    let same = made["palace_id"].is_null() || made["palace_id"] == id;
+    if stands && same && made["alias_of"].is_null() {
+        Ok(())
+    } else {
+        Err(NotHeld::NotCreated(format!("the daemon answered {made}")))
+    }
 }
 
 #[cfg(test)]

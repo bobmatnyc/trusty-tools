@@ -10,7 +10,9 @@
 //! (#13300). The `writes` of `serve-get-reply` were added by hand: the port
 //! records each read reply in `codex-acks.jsonl` (#14516). `--done`,
 //! `--task` and `--pointer` in `help-reply` and `bad-arg-reply-text-missing`,
-//! and `ack` in `serve-handshake`, were added by hand too.
+//! `ack`, who gets a reply and the three owner tools in `serve-handshake`, and
+//! the port's own commands in `help` and five `bad-arg-*`, were added by hand too,
+//! as was the `codex wake:` line of `reply-ok-plain`.
 //! `examples/replay_port.rs architect_mcp` mirrors the driver. `serve-*` are
 //! JSON-RPC sessions on stdin; `serve-malformed` is the malformed-request
 //! recording. Every inbox is the synthetic one `seeds.py` builds.

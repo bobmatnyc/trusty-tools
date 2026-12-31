@@ -95,6 +95,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=lib/source_class.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/source_class.sh"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 cd "${REPO_ROOT}"
 
 BASE="${PR_VERSION_BUMP_BASE:-origin/main}"

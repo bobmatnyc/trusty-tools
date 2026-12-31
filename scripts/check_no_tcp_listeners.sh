@@ -61,6 +61,7 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 cd "$REPO_ROOT"
 
 ALLOW="${TCP_LISTENER_ALLOWLIST:-crates/trusty-mpm/src/daemon/tcp_listener_allowlist.tsv}"

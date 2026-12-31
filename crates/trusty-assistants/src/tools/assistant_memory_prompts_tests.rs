@@ -70,6 +70,10 @@ async fn daemon_honouring_full(
     uds_mock::spawn(move |method: &str, params: Value| {
         let (rows, calls, method) = (rows.clone(), calls.clone(), method.to_string());
         Box::pin(async move {
+            // #13892: asked before each call; the counts below are of the calls.
+            if method == "palace_list" {
+                return Ok(json!({ "palaces": [PALACE] }));
+            }
             let mut rows = rows.lock().map_err(|_| RpcError::internal("poisoned"))?;
             let mut seen = calls.lock().map_err(|_| RpcError::internal("poisoned"))?;
             seen.push((method.clone(), params.clone()));
@@ -278,7 +282,9 @@ async fn an_unreadable_prompts_lookup_lists_nothing() {
         json!({ "drawers": [{ "content": "no id" }] }),
     ] {
         assert!(prompt_ids(&reply).is_err(), "{reply}");
-        let answer = reply.clone();
+        let mut answer = reply.clone();
+        // #13892: the palace is there; only the lookup is unreadable.
+        answer["palaces"] = json!([PALACE]);
         let daemon = uds_mock::spawn(move |_: &str, _: Value| {
             let answer = answer.clone();
             Box::pin(async move { Ok(answer) })

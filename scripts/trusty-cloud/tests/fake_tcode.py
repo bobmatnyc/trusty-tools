@@ -26,7 +26,8 @@ method answered with a JSON-RPC error, after FAKE_TCODE_REFUSE_AFTER_S), FAKE_TC
 `session.send`), FAKE_TCODE_PROJECT (where the edit goes when the node's path does not exist here), FAKE_TCODE_MUTE
 (a method that gets no answer and does nothing). The
 request log's `ping` line also holds the serve env's `TCODE_MOCK_LLM`, `TCODE_CADENCE_TURNS`, `HOME`
-and every `AWS_*` name and value, for the mock-run env tests.
+and every `AWS_*` name and value, for the mock-run env tests. Its `user_layer` line holds `$HOME/.claude/CLAUDE.md` as it
+is at each `task.run`, when tcode reads it (#14197).
 Test: used by `tests.test_flow`.
 """
 # #14140: fake node for tests.
@@ -184,6 +185,10 @@ def handle(method, params):
     if method == "task.run":
         if params.get("coder_mode") != "micro" or not params.get("project"):
             raise ValueError("coder_mode micro needs a project")
+        if log:
+            layer = Path(os.environ.get("HOME", "/nonexistent"), ".claude", "CLAUDE.md")
+            with open(log, "a") as f:
+                f.write(json.dumps({"method": "user_layer", "params": {"text": layer.read_text() if layer.exists() else None}}) + "\n")
         if params.get("session_id") and params["session_id"] != STATE["session_id"]:
             raise ValueError("session_not_found")
         with LOCK:

@@ -115,7 +115,17 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
                 }
                 continue;
             }
-            let response = match dispatch(&core, &mut session, &request).await {
+            // #11213: an agent that leaves during a console read stops it; the read still ends in its own order.
+            let (grant, owner) = (session.grant.clone(), session.owner.clone());
+            let gone = crate::pages_console::stop_when_gone(&core, grant, owner, &request, &reader);
+            let ran = {
+                let mut ran = std::pin::pin!(dispatch(&core, &mut session, &request));
+                tokio::select! {
+                    done = &mut ran => done,
+                    () = gone => ran.await,
+                }
+            };
+            let response = match ran {
                 Ok(reply) => reply,
                 Err(Stop::Refused(r)) => r.response(),
                 // A Python ValueError (a malformed worker origin) closes the session.
@@ -248,6 +258,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
     };
     // #14102: a valid page_headers call names its origin and header names, never a value.
     let (site, names) = crate::headers_op::audited(name, request);
+    let reload = crate::pages_console::audited_reload(request); // #11213
     let admitted = line(
         &grant,
         vec![
@@ -255,6 +266,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
             ("outcome", Some("admitted".into())),
             ("origin", target.or_else(|| site.clone())),
             ("headers", names.clone()),
+            ("reload", reload.clone()),
         ],
     );
     core.record("operation", &admitted)?;
@@ -296,6 +308,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
                 ("stage", click_stage(&exc)),
                 ("origin", site),
                 ("headers", names),
+                ("reload", reload),
             ];
             core.audit.best_effort("operation", &line(&after, extra));
             if !after.active && exc.code != "OutcomeUnknown" {
@@ -310,6 +323,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
             ("op", Some(name.into())),
             ("outcome", Some("grant_ended".into())),
             ("tab", tab.map(Json::Int)),
+            ("reload", reload),
         ];
         core.audit.best_effort("operation", &line(&after, extra));
         return unknown(session, name, request).ok_or_else(|| gone(&after).into());
@@ -325,7 +339,10 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
         ("tab", tab.map(Json::Int)),
         ("origin", origin.map(Json::from)),
         // #11301: the child origins a cross-origin frame read returned.
-        ("frames", crate::pages_frames::child_hosts(&reply)),
+        (
+            "frames",
+            crate::pages_frames::child_hosts(crate::pages_console::audited(&reply)),
+        ),
         // #12446: which click ran, and on a script click the refused attach's holder.
         ("path", click_path(&reply)),
         (
@@ -333,6 +350,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
             click_path(&reply).and(reply.get("holder").cloned()),
         ),
         ("headers", names),
+        ("reload", reload),
     ];
     if core.audit.write("operation", &line(&after, extra)).is_err() {
         // The op ran but is unrecorded: end the grant and release no result.

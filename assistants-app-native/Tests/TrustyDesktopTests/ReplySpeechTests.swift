@@ -139,6 +139,25 @@ private final class SkippedSpeechFixture: URLProtocol, @unchecked Sendable {
         }
     }
 
+    /// #14631: the reply stays active until its very last audio has played.
+    func testAReplyOfSeveralPartsPlaysAllOfThemBeforeItEnds() async throws {
+        let sentences = (1...6).map { "Sentence \($0) says " + String(repeating: "some more ", count: 30) + "words." }
+        let output = TestAudioOutput(), source = TestSpeechSource(), speech = ReplySpeech { output }
+        speech.progress("a", text: sentences.joined(separator: " "), final: true) { try await source.speak($0, receive: $1) }
+        try await until("every part is queued") { output.heard.joined(separator: " ") == sentences.joined(separator: " ") }
+        XCTAssertGreaterThan(output.heard.count, 1)
+        try await Task.sleep(for: .milliseconds(50))
+        let played = output.completions
+        XCTAssertEqual(played.count, output.heard.count)
+        for done in played {
+            XCTAssertEqual(speech.activeID, "a")
+            XCTAssertFalse(output.stopped)
+            done()
+        }
+        XCTAssertNil(speech.activeID)
+        XCTAssertNil(speech.error)
+    }
+
     func testAllSentencesThatAreCompleteGoTogether() async throws {
         let output = TestAudioOutput(), source = TestSpeechSource(), speech = ReplySpeech { output }
         speech.progress("a", text: "One. Two. Thr", final: false) { try await source.speak($0, receive: $1) }

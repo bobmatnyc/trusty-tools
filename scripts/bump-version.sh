@@ -234,6 +234,9 @@ main() {
       ;;
   esac
 
+  # #14249: before any write; cargo drops Cargo.lock entries in a sparse worktree
+  bash "${WORKSPACE_ROOT}/scripts/lib/require_full.sh" "${WORKSPACE_ROOT}" || exit 2
+
   local crate_path="${WORKSPACE_ROOT}/crates/${crate_dir}"
   if [[ ! -d "${crate_path}" ]]; then
     echo "ERROR: crate directory not found: crates/${crate_dir}" >&2

@@ -1,5 +1,6 @@
 // #12983: how the real-Chromium test of a stopped capture measures, apart from the browser, so that
-// tests/js/capture_stop_measure.test.mjs can check it on the fake Chrome. Used by test_capture_stop_live.mjs.
+// tests/js/capture_stop_measure.test.mjs can check it on the fake Chrome. Used by test_capture_stop_live.mjs and, with
+// `read`, for the console read in test_console_read.mjs (#11213).
 export const LIMIT = 2000; // The promise, and emulation.js TURN_WAIT.
 export const STALL = 250;  // ms the worker's own timers may be late in all before a miss says nothing.
 export const TRIES = 5;
@@ -26,14 +27,14 @@ export async function measured(take, note = () => {}) {
   throw new Error(`no measurement counts: ${JSON.stringify(all)}`);
 }
 
-// In the worker: starts a capture on `tab`, makes the page silent, stops the capture and takes the turn at once.
+// In the worker: starts a capture (`read`: a console read) on `tab`, makes the page silent, stops the capture and takes the turn at once.
 // `at`: the command before which the page's script stops answering, null for a capture that records. `busy`: how long
 //   that script runs, in ms. `withhold`: a command never handed to Chrome, whose wait the stop then falls into; the
 //   page is not made busy then. `stop`: cancel, grant or link.
 // Answers {ms, error, silent, late, sent, reply}: the time from the stop to the turn, with the attach of the next command;
 //   whether a command of the capture was still unanswered then; how late the worker's own 25 ms timer was in all; the
 //   commands sent since the stop, and `all` of the capture; how the capture ended.
-export const MEASURE = `async ({tab, stop, at, busy, withhold, reload}) => {
+export const MEASURE = `async ({tab, stop, at, busy, withhold, reload, read = false}) => {
   const api = chrome.debugger, real = api.sendCommand, log = [], rest = ms => new Promise(done => setTimeout(done, ms));
   const spin = async () => {
     await chrome.scripting.executeScript({target:{tabId:tab}, args:[busy],
@@ -52,10 +53,11 @@ export const MEASURE = `async ({tab, stop, at, busy, withhold, reload}) => {
   };
   try {
     const [{documentId}] = await chrome.scripting.executeScript({target:{tabId:tab}, func:function pageHere() { return 1; }});
-    const base = {email:"qa@example.org", grant:"g", tab}, ask = {...base, id:"c", op:"page_capture_network",
+    const base = {email:"qa@example.org", grant:"g", tab}, ask = read ? {...base, id:"c", op:"page_console_read",
+      document:documentId, window_ms:30000, max_entries:100, reload:reload === true} : {...base, id:"c", op:"page_capture_network",
       document:documentId, window_ms:60000, until:"window", include_bodies:false, url_filter:null, max_body_bytes:1000, reload};
     const work = __qa.command(ask).catch(error => __qa.failure(ask, error));
-    const until = withhold ?? at ?? "Target.setAutoAttach";
+    const until = withhold ?? at ?? (read ? "Runtime.enable" : "Target.setAutoAttach");
     for (let i = 0; i < 400 && !log.some(one => one.method === until); i++) await rest(25);
     if (!log.some(one => one.method === until)) throw new Error("the capture never sent " + until + ": " + JSON.stringify(log));
     await rest(200);

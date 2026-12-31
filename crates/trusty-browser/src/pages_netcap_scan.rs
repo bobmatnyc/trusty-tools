@@ -228,6 +228,14 @@ fn jwts(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
+/// `text` with every JWT masked, for the console read's own text rules (#11213).
+/// Test: `the_shared_table_gives_the_listed_answers` in `src/console_text_tests.rs`.
+pub(crate) fn scrub_jwts(text: &str) -> String {
+    let mut state = Shown::new(text);
+    state.edit(&masks(jwts(text)));
+    state.out
+}
+
 /// One rule: the edits it makes in a text.
 type Rule = fn(&str) -> Vec<Edit>;
 /// The rules of text, in their order: names come before shapes, since a shape can mask a part of a

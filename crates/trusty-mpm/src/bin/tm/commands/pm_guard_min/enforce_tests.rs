@@ -170,14 +170,41 @@ fn a_subagent_name_kill_is_refused_with_the_floor_reason_12505() {
         "tool_input": { "command": cmd } })
     .to_string()
     .into_bytes();
-    let Outcome::RefuseNameKill { line, reason } =
+    let Outcome::RefuseShared { rule, line, reason } =
         decide(Some(&raw), Some(home.path()), &env_as(false))
     else {
         panic!("a subagent's pattern kill must be refused");
     };
     assert_eq!(Some(reason), evaluate_name_kill(cmd, Some("s-12505")));
+    assert_eq!(rule, PROCESS_NAME_KILL_RULE);
     assert_eq!(line["rule"], PROCESS_NAME_KILL_RULE);
     assert_eq!(line["enforced"], true);
     assert!(!line.to_string().contains("sleep 60"), "{line}");
     assert_eq!(guard_policy::for_rule(PROCESS_NAME_KILL_RULE).id, "GP-055");
+}
+
+/// #13814: a Bash call with no string command is outside the wildcard check,
+/// so it is allowed and the failure is recorded.
+#[test]
+fn a_wildcard_check_with_no_command_is_recorded_and_allowed_13814() {
+    let home = tempfile::tempdir().unwrap();
+    for input in [json!({}), json!({ "command": 7 })] {
+        let raw = payload("Bash", input);
+        let Outcome::Record(line) = decide(Some(&raw), Some(home.path()), &env_as(false)) else {
+            panic!("an unreadable command must be recorded and allowed");
+        };
+        assert_eq!(line["rule"], "destructive-delete");
+        assert_eq!(line["fact"]["policy"], "GP-005");
+        assert_eq!(line["fact"]["error"], "no_command");
+        assert_eq!(line["enforced"], false);
+    }
+}
+
+/// #13814: a panic in the wildcard check is an error the caller records and
+/// allows, never a refusal.
+#[test]
+fn a_panic_in_the_wildcard_check_never_refuses_13814() {
+    let input = json!({ "command": "rm -f /tmp/abc-*" });
+    let verdict = wildcard_delete("Bash", &input, Path::new("/"), &|_, _| panic!("boom"));
+    assert_eq!(verdict, Err("panic"));
 }

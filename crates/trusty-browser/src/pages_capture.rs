@@ -185,6 +185,8 @@ pub async fn route(
         "page_timing" => crate::pages_timing::run(core, session, grant, request).await,
         // #13580: the network capture; routed here because pages_ops.rs is at its SLOC cap.
         "page_capture_network" => crate::pages_netcap::run(core, session, grant, request).await,
+        // #11213: the console read; routed here for the same reason.
+        crate::pages_console::OP => crate::pages_console::run(core, session, grant, request).await,
         _ => return None,
     })
 }

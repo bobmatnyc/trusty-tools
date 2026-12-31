@@ -32,6 +32,11 @@ pub enum AskError {
     #[error("cannot read the instance's saved state: {0}")]
     State(String),
 
+    /// #14169: a sandbox rerun's fixed clock (`TA_ASK_NOW`) is set but
+    /// unusable; nothing was read or sent, and real time is never used.
+    #[error("the sandbox clock was refused: {0}")]
+    SandboxClock(&'static str),
+
     /// The question was empty or whitespace only.
     #[error("the question is empty")]
     EmptyQuestion,

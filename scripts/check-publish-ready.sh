@@ -51,6 +51,7 @@
 set -euo pipefail
 
 WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$WORKSPACE_ROOT" || exit 2 # #14249
 cd "${WORKSPACE_ROOT}"
 
 # #14506: name or directory -> crate directory, shared by every release check.

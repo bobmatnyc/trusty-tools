@@ -97,6 +97,7 @@ fn check_of(msg: &ProviderMessage) -> FactsCheck {
         account: ACCT_A.into(),
         digests: [("a1".to_string(), preview_digest(msg))].into(),
         shown: [("a1".to_string(), shown_of(msg))].into(),
+        item: None,
     }
 }
 

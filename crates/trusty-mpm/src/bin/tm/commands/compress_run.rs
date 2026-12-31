@@ -32,7 +32,8 @@ pub(crate) async fn dispatch(command: crate::cli::Command) -> anyhow::Result<()>
             tool,
             command,
             chain,
-        } => run(&tool, &command, chain.as_deref()).await,
+            agent,
+        } => run(&tool, &command, chain.as_deref(), agent.as_deref()).await,
         _ => Ok(()),
     }
 }
@@ -42,23 +43,29 @@ pub(crate) async fn dispatch(command: crate::cli::Command) -> anyhow::Result<()>
 /// What: a `--chain` nonce → `compress_chain::run_chain` (#11507), exiting
 /// with the chain's status; an empty `argv` → [`super::compress::run_compress`],
 /// exiting with the sentinel's status (#11572); otherwise
-/// [`run_compress_command`], then exits with the program's status.
+/// [`run_compress_command`], then exits with the program's status. `agent` goes
+/// to the savings row only (#11034).
 /// Test: `cli_parses_compress_with_a_command`, and end to end
 /// `tm_compress_run_mode_compresses_and_keeps_the_exit_status`.
-pub(crate) async fn run(tool: &str, argv: &[String], chain: Option<&str>) -> anyhow::Result<()> {
+pub(crate) async fn run(
+    tool: &str,
+    argv: &[String],
+    chain: Option<&str>,
+    agent: Option<&str>,
+) -> anyhow::Result<()> {
     // #11507: a chain exits with the chain's own status.
     if let Some(nonce) = chain {
-        std::process::exit(super::compress_chain::run_chain(tool, nonce).await?);
+        std::process::exit(super::compress_chain::run_chain(tool, nonce, agent).await?);
     }
     if argv.is_empty() {
         // #11572: exit with the wrapped command's status from the sentinel.
-        let code = super::compress::run_compress(tool).await?;
+        let code = super::compress::run_compress(tool, agent).await?;
         if code != 0 {
             std::process::exit(code);
         }
         return Ok(());
     }
-    std::process::exit(run_compress_command(tool, argv).await)
+    std::process::exit(run_compress_command(tool, argv, agent).await)
 }
 
 /// Run `argv`, compress its stdout, and return the status to exit with.
@@ -72,7 +79,7 @@ pub(crate) async fn run(tool: &str, argv: &[String], chain: Option<&str>) -> any
 /// after printing the error, since the program itself ran.
 /// Test: `tm_compress_run_mode_compresses_and_keeps_the_exit_status`,
 /// `a_missing_program_returns_127`.
-pub(crate) async fn run_compress_command(tool: &str, argv: &[String]) -> i32 {
+pub(crate) async fn run_compress_command(tool: &str, argv: &[String], agent: Option<&str>) -> i32 {
     let Some((program, args)) = argv.split_first() else {
         eprintln!("tm compress: no command after `--`");
         return 2;
@@ -110,7 +117,7 @@ pub(crate) async fn run_compress_command(tool: &str, argv: &[String]) -> i32 {
     };
     let code = status_after_read(&read, code);
     let text = String::from_utf8_lossy(&raw);
-    if let Err(e) = super::compress::compress_and_emit(tool, &text, Some(code)).await {
+    if let Err(e) = super::compress::compress_and_emit(tool, &text, Some(code), agent).await {
         eprintln!("tm compress: {e}");
     }
     code
@@ -168,13 +175,13 @@ mod tests {
     async fn a_missing_program_returns_127() {
         let argv = vec!["tm-10973-no-such-program".to_string()];
         assert_eq!(
-            run_compress_command("git diff", &argv).await,
+            run_compress_command("git diff", &argv, None).await,
             EXIT_NOT_FOUND
         );
     }
 
     #[tokio::test]
     async fn an_empty_command_is_a_usage_error() {
-        assert_eq!(run_compress_command("git diff", &[]).await, 2);
+        assert_eq!(run_compress_command("git diff", &[], None).await, 2);
     }
 }

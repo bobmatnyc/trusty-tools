@@ -275,7 +275,7 @@ new_case no-gh
 runs "$(run 1 CI completed '"success"')"
 jobs 1 "${ALL_GREEN}"
 mkdir -p "${WORK}/nogh"
-for tool in bash env jq paste grep sed; do ln -s "$(command -v "${tool}")" "${WORK}/nogh/${tool}"; done
+for tool in bash env jq paste grep sed dirname git; do ln -s "$(command -v "${tool}")" "${WORK}/nogh/${tool}"; done
 CASES=$((CASES + 1))
 out="$(PATH="${WORK}/nogh" SHA=abc GITHUB_REPOSITORY=o/r REQUIRE_WHOLE_RUN=true "${GATE}" 2>&1)"
 rc=$?

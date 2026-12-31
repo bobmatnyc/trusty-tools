@@ -68,6 +68,15 @@ final class DraftTextView: NSTextView {
         return accepted
     }
 
+    /// Keeps an input method's unfinished text as typed text. While there is any, the box does not take
+    /// dictated words over, and the next key would drop them (#14631).
+    func commitMarkedText() {
+        guard window != nil, hasMarkedText() else { return }
+        inputContext?.discardMarkedText()
+        unmarkText()
+        didChangeText()
+    }
+
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.shift, .option, .command, .control])
         if event.keyCode == 53, modifiers.isEmpty, !hasMarkedText(), escape() { return }

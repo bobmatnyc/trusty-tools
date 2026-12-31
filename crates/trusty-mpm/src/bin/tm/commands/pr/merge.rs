@@ -13,12 +13,13 @@
 //! What: [`run`] reads the PR once
 //! (`gh pr view <n> --json
 //! number,title,body,isDraft,labels,reviewDecision,mergeStateStatus,mergeable,headRefName,
-//! state,statusCheckRollup,baseRefName`),
+//! state,statusCheckRollup,baseRefName,url`),
 //! re-validates the body with [`body::validate`] — reporting the nine-field
 //! gaps and refusing only on a missing attribution footer, which is the half
 //! that belongs to the commit message this command writes (#7868) — applies
-//! the #10724 code-critic verdict gate ([`critic_verdict`]) and the #8614
-//! checks gate ([`check_gate`]), and either
+//! the #10724 code-critic verdict gate ([`critic_verdict`]), the #14782 batch
+//! gate ([`batch_gate`]), the #8614 checks gate ([`check_gate`]) and the
+//! #14782 staleness check ([`batch_stale`]), and either
 //! refuses with one line and no `gh pr merge` call, or merges
 //! with `--squash --delete-branch --subject "<title> (#<n>)" --body-file <tmp>`
 //! where the temp file holds that validated body. The refusal itself is
@@ -32,11 +33,12 @@ use std::path::Path;
 use anyhow::Context as _;
 use serde::Deserialize;
 
+use super::batch_gate::{self, BatchGate};
+use super::batch_stale;
 use super::body;
 use super::check_gate::{self, CheckGate};
 use super::critic_verdict;
 use super::rollup::RollupEntry;
-use super::rollup_gate::{self, RollupGate};
 use super::{EXIT_BLOCKED, EXIT_OK, GhRunner, argv, repo_slug};
 use crate::cli::PrMergeArgs;
 
@@ -111,6 +113,10 @@ pub(crate) struct MergeView {
     /// The base branch whose protection names the required checks (#8614).
     #[serde(default, rename = "baseRefName")]
     pub(crate) base_ref_name: String,
+    /// The PR's own URL; it names the repository the merge runs on (#14782
+    /// critic C3: `--repo` and `GH_REPO` spell it many ways).
+    #[serde(default)]
+    pub(crate) url: String,
 }
 
 /// What [`decide`] concluded.
@@ -291,7 +297,7 @@ fn pr_view<R: GhRunner>(gh: &R, args: &PrMergeArgs) -> anyhow::Result<MergeView>
     // #10796 review: `headRefOid` binds this read to the verdict read.
     a.push(
         "number,title,body,isDraft,labels,reviewDecision,mergeStateStatus,mergeable,headRefName,\
-         headRefOid,state,statusCheckRollup,baseRefName"
+         headRefOid,state,statusCheckRollup,baseRefName,url"
             .to_string(),
     );
     let stdout = gh.run(&a)?.stdout_ok(&a)?;
@@ -432,13 +438,16 @@ fn merged_after_failure<R: GhRunner>(gh: &R, args: &PrMergeArgs) -> Option<Merge
 /// refuses an unresolved code-critic BLOCK on the head; a failed verdict read
 /// refuses too. The read's `headRefOid` becomes `--match-head-commit`, so a
 /// push after the read is refused by GitHub. A head that differs between the
-/// decision read and the verdict read refuses (#10796 review). Known limit: a
-/// raw `gh pr merge` skips this gate entirely.
+/// decision read and the verdict read refuses (#10796 review). #14782: a raw
+/// `gh pr merge` is not gated here; the hook that denies it is a follow-up.
 ///
-/// #12404: after the verdict gate, [`rollup_gate::gate`] refuses while another
-/// reviewed PR waits for the same base; `rollup/*` heads pass, and
-/// `--allow-single-merge` passes with a warning and a line heading the body.
-/// Test: `pr_12404_a_reviewed_peer_refuses_and_names_it`,
+/// #14782 (replaces #12404): after the verdict gate, [`batch_gate::gate`]
+/// refuses `--auto`, a single merge beside a compatible peer, and a missing or
+/// incomplete batch record; after the checks gate, [`batch_stale::refusal`]
+/// refuses stale evidence. The gate's note and the record head the body.
+/// Test: `pr_14782_a_single_with_a_compatible_peer_refuses_and_names_it`,
+/// `pr_14782_a_complete_current_record_merges_and_lands_in_the_body`,
+/// `pr_14782_a_moved_base_refuses`,
 /// `pr_10724_a_block_pinned_to_the_head_refuses`,
 /// `pr_10724_a_head_that_moved_between_the_reads_refuses`,
 /// `pr_10724_the_merge_call_matches_the_assessed_head`,
@@ -510,26 +519,25 @@ pub(crate) fn run<R: GhRunner>(gh: &R, args: &PrMergeArgs) -> anyhow::Result<i32
         eprintln!("tm pr merge: #{}: warning — {warning}", args.pr);
     }
 
-    // #12404: reviewed PRs reach the base as one rollup. A read that fails is
+    // #14782: open PRs reach the base in tested batches. A read that fails is
     // an error and nothing merges, so an unanswered question never reads as
-    // "nothing waits".
-    let single = match rollup_gate::gate(gh, args, &view)
-        .context("cannot confirm that no reviewed PR waits for the same branch")?
-    {
-        RollupGate::Pass => false,
-        RollupGate::Overridden => true,
-        RollupGate::Refuse(reason) => return Ok(refuse(args.pr, &reason)),
+    // "no peer waits".
+    // #14782 critic C3: the repository is the one the PR's own URL names, so
+    // `--repo github.com/o/r`, a URL or `GH_REPO` gate the repository that merges.
+    let slug = match batch_gate::literal_repo(&view.url) {
+        Some(slug) if view.url.contains("/pull/") => slug,
+        // A view with no URL (a fixture): the spelling given, read the same way.
+        _ => {
+            let raw = repo_slug(gh, args.repo.as_deref())?;
+            batch_gate::literal_repo(&raw).unwrap_or(raw)
+        }
     };
-    if single {
-        eprintln!(
-            "tm pr merge: #{}: warning — --allow-single-merge skipped the rollup check (#12404)",
-            args.pr
-        );
-        tracing::warn!(
-            pr = args.pr,
-            "--allow-single-merge skipped the rollup check (#12404)"
-        );
-    }
+    let (note, record) = match batch_gate::gate(gh, args, &slug, &view, &verdicts)
+        .context("cannot confirm the batch rule for this merge")?
+    {
+        BatchGate::Pass { note, record } => (note, record),
+        BatchGate::Refuse(reason) => return Ok(refuse(args.pr, &reason)),
+    };
 
     // #8614: the checks gate, after every other hold signal passed.
     let required =
@@ -540,7 +548,6 @@ pub(crate) fn run<R: GhRunner>(gh: &R, args: &PrMergeArgs) -> anyhow::Result<i32
                 "`gh pr view {}` reported no baseRefName; cannot read its required checks",
                 args.pr
             );
-            let slug = repo_slug(gh, args.repo.as_deref())?;
             check_gate::read_required(gh, &slug, base)?
         } else {
             None
@@ -563,13 +570,26 @@ pub(crate) fn run<R: GhRunner>(gh: &R, args: &PrMergeArgs) -> anyhow::Result<i32
         );
     }
 
+    // #14782: last, so the base and member heads are read as the merge is
+    // called; ruling 8: in a gated repository only.
+    if batch_gate::is_gated(&slug) {
+        let stale = batch_stale::refusal(gh, &slug, &view, record.as_deref())
+            .context("cannot confirm that the tested base and heads are current")?;
+        if let Some(reason) = stale {
+            return Ok(refuse(args.pr, &reason));
+        }
+    }
+
     // #6808: the temp file must outlive the `gh` call, so bind it.
     let mut tmp = tempfile::NamedTempFile::new()
         .context("cannot create the temp file holding the squash commit body")?;
     let mut commit_body = check_gate::commit_body(&view.body, &waived);
-    if single {
-        // #12404: the landing commit records the override.
-        commit_body = format!("{}\n\n{commit_body}", rollup_gate::override_note());
+    // #14782: the landing commit carries the batch rule's note and the record.
+    if let Some(record) = &record {
+        commit_body = format!("{}\n\n{commit_body}", record.render());
+    }
+    if !note.is_empty() {
+        commit_body = format!("{note}\n\n{commit_body}");
     }
     tmp.write_all(commit_body.as_bytes())
         .and_then(|()| tmp.flush())

@@ -141,6 +141,7 @@ REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
 INVOCATION_DIR="$PWD"
 ALLOWLIST="$REPO_ROOT/.line-cap-allowlist.tsv"
 
+bash "$SCRIPT_DIR/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 cd "$REPO_ROOT"
 
 # ---------------------------------------------------------------------------

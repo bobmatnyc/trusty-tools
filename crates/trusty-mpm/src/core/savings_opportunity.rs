@@ -93,7 +93,8 @@ pub struct OpportunityRow {
     pub agent: Option<String>,
 }
 
-/// [`OpportunityRow::agent`] of a tool call made on the main thread (#10973).
+/// The `agent` of a tool call made on the main thread, on an opportunity row
+/// (#10973) and on a `compress` row (#11034).
 pub const MAIN_AGENT: &str = "main";
 
 impl OpportunityRow {
@@ -403,6 +404,10 @@ pub struct TaggedSavingsRow<'a> {
     pub tool_type: &'a str,
     /// The `tm compress --tool` value, e.g. `git diff`.
     pub tool_name: &'a str,
+    /// #11034: the subagent that made the call, or `main`; omitted when the
+    /// writer cannot know it, which reads as unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// #11507: the chain's sanitised shape (`cd ; git diff && cargo test`),
     /// for a row one step of a chained call wrote; additive, omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]

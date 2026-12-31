@@ -637,6 +637,7 @@ async fn an_approved_run_with_no_recorded_check_or_reader_does_not_run() {
         account: ACCT_A.into(),
         digests: [("m".to_string(), preview_digest(&promo()))].into(),
         shown: Default::default(),
+        item: None,
     };
     let mailbox = Mailbox::default();
     mailbox.put(ACCT_A, "m", promo());
