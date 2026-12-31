@@ -94,6 +94,7 @@ Spawn a new managed Claude Code (or trusty-code) session for `repo_url` at `ref`
 | `ref` | `string` | yes |
 | `repo_url` | `string` | yes |
 | `runtime` | `string` | no |
+| `session_kind` | `string` | no |
 | `task` | `string` | yes |
 
 ## `session_stop`

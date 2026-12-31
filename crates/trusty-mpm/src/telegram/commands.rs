@@ -178,6 +178,7 @@ impl From<TelegramCommand> for TrustyCommand {
                     deliverable_id: None,
                     // #2450: the Telegram `/launch` surface keeps the #1707 reconnect default.
                     force_new: false,
+                    session_kind: None,
                 }
             }
             TelegramCommand::Fleet => TrustyCommand::ManagedFleet,
@@ -437,6 +438,7 @@ mod tests {
                 inject_task: None,
                 deliverable_id: None,
                 force_new: false,
+                session_kind: None,
             }
         );
     }

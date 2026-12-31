@@ -1360,6 +1360,7 @@ fn route_new_builds_managed_new() {
             inject_task: None,
             deliverable_id: None,
             force_new: false,
+            session_kind: None,
         })
     );
 }

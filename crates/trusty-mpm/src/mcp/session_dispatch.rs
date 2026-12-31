@@ -134,7 +134,8 @@ pub async fn try_dispatch<B: OrchestratorBackend>(
 /// Why: `session_new` has the widest argument surface (repo/ref/task + two
 /// optionals); pulling it into its own helper keeps [`try_dispatch`] readable.
 /// What: requires `repo_url`, `ref`, and `task`; reads the optional `name_hint`,
-/// `runtime`, `ephemeral` and `parent_session_id` (#10476); then calls
+/// `runtime`, `ephemeral`, `parent_session_id` (#10476) and `session_kind`
+/// (#14699); then calls
 /// [`OrchestratorBackend::session_new`]. Any missing required field yields a
 /// descriptive error string.
 /// Test: `super::tests::dispatch_session_new_tool`,
@@ -147,9 +148,16 @@ async fn session_new<B: OrchestratorBackend>(backend: &B, args: &Value) -> Resul
     let runtime = args.get("runtime").and_then(Value::as_str);
     let ephemeral = args.get("ephemeral").and_then(Value::as_bool);
     let parent = args.get("parent_session_id").and_then(Value::as_str); // #10476
+    // #14699: only a missing (or null) kind defaults to `pm`; a non-string
+    // is refused here, an unknown string by the daemon.
+    let kind = match args.get("session_kind") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(kind)) => Some(kind.as_str()),
+        Some(other) => return Err(format!("session_kind must be a string, got {other}")),
+    };
     backend
         .session_new(
-            &repo_url, &git_ref, &task, name_hint, runtime, ephemeral, parent,
+            &repo_url, &git_ref, &task, name_hint, runtime, ephemeral, parent, kind,
         )
         .await
 }

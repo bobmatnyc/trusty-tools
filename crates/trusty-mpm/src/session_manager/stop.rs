@@ -194,6 +194,8 @@ impl SessionManager {
         };
         // #7087: a stopped session leaves the active-project set.
         self.bump_residency_generation();
+        // #14699: a stopped session's grants end with it.
+        self.scope_session_stopped(id);
         // #8433 (Dfc): a requested stop ends the managed session, so its
         // channel taint retires; an observed one (auto-resumable) keeps it.
         if cause == StopCause::Deliberate {

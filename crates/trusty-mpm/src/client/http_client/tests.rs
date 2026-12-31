@@ -1072,6 +1072,7 @@ async fn spawn_managed_session_surfaces_daemon_error_body() {
         deliverable_id: Some("11111111-1111-1111-1111-111111111111".to_string()),
         force_new: false,
         claude_sandbox: false,
+        session_kind: None,
     };
     let err = client
         .spawn_managed_session(&req)
@@ -1651,6 +1652,7 @@ fn managed_spawn_request_serializes() {
         deliverable_id: Some("11111111-1111-1111-1111-111111111111".to_string()),
         force_new: false,
         claude_sandbox: false,
+        session_kind: None,
     };
     let v = serde_json::to_value(&req).unwrap();
     assert_eq!(v["ref"], "main");
@@ -1673,6 +1675,7 @@ fn managed_spawn_request_serializes() {
         deliverable_id: None,
         force_new: false,
         claude_sandbox: false,
+        session_kind: None,
     };
     let v = serde_json::to_value(&bare).unwrap();
     assert!(v.get("name_hint").is_none(), "None name_hint is omitted");
@@ -1684,6 +1687,10 @@ fn managed_spawn_request_serializes() {
     assert!(
         v.get("deliverable_id").is_none(),
         "None deliverable_id is omitted (#2379, same additive pattern as inject_task)"
+    );
+    assert!(
+        v.get("session_kind").is_none(),
+        "None session_kind is omitted (#14699): the daemon records pm"
     );
     assert!(
         v.get("force_new").is_none(),
@@ -2094,6 +2101,7 @@ fn spawn_request_carries_the_sandbox_opt_in_only_when_set_12077() {
         deliverable_id: None,
         force_new: false,
         claude_sandbox: false,
+        session_kind: None,
     };
     let off = serde_json::to_value(&req).unwrap();
     assert!(off.get("claude_sandbox").is_none(), "{off}");

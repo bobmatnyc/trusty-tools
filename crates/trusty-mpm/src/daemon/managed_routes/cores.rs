@@ -48,6 +48,11 @@ pub(crate) async fn spawn_core(state: &Arc<DaemonState>, req: SpawnRequest) -> R
         warn!("spawn_session: invalid runtime selector: {e}");
         return RouteOutcome::text(400, e.to_string());
     }
+    // #14699: an unknown session kind is a 400 too, before any side effect.
+    if let Err(e) = crate::scope::SpawnKind::from_option(req.session_kind.as_deref()) {
+        warn!("spawn_session: invalid session kind: {e}");
+        return RouteOutcome::text(400, e.to_string());
+    }
 
     // Deliverable linkage (DOC-35 §10.6, #2379): validate BEFORE any
     // provisioning side effect, mirroring the runtime-selector pre-check
@@ -88,10 +93,11 @@ pub(crate) async fn spawn_core(state: &Arc<DaemonState>, req: SpawnRequest) -> R
     // immediately, so a large-repo clone never outlasts the client's timeout
     // and the blocking provision runs OFF the request path.
     if req.background {
-        return provision_status::accept_async_spawn(Arc::clone(state), params);
+        return provision_status::accept_async_spawn(Arc::clone(state), params, req.session_kind);
     }
 
-    match spawn_managed(state, ManagedSessionId::new(), params).await {
+    let kind = req.session_kind.as_deref();
+    match spawn_managed_with_kind(state, ManagedSessionId::new(), params, kind).await {
         Ok(final_record) => {
             let resp = SpawnResponse {
                 id: final_record.id.to_string(),

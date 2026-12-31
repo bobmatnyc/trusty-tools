@@ -410,8 +410,9 @@ impl OrchestratorBackend for StateBackend {
         runtime: Option<&str>,
         ephemeral: Option<bool>,
         parent_session_id: Option<&str>, // #10476
+        session_kind: Option<&str>,      // #14699
     ) -> Result<Value, String> {
-        super::mcp_session::session_new(
+        super::mcp_session::session_new_with_kind(
             &self.state,
             repo_url,
             git_ref,
@@ -420,6 +421,7 @@ impl OrchestratorBackend for StateBackend {
             runtime,
             ephemeral,
             parent_session_id,
+            session_kind,
         )
         .await
     }
