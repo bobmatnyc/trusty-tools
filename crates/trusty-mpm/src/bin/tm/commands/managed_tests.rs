@@ -2036,8 +2036,8 @@ fn decommission_ephemeral_reports_a_confirmed_dry_run() {
     );
 }
 
-/// #14843: a worker row whose sandbox is not enforcing ends with the reason,
-/// so the fail-permissive launch is never silent; another row is unchanged.
+/// #14843: a worker row whose sandbox tm found would not enforce ends with
+/// the reason; another row is unchanged.
 /// Red at a7fa726777: the summary had no such field and the row said nothing.
 #[test]
 fn ls_row_says_a_worker_sandbox_is_not_enforcing_14843() {

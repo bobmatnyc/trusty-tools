@@ -1596,7 +1596,7 @@ async fn a_worker_on_another_runtime_is_refused_and_starts_nothing_14843() {
 }
 
 /// #14843 (Architect ruling 05:03Z): a worker launch whose sandbox cannot
-/// start is not silent: the note lands on the session record, in the
+/// start is reported: the note lands on the session record, in the
 /// summary `tm session ls` renders and in the session JSON; a launch that
 /// finds a backend clears it.
 /// Red at a7fa726777: the record had no note and nothing was reported.

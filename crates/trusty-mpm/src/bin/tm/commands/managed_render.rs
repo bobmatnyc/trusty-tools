@@ -352,7 +352,7 @@ pub(crate) fn format_ls_row(
         .as_deref()
         .map(|why| format!(" [conversation not resumed: {why}]"))
         .unwrap_or_default();
-    // See #14843: a worker whose sandbox is not enforcing says so, never silently.
+    // See #14843: a worker whose sandbox tm found would not enforce says so.
     let unsandboxed = s
         .sandbox_not_enforcing
         .as_deref()
