@@ -558,6 +558,47 @@ check "a copy of the installed app is left" is "$(copy_commits)" "1 2"
 run --rollback
 holds 1
 
+# ---- rename (#14907) ------------------------------------------------------
+
+# Red when: the old bundle is copied or replaced instead of renamed (inode), a
+# dry run renames, or a rollback does not use the new name.
+new_case rename
+OLD="$T" T="$C/Apps/Trusty Assistants.app"
+before="$(inode "$OLD")"
+dry="$(snapshot)"
+install_build --rename-from "$OLD" --dry-run
+check "a dry run passes" is "$RC" 0
+check "a dry run names the rename" says "Rename:      $OLD"
+check "a dry run changes nothing" is "$(snapshot)" "$dry"
+install_build --rename-from "$OLD"
+check "exits 0" is "$RC" 0
+check "says the rename" says "Renamed:     $OLD to $T"
+holds 2
+check "the old path is gone" absent "$OLD"
+check "keeps the bundle folder" is "$(inode "$T")" "$before"
+check "the rollback copy is commit 1" is "$(copy_commits)" 1
+run --rollback --rename-from "$OLD"
+check "rolls back under the new name" is "$RC" 0
+holds 1
+check "a rollback makes no old path" absent "$OLD"
+
+# Red when: an app with another bundle id at the old path is renamed.
+new_case rename-other-app
+OLD="$T" T="$C/Apps/Trusty Assistants.app"
+rm -rf -- "${OLD:?}"
+mkapp "$OLD" 1 com.example.other
+refuses "is another app, so it is not replaced" --source "$B" --rename-from "$OLD"
+check "the other app stays" complete "$OLD"
+check "nothing is at the new path" absent "$T"
+
+# Red when: --rollback replaces a damaged app of another bundle id at the target.
+new_case other-app-at-target
+install_build
+rm -rf -- "${T:?}"
+mkapp "$T" 1 com.trusty.trusty-assistants.gui
+echo x >> "$T/Contents/Resources/enrollment.json"
+refuses "is another app, so it is not replaced" --rollback
+
 # ---- build-app.sh ---------------------------------------------------------
 
 # A small git checkout with the real build-app.sh. Its fixed Python path is
@@ -627,6 +668,11 @@ build
 check "exits 0" is "$RC" 0
 check "the build verifies" complete "$BUILT"
 check "records the commit" is "$(built_commit | head -n 1)" "$HEAD_COMMIT"
+# #14910, #14907: the build number is the commit count; the app is named Trusty Assistants.
+check "sets the build number" is "$(plutil -extract CFBundleVersion raw -o - "$BUILT/Contents/Info.plist")" \
+  "$(repo_git rev-list --count HEAD)"
+check "is named Trusty Assistants" is "$(plutil -extract CFBundleName raw -o - "$BUILT/Contents/Info.plist")" \
+  "Trusty Assistants"
 for file in $MODULES; do
   check "copies NativeSession/$file.py" is "$([ -f "$BUILT/Contents/Resources/$file.py" ] && echo copied)" copied
 done

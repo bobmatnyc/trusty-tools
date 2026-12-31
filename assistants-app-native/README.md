@@ -39,7 +39,9 @@ NativeSession/build-app.sh
 
 ### Install on this Mac, and the way back
 
-`scripts/install-ta-mac-app.sh` puts the build at `/Applications/Trusty Native.app`.
+`scripts/install-ta-mac-app.sh` puts the build at `/Applications/Trusty Assistants.app`. The first install
+after the rename moves an existing `/Applications/Trusty Native.app` there (#14907). It never touches
+the other app at `~/Applications/Trusty Assistants.app`.
 Quit the app first: the script refuses while it runs and never quits it.
 
 ```bash

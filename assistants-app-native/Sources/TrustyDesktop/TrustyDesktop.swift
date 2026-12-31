@@ -464,7 +464,7 @@ private struct DesktopSettingsCommands: Commands {
 @main
 struct TrustyDesktopApp: App {
     var body: some Scene {
-        Window("Trusty Native", id: "main") { SessionView() }.defaultSize(width: 960, height: 650)
+        Window("Trusty Assistants", id: "main") // #14907 { SessionView() }.defaultSize(width: 960, height: 650)
             .commands {
                 DesktopSettingsCommands()
                 ConversationTextCommands()

@@ -69,8 +69,8 @@ cat > "$contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>TrustyAssistants</string>
 <key>CFBundleIconFile</key><string>TrustyAssistants.icns</string>
-<key>CFBundleDisplayName</key><string>Trusty Native</string>
-<key>CFBundleName</key><string>Trusty Native</string>
+<key>CFBundleDisplayName</key><string>Trusty Assistants</string>
+<key>CFBundleName</key><string>Trusty Assistants</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSContactsUsageDescription</key><string>Sync contacts reads the names, email addresses, phone numbers, companies and job titles of one account into your assistant’s knowledge on this Mac. It runs only when you tap it.</string>
 <key>NSMicrophoneUsageDescription</key><string>Dictate messages and listen locally for Hey Trusty while wake-word standby is on.</string>

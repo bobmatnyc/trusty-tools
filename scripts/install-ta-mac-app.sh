@@ -18,6 +18,12 @@
 #     so a second `--rollback` goes one app further back.
 #   - It never quits the app, never runs enroll.swift, never prints an
 #     enrollment file and never touches the Dock.
+#   - #14907: the app was "Trusty Native.app". With no app at the target, an
+#     install renames the old bundle in the same folder to the target first
+#     (never replacing a path), so its Dock tile and rollback copies carry over.
+#     It renames only a valid app with the build's bundle id.
+#   - An app at the target with another bundle id is never replaced, also not
+#     by --rollback: "~/Applications/Trusty Assistants.app" is a different app.
 # Test: scripts/install_ta_mac_app_selftest.sh
 #
 # Usage:
@@ -25,8 +31,10 @@
 #   scripts/install-ta-mac-app.sh --rollback [options]
 #
 #   --source APP           the build (default: build-app.sh's result here)
-#   --target APP           default "/Applications/Trusty Native.app"; another
+#   --target APP           default "/Applications/Trusty Assistants.app"; another
 #                          target also needs --rollback-dir
+#   --rename-from APP      the app's old path in the target's folder; default
+#                          "/Applications/Trusty Native.app" for the default target
 #   --rollback-dir DIR     default <config dir>/.trusty-tools/ta-mac-app-rollback
 #   --branch-build COMMIT  allow a build that is not on origin/main or not
 #                          green; COMMIT is the full hash the build records
@@ -45,12 +53,14 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-readonly DEFAULT_TARGET="/Applications/Trusty Native.app"
+readonly DEFAULT_TARGET="/Applications/Trusty Assistants.app"
+readonly OLD_DEFAULT_TARGET="/Applications/Trusty Native.app" # #14907: the name before
 readonly KEEP=3
 
 source_app="$SCRIPT_DIR/../assistants-app-native/Trusty Assistants.app"
 target="$DEFAULT_TARGET"
 rollback_dir=""
+rename_from=""
 branch_commit=""
 first_install=0
 rollback=0
@@ -69,13 +79,14 @@ usage() {
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --source | --target | --rollback-dir | --branch-build)
+    --source | --target | --rollback-dir | --branch-build | --rename-from)
       [ "$#" -ge 2 ] && [ -n "$2" ] || usage "$1 needs a value"
       case "$1" in
         --source) source_app="$2" ;;
         --target) target="$2" ;;
         --rollback-dir) rollback_dir="$2" ;;
         --branch-build) branch_commit="$2" ;;
+        --rename-from) rename_from="$2" ;;
       esac
       shift 2 ;;
     --first-install) first_install=1; shift ;;
@@ -94,6 +105,7 @@ fi
 if [ -z "$rollback_dir" ]; then
   [ "$target" = "$DEFAULT_TARGET" ] || usage "--target needs its own --rollback-dir"
 fi
+if [ -z "$rename_from" ] && [ "$target" = "$DEFAULT_TARGET" ]; then rename_from="$OLD_DEFAULT_TARGET"; fi
 [ "$(uname -s)" = "Darwin" ] || usage "this script is for macOS"
 for tool in codesign ditto plutil python3 shasum; do
   command -v "$tool" > /dev/null || usage "$tool is not on PATH"
@@ -187,7 +199,7 @@ refuse_running() {
   listing="$(ps -axww -o pid=,command=)" || die "$unread"
   while read -r pid path; do
     if [ "$pid" = "$$" ]; then seen=1; fi
-    case "$path" in *"$target/Contents/"*) hit="$hit $pid" ;; esac
+    case "$path" in *"$installed/Contents/"*) hit="$hit $pid" ;; esac
   done <<< "$listing" || die "$unread"
   [ "$seen" = 1 ] || die "$unread"
   # The app may have been opened through another spelling of the same path.
@@ -196,8 +208,8 @@ refuse_running() {
   while read -r pid path; do
     if [ "$pid" = "$$" ]; then seen=1; fi
     case "$path" in
-      "$target"/*) ;; # already counted
-      */Contents/MacOS/*) if [ "$path" -ef "$target/$OLD_PROGRAM" ]; then hit="$hit $pid"; fi ;;
+      "$installed"/*) ;; # already counted
+      */Contents/MacOS/*) if [ "$path" -ef "$installed/$OLD_PROGRAM" ]; then hit="$hit $pid"; fi ;;
     esac
   done <<< "$listing" || die "$unread"
   [ "$seen" = 1 ] || die "$unread"
@@ -267,6 +279,14 @@ case "$target" in *.app) ;; *) usage "--target must end in .app" ;; esac
 parent="$(cd "$(dirname "$target")" 2> /dev/null && pwd -P)" || die "the folder of $target does not exist."
 target="$parent/$(basename "$target")"
 [ ! -L "$target" ] || die "$target is a link, not an app."
+# The app now in place: the target, or its old path until the rename (#14907).
+installed="$target"
+if [ -n "$rename_from" ] && [ "$rollback" = 0 ] && [ ! -e "$target" ] && [ -e "$rename_from" ]; then
+  [ ! -L "$rename_from" ] && [ -d "$rename_from/Contents" ] || die "$rename_from is not an app, so it is not renamed."
+  [ "$(cd "$(dirname "$rename_from")" 2> /dev/null && pwd -P)" = "$parent" ] \
+    || die "$rename_from is not in the folder of $target, so it is not renamed."
+  installed="$parent/$(basename "$rename_from")"
+fi
 stage="$parent/.ta-mac-app-stage"
 # The lock is on the folder itself, so it leaves no file and ends with this run.
 exec 9< "$parent"
@@ -283,14 +303,16 @@ fi
 
 old_present=0 old_valid=0 OLD_PROGRAM="Contents/MacOS/none"
 OLD_HASH="" OLD_TEAM="" OLD_IDENTIFIER="" OLD_COMMIT="" OLD_SUM=""
-if [ -e "$target" ]; then
+if [ -e "$installed" ]; then
   old_present=1
-  [ -d "$target/Contents" ] || die "$target exists but is not an app."
-  OLD_PROGRAM="Contents/MacOS/$(plist_value "$target" CFBundleExecutable)"
-  if inspect "$target"; then
+  [ -d "$installed/Contents" ] || die "$installed exists but is not an app."
+  OLD_PROGRAM="Contents/MacOS/$(plist_value "$installed" CFBundleExecutable)"
+  if inspect "$installed"; then
     old_valid=1
     OLD_HASH="$SEEN_HASH" OLD_TEAM="$SEEN_TEAM" OLD_IDENTIFIER="$SEEN_IDENTIFIER"
     OLD_COMMIT="$SEEN_COMMIT" OLD_SUM="$SEEN_SUM"
+  elif [ "$installed" != "$target" ]; then
+    die "the app at $installed is damaged, so it is not renamed: $SEEN_WHY"
   elif [ "$rollback" = 0 ]; then
     die "the installed app is damaged: $SEEN_WHY
 It would be a useless rollback copy. Bring the last good one back with --rollback."
@@ -316,6 +338,14 @@ fi
 inspect "$source_app" || die "$what cannot be used: $SEEN_WHY"
 NEW_HASH="$SEEN_HASH" NEW_TEAM="$SEEN_TEAM" NEW_IDENTIFIER="$SEEN_IDENTIFIER"
 NEW_COMMIT="$SEEN_COMMIT" NEW_SUM="$SEEN_SUM"
+# #14907: another app at the path, even a damaged one, is never replaced.
+if [ "$old_present" = 1 ]; then
+  found_identifier="$(plist_value "$installed" CFBundleIdentifier)"
+  if [ -n "$found_identifier" ] && [ "$found_identifier" != "$NEW_IDENTIFIER" ]; then
+    die "the bundle id differs: installed $found_identifier, new $NEW_IDENTIFIER.
+$installed is another app, so it is not replaced."
+  fi
+fi
 
 if [ "$rollback" = 0 ]; then
   if [ "$old_present" = 0 ] && [ "$first_install" = 0 ]; then
@@ -340,7 +370,7 @@ if [ "$old_valid" = 1 ]; then
     || die "the bundle id differs: installed $OLD_IDENTIFIER, new $NEW_IDENTIFIER."
   [ "$NEW_TEAM" = "$OLD_TEAM" ] || die "the signing team differs: installed $OLD_TEAM, new $NEW_TEAM."
   for file in enrollment.json mac-unlock.json; do
-    cmp -s "$source_app/Contents/Resources/$file" "$target/Contents/Resources/$file" \
+    cmp -s "$source_app/Contents/Resources/$file" "$installed/Contents/Resources/$file" \
       || die "$file differs from the installed one, so this app would use other keys."
   done
 fi
@@ -366,6 +396,7 @@ fi
 say "New commit:  $(name_of "$NEW_COMMIT")"
 say "New program: sha256 $NEW_SUM"
 say "Target:      $target"
+if [ "$installed" != "$target" ]; then say "Rename:      $installed, first, to the target"; fi
 
 if [ "$NEW_HASH" = "$OLD_HASH" ]; then
   say "UNCHANGED: this app is already installed."
@@ -458,6 +489,14 @@ trap cleanup EXIT
 trap 'echo "Interrupted." >&2; exit 129' HUP
 trap 'echo "Interrupted." >&2; exit 130' INT
 trap 'echo "Interrupted." >&2; exit 143' TERM
+
+if [ "$installed" != "$target" ]; then
+  refuse_running
+  # RENAME_EXCL: never over a path that appeared since the check.
+  fs_step create "$installed" "$target" || die "$installed could not be renamed to $target."
+  say "Renamed:     $installed to $target"
+  installed="$target"
+fi
 
 if [ -n "$backup" ]; then
   copy_verified "$target" "$incoming" "$OLD_HASH"

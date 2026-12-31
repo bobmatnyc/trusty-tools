@@ -16,7 +16,7 @@ struct ContactsSheet: View {
     }
 
     static let why = "This reads the names, email addresses, phone numbers, companies and job titles of one account, and adds them to your assistant’s knowledge on this Mac. It reads no notes, pictures or birthdays. You see the numbers first; nothing is written before you confirm."
-    static let allow = "This app may not read your contacts. To allow it, open System Settings, Privacy & Security, Contacts, and switch on Trusty Native. Then open this window again."
+    static let allow = "This app may not read your contacts. To allow it, open System Settings, Privacy & Security, Contacts, and switch on Trusty Assistants. Then open this window again."
     static let some = "macOS shares only some of your contacts with this app, so the numbers are small. You can change that in System Settings, Privacy & Security, Contacts."
 
     var body: some View {
