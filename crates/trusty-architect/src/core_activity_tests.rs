@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::io::{self, ErrorKind, Read};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -171,6 +172,39 @@ fn a_dropped_listener_is_reconnected_by_a_later_sample() -> io::Result<()> {
     assert_eq!(sender.sample(), Sample::Sent);
     assert_eq!(probe.calls.get(), 2);
     assert_eq!(accept_bytes(&second)?, [7u8]);
+    Ok(())
+}
+
+#[test]
+fn a_full_backlog_is_skipped_without_waiting() -> io::Result<()> {
+    let s = site()?;
+    publish(&s.discovery, &s.socket)?;
+    let listener = UnixListener::bind(&s.socket)?;
+    // A backlog of 0 queues at most a connection or two (Linux and macOS).
+    // SAFETY: `listener` is a bound, listening socket, open for the call.
+    let rc = unsafe { libc::listen(listener.as_raw_fd(), 0) };
+    assert_eq!(rc, 0, "listen: {}", io::Error::last_os_error());
+    // Fill the queue. A blocking connect would hang here on Linux.
+    let mut held = Vec::new();
+    while let Some(stream) = super::sender::open(&s.socket) {
+        held.push(stream);
+        assert!(held.len() < 64, "the backlog never filled");
+    }
+    let clock = FakeClock::new(1_000.0);
+    let probe = CountingProbe::default();
+    let mut sender = CoreActivity::with_seams(s.discovery.clone(), &clock, &probe, cpu_seven);
+    let started = std::time::Instant::now();
+    assert_eq!(sender.sample(), Sample::Unavailable);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(!sender.is_connected());
+    // A failed connect arms the same 5 s wait as an absent file.
+    assert_eq!(sender.sample(), Sample::Waiting);
+    assert_eq!(probe.calls.get(), 1);
+    drop(held);
     Ok(())
 }
 

@@ -11,8 +11,10 @@
 //!   ([`DISCOVERY_FILE`] under the home directory) holds the socket path. The
 //!   path is accepted only when it is absolute and its file name is
 //!   `placement` ([`SOCKET_NAME`]); surrounding whitespace is trimmed.
-//! - Connection: one long-lived Unix stream socket per process, set
-//!   non-blocking.
+//! - Connection: one long-lived Unix stream socket per process, made
+//!   non-blocking and close-on-exec before `connect`. A connect that does not
+//!   complete at once (`EINPROGRESS`, `EAGAIN` on a full backlog) is a failed
+//!   connect: the socket closes and no half-open connection is held.
 //! - Sample: one byte per unit of work, the index of the logical CPU the
 //!   calling thread runs on now ([`cpu_index`]). No handshake, framing, reply
 //!   or heartbeat; the collector takes the sender's PID from the socket.
@@ -36,6 +38,7 @@
 //! `a_dead_socket_is_skipped_then_retried_after_five_seconds`,
 //! `a_dropped_listener_is_reconnected_by_a_later_sample`,
 //! `a_relative_path_or_a_wrong_name_is_rejected`,
+//! `a_full_backlog_is_skipped_without_waiting`,
 //! `cpu_values_outside_a_byte_send_nothing`.
 
 use std::path::{Path, PathBuf};
@@ -137,6 +140,8 @@ pub use sender::CoreActivity;
 #[cfg(unix)]
 mod sender {
     use std::io::{ErrorKind, Write};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::net::UnixStream;
     use std::path::{Path, PathBuf};
 
@@ -233,10 +238,87 @@ mod sender {
         }
     }
 
-    fn open(path: &Path) -> Option<UnixStream> {
-        let stream = UnixStream::connect(path).ok()?;
-        stream.set_nonblocking(true).ok()?;
-        Some(stream)
+    /// Connects to `path` without ever waiting; `None` on any failure.
+    ///
+    /// What: the socket is non-blocking before `connect`, so a full backlog
+    /// fails at once instead of hanging the tick (#14894). Every error path
+    /// drops the [`OwnedFd`], which closes it.
+    pub(super) fn open(path: &Path) -> Option<UnixStream> {
+        let (addr, len) = unix_addr(path)?;
+        let fd = nonblocking_socket()?;
+        // SAFETY: `addr` is a live `sockaddr_un` and `len` does not exceed its
+        // size; `fd` is an open socket this function owns.
+        let rc = unsafe {
+            libc::connect(
+                fd.as_raw_fd(),
+                std::ptr::from_ref(&addr).cast::<libc::sockaddr>(),
+                len,
+            )
+        };
+        // Any non-zero result, `EINPROGRESS` and `EAGAIN` included, drops `fd`.
+        (rc == 0).then(|| UnixStream::from(fd))
+    }
+
+    /// `path` as a `sockaddr_un` and its length; `None` when it does not fit.
+    fn unix_addr(path: &Path) -> Option<(libc::sockaddr_un, libc::socklen_t)> {
+        let bytes = path.as_os_str().as_bytes();
+        // SAFETY: `sockaddr_un` is plain C data, for which all zero bytes are
+        // a valid value.
+        let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+        // Room is kept for the trailing NUL the zeroed tail supplies.
+        if bytes.is_empty() || bytes.contains(&0) || bytes.len() >= addr.sun_path.len() {
+            return None;
+        }
+        addr.sun_family = libc::sa_family_t::try_from(libc::AF_UNIX).ok()?;
+        for (dst, src) in addr.sun_path.iter_mut().zip(bytes) {
+            *dst = libc::c_char::from_ne_bytes([*src]);
+        }
+        let len = std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1;
+        Some((addr, libc::socklen_t::try_from(len).ok()?))
+    }
+
+    /// A new `AF_UNIX` stream socket, non-blocking and close-on-exec.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn nonblocking_socket() -> Option<OwnedFd> {
+        let kind = libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
+        // SAFETY: no pointer arguments; the result is checked before use.
+        let raw = unsafe { libc::socket(libc::AF_UNIX, kind, 0) };
+        owned(raw)
+    }
+
+    /// A new `AF_UNIX` stream socket, non-blocking and close-on-exec.
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    fn nonblocking_socket() -> Option<OwnedFd> {
+        // SAFETY: no pointer arguments; the result is checked before use.
+        let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+        let fd = owned(raw)?;
+        add_flag(&fd, libc::F_GETFL, libc::F_SETFL, libc::O_NONBLOCK)?;
+        add_flag(&fd, libc::F_GETFD, libc::F_SETFD, libc::FD_CLOEXEC)?;
+        Some(fd)
+    }
+
+    /// Takes ownership of a fresh descriptor; `None` for a failed `socket`.
+    fn owned(raw: libc::c_int) -> Option<OwnedFd> {
+        if raw < 0 {
+            return None;
+        }
+        // SAFETY: `raw` was just returned by `socket` and nothing else holds
+        // it, so the `OwnedFd` is its only owner and closes it on drop.
+        Some(unsafe { OwnedFd::from_raw_fd(raw) })
+    }
+
+    /// ORs `flag` into the descriptor flags `get` reads and `set` writes.
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    fn add_flag(fd: &OwnedFd, get: libc::c_int, set: libc::c_int, flag: libc::c_int) -> Option<()> {
+        // SAFETY: `fd` is open for the borrow; this `fcntl` command takes no
+        // third argument.
+        let old = unsafe { libc::fcntl(fd.as_raw_fd(), get) };
+        if old < 0 {
+            return None;
+        }
+        // SAFETY: as above; this `fcntl` command takes one `int` argument.
+        let rc = unsafe { libc::fcntl(fd.as_raw_fd(), set, old | flag) };
+        (rc != -1).then_some(())
     }
 }
 
