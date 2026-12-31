@@ -239,8 +239,8 @@ pub fn run_loop_with(
 /// ([`crate::core_activity`]) on its own beat; the other loops send nothing.
 /// What: `sample` must not block or fail; the daemon passes a
 /// `CoreActivity::sample` that never does.
-/// Test: `a_sample_sends_one_byte_below_the_cpu_count` (the sender);
-/// `run_loop_stops_on_the_flag_and_waits_for_children` (the loop).
+/// Test: `run_loop_sampling_calls_the_sampler_once_per_tick` (once per tick);
+/// `a_sample_sends_one_byte_below_the_cpu_count` (the sender).
 ///
 /// # Errors
 /// As [`run_loop`].
