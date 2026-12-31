@@ -286,3 +286,44 @@ def test_a_shown_object_is_counted(show):
     tab = show('<object type="text/html" data="about:blank" width=200 height=80></object>'
                '<object type="text/html" data="about:blank" style="display:none"></object>')
     assert read(tab)["text_omitted"] == [{"kind": "unreadable_frame", "count": 1}]
+
+
+# #14812: a secret of one root stays out of the text of every other root; `where` is the number of MIR texts.
+FIELDS = {"textarea": AREA, "editable": f"<div {S}>hunter2x</div>",
+          "select": '<select autocomplete="cc-exp-month" size=2><option>hunter</option><option>2x</option></select>'}
+MIRROR = "<p>MIR hunter2x</p>"
+
+
+@pytest.mark.parametrize("field", FIELDS.values(), ids=FIELDS.keys())
+@pytest.mark.parametrize("build, where", [
+    (lambda f, m: f + shadow(m), 1), (lambda f, m: shadow(f) + m, 1), (lambda f, m: shadow(f) + shadow(m), 1),
+    (lambda f, m: f + shadow(m + shadow(m)), 2), (lambda f, m: shadow(m + shadow(f)) + m, 2),
+    (lambda f, m: f + framed(m), 1), (lambda f, m: framed(f) + m, 1), (lambda f, m: framed(f) + framed(m), 1),
+    (lambda f, m: f + framed(m + shadow(m)), 2), (lambda f, m: shadow(framed(shadow(f))) + m + shadow(m), 2),
+], ids=["document-to-root", "root-to-document", "root-to-sibling", "document-to-nested", "nested-to-outer",
+        "document-to-frame", "frame-to-document", "frame-to-sibling", "document-to-root-in-frame", "deep-to-all"])
+def test_a_secret_repeated_in_another_root_is_withheld(show, build, where, field):
+    mirror = "<p>MIR hunter<br>2x</p>" + "<p>MIR hunter2x</p>" if "<select" in field else MIRROR
+    text = read(show(build(field, mirror)))["text"]
+    # The parts of a select are its whole list, as its innerText and as its textContent, never one option.
+    assert text.count("MIR") == where * mirror.count("MIR") and "hunter" not in text, text
+
+
+@pytest.mark.parametrize("style", ["display:none", "visibility:hidden"])
+def test_a_secret_of_a_hidden_frame_is_withheld_elsewhere(show, style):
+    text = read(show(framed(AREA, f'style="{style}"') + MIRROR + shadow(MIRROR)))["text"]
+    assert text.count("MIR") == 2 and "hunter" not in text, text
+
+
+def test_a_short_secret_of_one_root_does_not_break_up_a_longer_one_of_another(show):
+    fields = [f"<div {S}>{value}</div>" for value in ["1", "123456", "34"]]
+    text = read(show(fields[0] + shadow(fields[1]) + framed(fields[2]) + "<p>PLAIN 123456</p>"
+                     + shadow("<p>PLAIN 123456</p>")))["text"]
+    assert text.count("PLAIN") == 2 and not re.search("[0-9]", text.replace("#1]", "")), text
+
+
+def test_a_scoped_read_withholds_a_secret_of_another_root(show):
+    tab = show(shadow(AREA) + "<div role=button>MIR hunter2x" + shadow(MIRROR) + "</div>")
+    ref = next(e["ref"] for e in read(tab)["elements"] if e["name"].startswith("MIR"))
+    text = read(tab, scope_ref=ref)["text"]
+    assert text.count("MIR") == 2 and "hunter" not in text, text

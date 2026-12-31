@@ -55,6 +55,8 @@ globalThis.TrustyPageRead = (() => {
       }
       return false;
     };
+    // #12246 review: an <input> value is never in innerText, so it is never a replacement part.
+    const field = el => el.localName !== "input" && secret(el);
     // #12246: an element's innerText with the content of every secret field inside it removed, so no read, name
     //   or text match carries a secret contenteditable's or textarea's content. The secret list is built once.
     let secretList = null;
@@ -64,26 +66,32 @@ globalThis.TrustyPageRead = (() => {
       // #14496: a secret select, or an element inside one, gives no text.
       const box = node.closest?.("select");
       if (box && secret(box)) return "";
-      return stripped(text, node);
+      secretList ??= [...walk(document)].filter(field);
+      return stripped(text, partsOf(secretList.filter(el => node.contains(el))));
     };
-    // Why: a secret is withheld wherever its root repeats it, and a short one must not break up a longer one (#14812).
-    // What: `text` without each place that a secret field in `root` (an element or a root node) also holds. All places
-    //   are found in the whole text first, overlapping ones too, and then removed together.
-    // Test: tests/extension/test_read_text_roots.py `test_a_secret_repeated_in_its_root_is_withheld`,
-    //   `test_a_short_secret_does_not_break_up_a_longer_one`,
-    //   `test_the_drawn_text_of_a_secret_field_is_withheld_where_its_root_repeats_it`.
-    function stripped(text, root) {
-      // #12246 review: an <input> value is never in innerText, so it is never a replacement part.
-      secretList ??= [...walk(document)].filter(el => el.localName !== "input" && secret(el));
+    // #14812: what the text of a read withholds: the secrets of every root and same-origin frame, hidden frames
+    // included, since any root can repeat one. Built once, as a page can have thousands of roots.
+    let allParts = null;
+    const withheld = text => stripped(text, allParts ??= partsOf([...walk(document, null, true)].filter(field)));
+    // The strings the secret `fields` hold.
+    function partsOf(fields) {
       const parts = new Set();
-      for (const el of secretList) {
-        if (el !== root && !root.contains(el)) continue;
+      for (const el of fields) {
         // #14496: a select's value is one short option and may equal unrelated text, so it is no part either.
         for (const part of [el.innerText, el.textContent, el.localName === "select" ? null : el.value,
           el.querySelector?.(undrawn) ? drawnText(el, true) : null]) {
           if (typeof part === "string" && part.trim()) parts.add(part).add(part.trim());
         }
       }
+      return parts;
+    }
+    // Why: a secret is withheld wherever the page repeats it, and a short one must not break up a longer one (#14812).
+    // What: `text` without each place that holds one of `parts`. All places are found in the whole text first,
+    //   overlapping ones too, and then removed together.
+    // Test: tests/extension/test_read_text_roots.py `test_a_secret_repeated_in_its_root_is_withheld`,
+    //   `test_a_secret_repeated_in_another_root_is_withheld`, `test_a_short_secret_does_not_break_up_a_longer_one`,
+    //   `test_the_drawn_text_of_a_secret_field_is_withheld_where_its_root_repeats_it`.
+    function stripped(text, parts) {
       const gone = [];
       for (const part of parts) {
         for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) gone.push([at, at + part.length]);
@@ -344,21 +352,22 @@ globalThis.TrustyPageRead = (() => {
     // shadow root after its host and each shown same-origin frame. A closed shadow root is invisible to page
     // script and a cross-origin frame's contentDocument is null, so both are skipped.
     // #14810: `seen`, when given, hears of each root before the walk enters it, and of each one it does not enter.
-    function* walk(root, seen = null) {
+    // #14812: `hidden` enters same-origin frames that are not shown too.
+    function* walk(root, seen = null, hidden = false) {
       for (const el of root.nodeType === 1 ? [root, ...root.querySelectorAll("*")] : root.querySelectorAll("*")) {
         yield el;
         if (el.shadowRoot) {
           seen?.entered(el, el.shadowRoot);
-          yield* walk(el.shadowRoot, seen);
+          yield* walk(el.shadowRoot, seen, hidden);
         } else seen?.unentered(el);
         if (el.localName !== "iframe" && el.localName !== "frame") continue;
         const visible = shown(el);
-        if (!visible && !seen) continue;
+        if (!visible && !seen && !hidden) continue;
         let inner = null;
         try { inner = el.contentDocument; } catch { inner = null; }
-        if (visible && inner) {
+        if ((visible || hidden) && inner) {
           seen?.entered(el, inner);
-          yield* walk(inner, seen);
+          yield* walk(inner, seen, hidden);
         } else seen?.skipped(inner, visible);
       }
     }
@@ -398,7 +407,7 @@ globalThis.TrustyPageRead = (() => {
     const shownText = (node, whole = false) => !whole && secret(node) ? "" :
       node.innerText === undefined || node.querySelector?.(undrawn) ? drawnText(node, whole) : node.innerText;
     // #14810: the text drawn under `parent`, read node by node, since a shadow root has no innerText. The caller
-    // removes what repeats a secret, from the whole text of the root.
+    // removes what repeats a secret of any root, from the whole text of this one.
     function drawnText(parent, whole = false) {
       const css = styleOf(parent.host ?? parent);
       let out = "";
@@ -436,7 +445,7 @@ globalThis.TrustyPageRead = (() => {
       const counts = {closed_shadow:0, hidden_frame:0, unreadable_frame:0};
       const main = scope ?? document.body;
       let text = main && rendered(main) && onPage(main) && !(scope && guarded(scope)) ?
-        stripped(shownText(main) ?? "", scope ? scope.getRootNode() : main) : "", parts = 0;
+        withheld(shownText(main) ?? "") : "", parts = 0;
       const add = (path, own) => {
         if (!own.trim()) return;
         text = text.trimEnd();
@@ -448,8 +457,8 @@ globalThis.TrustyPageRead = (() => {
           if (!root.host && !rendered(el)) { counts.hidden_frame++; return; } // Such as in a closed <details>.
           if (text.length > max || guarded(el)) return;
           const path = hops(el), at = (path ? path + "/" : "") + (root.host ? "shadow" : "iframe");
-          if (!root.host) add(at, root.body && rendered(root.body) ? stripped(shownText(root.body), root) : "");
-          else if (rendered(el)) add(at, stripped(drawnText(root), root));
+          if (!root.host) add(at, root.body && rendered(root.body) ? withheld(shownText(root.body)) : "");
+          else if (rendered(el)) add(at, withheld(drawnText(root)));
         },
         unentered(el) {
           if (el.localName === "object") { if (el.contentWindow && shown(el)) counts.unreadable_frame++; return; }

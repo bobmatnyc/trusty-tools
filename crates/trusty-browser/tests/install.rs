@@ -81,9 +81,10 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// which pages.js sums over the frames with pages_frames.js, and neither asks a hidden frame for its text;
 /// #14812: pages_frames.js places a frame by its position, not by its origin, withholds one that this leaves open, and
 /// lets a frame without permission hide nothing inside it;
-/// pages_read.js skips a secret field when it reads the drawn text around undrawn SVG text, and
+/// pages_read.js skips a secret field when it reads the drawn text around undrawn SVG text and withholds the secrets
+/// of every root and same-origin frame from the text of each, and
 /// pages.js starts each marker line with a random value that the reply names.
-const EMBEDDED_SIGNATURE: &str = "026861cfdb9ef5775cf107ddde0334d123533e4e3d0606b5ebf8666f08cc281f";
+const EMBEDDED_SIGNATURE: &str = "66b4c679bb1e8424f27b6c2802e0ba860c7709341897d6d6ca216c12a0ac78ba";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
