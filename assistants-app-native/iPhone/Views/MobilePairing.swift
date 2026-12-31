@@ -3,6 +3,11 @@ import Foundation
 import LocalAuthentication
 import Security
 
+// #14807: TEST_KEYS keeps the pairing key outside the Secure Enclave.
+#if TEST_KEYS && !(DEBUG && os(macOS))
+#error("TEST_KEYS is for macOS debug tests only")
+#endif
+
 struct PairingInvitation: Identifiable {
     let origin: URL
     let token: String
@@ -82,8 +87,15 @@ struct PairedMac: Codable {
         #endif
     }
 
-    private static var item: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: LocalIdentifiers.service("mobile-pairing"),
+    #if TEST_KEYS
+    private static let itemName = "mobile-pairing.tests"
+    #else
+    private static let itemName = "mobile-pairing"
+    #endif
+
+    /// What each Keychain call below names. Not private, for the test of the name under TEST_KEYS.
+    static var item: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: LocalIdentifiers.service(itemName),
          kSecAttrAccount as String: "paired-mac"]
     }
 

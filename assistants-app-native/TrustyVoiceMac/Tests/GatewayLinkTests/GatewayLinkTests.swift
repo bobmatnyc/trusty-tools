@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import LocalAuthentication
 import os
+import Security
 import Testing
 import TrustyVoiceKit
 @testable import GatewayLink
@@ -162,9 +163,13 @@ struct GatewayPairingTests {
         #expect(rig.mac.requests.count == requests)
     }
 
-    /// PairedMac asks `LocalIdentifiers` for the name of its item.
+    /// The name of a real pairing, and the other one that a build with TEST_KEYS uses. It reads no Keychain.
     @Test func thePairingHasAKeychainNameOfThisApp() {
-        #expect(LocalIdentifiers.service("mobile-pairing") == "io.trusty.voice.mac.mobile-pairing")
+        let real = LocalIdentifiers.service("mobile-pairing")
+        #expect(real == "io.trusty.voice.mac.mobile-pairing")
+        let tested = PairedMac.item[kSecAttrService as String] as? String
+        #expect(tested == "io.trusty.voice.mac.mobile-pairing.tests")
+        #expect(tested != real)
     }
 
     @Test func theTextsNameTheAccessAndTheWayBack() {
