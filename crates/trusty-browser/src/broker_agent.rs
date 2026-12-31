@@ -32,7 +32,10 @@ use crate::wire::{WireError, read_frame, read_frame_within, write_frame};
 /// Serve one `agent.sock` connection.
 pub async fn agent(core: Arc<Core>, stream: UnixStream) {
     let checked = peer_ok(&core, &stream, "agent");
-    let pid = crate::peer_darwin::kernel_pid(&stream).ok(); // #14813
+    // #14813: no process is a session's MCP server under pid 0 or 1.
+    let pid = crate::headers_grant::peer_pid(&stream)
+        .ok()
+        .filter(|pid| *pid > 1);
     let (mut reader, mut writer) = stream.into_split();
     if let Err(r) = checked {
         let _ = write_frame(&mut writer, &relayed(&r)).await;

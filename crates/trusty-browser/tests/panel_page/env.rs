@@ -116,7 +116,6 @@ impl Rig {
     }
 
     /// With the real process table.
-    #[cfg(target_os = "macos")]
     pub async fn live() -> Rig {
         Rig::made(true).await
     }
@@ -378,7 +377,6 @@ pub async fn call(s: &mut UnixStream, body: &Value) -> Value {
 /// `browser_panel_page` through the real MCP server, started by a process whose
 /// arguments read `claude ... --name <session>`; the text of the tool's result.
 /// `probe`: the worker is asked for the page, and answers.
-#[cfg(target_os = "macos")]
 pub async fn mcp_opens(rig: &mut Rig, session: &str, row: &str, probe: bool) -> String {
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
