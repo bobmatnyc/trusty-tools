@@ -19,6 +19,7 @@ use crate::leases::{JOURNAL_LIMIT, Journal, TTL};
 use crate::pages::{self, HISTORY, Shape, Stop};
 use crate::pages_capture::{self as capture, Capture};
 use crate::pages_url::host;
+use crate::panel_pages::Pin;
 use crate::peer_conn::Peer;
 use crate::pyjson::Json;
 use crate::refusal::{MUTATING, Refusal, request_string};
@@ -38,6 +39,8 @@ pub struct Session {
     /// Tabs this session opened with `open_tab`, by `pages_capture::opener_key`; only these
     /// close (#11208, #13361).
     pub opened: Vec<(String, i64)>,
+    /// #14813: the connected process, for `panel_page`'s caller check.
+    pub pid: Option<i32>,
 }
 
 /// A reply, the operated tab and the result host.
@@ -106,11 +109,38 @@ pub(crate) struct Leased {
     pub(crate) document: Option<String>,
     pub(crate) origin: Option<String>,
     pub(crate) peer: Arc<Peer>,
+    /// #14813: the page the owner attached, which this lease is fixed to.
+    pub(crate) pin: Option<Pin>,
 }
 
 impl Leased {
-    pub(crate) fn key(&self) -> Option<(String, i64)> {
-        Some((self.peer.generation.clone(), self.tab))
+    pub(crate) fn key(&self) -> Option<Held> {
+        Some(Held {
+            generation: self.peer.generation.clone(),
+            tab: self.tab,
+            pin: self.pin.clone(),
+        })
+    }
+}
+
+/// The leased tab a worker command runs on.
+///
+/// Why: the pin of a lease on an attached page (#14813) goes with the lease into
+/// [`send`], so no op can reach the worker without it.
+pub(crate) struct Held {
+    pub(crate) generation: String,
+    pub(crate) tab: i64,
+    pub(crate) pin: Option<Pin>,
+}
+
+impl Held {
+    /// A tab under an ordinary lease.
+    pub(crate) fn of(generation: &str, tab: i64) -> Held {
+        Held {
+            generation: generation.to_owned(),
+            tab,
+            pin: None,
+        }
     }
 }
 
@@ -122,17 +152,23 @@ pub(crate) fn peer_of(core: &Core, grant: &Grant) -> Result<Arc<Peer>, Refusal> 
 
 /// One page command with the contract's grant and lease fate on refusal (`Pages.send`).
 ///
+/// #14813: under a lease on an attached page the command carries the pin, and
+/// what the worker refuses is noted on the message it came from.
+///
 /// Test: `an_unknown_click_naming_its_reason_keeps_the_lease`,
 /// `an_unknown_navigate_naming_its_reason_drops_the_lease`,
 /// `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link` in `tests/parity_pages.rs`.
 pub(crate) async fn send(
     core: &Core,
     grant: &Grant,
-    claim: Option<(String, i64)>,
+    claim: Option<Held>,
     peer: &Arc<Peer>,
     op: &str,
-    args: Vec<(&str, Json)>,
+    mut args: Vec<(&str, Json)>,
 ) -> Result<Json, Refusal> {
+    let pin = claim.as_ref().and_then(|c| c.pin.clone());
+    args.extend(pin.as_ref().map(Pin::arg));
+    let claim = claim.map(|c| (c.generation, c.tab));
     let set_busy = |busy: bool| {
         if let Some((generation, tab)) = &claim {
             let mut inner = core.lock();
@@ -148,9 +184,14 @@ pub(crate) async fn send(
     set_busy(true);
     let result = peer.page(&*core.entropy, op, &grant.ident, args).await;
     set_busy(false);
-    let Err(exc) = result else {
+    let Err(mut exc) = result else {
         return result;
     };
+    if let Some(pin) = &pin
+        && core.pages.saw(&pin.row_id, &exc, core.wall_clock.now())
+    {
+        exc = crate::panel_open::with_next(exc);
+    }
     if KEEP_LEASE.contains(&exc.code.as_str()) {
         return Err(exc);
     }
@@ -218,12 +259,16 @@ pub(crate) fn leased(
         inner.drop_claim(&claim.token);
         return Err(Refusal::new("OutOfScope").with("tab", claim.tab));
     }
+    drop(inner);
+    let wall = core.wall_clock.now();
+    let pin = core.pages.admit(&claim.token, claim.tab, request, wall)?; // #14813
     Ok(Leased {
         token: claim.token,
         tab: claim.tab,
         document: claim.document,
         origin: claim.origin,
         peer,
+        pin,
     })
 }
 
@@ -265,6 +310,9 @@ pub async fn run(
             crate::marks::show(core, session, &peer, tab); // #12983
         }
         return Ok(ran);
+    }
+    if op == crate::panel_open::OP {
+        return crate::panel_open::open(core, session, grant, request).await; // #14813
     }
     if MUTATING.contains(&op) {
         let rid = request_string(request, "request_id")?;

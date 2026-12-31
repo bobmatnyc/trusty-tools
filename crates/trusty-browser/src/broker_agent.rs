@@ -32,6 +32,7 @@ use crate::wire::{WireError, read_frame, read_frame_within, write_frame};
 /// Serve one `agent.sock` connection.
 pub async fn agent(core: Arc<Core>, stream: UnixStream) {
     let checked = peer_ok(&core, &stream, "agent");
+    let pid = crate::peer_darwin::kernel_pid(&stream).ok(); // #14813
     let (mut reader, mut writer) = stream.into_split();
     if let Err(r) = checked {
         let _ = write_frame(&mut writer, &relayed(&r)).await;
@@ -79,6 +80,7 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
                     journal,
                     captures: Vec::new(),
                     opened: Vec::new(),
+                    pid,
                 },
                 kill,
                 ack,

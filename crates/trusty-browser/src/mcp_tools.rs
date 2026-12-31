@@ -77,6 +77,13 @@ pub const CONNECT: &[Tool] = &[
         "select",
         &["tab"],
     ),
+    // #14813: a lease fixed to the page the owner attached to a panel message.
+    tool(
+        "browser_panel_page",
+        &[field("row_id", K::Str, D::Required)],
+        crate::panel_open::OP,
+        &["row_id"],
+    ),
     tool("browser_switch", &[LEASE], "switch", &["lease"]),
     tool(
         "page_read",

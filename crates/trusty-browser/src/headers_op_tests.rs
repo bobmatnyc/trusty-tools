@@ -233,6 +233,7 @@ async fn a_takeover_that_gets_no_turn_leaves_no_lease() {
         journal: Default::default(),
         captures: Vec::new(),
         opened: Vec::new(),
+        pid: None,
     };
     let elsewhere = Owner { tab: 8, ..owner() };
     let clear = Json::object([("headers", Json::Array(Vec::new()))]);

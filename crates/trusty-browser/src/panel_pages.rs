@@ -1,0 +1,314 @@
+//! #14813: the pages the owner attached to panel messages, and the leases fixed to them.
+//!
+//! Why: the owner names a page with a message, and the Architect must open that
+//! page and no other. What the panel sent about the page is page data, so it
+//! stays in this broker's memory: no row, state file, log or audit line has it.
+//! What: [`Pages`] holds one [`Entry`] per panel message of this broker run. A
+//! page is dropped when its link ends: after [`LIFE_SECS`], or for good under
+//! the name of what ended it. [`Pin`] is the tab document and address a redeemed
+//! lease is fixed to; [`Pages::admit`] is the check every op on such a lease
+//! passes, and it refuses an op [`PINNED_OPS`] does not list.
+//! Test: `panel_pages_tests.rs`; `tests/panel_page.rs`.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use crate::panel::PanelError;
+use crate::pyjson::Json;
+use crate::refusal::{Refusal, TAB_CANCELLED, USER_CANCELLED};
+
+/// Seconds an attached page can be opened, and a lease on it used, after the send.
+pub(crate) const LIFE_SECS: f64 = 1800.0;
+/// Messages kept; the oldest is dropped first.
+const KEPT: usize = 256;
+/// Longest address, in characters (`pages.js` `urlAllowed`).
+const MAX_URL: usize = 8192;
+/// Longest title, in characters (the extension cuts it there).
+const MAX_TITLE: usize = 200;
+/// Longest document id.
+const MAX_DOCUMENT: usize = 128;
+/// What starts the token of a lease on an attached page. `token_urlsafe` never writes a `.`,
+/// so a token that starts so and has no [`Pin`] is refused, never read as an ordinary lease.
+pub(crate) const TOKEN_PREFIX: &str = "page.";
+
+/// The link ended by age.
+pub(crate) const EXPIRED: &str = "PageExpired";
+/// The document or its address is not the attached one any more.
+pub(crate) const CHANGED: &str = "DocumentChanged";
+/// The tab is closed.
+pub(crate) const CLOSED: &str = "TabNotFound";
+/// The message had no page.
+pub(crate) const NO_PAGE: &str = "NoPageAttached";
+/// The op is not one a lease on an attached page allows.
+pub(crate) const NOT_ALLOWED: &str = "NotAllowedOnAttachedPage";
+/// #14813: the `reason` of an action that began on the attached page, which then changed.
+pub(crate) const PAGE_MOVED: &str = "page_moved";
+
+/// The `next` step once the link to an attached page has ended.
+pub(crate) const ENDED_NEXT: &str = "The link to the page the owner attached has ended, and nothing was done on another page. Ask the owner to attach the page again and send a new message";
+/// The `next` step of [`NOT_ALLOWED`].
+const ALLOWED_NEXT: &str = "This lease is fixed to the page the owner attached. To leave that page or change the tab, browser_release it and work on a lease from browser_select";
+
+/// The ops a lease on an attached page allows; any other one is refused until it is listed here.
+///
+/// Why: a new op must not reach the page before someone checked that it runs in
+/// the pinned document, on the pinned address, or not at all.
+/// Test: `every_op_is_classified_for_an_attached_page`.
+pub(crate) const PINNED_OPS: &[&str] = &["release"];
+
+/// The page of one message, as the extension read it.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Page {
+    /// Chrome's tab id.
+    pub(crate) tab: i64,
+    /// Chrome's id of the top document.
+    pub(crate) document: String,
+    /// The whole address, fragment included: a route can live there.
+    pub(crate) url: String,
+    /// The document's origin.
+    pub(crate) origin: String,
+    /// The title when the owner sent the message.
+    pub(crate) title: String,
+}
+
+impl Page {
+    /// The `page` of an `owner_panel_send` frame: exactly these fields, each within its bounds.
+    ///
+    /// Test: `a_page_is_read_with_exact_fields_and_bounds`.
+    pub(crate) fn parse(value: &Json) -> Result<Page, PanelError> {
+        let refused = || PanelError::Invalid("page");
+        if !crate::pairing::key_set_is(value, &["tab", "document", "url", "origin", "title"]) {
+            return Err(refused());
+        }
+        let text = |key: &str, max: usize| {
+            value
+                .get(key)
+                .and_then(Json::as_str)
+                .filter(|s| s.chars().count() <= max)
+                .map(str::to_owned)
+                .ok_or_else(refused)
+        };
+        let Some(Json::Int(tab @ 0..)) = value.get("tab") else {
+            return Err(refused());
+        };
+        let page = Page {
+            tab: *tab,
+            document: text("document", MAX_DOCUMENT)?,
+            url: text("url", MAX_URL)?,
+            origin: text("origin", MAX_URL)?,
+            title: text("title", MAX_TITLE)?,
+        };
+        let web = page.origin.starts_with("https://") || page.origin.starts_with("http://");
+        let inside = page
+            .url
+            .strip_prefix(&page.origin)
+            .is_some_and(|rest| rest.starts_with(['/', '?', '#']));
+        if page.document.is_empty() || !web || !inside {
+            return Err(refused());
+        }
+        Ok(page)
+    }
+}
+
+/// The page a lease is fixed to.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Pin {
+    /// The message that attached it.
+    pub(crate) row_id: String,
+    /// The document every op runs in.
+    pub(crate) document: String,
+    /// The address that document must have when an op acts.
+    pub(crate) url: String,
+}
+
+impl Pin {
+    /// The worker argument that carries the pin.
+    pub(crate) fn arg(&self) -> (&'static str, Json) {
+        let fields = [
+            ("document", Json::from(self.document.as_str())),
+            ("url", Json::from(self.url.as_str())),
+        ];
+        ("pin", Json::object(fields))
+    }
+}
+
+/// One panel message of this broker run.
+pub(crate) struct Entry {
+    /// The inbox row's id: what the Architect redeems.
+    pub(crate) row_id: String,
+    /// The paired profile that sent it.
+    pub(crate) profile: String,
+    /// That profile's browser run; tab and document ids mean nothing in another one.
+    pub(crate) incarnation: String,
+    /// The owner flag the row was written with.
+    pub(crate) owner: bool,
+    /// When it was sent (wall clock).
+    pub(crate) sent: f64,
+    /// The page; `None` once `ended` is set.
+    pub(crate) page: Option<Page>,
+    /// The agent connection it is bound to: the first that opened it.
+    pub(crate) opened_by: Option<u64>,
+    /// Why the link ended, for good.
+    pub(crate) ended: Option<&'static str>,
+    /// The last refusal that did not end it, for the panel.
+    pub(crate) refused: Option<String>,
+}
+
+impl Entry {
+    /// End the link under `code` and drop the page data; the first reason stays.
+    pub(crate) fn end(&mut self, code: &'static str) {
+        self.page = None;
+        self.ended.get_or_insert(code);
+    }
+
+    /// The refusal of an ended link.
+    pub(crate) fn over(&self) -> Option<Refusal> {
+        self.ended.map(ended)
+    }
+}
+
+/// A refusal of an ended link: its own name and the step that starts a new one.
+pub(crate) fn ended(code: &str) -> Refusal {
+    Refusal::new(code).with("next", ENDED_NEXT)
+}
+
+/// The attached pages and the pins of their leases; in memory only.
+#[derive(Default)]
+pub(crate) struct Pages {
+    entries: Mutex<VecDeque<Entry>>,
+    pins: Mutex<HashMap<String, Pin>>,
+}
+
+impl Pages {
+    /// Lock the messages with every aged link ended at `now`.
+    ///
+    /// Why wall time: the broker's monotonic clock stands still while the Mac
+    /// sleeps. A clock set back ends the link too. Test: `a_link_ends_with_age`.
+    pub(crate) fn entries(&self, now: f64) -> MutexGuard<'_, VecDeque<Entry>> {
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        for entry in entries.iter_mut() {
+            if !(0.0..LIFE_SECS).contains(&(now - entry.sent)) {
+                entry.end(EXPIRED);
+            }
+        }
+        entries
+    }
+
+    fn pins(&self) -> MutexGuard<'_, HashMap<String, Pin>> {
+        self.pins.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keep one message, dropping the oldest past [`KEPT`].
+    pub(crate) fn keep(entries: &mut VecDeque<Entry>, entry: Entry) {
+        entries.push_back(entry);
+        while entries.len() > KEPT {
+            entries.pop_front();
+        }
+    }
+
+    /// Fix the lease `token` to `pin`, and forget the pins of leases that `live` does not hold.
+    pub(crate) fn fix(&self, token: &str, pin: Pin, live: &[String]) {
+        let mut pins = self.pins();
+        pins.retain(|t, _| live.iter().any(|l| l == t));
+        pins.insert(token.to_owned(), pin);
+    }
+
+    /// The message a lease on an attached page came from.
+    pub(crate) fn row_of(&self, token: &str) -> Option<String> {
+        self.pins().get(token).map(|p| p.row_id.clone())
+    }
+
+    /// Check an op on the lease `token`; `None` for an ordinary lease.
+    ///
+    /// Why: one place decides for every op, so an op nobody classified is
+    /// refused, and a link that ended is never used again.
+    /// What: refuses [`NOT_ALLOWED`], then the name the link ended under. A
+    /// `release` passes either way. A token without its pin is `StaleLease`.
+    /// Test: `an_ended_link_refuses_every_op_by_its_name`,
+    /// `every_op_is_classified_for_an_attached_page`.
+    pub(crate) fn admit(
+        &self,
+        token: &str,
+        tab: i64,
+        request: &Json,
+        now: f64,
+    ) -> Result<Option<Pin>, Refusal> {
+        if !token.starts_with(TOKEN_PREFIX) {
+            return Ok(None);
+        }
+        let stale = || Refusal::new("StaleLease");
+        let pin = self.pins().get(token).cloned().ok_or_else(stale)?;
+        let op = request.get("op").and_then(Json::as_str).unwrap_or("");
+        if !PINNED_OPS.contains(&op) {
+            let refused = Refusal::new(NOT_ALLOWED).with("tab", tab);
+            return Err(refused.with("next", ALLOWED_NEXT));
+        }
+        if op != "release" {
+            let entries = self.entries(now);
+            let entry = entries.iter().find(|e| e.row_id == pin.row_id);
+            if let Some(over) = entry.ok_or_else(stale)?.over() {
+                return Err(over.with("tab", tab));
+            }
+        }
+        Ok(Some(pin))
+    }
+
+    /// Note what the worker refused on the page of `row_id`; answers whether the link ended.
+    ///
+    /// What: a changed page, a closed tab and the user's Cancel end it for good.
+    /// Any other refusal is kept for the panel only.
+    /// Test: `what_ends_a_link_and_what_does_not`.
+    pub(crate) fn saw(&self, row_id: &str, exc: &Refusal, now: f64) -> bool {
+        let detail = |key: &str| {
+            let found = exc.details.iter().find(|(k, _)| k == key);
+            found.and_then(|(_, v)| v.as_str())
+        };
+        let code = match exc.code.as_str() {
+            CHANGED => Some(CHANGED),
+            CLOSED => Some(CLOSED),
+            TAB_CANCELLED => Some(TAB_CANCELLED),
+            "OutcomeUnknown" if detail("reason") == Some(USER_CANCELLED) => Some(TAB_CANCELLED),
+            "OutcomeUnknown" if detail("reason") == Some(PAGE_MOVED) => Some(CHANGED),
+            _ => None,
+        };
+        let mut entries = self.entries(now);
+        let Some(entry) = entries.iter_mut().find(|e| e.row_id == row_id) else {
+            return code.is_some();
+        };
+        match code {
+            Some(code) => entry.end(code),
+            None => entry.refused = Some(exc.code.clone()),
+        }
+        code.is_some()
+    }
+
+    /// `profile`'s messages, for its panel: the row id, the state and the refusal's name.
+    ///
+    /// What: `state` is `waiting`, `opened` or `ended`; `error` is the name the
+    /// link ended under or was last refused with, else null. No page data.
+    /// Test: `the_panel_reads_the_state_and_no_page_data`.
+    pub(crate) fn listed(&self, profile: &str, now: f64) -> Json {
+        let entries = self.entries(now);
+        let rows = entries
+            .iter()
+            .filter(|e| e.profile == profile && e.ended != Some(NO_PAGE));
+        let row = |e: &Entry| {
+            let state = match (e.ended, e.opened_by) {
+                (Some(_), _) => "ended",
+                (None, Some(_)) => "opened",
+                (None, None) => "waiting",
+            };
+            let error = e.ended.or(e.refused.as_deref());
+            Json::object([
+                ("row_id", Json::from(e.row_id.as_str())),
+                ("state", Json::from(state)),
+                ("error", error.map_or(Json::Null, Json::from)),
+            ])
+        };
+        Json::Array(rows.map(row).collect())
+    }
+}
+
+#[cfg(test)]
+#[path = "panel_pages_tests.rs"]
+mod tests;

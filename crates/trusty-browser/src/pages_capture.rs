@@ -33,7 +33,9 @@ use crate::entropy::token_urlsafe;
 use crate::grants::Grant;
 use crate::leases::JOURNAL_LIMIT;
 use crate::pages::{self, Stop};
-use crate::pages_ops::{Ran, Session, claim_for, hosted, leased, ok_tab, peer_of, renew, send};
+use crate::pages_ops::{
+    Held as Leasing, Ran, Session, claim_for, hosted, leased, ok_tab, peer_of, renew, send,
+};
 use crate::pages_orphans::Held;
 use crate::pyjson::Json;
 use crate::refusal::{Refusal, request_string};
@@ -377,7 +379,7 @@ async fn close_tab(
     crate::headers_op::take_over(core, session, &peer.generation, tab).await?;
     // #12716: `send` keys a claim only to mark it busy or drop it on failure; with no
     // lease of ours there is nothing to key, and `_held` ends by itself.
-    let key = token.as_ref().map(|_| (peer.generation.clone(), tab));
+    let key = token.as_ref().map(|_| Leasing::of(&peer.generation, tab));
     let args = vec![("tab", Json::Int(tab))];
     let raw = match send(core, grant, key, &peer, "page_close_tab", args).await {
         Ok(raw) => raw,
