@@ -135,6 +135,44 @@ private final class SettingsTransport: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(store.assistants, ["izzie", "cto-assistant"])
     }
 
+    /// #14907: every shown or spoken assistant name goes through `AssistantName.display`, as the
+    /// toolbar's does. Reads the sources: a line with a display call (`Text`, `Label`, `Section`,
+    /// `Button`, `LabeledContent`, `.help`, `.accessibilityLabel`, `title:`, `placeholder:`, `value:`)
+    /// must not carry `assistant` or `agent` raw, and the listed raw forms appear nowhere.
+    func testNoShownAssistantNameIsRaw() throws {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appending(path: "Sources/TrustyDesktop")
+        func regex(_ pattern: String) throws -> NSRegularExpression { try NSRegularExpression(pattern: pattern) }
+        let display = try regex(#"\bText\(|\bLabel\(|\bSection\(|\bLabeledContent\(|\bButton\(|\.help\(|\.accessibilityLabel\(|\b(title|subtitle|placeholder|value):"#)
+        let raw = try [
+            #"\\\(\s*(\w+\.)*(assistant|agent)\s*\)"#,
+            #"\+\s*\b(\w+\.)*(assistant|agent)\s*[)+]"#,
+            #"(\bText|\bLabel|\bSection|\bButton|\bLabeledContent)\(\s*\b(\w+\.)*(assistant|agent)\s*[,)+]"#,
+            #"\b(title|subtitle|placeholder|value):\s*\b(\w+\.)*(assistant|agent)\s*[,)]"#
+        ].map(regex)
+        let banned = ["assistants.sorted().joined(", "AssetRow(title: name,", "Label(name, systemImage",
+                      #""Remove \(name)"#, #""Give \(name)"#]
+        func matches(_ expression: NSRegularExpression, _ line: String) -> Bool {
+            expression.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+        }
+        var hits: [String] = []
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".swift") }
+        for name in names {
+            let text = try String(contentsOf: folder.appending(path: name), encoding: .utf8)
+            for (index, line) in text.components(separatedBy: "\n").enumerated()
+            where !line.drop(while: \.isWhitespace).hasPrefix("//") {
+                let code = line.components(separatedBy: " // ")[0]
+                let raws = matches(display, code) && raw.contains { matches($0, code) }
+                let rawPicker = code.contains("assistants") && code.contains("{ Text($0).tag($0) }")
+                if raws || rawPicker || banned.contains(where: { code.contains($0) }) { hits.append("\(name):\(index + 1)") }
+            }
+        }
+        XCTAssertEqual(hits, [], "a raw assistant id is shown")
+        XCTAssertTrue(matches(raw[0], #"Text("Tell \(key.assistant)")"#), "the scan can fail")
+        XCTAssertEqual(ChatAPI.settingsIssue(["cto-assistant", "sign-ins"], status: 400, data: Data("reserved service key".utf8)),
+                       "Trusty needs a service update to check linked accounts for Cto Assistant.")
+    }
+
     /// #14907: ⌘, opens Settings from chat and leaves every other page where it is.
     func testCommandCommaOpensSettingsOnlyFromChat() {
         typealias Shell = WorkspaceShell<EmptyView>

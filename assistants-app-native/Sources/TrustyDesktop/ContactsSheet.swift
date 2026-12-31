@@ -51,7 +51,7 @@ struct ContactsSheet: View {
     @ViewBuilder private var content: some View {
         if sync.step == .refused { Text(Self.allow) } else {
             LabeledContent("Account", value: sync.account?.label ?? ContactAccount.rule)
-            if let assistant = sync.assistant { LabeledContent("Assistant", value: assistant) }
+            if let assistant = sync.assistant { LabeledContent("Assistant", value: AssistantName.display(assistant)) } // #14907
             if !sync.unread.isEmpty {
                 Text("Not read: " + sync.unread.joined(separator: ", ")).font(.callout).foregroundStyle(Foundry.secondary)
             }
@@ -63,21 +63,24 @@ struct ContactsSheet: View {
                 HStack { readButton("Read contacts").buttonStyle(.borderedProminent); undoButton }.disabled(sync.opening)
             case .reading(let what), .writing(let what): ProgressView(what)
             case .preview(let report):
-                Text("Preview for \(report.assistant). Nothing is written yet.").font(.headline)
+                Text("Preview for \(AssistantName.display(report.assistant)). Nothing is written yet.") // #14907
+                    .font(.headline)
                 numbers(report.rows)
                 HStack {
                     if report.writes {
-                        Button("Write to \(report.assistant)") { Task { await sync.write() } }.buttonStyle(.borderedProminent)
+                        Button("Write to \(AssistantName.display(report.assistant))") { Task { await sync.write() } }.buttonStyle(.borderedProminent)
                     } else { Text("Everything is up to date.") }
                     readButton("Read again")
                     undoButton
                 }
             case .written(let report):
-                Text("Written to \(report.assistant).").font(.headline)
+                Text("Written to \(AssistantName.display(report.assistant)).") // #14907
+                    .font(.headline)
                 numbers(report.rows)
                 HStack { readButton("Read again"); undoButton }
             case .undone(let undone):
-                Text("The last sync to \(undone.assistant) is undone.").font(.headline)
+                Text("The last sync to \(AssistantName.display(undone.assistant)) is undone.") // #14907
+                    .font(.headline)
                 numbers(undone.rows)
                 readButton("Read again")
             case .refused: EmptyView()

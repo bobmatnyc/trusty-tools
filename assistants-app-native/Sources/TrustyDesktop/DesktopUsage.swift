@@ -100,7 +100,7 @@ struct DesktopUsage: View {
             }.pickerStyle(.segmented).frame(width: 215)
             Picker("Assistant", selection: $agent) {
                 Text("All assistants").tag("")
-                ForEach(report.assistants.keys.sorted(), id: \.self) { Text(report.assistants[$0] ?? $0).tag($0) }
+                ForEach(report.assistants.keys.sorted(), id: \.self) { Text(report.assistants[$0] ?? AssistantName.display($0)).tag($0) } // #14907
             }
             Picker("Period", selection: $date) {
                 Text("All dates").tag("")
@@ -122,7 +122,8 @@ struct DesktopUsage: View {
                             let entries = agents[id] ?? []
                             let threads = Dictionary(grouping: entries, by: \.thread)
                             VStack(alignment: .leading, spacing: 10) {
-                                summary(report.assistants[id] ?? id, entries).bold().foregroundStyle(Foundry.accent)
+                                summary(report.assistants[id] ?? AssistantName.display(id), entries) // #14907
+                                    .bold().foregroundStyle(Foundry.accent)
                                 ForEach(threads.keys.sorted(), id: \.self) { key in
                                     let calls = threads[key] ?? []
                                     summary(calls.first?.title ?? key, calls)

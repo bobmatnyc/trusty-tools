@@ -183,7 +183,8 @@ struct DesktopView: View {
                     }
                     .font(DesktopText.font(step: textStep).bold())
                     .id(thread.key)
-                    Text(thread.assistant + " · " + store.projectTitle(thread.project)).font(DesktopText.font(step: 0, base: 13)).foregroundStyle(Foundry.secondary)
+                    Text(AssistantName.display(thread.assistant) + " · " + store.projectTitle(thread.project)) // #14907
+                        .font(DesktopText.font(step: 0, base: 13)).foregroundStyle(Foundry.secondary)
                 }.padding(.horizontal, 16).padding(.vertical, 12)
                 Divider().overlay(Foundry.border)
                 if let messages = store.messages[thread.key] {
@@ -202,7 +203,7 @@ struct DesktopView: View {
                 ComposerScrim(shown: editorOpen, close: closeEditor)
                 let draft = Binding(get: { store.drafts[thread.key, default: ""] }, set: { store.drafts[thread.key] = $0 })
                 DesktopComposer(draft: draft, pointSize: DesktopText.pointSize(step: textStep, base: 16),
-                                placeholder: "Message \(thread.assistant)…",
+                                placeholder: "Message \(AssistantName.display(thread.assistant))…", // #14907
                                 action: speech.activeID != nil ? .stop(true) : ComposerAction(phase: store.phase[thread.key], stopping: store.stopping.contains(thread.key),
                                                       canSend: store.messages[thread.key] != nil && !draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
                                 accent: accent,
@@ -246,7 +247,7 @@ struct DesktopView: View {
             }.background(Foundry.canvas)
         } else if let agent = store.activeAssistant, store.assistants.contains(agent) {
             VStack {
-                Text(agent).font(.title)
+                Text(AssistantName.display(agent)).font(.title) // #14907: create(agent) below keeps the id.
                 Button("Start conversation") { Task { await store.create(agent) } }.disabled(store.creating)
             }
         } else if store.loaded {
