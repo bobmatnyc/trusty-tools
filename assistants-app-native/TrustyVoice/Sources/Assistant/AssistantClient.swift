@@ -6,6 +6,17 @@ struct VoiceChat: Equatable, Sendable {
     let thread: String
 }
 
+/// What the Mac says about the mark of a spoken turn (#14811). Only `known` allows a conversation.
+enum SpokenMark: Sendable {
+    case known
+    /// The assistant answered with a list that does not have the mark.
+    case missing
+    /// Nothing was said: the assistant did not answer the Mac, or the chat server there is older than the question.
+    case absent
+    /// Any other content.
+    case unclear
+}
+
 /// Why: a turn may be sent once only, so a refusal and an unclear end must never look alike.
 /// What: the few gateway requests that one turn needs. It repeats the request shapes of `ChatAPI.swift` (list,
 /// create, submit, stream, stop); that file does not compile without the chat of Trusty Assistants.
@@ -16,10 +27,12 @@ struct AssistantClient: Sendable {
     struct Refusal: Error { let status: Int }
     /// An answer that this app does not understand.
     struct Malformed: Error {}
-    /// The Mac took a turn that was marked as spoken, but its receipt does not repeat the mark (#14811).
+    /// The Mac took a turn that was marked as spoken, but its receipt does not repeat the mark or names another chat (#14811).
     struct Unmarked: Error { let turn: String }
     /// In the `features` of an assistant that knows the mark (#14811).
     static let spokenFeature = "spoken_turn_v1"
+    /// The `code` of a failure in the stream: the assistant is older than the mark and refused the turn (#14811).
+    static let markUnsupported = "spoken_marker_unsupported"
 
     let session: NativeSession
     /// The app that sends the turns, one of the names in `ClientSurface` of the assistant.
@@ -34,24 +47,30 @@ struct AssistantClient: Sendable {
     }
 
     /// Why: #14811: an assistant that does not know the mark would take a spoken "yes" for a typed one.
-    /// What: true only when the entry of `assistant`, or of the default one without a name, has the mark in a list of
-    /// strings. Throws when the answer as a whole cannot be read.
+    /// What: reads the one entry of `assistant`, or of the default one without a name. Throws when the answer as a whole
+    /// cannot be read.
     /// Test: `onlyAClearYesAllowsAConversation` of Trusty Voice for the Mac
-    func knowsSpokenTurns(_ assistant: String?) async throws -> Bool {
+    func spokenMark(of assistant: String?) async throws -> SpokenMark {
         struct Entry: Decodable {
             let id: String
-            let features: [String]
+            let mark: SpokenMark
             enum CodingKeys: CodingKey { case id, features }
             init(from decoder: any Decoder) throws {
                 let fields = try decoder.container(keyedBy: CodingKeys.self)
                 id = try fields.decode(String.self, forKey: .id)
-                features = (try? fields.decode([String].self, forKey: .features)) ?? []
+                if !fields.contains(.features) {
+                    mark = .absent
+                } else if let names = try? fields.decode([String].self, forKey: .features) {
+                    mark = names.contains(AssistantClient.spokenFeature) ? .known : .missing
+                } else {
+                    mark = .unclear
+                }
             }
         }
         struct Reply: Decodable { let `default`: String; let assistants: [Entry] }
         let reply: Reply = try await send(["assistants"])
         let entries = reply.assistants.filter { $0.id == assistant ?? reply.default }
-        return entries.count == 1 && entries[0].features.contains(Self.spokenFeature)
+        return entries.count == 1 ? entries[0].mark : .unclear
     }
 
     func newChat(with assistant: String) async throws -> VoiceChat {
@@ -62,24 +81,32 @@ struct AssistantClient: Sendable {
     }
 
     /// Hands the turn over and returns its id. The assistant starts only when `answer` opens the stream.
-    /// With `spoken` the turn is marked, and a receipt without the mark throws `Unmarked` (#14811).
+    /// With `spoken` the turn is marked, and a receipt without the mark or with another chat throws `Unmarked` (#14811).
     func post(_ text: String, to chat: VoiceChat, spoken: Bool = false) async throws -> String {
         struct Marked: Encodable { let text: String; let thread_id: String; let client_surface: String; let spoken: Bool }
-        struct Reply: Decodable { struct Thread: Decodable { let id: String }; let turn_id: String; let thread: Thread; let spoken: Echo? }
+        struct Reply: Decodable {
+            struct Thread: Decodable { let id: String }
+            let turn_id: String
+            let thread: Lenient<Thread>?
+            let spoken: Lenient<Bool>?
+        }
         let parts = ["assistants", chat.assistant, "chat", "turn"]
         let reply: Reply = if spoken {
             try await send(parts, json: JSONEncoder().encode(Marked(text: text, thread_id: chat.thread, client_surface: surface, spoken: true)))
         } else {
             try await send(parts, body: ["text": text, "thread_id": chat.thread, "client_surface": surface])
         }
-        guard reply.thread.id == chat.thread, reply.turn_id.wholeMatch(of: /turn_[0-9a-f]{16}/) != nil else { throw Malformed() }
-        if spoken, reply.spoken?.isTrue != true { throw Unmarked(turn: reply.turn_id) }
+        guard reply.turn_id.wholeMatch(of: /turn_[0-9a-f]{16}/) != nil else { throw Malformed() }
+        let isOfThisChat = reply.thread?.value?.id == chat.thread
+        if spoken, !isOfThisChat || reply.spoken?.value != true { throw Unmarked(turn: reply.turn_id) }
+        guard isOfThisChat else { throw Malformed() }
         return reply.turn_id
     }
 
     /// Runs the turn and returns the whole answer. Leaving the stream does not stop the assistant; `stop` does.
     /// `growing` gets the answer so far each time it grows. It is not finished here.
-    func answer(to turn: String, in chat: VoiceChat,
+    /// With `spoken`, the refusal of an assistant that is older than the mark throws `LinkError.spokenRefused` (#14811).
+    func answer(to turn: String, in chat: VoiceChat, spoken: Bool = false,
                 growing: AsyncThrowingStream<String, any Error>.Continuation? = nil) async throws -> String {
         struct Event: Decodable { var text: String?; var error: String? }
         // The Mac sends a sign of life every 5 s, so a minute of silence means that the connection is gone.
@@ -103,7 +130,9 @@ struct AssistantClient: Sendable {
                 case "failure":
                     // After the answer it only says that the Mac could not save it.
                     guard text.isEmpty else { return text }
-                    let event = try JSONDecoder().decode(Event.self, from: Data(line.dropFirst(5).utf8))
+                    let data = Data(line.dropFirst(5).utf8)
+                    let event = try JSONDecoder().decode(Event.self, from: data)
+                    if spoken, Self.isMarkRefused(data, reason: event.error ?? "") { throw LinkError.spokenRefused }
                     throw LinkError.failed(event.error ?? "no reason was given.")
                 case "done":
                     // A turn that was stopped from another device ends without text.
@@ -125,10 +154,18 @@ struct AssistantClient: Sendable {
         return reply.state
     }
 
-    /// Any JSON value. Only `true` counts, and another type does not make the receipt unreadable: its turn must be cancelled.
-    private struct Echo: Decodable {
-        let isTrue: Bool
-        init(from decoder: any Decoder) throws { isTrue = (try? decoder.singleValueContainer().decode(Bool.self)) == true }
+    /// The code counts. The text is for a chat server that sends no code: it hands on the console's 502 with its kind.
+    /// Any other 502 there is an ordinary failure of one turn.
+    private static func isMarkRefused(_ failure: Data, reason: String) -> Bool {
+        struct Coded: Decodable { let code: String }
+        if (try? JSONDecoder().decode(Coded.self, from: failure))?.code == markUnsupported { return true }
+        return reason.contains("HTTP 502") && reason.contains("protocol_mismatch")
+    }
+
+    /// Nil for a value of another type. It does not make the receipt unreadable, because its turn must be cancelled.
+    private struct Lenient<Value: Decodable>: Decodable {
+        let value: Value?
+        init(from decoder: any Decoder) throws { value = try? Value(from: decoder) }
     }
 
     private func url(_ parts: [String]) -> URL { parts.reduce(session.base) { $0.appending(path: $1) } }

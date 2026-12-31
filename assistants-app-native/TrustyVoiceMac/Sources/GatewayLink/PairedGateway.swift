@@ -103,12 +103,17 @@ import TrustyVoiceKit
     // MARK: Turns
 
     public func requireSpokenTurns() async throws {
-        let known: Bool
-        do { known = try await link.knowsSpokenTurns() } catch {
+        let mark: SpokenMark
+        do { mark = try await link.spokenMark() } catch {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
             throw SpokenTurnRefusal(error)
         }
-        guard known else { throw SpokenTurnRefusal.needsUpdate }
+        switch mark {
+        case .known: return
+        case .missing: throw SpokenTurnRefusal.needsUpdate
+        case .absent: throw SpokenTurnRefusal.noAnswer
+        case .unclear: throw SpokenTurnRefusal.unusableAnswer
+        }
     }
 
     public var cancelsRunningTurn: Bool { true }

@@ -104,8 +104,10 @@ public struct LinkProblem: LocalizedError, Equatable, Sendable {
 /// What: why no conversation can start, with one sentence for each case. Only a clear yes of Trusty Assistants is none of these.
 /// Test: `onlyAClearYesAllowsAConversation`, `aFailedCheckIsNamed`, `eachSpokenRefusalHasOneSentence`
 public enum SpokenTurnRefusal: LocalizedError, Equatable, Sendable, CaseIterable {
-    /// The answer was read, and the assistant does not name the mark. Also when it does not run.
+    /// The assistant answered and does not name the mark.
     case needsUpdate
+    /// Nothing was said about the mark: the assistant does not run or did not answer, or Trusty Assistants is older than the question.
+    case noAnswer
     case unusableAnswer
     case unreachable
     case notPaired
@@ -116,6 +118,7 @@ public enum SpokenTurnRefusal: LocalizedError, Equatable, Sendable, CaseIterable
     public var errorDescription: String? {
         switch self {
         case .needsUpdate: "Trusty Assistants must be updated first, because your assistant does not report that it can tell spoken turns from typed ones."
+        case .noAnswer: "Trusty Assistants did not say whether your assistant can tell spoken turns from typed ones, so check that the assistant is running and that Trusty Assistants is up to date."
         case .unusableAnswer: "Trusty Assistants did not say clearly whether it can tell spoken turns from typed ones, so no conversation can start now."
         case .unreachable: "The gateway of Trusty Assistants cannot be reached, so check the network and Tailscale."
         case .notPaired: "Trusty Voice is not paired with Trusty Assistants, so pair it before you start a conversation."

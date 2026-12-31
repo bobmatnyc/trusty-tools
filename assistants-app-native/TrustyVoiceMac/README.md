@@ -147,7 +147,7 @@ protocol `ConversationLink`; `PairedGateway` is the real one.
   with a password. The Keychain item is `io.trusty.voice.mac.mobile-pairing`; Trusty Assistants and the iPhone app have others.
 - A turn is posted once at most. If the connection fails during the post, the app says "Not confirmed" and never sends it again.
 - Every turn is marked as spoken, so the assistant takes no approval from it (#14811). `requireSpokenTurns` asks before a start
-  whether the assistant knows the mark; anything but a clear yes starts nothing. A turn whose receipt does not repeat the mark is
+  whether the assistant knows the mark; anything but a clear yes starts nothing. A turn whose receipt does not repeat the mark or the chat is
   cancelled and gets no stream. A short "yes" is still not sent at all.
 - `MarinConversations` asks the gateway before a conversation with Marin starts, and ends it there. Above the daily limit the
   gateway refuses a new one; a running one finishes. The amounts and the reset time are the gateway's own (#14837).

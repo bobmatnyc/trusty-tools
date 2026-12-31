@@ -327,12 +327,12 @@ final class AssistantLink {
     /// Why: #14811: no conversation may start with an assistant that does not know the mark of a spoken turn.
     /// What: asks the Mac anew, for the assistant that gets the next turn. The session ends as in `speak`.
     /// Test: `onlyAClearYesAllowsAConversation`, `aFailedCheckIsNamed` of Trusty Voice for the Mac
-    func knowsSpokenTurns() async throws -> Bool {
+    func spokenMark() async throws -> SpokenMark {
         guard let session else { throw notConnected }
         do {
-            let known = try await AssistantClient(session: session, surface: surface).knowsSpokenTurns(chat?.assistant)
+            let mark = try await AssistantClient(session: session, surface: surface).spokenMark(of: chat?.assistant)
             guard self.session === session else { throw CancellationError() }
-            return known
+            return mark
         } catch {
             guard self.session === session else { throw CancellationError() }
             guard (error as? AssistantClient.Refusal)?.status == 401 || error is SignInExpiry else { throw error }
@@ -400,9 +400,6 @@ final class AssistantLink {
             throw error
         } catch let receipt as AssistantClient.Unmarked {
             throw LinkError.spokenUnmarked(cancelled: await stop(receipt.turn, in: chat, client) == .stopped)
-        } catch let refusal as AssistantClient.Refusal where spoken && refusal.status == 502 {
-            // Without a stream the assistant never starts, whoever sent the 502.
-            throw LinkError.spokenRefused
         } catch let refusal as AssistantClient.Refusal where Self.isCertain(refusal.status) {
             if refusal.status == 404, self.chat == chat { self.chat = nil }
             throw notSent(refusal, session)
@@ -412,10 +409,10 @@ final class AssistantLink {
         } catch { throw LinkError.notConfirmed }
         do {
             try Task.checkCancellation()
-            return try await client.answer(to: id, in: chat, growing: growing)
+            return try await client.answer(to: id, in: chat, spoken: spoken, growing: growing)
         } catch {
             if Task.isCancelled { throw await stop(id, in: chat, client) }
-            if let error = error as? LinkError { throw spoken && Self.isOldAssistant(error) ? LinkError.spokenRefused : error }
+            if let error = error as? LinkError { throw error }
             if (error as? AssistantClient.Refusal)?.status == 401 || error is SignInExpiry { end(session) }
             throw LinkError.noAnswer
         }
@@ -440,13 +437,6 @@ final class AssistantLink {
     /// Statuses that the gateway or the chat server gives before it takes a turn. 409 is not one of them: it means
     /// that the same signed request came before. Nor is a 5xx: the gateway may have lost the chat server's answer.
     private static func isCertain(_ status: Int) -> Bool { [400, 401, 403, 404, 413, 429].contains(status) }
-
-    /// #14811: an assistant that is older than the mark refuses when the stream asks it. The chat server hands on the
-    /// console's 502 as text, with its kind. Any other 502 there is an ordinary failure of one turn.
-    private static func isOldAssistant(_ error: LinkError) -> Bool {
-        guard case .failed(let reason) = error else { return false }
-        return reason.contains("HTTP 502") && reason.contains("protocol_mismatch")
-    }
 
     private func notSent(_ error: any Error, _ session: NativeSession) -> LinkError {
         guard self.session === session else { return notConnected }
