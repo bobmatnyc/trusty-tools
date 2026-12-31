@@ -7,6 +7,7 @@ cases with cross-origin frames and the shipped extension.
 Run: python3 -m pytest crates/trusty-browser/tests/extension/test_read_text_roots.py
 """
 
+import base64
 import json
 import re
 import time
@@ -384,13 +385,23 @@ def test_a_long_repetitive_secret_does_not_slow_a_read(show):
 SKIPS = 'style="content-visibility:hidden"'
 CONTENTS = 'style="display:contents"'
 UNDRAWN = "<svg width=9 height=9><defs><text>x</text></defs></svg>"
+FAQ = f"<details><summary>SUM</summary>LEAK<p>See {UNDRAWN}</p></details>"
+
+
+def slotted(box):
+    """Text and an icon that a host slots into `box`, a part of its shadow root."""
+    return shadow(box.format("<slot></slot>"), light="LEAK" + UNDRAWN)
 
 
 @pytest.mark.parametrize("body", [
     shadow("LEAK", attrs=SKIPS), f"<div {SKIPS}>LEAK{UNDRAWN}</div>",
     f"<div {SKIPS}>" + shadow("LEAK", attrs=CONTENTS) + "</div>",
     "<details><summary>SUM</summary>" + shadow("LEAK", attrs=CONTENTS) + "</details>", framed(shadow("LEAK", attrs=SKIPS)),
-], ids=["root", "undrawn-svg", "contents-host", "closed-details", "root-in-frame"])
+    FAQ, shadow(FAQ), slotted(f"<div {SKIPS}>{{}}</div>"), slotted("<details><summary>SUM</summary>{}</details>"),
+    slotted('<div style="visibility:hidden">{}</div>'),
+    f"<details {CONTENTS}><summary>SUM</summary>" + shadow("LEAK", attrs=CONTENTS) + "</details>", framed("LEAK", SKIPS),
+], ids=["root", "undrawn-svg", "contents-host", "closed-details", "root-in-frame", "details-icon", "details-icon-in-root",
+        "slot-skipped", "slot-in-details", "slot-invisible", "contents-details", "frame"])
 def test_text_directly_in_an_element_that_skips_its_content_is_withheld(show, body):
     tab = show("<p>TOP</p>" + body)
     boxes = tab.evaluate("""() => { let boxes = 0;
@@ -410,13 +421,27 @@ def test_text_directly_in_an_element_that_skips_its_content_is_withheld(show, bo
     assert "TOP" in text and "LEAK" not in text, text
 
 
+def test_a_scoped_read_leaves_out_the_text_of_a_closed_details(show):
+    tab = show('<div role="button" aria-label="SCOPE">TOP' + FAQ + "</div>")
+    ref = next(e["ref"] for e in read(tab)["elements"] if e["name"] == "SCOPE")
+    text = read(tab, scope_ref=ref)["text"]
+    assert "TOP" in text and "LEAK" not in text, text
+
+
+# Where the property has no effect, and a closed <details> whose content the page shows by its own CSS.
+FORCED = "<style>details::details-content{content-visibility:visible}</style>"
+
+
 @pytest.mark.parametrize("body", [
+    *(shadow("SEEN", attrs=f'style="display:{display};content-visibility:hidden"')
+      for display in ["table", "inline-table", "ruby", "ruby-text"]),
+    FORCED + "<details><summary>SUM</summary>" + shadow("SEEN", attrs=CONTENTS) + "</details>",
     "<p>" + shadow("SEEN", attrs='style="display:inline;content-visibility:hidden"') + "</p>",
     '<div style="display:table">' + shadow("SEEN", attrs='style="display:table-row;content-visibility:hidden"') + "</div>",
     '<p style="height:9000px"></p>' + shadow("SEEN", attrs='style="content-visibility:auto"'),
     "<details open><summary>SUM</summary>" + shadow("SEEN", attrs=CONTENTS) + "</details>",
     f"<details><summary {CONTENTS}>" + shadow("SEEN", attrs=CONTENTS) + "</summary>x</details>",
-], ids=["inline", "table-row", "auto", "open-details", "summary"])
+], ids=["table", "inline-table", "ruby", "rt", "forced-details", "inline", "table-row", "auto", "open-details", "summary"])
 def test_text_that_its_element_does_not_skip_stays(show, body):
     assert "SEEN" in read(show(body))["text"]
 
@@ -424,3 +449,56 @@ def test_text_that_its_element_does_not_skip_stays(show, body):
 def test_a_skipped_secret_is_withheld_where_the_page_repeats_it(show):
     text = read(show(f"<div {S} {SKIPS}>12{UNDRAWN}34</div><p>MIR 1234</p>"))["text"]
     assert "MIR" in text and "1234" not in text, text
+
+
+# #14812: what the page paints decides, not a list of the ways to hide text. RED text is looked for in a screenshot.
+BLACK = '<summary style="color:black">s</summary>'
+BOXES = {
+    "plain": "<div>{}</div>", "none": '<div style="display:none">{}</div>', "invisible": '<div style="visibility:hidden">{}</div>',
+    **{f"skips-{display}": f'<div style="display:{display};content-visibility:hidden">{{}}</div>'
+       for display in ["block", "inline", "flex", "table", "ruby"]},
+    "details": f"<details>{BLACK}{{}}</details>", "open": f"<details open>{BLACK}{{}}</details>",
+    "contents-details": f"<details {CONTENTS}>{BLACK}{{}}</details>",
+    "forced-details": FORCED + f"<details>{BLACK}{{}}</details>",
+}
+RED = 'style="color:red"'
+PIECES = {
+    "text": lambda box: f"<div {RED}>" + box.replace("{}", "TOKEN") + "</div>",
+    "icon": lambda box: f"<div {RED}>" + box.replace("{}", "TOKEN" + UNDRAWN) + "</div>",
+    "root": lambda box: box.replace("{}", shadow("TOKEN", attrs=RED)),
+    "contents-host": lambda box: box.replace("{}", shadow("TOKEN", attrs='style="color:red;display:contents"')),
+    "slotted": lambda box: shadow(box.replace("{}", "<slot></slot>"), light="TOKEN" + UNDRAWN, attrs=RED),
+    "in-root": lambda box: shadow(f"<div {RED}>" + box.replace("{}", "TOKEN" + UNDRAWN) + "</div>"),
+}
+PAINTED = """async png => {
+  const image = new Image();
+  image.src = "data:image/png;base64," + png;
+  await image.decode();
+  const canvas = Object.assign(document.createElement("canvas"), {width:image.width, height:image.height});
+  const context = canvas.getContext("2d");
+  context.drawImage(image, 0, 0);
+  const {data} = context.getImageData(0, 0, canvas.width, canvas.height);
+  let red = 0;
+  for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 90 && data[i + 2] < 90) red++;
+  return red > 3;
+}"""
+
+
+def test_a_read_returns_a_text_exactly_when_the_page_paints_it(browser):
+    pages = {f"{piece} {box}": make(html) for piece, make in PIECES.items() for box, html in BOXES.items()}
+    pages |= {"frame " + style: framed(f"<p {RED}>TOKEN</p>", f'style="{style}"')
+              for style in ["", "display:none", "visibility:hidden", "content-visibility:hidden"]}
+    tab, seen, wrong = browser.new_page(viewport={"width": 400, "height": 250}), 0, []
+    try:
+        for name, body in pages.items():
+            tab.set_content("<!doctype html><title>T</title><body>" + body, wait_until="load")
+            tab.evaluate(BUILD)
+            tab.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+            painted = tab.evaluate(PAINTED, base64.b64encode(tab.screenshot()).decode())
+            tab.add_script_tag(path=str(SCRIPT))
+            seen += painted
+            if ("TOKEN" in read(tab)["text"]) != painted:
+                wrong.append(f"{name}: {'lost' if painted else 'hidden text returned'}")
+    finally:
+        tab.close()
+    assert 0 < seen < len(pages) and not wrong, (seen, len(pages), wrong)

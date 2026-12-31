@@ -429,9 +429,12 @@ globalThis.TrustyPageRead = (() => {
     // #14810: false when `el` is not rendered, where innerText answers the raw text of everything under it. An element
     // with display:contents has no box of its own, so its flat-tree parent answers; an unslotted one is never drawn.
     // `inside` asks for what stands directly in `el`: an element that skips its content is itself rendered (#14812).
-    function rendered(el, inside = false) {
-      let node = el, child = null;
+    function rendered(el, inside = false, child = null) {
+      let node = el;
+      const shut = () => child && node.localName === "details" && !node.open && child !== node.querySelector(":scope > summary") &&
+        node.ownerDocument.defaultView.getComputedStyle(node, "::details-content").contentVisibility !== "visible";
       while (node.ownerDocument?.defaultView && styleOf(node).display === "contents") {
+        if (shut()) return false;
         const parent = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host;
         if (!parent) return true;
         if (parent.shadowRoot && parent === node.parentElement && !node.assignedSlot) return false;
@@ -440,14 +443,13 @@ globalThis.TrustyPageRead = (() => {
       }
       if (node.checkVisibility?.() === false) return false;
       if (!inside && !child) return true;
-      const css = styleOf(node); // content-visibility has no effect on an inline box, a table row or a row group.
-      return !(css.contentVisibility === "hidden" && !/^(inline|table-(row|(row|header|footer)-group))$/.test(css.display)) &&
-        !(child && node.localName === "details" && !node.open && child !== node.querySelector(":scope > summary"));
+      const css = styleOf(node);
+      return !(css.contentVisibility === "hidden" && (/^i?frame$/.test(node.localName) || !/^(inline|ruby|ruby-text|(inline-)?table|table-(row|(row|header|footer)-group))$/.test(css.display))) && !shut();
     }
     // #14810: false when a same-origin frame that holds `el` is not shown; the document inside cannot tell.
     function onPage(el) {
       const above = node => node.ownerDocument?.defaultView?.frameElement;
-      for (let frame = above(el); frame; frame = above(frame)) if (!shown(frame) || !rendered(frame)) return false;
+      for (let frame = above(el); frame; frame = above(frame)) if (!shown(frame) || !rendered(frame, true)) return false;
       return true;
     }
     // #14810: true when a secret field holds `el`, through every shadow host and frame element above it:
@@ -469,14 +471,14 @@ globalThis.TrustyPageRead = (() => {
     // #14810: the text drawn under `parent`, read node by node, since a shadow root has no innerText. The caller
     // removes what repeats a secret of any root, from the whole text of this one.
     function drawnText(parent, whole = false) {
-      const css = styleOf(parent.host ?? parent), draws = whole || rendered(parent.host ?? parent, true);
+      const css = styleOf(parent.host ?? parent), draws = node => whole || rendered(node.assignedSlot ?? parent.host ?? parent, true, node);
       let out = "";
       const spaced = () => /\s/.test(out.at(-1) ?? "");
       for (const node of parent.childNodes) {
         if (node.nodeType === 3) {
           const range = node.ownerDocument.createRange();
           range.selectNodeContents(node);
-          if (!draws || css.visibility !== "visible" || !range.getClientRects().length) continue;
+          if ((node.assignedSlot ? styleOf(node.assignedSlot) : css).visibility !== "visible" || !range.getClientRects().length || !draws(node)) continue;
           const line = node.data.replace(/\s+/g, " ");
           out += /^(pre|break)/.test(css.whiteSpace) ? node.data : spaced() ? line.trimStart() : line;
           continue;
@@ -514,7 +516,7 @@ globalThis.TrustyPageRead = (() => {
       const seen = {
         entered(el, root) {
           if (!onPage(el)) return;
-          if (!root.host && !rendered(el)) { counts.hidden_frame++; return; } // Such as in a closed <details>.
+          if (!root.host && !rendered(el, true)) { counts.hidden_frame++; return; } // Such as in a closed <details>.
           if (text.length > max || guarded(el)) return;
           const path = hops(el), at = (path ? path + "/" : "") + (root.host ? "shadow" : "iframe");
           if (!root.host) add(at, root.body && rendered(root.body) ? withheld(shownText(root.body)) : "");
