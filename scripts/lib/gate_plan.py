@@ -39,6 +39,8 @@ HOST_ENV = {
     "CARGO_TARGET_DIR": "a path on the host",
     "TMPDIR": "a path on the host",
     "RUSTUP_TOOLCHAIN": "names the toolchain, which is compared by itself",
+    "GIT_HTTP_LOW_SPEED_LIMIT": "a git transfer timeout only (#14590)",
+    "GIT_HTTP_LOW_SPEED_TIME": "a git transfer timeout only (#14590)",
 }
 GIT_CONFIG = (("color.ui", "false"), ("color.diff", "false"), ("color.grep", "false"),
               ("status.showUntrackedFiles", "all"), ("core.fsmonitor", "false"), ("core.excludesFile", os.devnull),
