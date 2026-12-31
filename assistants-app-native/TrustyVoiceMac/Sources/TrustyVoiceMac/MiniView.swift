@@ -13,6 +13,7 @@ struct MiniView: View {
     let menu: NSMenu
     let held: HeldControls
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var isVisible = true
     @State private var anchor = MenuAnchor()
 
@@ -27,7 +28,7 @@ struct MiniView: View {
                         words.at(FaceLayout.words)
                         Trace(app: app, isRound: true, isVisible: isVisible).at(FaceLayout.trace)
                             .frame(width: FacePlace.diameter, height: FacePlace.diameter)
-                            .clipShape(Circle().inset(by: FacePlace.diameter / 2 - FaceLayout.traceRadius))
+                            .clipShape(Circle().inset(by: FacePlace.diameter / 2 - bandRadius))
                     }
                 }
                 .transition(.opacity)
@@ -52,6 +53,11 @@ struct MiniView: View {
     }
 
     private var isRecording: Bool { app.phase == .recording }
+
+    /// The wave keeps away from the red edge; the lines after it reach the ring. `Trace` shows the same band.
+    private var bandRadius: CGFloat {
+        FaceLayout.radius(of: isCalm ? app.calmBand : app.band, hasMoreContrast: contrast == .increased)
+    }
 
     private static let recordingSymbol = Color(red: FaceGlass.recordingSymbol.x, green: FaceGlass.recordingSymbol.y,
                                                blue: FaceGlass.recordingSymbol.z)

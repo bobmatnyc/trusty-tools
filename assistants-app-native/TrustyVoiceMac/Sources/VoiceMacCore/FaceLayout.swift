@@ -12,6 +12,23 @@ public enum FaceLayout {
     public static let traceRadius: CGFloat = 138
     /// The red edge, from the edge of the face inwards.
     public static let recordingEdge: CGFloat = 4
+    /// How wide the ring is, from the edge of the face inwards. `FaceFilm` draws it so.
+    public static func ring(isRecording: Bool, isReady: Bool, hasMoreContrast: Bool) -> CGFloat {
+        if isRecording { return recordingEdge }
+        if isReady { return readyEdge }
+        return hasMoreContrast ? 2 : 1
+    }
+
+    /// The inner edge of the ring after a recording. The turning lines end there, without a gap; the cue comes only after them.
+    public static func linesRadius(hasMoreContrast: Bool) -> CGFloat {
+        FacePlace.diameter / 2 - ring(isRecording: false, isReady: false, hasMoreContrast: hasMoreContrast)
+    }
+
+    /// The circle that cuts what the band shows.
+    public static func radius(of band: Band, hasMoreContrast: Bool) -> CGFloat {
+        if case .rolling = band { linesRadius(hasMoreContrast: hasMoreContrast) } else { traceRadius }
+    }
+
     /// A kept text has the place of the wave: the title in `words`, then the reason, the text and the buttons.
     public static let heldReason = CGRect(x: -88, y: -106, width: 176, height: 28)
     public static let heldText = CGRect(x: -115, y: -76, width: 230, height: 32)

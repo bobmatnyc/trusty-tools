@@ -57,8 +57,8 @@ struct PasteTubeTests {
 
     @Test(arguments: [StandingWave.Form.dome, .line]) func bothEndsOfEveryLineHaveTheSameHeight(form: StandingWave.Form) {
         let size = form == .dome ? FaceLayout.trace.size : FullLayout.wave(width: 760).size
-        // In Mini over the edges of the band, up to the circle; in Full to the edges of the window.
-        let side: CGFloat = form == .dome ? -4 : 0
+        // In Mini over the edges of the band, up to the ring; in Full to the edges of the window.
+        let side: CGFloat = form == .dome ? -9 : 0
         for time in times {
             for line in PasteLines.lines(at: time) {
                 let ends = PasteLines.ends(of: line, in: size, form)
@@ -73,12 +73,13 @@ struct PasteTubeTests {
         #expect(low.left.y > high.left.y, "up in the band is up on the screen")
     }
 
-    /// The half width of the inner circle, 138 points, at the lowest, the middle and the highest place: 24.3, 53 and 81.7 points above
-    /// the middle of the face.
-    @Test func bothEndsInMiniLieOnTheInnerCircle() {
-        let trace = FaceLayout.trace, radius = FaceLayout.traceRadius
+    /// The half width of the inside of the ring, 143 points from the middle, at the lowest, the middle and the highest place: 24.3, 53
+    /// and 81.7 points above the middle of the face.
+    @Test func bothEndsInMiniLieOnTheInnerEdgeOfTheRing() {
+        let trace = FaceLayout.trace, radius = FaceLayout.linesRadius(hasMoreContrast: false)
+        #expect(radius == 143)
         let places: [(line: PasteLines.Line, y: CGFloat, arc: CGFloat)] = [
-            (PasteLines.still[0], -24.3, 135.84), (PasteLines.still[3], -53, 127.42), (PasteLines.still[6], -81.7, 111.22)
+            (PasteLines.still[0], -24.3, 140.92), (PasteLines.still[3], -53, 132.81), (PasteLines.still[6], -81.7, 117.36)
         ]
         for (line, y, arc) in places {
             let ends = PasteLines.ends(of: line, in: trace.size, .dome)
@@ -87,7 +88,7 @@ struct PasteTubeTests {
             // From the middle of the face, as the circle leaves them.
             #expect(abs(max(trace.minX + ends.left.x, -cut) + arc) < 0.5 && abs(min(trace.minX + ends.right.x, cut) - arc) < 0.5)
         }
-        // The straight part of the widest stroke, the shadow, reaches the circle too, so no round end is seen.
+        // The straight part of the widest stroke, the shadow, reaches the ring too, so no round end is seen.
         for line in PasteLines.still + times.flatMap({ PasteLines.lines(at: $0) }) {
             let ends = PasteLines.ends(of: line, in: trace.size, .dome), half = 4 * CGFloat(line.width)
             for y in [ends.left.y - half, ends.left.y, ends.left.y + half].map({ trace.minY + $0 }) {
@@ -97,18 +98,37 @@ struct PasteTubeTests {
         }
     }
 
+    /// Writing, the paste, its last lines and Reduce Motion, against the ring as `FaceFilm` draws it: 1 point wide, 2 with Increase Contrast.
+    @Test(arguments: [(false, CGFloat(143)), (true, 142)]) func noLineEndsBeforeTheRingOrOverIt(hasMoreContrast: Bool, inside: CGFloat) {
+        let trace = FaceLayout.trace, roll = PasteRoll(began: .distantPast)
+        #expect(FacePlace.diameter / 2 - FaceLayout.ring(isRecording: false, isReady: false, hasMoreContrast: hasMoreContrast) == inside)
+        let cut = FaceLayout.radius(of: .rolling(roll), hasMoreContrast: hasMoreContrast)
+        let fading = times.filter { $0 <= PasteLines.tail }.map { PasteLines.lines(at: 1 + $0, endedAt: 1) }
+        for lines in times.map({ PasteLines.lines(at: $0) }) + fading + [PasteLines.still] {
+            for line in lines {
+                let ends = PasteLines.ends(of: line, in: trace.size, .dome), y = trace.minY + ends.left.y
+                let ring = (inside * inside - y * y).squareRoot(), arc = (cut * cut - y * y).squareRoot()
+                #expect(abs(max(trace.minX + ends.left.x, -arc) + ring) < 1e-9 && abs(min(trace.minX + ends.right.x, arc) - ring) < 1e-9)
+            }
+        }
+        // The wave stays away from the red edge as before.
+        for band in [Band.recording, .idle] { #expect(FaceLayout.radius(of: band, hasMoreContrast: hasMoreContrast) == 138) }
+    }
+
     /// The circle itself is in the app, which cannot be drawn here, so this reads its source. The four lines with their indents count,
     /// one after the other: the circle has to be on the band, and not on something else or in a comment.
-    @Test func miniCutsTheWaveAndTheLinesWithTheInnerCircle() throws {
+    @Test func miniCutsTheWaveAndTheLinesWithTheirCircle() throws {
         let package = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: package.appending(path: "Sources/TrustyVoiceMac/MiniView.swift"), encoding: .utf8)
         let band = """
                                 Trace(app: app, isRound: true, isVisible: isVisible).at(FaceLayout.trace)
                                     .frame(width: FacePlace.diameter, height: FacePlace.diameter)
-                                    .clipShape(Circle().inset(by: FacePlace.diameter / 2 - FaceLayout.traceRadius))
+                                    .clipShape(Circle().inset(by: FacePlace.diameter / 2 - bandRadius))
                             }
         """
         #expect(source.components(separatedBy: "\n" + band + "\n").count == 2)
+        let radius = "        FaceLayout.radius(of: isCalm ? app.calmBand : app.band, hasMoreContrast: contrast == .increased)"
+        #expect(source.components(separatedBy: "\n" + radius + "\n").count == 2)
     }
 
     @Test(arguments: [CGFloat(720), 760, 1224]) func inFullTheLinesEndAtTheEdgesOfTheWindow(width: CGFloat) {

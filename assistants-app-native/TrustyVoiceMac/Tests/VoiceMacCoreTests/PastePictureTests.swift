@@ -37,17 +37,27 @@ import Testing
         #expect(files == 44)
     }
 
-    /// The outermost coloured points of a low, a middle and a high line, turning and with Reduce Motion, against the inner circle.
-    @Test(arguments: [false, true]) func bothEndsInMiniMeetTheArc(isCalm: Bool) throws {
-        let roll = PasteRoll(began: Date(timeIntervalSinceReferenceDate: 0)), radius = FaceLayout.traceRadius
-        let shot: Shot = .init(name: "ends", band: .rolling(roll), word: "Writing", seconds: 1, isCalm: isCalm)
-        let image = try render(BandPicture(shot: shot, isRound: true, scheme: .dark), .dark)
+    enum Moment: CaseIterable { case writing, paste, lastLines, calm }
+
+    /// The outermost coloured points of the lowest, a middle and the highest line, left and right, against the inner edge of the ring.
+    @Test(arguments: Moment.allCases, [ColorScheme.dark, .light]) func bothEndsInMiniMeetTheRing(moment: Moment, scheme: ColorScheme) throws {
+        let began = Date(timeIntervalSinceReferenceDate: 0), radius: CGFloat = 143, isCalm = moment == .calm
+        let roll = PasteRoll(began: began, isPaste: moment == .paste || moment == .lastLines,
+                             ended: moment == .lastLines ? began.addingTimeInterval(1) : nil)
+        let seconds: Double = switch moment {
+        case .writing, .calm: 1
+        case .paste: 1.2
+        case .lastLines: 1.1
+        }
+        let shot: Shot = .init(name: "ends", band: .rolling(roll), word: "Writing", seconds: seconds, isCalm: isCalm)
+        let image = try render(BandPicture(shot: shot, isRound: true, scheme: scheme), scheme)
         let width = image.width, height = image.height, colors = try colors(of: image)
         // From the middle of the face to the middle of a pixel, in points.
         func place(_ pixel: Int, _ count: Int) -> CGFloat { (CGFloat(pixel) + 0.5 - CGFloat(count) / 2) / 2 }
 
-        let all: [PasteLines.Line] = isCalm ? PasteLines.still : roll.lines(at: roll.began.addingTimeInterval(1))
-        let lines: [PasteLines.Line] = all.filter { $0.opacity > 0.4 }.sorted { $0.height < $1.height }
+        let all: [PasteLines.Line] = isCalm ? PasteLines.still : roll.lines(at: began.addingTimeInterval(seconds))
+        let strongest = all.map(\.opacity).max() ?? 0
+        let lines: [PasteLines.Line] = all.filter { $0.opacity > 0.4 * strongest }.sorted { $0.height < $1.height }
         try #require(lines.count >= 7)
         for line in [lines[0], lines[lines.count / 2], lines[lines.count - 1]] {
             let y = FaceLayout.trace.minY + PasteLines.ends(of: line, in: FaceLayout.trace.size, .dome).left.y
@@ -64,7 +74,7 @@ import Testing
                     let half: Int = width / 2, start: Int = row * width + (isRight ? half : half - 1), step: Int = isRight ? 1 : -1
                     let points: [Int] = (0..<half).map { (index: Int) -> Int in colors[start + step * index] }
                     let inside = points[Int((arc - 12) * 2)]
-                    try #require(inside > 15, "the line is there, more colour than the grey rim has")
+                    try #require(inside > 15, "the line is there, more colour than the grey ring has")
                     let last = try #require(points.lastIndex(where: { $0 * 2 > inside }))
                     let end: CGFloat = CGFloat(last + 1) / 2
                     #expect(abs(end - arc) <= 0.5, "height \(line.height), offset \(offset), right \(isRight)")
@@ -78,7 +88,7 @@ import Testing
             let x: CGFloat = place(index % width, width), y: CGFloat = place(index / width, height)
             return hypot(x, y) > limit
         }
-        #expect(outside.isEmpty, "nothing beyond the arc")
+        #expect(outside.isEmpty, "nothing over the ring or outside the face")
     }
 
     /// How much colour each pixel has: 0 for black, grey and white.
@@ -159,7 +169,8 @@ import Testing
         private var mini: some View {
             let trace = FaceLayout.trace, words = FaceLayout.words
             return ZStack {
-                Circle().fill(.black.opacity(1 - FaceGlass.clearness))
+                // The real ring, because the lines have to end at it.
+                FaceFilm(isRecording: shot.band == .recording, isOpen: true, clearness: FaceGlass.clearness)
                 if let held = shot.held {
                     HeldFace(words: held, isReady: true, isPicture: true)
                 } else {
@@ -167,14 +178,12 @@ import Testing
                         .frame(width: trace.width, height: trace.height)
                         .offset(x: trace.midX, y: trace.midY)
                         .frame(width: FacePlace.diameter, height: FacePlace.diameter)
-                        .clipShape(Circle().inset(by: FacePlace.diameter / 2 - FaceLayout.traceRadius))
+                        .clipShape(Circle().inset(by: FacePlace.diameter / 2 - FaceLayout.radius(of: shot.band, hasMoreContrast: false)))
                         .environment(\.colorScheme, .dark)
                     Text(shot.word).font(.caption.weight(.semibold)).foregroundStyle(Color.white)
                         .shadow(color: .black.opacity(FaceGlass.shadow), radius: FaceGlass.shadowRadii.soft)
                         .offset(x: words.midX, y: words.midY)
                 }
-                Circle().strokeBorder(shot.band == .recording ? Color.red : Color.gray,
-                                      lineWidth: shot.band == .recording ? FaceLayout.recordingEdge : 1)
             }
             .frame(width: FacePlace.diameter, height: FacePlace.diameter)
             .padding(12)

@@ -462,7 +462,8 @@ whether the text went in, and what the rule for quiet speech says. There is none
 From the end of a recording until the text is pasted, level lines turn in the place of the wave as on a tube that lies on its side
 (`PasteBand`). The word is "Writing", and "Pasting" only from the moment macOS took Command-V. The tube has 18 lines and turns once in 2.4 seconds, up at the front. At most nine are drawn: bright and thicker in
 the middle, half as bright and thinner at both edges; the far side is not drawn. The lines have the same middle as the wave (`StandingWave.point`). In Full
-they are as high as the wave, 64 points; in Mini they have 70 percent of its 82 points, 57.4 (`PasteLines.miniHeight`). In Mini they are as wide as the circle that cuts them, so both ends meet its arc at every height. The whole tube is there in the first picture after the wave, and it turns on without a new start, however
+they are as high as the wave, 64 points; in Mini they have 70 percent of its 82 points, 57.4 (`PasteLines.miniHeight`). In Mini both ends of each line
+meet the inner edge of the ring at every height (`FaceLayout.linesRadius`); the wave keeps 5 points more away from it, because of the red edge. The whole tube is there in the first picture after the wave, and it turns on without a new start, however
 long the writing takes. Without a paste (a kept text, nothing heard, an error, a cancel) the lines go at once. The Insert button of a
 kept text shows them from Command-V on; a copy shows none. The question for a password field at the stop runs beside the main
 thread, so an app that hangs does not hold the lines. With Reduce Motion seven lines stand still, from edge to edge.

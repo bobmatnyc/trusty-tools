@@ -80,6 +80,7 @@ package struct FaceFilm: View {
 
     package var body: some View {
         let shape = FaceShape(openness: isOpen ? 1 : 0), hasMoreContrast = contrast == .increased
+        let ring = FaceLayout.ring(isRecording: isRecording, isReady: isReady, hasMoreContrast: hasMoreContrast)
         ZStack {
             if let film = FaceGlass.film(clearness, isSolid: isSolid, hasMoreContrast: hasMoreContrast) {
                 shape.fill(.black.opacity(film))
@@ -90,14 +91,8 @@ package struct FaceFilm: View {
                 shape.stroke(.black.opacity(FaceGlass.readyShade), lineWidth: 4 * scale * FaceLayout.readyEdge).clipShape(shape)
             }
             // Inside the shape, because the window ends at its edge.
-            shape.stroke(edge(hasMoreContrast), lineWidth: 2 * scale * edgeWidth(hasMoreContrast)).clipShape(shape)
+            shape.stroke(edge(hasMoreContrast), lineWidth: 2 * scale * ring).clipShape(shape)
         }
-    }
-
-    private func edgeWidth(_ hasMoreContrast: Bool) -> CGFloat {
-        if isRecording { return FaceLayout.recordingEdge }
-        if isReady { return FaceLayout.readyEdge }
-        return hasMoreContrast ? 2 : 1
     }
 
     private func edge(_ hasMoreContrast: Bool) -> AnyShapeStyle {
