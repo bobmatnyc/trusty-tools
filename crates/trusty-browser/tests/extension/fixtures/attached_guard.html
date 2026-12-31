@@ -70,7 +70,7 @@
     const TURNED = {rot3:"transform:rotate(3deg)", rot30:"transform:rotate(30deg)", rot180:"transform:rotate(180deg)",
       skew:"transform:skewX(-8deg)", mirror:"transform:scaleX(-1)", "rotate property":"rotate:30deg", "scale property":"scale:-1 1",
       "offset-path":"offset-path:path('M150 100 L250 140');offset-distance:0%", bordered:"", zoom:"zoom:.9;left:533px;top:133px",
-      larger:"transform:scale(1.2);transform-origin:0 0", moved:"translate:10px 5px"};
+      names:"transform:scaleX(-1)", larger:"transform:scale(1.2);transform-origin:0 0", moved:"translate:10px 5px"};
     function framed(kind) {
       for (const el of document.querySelectorAll("iframe, .turned")) el.remove();
       const make = (doc, tag, css, into) => {
@@ -108,7 +108,27 @@
         svg.innerHTML = '<g><animateTransform attributeName="transform" type="rotate" from="30 150 100" to="30 150 100" dur="1s" fill="freeze"/><foreignObject width="300" height="200"></foreignObject></g>';
         document.body.append(svg);
         frame = make(document, "iframe", "position:static;" + size, svg.querySelector("foreignObject"));
+      } else if (kind.endsWith(" shadow roots")) {
+        let into = box("");
+        for (let i = parseInt(kind); i > 0; i--) into = i > 1 ? make(document, "div", "", into.attachShadow({mode:"open"})) : into.attachShadow({mode:"open"});
+        frame = make(document, "iframe", size + TURNED.mirror, into);
+      } else if (kind.startsWith("field ")) {
+        // The frame is in a form in a mirrored box; a field of the form, in it or elsewhere, has the name of a DOM property.
+        const [, name, where] = kind.split(" "), form = make(document, "form", "", box(TURNED.mirror));
+        frame = make(document, "iframe", "position:static;" + size, form);
+        form.id = "names";
+        const field = make(document, "input", "display:none", where === "inside" ? form : document.body);
+        field.name = name;
+        field.className = "turned";
+        field.setAttribute("form", "names");
       } else frame = make(document, "iframe", place + size + TURNED[kind], document.body);
+      // Elements with the names of what the guard reads from documents and the window.
+      if (kind === "names") for (const name of ["host", "querySelectorAll", "elementFromPoint", "defaultView", "trustyOverlay", "__trustyPinGuard"]) {
+        const form = make(document, "form", "display:none", document.body);
+        form.name = form.id = name;
+        form.className = "turned";
+        for (const field of ["at", "end", "host"]) make(document, "input", "", form).name = field;
+      }
       const doc = frame.contentDocument, button = make(doc, "button", "position:absolute;inset:0;width:100%;height:100%", doc.body);
       button.id = "in";
       button.textContent = "In";
@@ -134,7 +154,7 @@
       const far = add(into === "embed" ? "embed" : "iframe", "left:20px;top:15px;width:110px;height:60px");
       for (let i = 0; i < 9; i++) for (let j = 0; j < 9; j++) {
         const x = Math.round(box.left + box.width * (i + .5) / 9), y = Math.round(box.top + box.height * (j + .5) / 9);
-        const hit = document.elementFromPoint(x, y);
+        const hit = Document.prototype.elementFromPoint.call(document, x, y); // The names of `framed`.
         if (hit === outer || hit?.className === "turned") points.push({x, y});
       }
       return new Promise(done => { far.onload = () => setTimeout(done, 500, points); far.src = src; });

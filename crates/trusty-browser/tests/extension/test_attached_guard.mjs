@@ -327,7 +327,10 @@ async function grid(p, {url, press}, kind, into) {
   assert.ok(told > 0, "the owner's click reaches the other site");
   told = 0;
   const replies = [];
-  for (const point of points) replies.push(await p.at(point));
+  for (const point of points) {
+    replies.push(await Promise.race([p.at(point), sleep(20000).then(() => ({error:"no answer in 20 s"}))]));
+    if (replies.at(-1).error?.startsWith("no answer")) break;
+  }
   await settled();
   return {pressed:told, replies};
 }
@@ -339,6 +342,36 @@ for (const [kind, into] of [["rot30", "page"], ["mirror", "page"], ["skew", "pag
     assert.deepEqual([pressed, others.length], [0, 0], `of ${replies.length} clicks, first other reply: ${JSON.stringify(others[0])}`);
   });
 }
+
+const refusals = ({pressed, replies}) => [pressed, replies.filter(got => got.error === REFUSED[0] && got.cause === REFUSED[1]).length,
+  replies.find(got => got.error !== REFUSED[0])?.error ?? replies.find(got => got.ok)?.result];
+for (const [title, kind] of [["a walk that does not end refuses the click", "32 shadow roots"],
+  ...["parentElement", "assignedSlot", "parentElement inside", "assignedSlot inside", "namespaceURI", "ownerDocument", "getRootNode", "localName"]
+    .map(name => ["a form field cannot hide a turned frame: " + name, "field " + name]),
+  ["names of forms in the document change nothing for the guard", "names"]]) {
+  chromium(title, async ({run, press, url}) => {
+    const got = await grid(await attached({run, url}), {url, press}, kind, "page");
+    assert.deepEqual(refusals(got), [0, got.replies.length, undefined]);
+  });
+}
+
+chromium("a click in a frame under 20 shadow roots is ok", async ({run, url}) => {
+  const p = await attached({run, url});
+  await p.page("framed", "20 shadow roots");
+  await sleep(300);
+  assert.equal((await p.at(IN_FRAMED)).ok, true);
+  assert.ok((await p.page("log")).includes("click in /"));
+});
+
+chromium("a click on a ref in a turned frame that holds a frame of another site is refused", async ({run, url}) => {
+  const p = await attached({run, url});
+  await p.page("nested", "mirror", "page", url.replace("127.0.0.1", "localhost") + "told");
+  const seen = await p.ask("page_read", {scope_ref:null, max_chars:50000, viewport_only:false, include_text:false, attributes:true});
+  told = 0;
+  const got = await p.ask("page_click", {ref:seen.result.elements.find(e => e.id === "in").ref, dialog:"dismiss"});
+  await settled();
+  assert.deepEqual([got.error, got.cause, told], [...REFUSED, 0], JSON.stringify(got));
+});
 
 chromium("a frame of another site in a closed shadow root gets no press", async ({run, press, url}) => {
   const {pressed, replies} = await grid(await attached({run, url}), {url, press}, "in a closed root", "page");

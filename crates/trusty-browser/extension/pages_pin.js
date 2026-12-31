@@ -24,7 +24,9 @@ globalThis.TrustyPin = (() => {
   // Test: tests/extension/test_attached_page.mjs `a route change just before the trusted press stops the click`;
   //   tests/extension/test_attached_guard.mjs.
   function pageGuard(url, point) {
-    const KEY = "__trustyPinGuard", last = globalThis[KEY];
+    // A page's element ids are names of the window too, so our own globals count only when they are set.
+    const ours = key => Object.hasOwn(globalThis, key) ? globalThis[key] : undefined;
+    const KEY = "__trustyPinGuard", last = ours(KEY);
     if (url === null) {
       last?.end();
       delete globalThis[KEY];
@@ -32,8 +34,13 @@ globalThis.TrustyPin = (() => {
     }
     last?.end();
     if (location.href !== url) return {error:"DocumentChanged"};
+    // Why: a form answers for a DOM property with its field of that name, so a page could hide what turns a frame.
+    // What: reads the property `key` of `node`, any element, as `type` defines it. Frames, slots, shadow roots, windows
+    //   and, in an extension's world, documents have no such names.
+    // Test: tests/extension/test_attached_guard.mjs `a form field cannot hide a turned frame: parentElement`.
+    const read = (type, key, node) => Reflect.get(type.prototype, key, node);
     const atPoint = (root, x, y) => {
-      const own = globalThis.trustyOverlay;
+      const own = ours("trustyOverlay");
       return typeof own?.at === "function" ? own.at(root, x, y) : root?.elementFromPoint?.(x, y);
     };
     // A point of the document around `frame` in the frame's own viewport; a scaled frame has larger or smaller pixels.
@@ -50,13 +57,17 @@ globalThis.TrustyPin = (() => {
     //   since its animations are in no computed style.
     // Test: tests/extension/test_attached_guard.mjs `a frame, ancestor: the click is ok on the attached address and
     //   stopped on another` and its siblings.
-    const rootOf = el => { try { return globalThis.chrome.dom.openOrClosedShadowRoot(el); } catch { return el?.shadowRoot ?? null; } };
-    const slotOf = el => el.assignedSlot
-      ?? [...rootOf(el.parentElement)?.querySelectorAll("slot") ?? []].find(slot => slot.assignedNodes().includes(el));
+    const rootOf = el => {
+      try { return globalThis.chrome.dom.openOrClosedShadowRoot(el); } catch { return el ? read(Element, "shadowRoot", el) : null; }
+    };
+    const parentOf = el => read(Node, "parentElement", el);
+    const slotOf = el => read(Element, "assignedSlot", el)
+      ?? [...rootOf(parentOf(el))?.querySelectorAll("slot") ?? []].find(slot => slot.assignedNodes?.().includes(el));
     const upright = frame => {
-      for (let el = frame; el; el = slotOf(el) ?? el.parentElement ?? el.getRootNode().host) {
-        if (el.namespaceURI !== "http://www.w3.org/1999/xhtml") return false;
-        const {transform, rotate, scale, offsetPath} = el.ownerDocument.defaultView.getComputedStyle(el);
+      let steps = 0;
+      for (let el = frame; el; el = slotOf(el) ?? parentOf(el) ?? Node.prototype.getRootNode.call(el).host) {
+        if (++steps > 4096 || read(Element, "namespaceURI", el) !== "http://www.w3.org/1999/xhtml") return false;
+        const {transform, rotate, scale, offsetPath} = getComputedStyle(el);
         if (rotate !== "none" || offsetPath !== "none") return false;
         if (scale !== "none" && !scale.split(" ").every(n => parseFloat(n) > 0)) return false;
         if (transform === "none") continue;
@@ -81,21 +92,34 @@ globalThis.TrustyPin = (() => {
       if (around.some(([x, y]) => atPoint(frame.getRootNode(), at.x + x, at.y + y) === frame)) turned.add(view);
       return turned.has(view) ? {unsure:true} : null;
     };
-    // Whether a frame of another site is anywhere under `tree`, in frames and shadow roots too. An `embed` or `fencedframe`
-    //   does not tell what it shows, so it counts as one.
-    const foreign = tree => [...tree.querySelectorAll("*")].some(el => {
-      if (["embed","fencedframe"].includes(el.localName)) return true;
-      if (el.contentWindow && (!el.contentDocument || foreign(el.contentDocument))) return true;
-      const root = rootOf(el);
-      return !!root && foreign(root);
-    });
+    // The interface of the frame element `el`, undefined for any other element.
+    const FRAMES = new Map([["iframe", HTMLIFrameElement], ["frame", HTMLFrameElement], ["object", HTMLObjectElement]]);
+    const frameType = el => read(Element, "namespaceURI", el) === "http://www.w3.org/1999/xhtml"
+      ? FRAMES.get(read(Element, "localName", el)) : undefined;
+    // Whether a frame of another site is anywhere under `doc`, in frames and shadow roots too. An `embed` or `fencedframe`
+    //   does not tell what it shows, so it counts as one. A list and no recursion, which a deep page could overflow.
+    const foreign = doc => {
+      const trees = [doc];
+      for (const tree of trees) for (const el of tree.querySelectorAll("*")) {
+        if (["embed","fencedframe"].includes(read(Element, "localName", el))) return true;
+        const type = frameType(el), root = rootOf(el);
+        if (type && read(type, "contentWindow", el)) {
+          const inner = read(type, "contentDocument", el);
+          if (!inner) return true;
+          trees.push(inner);
+        }
+        if (root) trees.push(root);
+      }
+      return false;
+    };
     let at = pointIn(window), hit = atPoint(document, at.x, at.y);
-    for (let depth = 0; hit && depth < 32; depth++) {
+    for (let depth = 0; hit; depth++) {
+      if (depth === 32) return {error:"FrameUnreachable"}; // Not at the end yet, so what is there is unknown.
       const inner = atPoint(rootOf(hit), at.x, at.y);
       if (inner && inner !== hit) { hit = inner; continue; }
-      if (!("contentWindow" in hit)) break;
-      let doc = null;
-      try { doc = hit.contentDocument; } catch { /* another site */ }
+      const type = frameType(hit);
+      if (!type) break;
+      const doc = read(type, "contentDocument", hit); // null for another site
       // In a turned frame the point cannot be placed, so a frame of another site anywhere in it refuses the click.
       if (!doc || (!upright(hit) && foreign(doc))) return {error:"FrameUnreachable"};
       at = inside(hit, at);
@@ -126,7 +150,7 @@ globalThis.TrustyPin = (() => {
     }};
     // With the marks in a shadow root of the page the event's target is an element around that root (indicator_content.js `met`).
     const onCancel = event => {
-      const host = globalThis.trustyOverlay?.host;
+      const host = ours("trustyOverlay")?.host;
       if (!host || event.currentTarget !== window) return false;
       const root = host.getRootNode();
       return event.target === host || (root !== document && root.elementFromPoint?.(event.clientX, event.clientY) === host);
