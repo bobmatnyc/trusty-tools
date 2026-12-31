@@ -64,18 +64,35 @@ globalThis.TrustyPageRead = (() => {
       // #14496: a secret select, or an element inside one, gives no text.
       const box = node.closest?.("select");
       if (box && secret(box)) return "";
+      return stripped(text, node);
+    };
+    // Why: a secret is withheld wherever its root repeats it, and a short one must not break up a longer one (#14812).
+    // What: `text` without each place that a secret field in `root` (an element or a root node) also holds. All places
+    //   are found in the whole text first, overlapping ones too, and then removed together.
+    // Test: tests/extension/test_read_text_roots.py `test_a_secret_repeated_in_its_root_is_withheld`,
+    //   `test_a_short_secret_does_not_break_up_a_longer_one`.
+    function stripped(text, root) {
       // #12246 review: an <input> value is never in innerText, so it is never a replacement part.
       secretList ??= [...walk(document)].filter(el => el.localName !== "input" && secret(el));
-      let out = text;
+      const parts = new Set();
       for (const el of secretList) {
-        if (el !== node && !node.contains(el)) continue;
+        if (el !== root && !root.contains(el)) continue;
         // #14496: a select's value is one short option and may equal unrelated text, so it is no part either.
         for (const part of [el.innerText, el.textContent, el.localName === "select" ? null : el.value]) {
-          if (typeof part === "string" && part.trim()) out = out.split(part).join("");
+          if (typeof part === "string" && part.trim()) parts.add(part).add(part.trim());
         }
       }
-      return out;
-    };
+      const gone = [];
+      for (const part of parts) {
+        for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) gone.push([at, at + part.length]);
+      }
+      let out = "", from = 0;
+      for (const [start, end] of gone.sort((x, y) => x[0] - y[0])) {
+        if (start > from) out += text.slice(from, start);
+        from = Math.max(from, end);
+      }
+      return out + text.slice(from);
+    }
     const selector = "a[href],button,input:not([type=hidden]),select,textarea,summary," +
       "[contenteditable]:not([contenteditable=false])," +
       ["button","link","checkbox","radio","tab","menuitem","option","switch","textbox","combobox","searchbox"]
@@ -371,8 +388,13 @@ globalThis.TrustyPageRead = (() => {
       }
       return false;
     }
-    // #14810: the text drawn directly under `parent`, a shadow root or an element without innerText (an SVG): such a
-    // node has no innerText, so its text nodes and elements are read one by one, each with its secrets removed first.
+    // #14812: SVG containers whose content is a definition, never drawn in place; innerText returns their text.
+    const UNDRAWN = ["defs","symbol","clipPath","mask","pattern","marker"];
+    const undrawn = UNDRAWN.map(name => name + " text").join(",");
+    // The text `node` draws: its innerText, or drawnText where innerText is missing (an SVG) or holds undrawn text.
+    const shownText = node => node.innerText === undefined || node.querySelector?.(undrawn) ? drawnText(node) : node.innerText;
+    // #14810: the text drawn under `parent`, read node by node, since a shadow root has no innerText. The caller
+    // removes the secrets, from the whole text of the root.
     function drawnText(parent) {
       const css = styleOf(parent.host ?? parent);
       let out = "";
@@ -386,10 +408,9 @@ globalThis.TrustyPageRead = (() => {
           out += /^(pre|break)/.test(css.whiteSpace) ? node.data : spaced() ? line.trimStart() : line;
           continue;
         }
-        if (node.nodeType !== 1 || ["style","script","template","noscript"].includes(node.localName)) continue;
+        if (node.nodeType !== 1 || ["style","script","template","noscript",...UNDRAWN].includes(node.localName)) continue;
         if (node.localName === "br") { out += "\n"; continue; }
-        if (!rendered(node) || secret(node)) continue;
-        const text = node.innerText === undefined ? drawnText(node) : redacted(node);
+        const text = rendered(node) ? shownText(node) : "";
         if (!text) continue;
         out += !styleOf(node).display.startsWith("inline") ? (out && !out.endsWith("\n") ? "\n" : "") + text + "\n" :
           spaced() ? text.trimStart() : text;
@@ -399,8 +420,8 @@ globalThis.TrustyPageRead = (() => {
     // Why: innerText holds neither a shadow root's own content nor a frame's document, so their text was missing from
     //   a read that looked complete (#14810).
     // What: the text of `scope` (else the body), then of each open shadow root and shown same-origin frame the walk
-    //   enters, in walk order, each after a "[within <path> #<n>]" line: `path` as an entry's `within`, `n` counting
-    //   these parts. Slotted text belongs to its host's document only. Undrawn text and secret fields are left out in
+    //   enters, in walk order, each after a "<mark> [within <path> #<n>]" line: `path` as an entry's `within`, `n`
+    //   counting these parts, `mark` the worker's random value, which the page cannot learn (#14812). Slotted text belongs to its host's document only. Undrawn text and secret fields are left out in
     //   every root. `omitted` counts what was not collected: `closed_shadow` roots (known only where chrome.dom is, so
     //   never in a bare page), `hidden_frame` and `unreadable_frame`, a shown frame or object not entered; pages.js
     //   replaces that last count when it read child frames too. A scoped read reads no cross-origin frame, so it
@@ -410,11 +431,12 @@ globalThis.TrustyPageRead = (() => {
     function pageText(scope, max) {
       const counts = {closed_shadow:0, hidden_frame:0, unreadable_frame:0};
       const main = scope ?? document.body;
-      let text = main && rendered(main) && onPage(main) && !(scope && guarded(scope)) ? redacted(main) : "", parts = 0;
-      const add = (el, path, own) => {
+      let text = main && rendered(main) && onPage(main) && !(scope && guarded(scope)) ?
+        stripped(shownText(main) ?? "", scope ? scope.getRootNode() : main) : "", parts = 0;
+      const add = (path, own) => {
         if (!own.trim()) return;
         text = text.trimEnd();
-        text += (text ? "\n\n" : "") + "[within " + path + " #" + ++parts + "]\n" + own.trim();
+        text += (text ? "\n\n" : "") + (options.mark ? options.mark + " " : "") + "[within " + path + " #" + ++parts + "]\n" + own.trim();
       };
       const seen = {
         entered(el, root) {
@@ -422,11 +444,11 @@ globalThis.TrustyPageRead = (() => {
           if (!root.host && !rendered(el)) { counts.hidden_frame++; return; } // Such as in a closed <details>.
           if (text.length > max || guarded(el)) return;
           const path = hops(el), at = (path ? path + "/" : "") + (root.host ? "shadow" : "iframe");
-          if (!root.host) add(el, at, root.body && rendered(root.body) ? redacted(root.body) : "");
-          else if (rendered(el) && styleOf(el).contentVisibility !== "hidden") add(el, at, drawnText(root));
+          if (!root.host) add(at, root.body && rendered(root.body) ? stripped(shownText(root.body), root) : "");
+          else if (rendered(el)) add(at, stripped(drawnText(root), root));
         },
         unentered(el) {
-          if (el.localName === "object") { if (el.contentDocument && shown(el)) counts.unreadable_frame++; return; }
+          if (el.localName === "object") { if (el.contentWindow && shown(el)) counts.unreadable_frame++; return; }
           if (el === globalThis.trustyOverlay?.host) return; // #12983: our own marks are not the page's.
           let root = null;
           try { root = globalThis.chrome?.dom?.openOrClosedShadowRoot?.(el); } catch { root = null; }
@@ -528,57 +550,65 @@ globalThis.TrustyPageRead = (() => {
   //   is cross-origin; only a root's read is reported, since a root's walk already covers its same-origin
   //   descendants. A root also lists `children`: the declared origins (from `src`) of the shown cross-origin
   //   http(s) frames its walk reaches, at most 50, for the denied list. Reads no page content.
-  //   #14810: `path` is this frame's place, the index of each window in its parent's down from the top, or null
-  //   below a frame in a shadow tree, which its parent's index leaves out. `hidden` lists the frames the walk found
-  //   not shown and `unread` the shown ones it could not enter, each as {key, origin}: `key` is the frame's path, else
-  //   its declared origin.
+  //   #14812: `place` says where this document sits: from the top down, each window's index in its parent, or "?" for
+  //   a frame in a shadow tree, which its parent's index leaves out. A root also lists the `frames` in it and in the
+  //   same-origin documents below it, closed shadow roots included: their `place`, `shown`, `boxed` (false under
+  //   display:none), and `unread` for a shown one the read's walk reaches but cannot enter. `objects` counts the
+  //   shown same-origin <object> documents, which no read enters. `drawn` is false when this document has no box.
   // Test: tests/extension/test_frames.mjs `a granted child frame is read with attribution`;
-  //   tests/extension/test_read_text_frames.py `test_a_hidden_permitted_frame_gives_no_text`.
+  //   tests/extension/test_read_text_frames.py `test_a_hidden_permitted_frame_gives_no_text`,
+  //   `test_only_shown_frames_in_shadow_trees_give_text`.
   function pageFrames() {
     let root = window === window.top;
     if (!root) {
       try { root = window.parent.location.origin !== location.origin; } catch { root = true; }
     }
-    const children = new Set(), hidden = [], unread = [];
-    const indexIn = (parent, view) => {
-      for (let i = 0; i < parent.length; i++) if (parent[i] === view) return i;
-      return -1;
+    const children = new Set(), frames = [];
+    let objects = 0;
+    const segment = (parent, view) => {
+      for (let i = 0; i < parent.length; i++) if (parent[i] === view) return String(i);
+      return "?";
     };
-    const placeOf = view => {
-      const path = [];
-      for (; view !== view.top; view = view.parent) {
-        const index = indexIn(view.parent, view);
-        if (index < 0) return null;
-        path.unshift(index);
-      }
-      return path.join("/");
-    };
-    const note = (list, el, origin) => list.push({key:(el.contentWindow && placeOf(el.contentWindow)) ?? origin, origin});
+    const under = (place, last) => place ? place + "/" + last : last;
+    const placeOf = view => view === view.top ? "" : under(placeOf(view.parent), segment(view.parent, view));
     const declared = el => {
       try {
-        const url = new URL(el.getAttribute("src") || "about:blank", el.ownerDocument.baseURI);
-        return url.protocol === "https:" || url.protocol === "http:" ? url.origin : "null";
-      } catch { return "null"; } // An unparsable src names no origin.
+        const url = new URL(el.getAttribute("src") || el.getAttribute("data") || "about:blank", el.ownerDocument.baseURI);
+        return url.protocol === "https:" || url.protocol === "http:" ? url.origin : null;
+      } catch { return null; } // An unparsable src names no origin.
     };
-    const shown = el => el.getClientRects().length > 0 &&
+    const visible = el => el.getClientRects().length > 0 &&
       el.ownerDocument.defaultView.getComputedStyle(el).visibility === "visible";
-    function scan(node) {
+    // `reached` is false where the read's walk does not go: a closed shadow root, a frame not shown, an <object>.
+    function scan(node, view, place, reached) {
       for (const el of node.querySelectorAll("*")) {
-        if (el.shadowRoot) scan(el.shadowRoot);
-        if (el.localName !== "iframe" && el.localName !== "frame") continue;
-        const origin = declared(el);
-        if (!shown(el)) { note(hidden, el, origin); continue; }
-        if (el.checkVisibility?.() === false) note(hidden, el, origin); // Such as in a closed <details>.
+        let closed = null;
+        if (!el.shadowRoot) try { closed = globalThis.chrome?.dom?.openOrClosedShadowRoot?.(el); } catch { closed = null; }
+        if (el.shadowRoot || closed) scan(el.shadowRoot ?? closed, view, place, reached && !closed);
+        const tag = el.localName, frame = tag === "iframe" || tag === "frame";
+        // An <embed> names no window, so only one in a shadow tree can be listed, under "?".
+        const inside = el.contentWindow;
+        if (!frame && !(tag === "object" && inside) && !(tag === "embed" && el.getRootNode() !== view.document)) continue;
+        const boxed = el.getClientRects().length > 0, shows = visible(el);
+        const at = under(place, inside ? segment(view, inside) : "?"), entry = {place:at, boxed,
+          shown:shows && el.checkVisibility?.() !== false, origin:declared(el)}; // Not in a closed <details>.
+        frames.push(entry);
         let inner = null;
         try { inner = el.contentDocument; } catch { inner = null; }
-        if (inner) { scan(inner); continue; }
-        note(unread, el, origin);
-        if (origin !== "null") children.add(origin);
+        if (inner) {
+          if (!frame && reached && entry.shown) objects++;
+          scan(inner, inner.defaultView, at, reached && frame && shows);
+          continue;
+        }
+        if (!reached || !shows || tag === "embed") continue;
+        entry.unread = true;
+        if (frame && entry.origin) children.add(entry.origin);
       }
     }
-    if (root) scan(document);
+    const place = placeOf(window);
+    if (root) scan(document, window, place, true);
     return {origin:location.origin, url:location.href.slice(0, 2048), root, children:[...children].slice(0, 50),
-      path:placeOf(window), hidden, unread};
+      place, frames, objects, drawn:document.documentElement?.checkVisibility?.() !== false};
   }
   // In-page entry point for tests and the live check; the worker injects pageInspect itself.
   const pageRead = (reserve, options = {}) => pageInspect("read", reserve, options);

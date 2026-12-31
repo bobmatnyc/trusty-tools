@@ -209,3 +209,53 @@ def test_a_large_page_with_many_shadow_roots_reads_quickly(show):
     print(f"plain {middle - started:.2f} s, with text {ended - middle:.2f} s")
     assert plain["text"] == "" and "[within shadow #5000]" not in result["text"] and result["truncated"] is True
     assert ended - middle < 5
+
+
+# #14812: the review's pages. S marks a secret field.
+S = 'contenteditable="true" autocomplete="one-time-code"'
+AREA = '<textarea autocomplete="one-time-code">hunter2x</textarea>'
+
+
+@pytest.mark.parametrize("content", [
+    AREA + "<p>MIR hunter2x</p>", f"<div {S}>hunter2x</div>MIR hunter2x", f"<b {S}> hunter2x</b><p>MIR hunter2x</p>",
+    f"<div>{AREA}<p>MIR hunter2x</p></div>", f"MIR hunter2x<svg><text y=9>hunter2x</text></svg>{AREA}",
+])
+@pytest.mark.parametrize("wrap", [shadow, framed, str], ids=["shadow", "frame", "light"])
+def test_a_secret_repeated_in_its_root_is_withheld(show, wrap, content):
+    text = read(show(wrap(content)))["text"]
+    assert "MIR" in text and "hunter" not in text, text
+
+
+@pytest.mark.parametrize("wrap", [shadow, framed, str], ids=["shadow", "frame", "light"])
+def test_a_short_secret_does_not_break_up_a_longer_one(show, wrap):
+    for fields in ["1", "123456"], ["01", "0", "123456"]:
+        tab = show(wrap("<section>" + "".join(f"<div {S}>{f}</div>" for f in fields) + "<p>PLAIN 123456</p></section>"))
+        text = read(tab)["text"]
+        assert "PLAIN" in text and not re.search("[0-9]", text.replace("#1]", "")), text
+
+
+def test_a_scope_inside_a_secret_host_gives_no_text(show):
+    tab = show(shadow("<button>CODE</button>", attrs='autocomplete="one-time-code"'))
+    ref = next(e["ref"] for e in read(tab)["elements"] if e["name"] == "CODE")
+    assert read(tab, scope_ref=ref)["text"] == ""
+
+
+def test_a_scoped_read_withholds_a_secret_of_its_root(show):
+    tab = show(shadow(AREA + "<div role=button>MIR hunter2x</div>"))
+    ref = next(e["ref"] for e in read(tab)["elements"] if e["name"].startswith("MIR"))
+    assert read(tab, scope_ref=ref)["text"].strip() == "MIR"
+
+
+@pytest.mark.parametrize("wrap", [shadow, framed, str], ids=["shadow", "frame", "light"])
+@pytest.mark.parametrize("around", ["{}", "<p>before {} after</p>"], ids=["direct", "nested"])
+def test_svg_definitions_give_no_text(show, wrap, around):
+    names = ["defs", "symbol", "clipPath", "mask", "pattern", "marker"]
+    svg = "<svg width=90 height=20>" + "".join(f"<{n}><text>HID</text></{n}>" for n in names) + "<text y=9>ok</text></svg>"
+    text = read(show(wrap(around.format(svg))))["text"]
+    assert "HID" not in text and text.count("ok") == 1, text
+
+
+def test_a_shown_object_is_counted(show):
+    tab = show('<object type="text/html" data="about:blank" width=200 height=80></object>'
+               '<object type="text/html" data="about:blank" style="display:none"></object>')
+    assert read(tab)["text_omitted"] == [{"kind": "unreadable_frame", "count": 1}]

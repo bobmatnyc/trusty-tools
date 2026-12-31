@@ -970,11 +970,12 @@ TrustyPages.commands = deps => {
   //   its own origin: an opaque origin, a missing permission or more than CHILD_FRAMES granted frames deny it.
   //   Declared cross-origin children Chrome did not inject into are denied when their origin is not granted.
   //   Answers null when the top frame did not answer, else {top, frames, denied, unread}; it reads no child content.
-  //   #14810: a frame is `hidden` when the page does not show it; `unread` counts the shown frames that are neither
+  //   #14812: with `text`, each frame has a `state` (TrustyFrameActs.textGaps), and one that its place does not settle
+  //   is "shown" when Chrome itself reports it on screen. #14810: `unread` counts the shown frames that are neither
   //   in `frames` nor denied, such as one that failed to load.
   // Test: tests/extension/test_frames.mjs `a granted child frame is read with attribution`,
   //   `a child frame without host permission is denied with no content`, `grants are not inherited by grandchildren`.
-  async function framesOf(tabId) {
+  async function framesOf(tabId, text = false) {
     let hits;
     try { hits = await chrome.scripting.executeScript({target:{tabId, allFrames:true}, func:pageFrames}); } catch { return null; }
     const top = Array.isArray(hits) ? hits.find(h => h?.frameId === 0) : null;
@@ -1001,10 +1002,34 @@ TrustyPages.commands = deps => {
       seen.add(origin);
       if (!await granted(origin)) deny(origin, "no_permission");
     }
-    const {hidden, unread} = TrustyFrameActs.textGaps(hits, [top, ...frames.map(f => roots.find(h => h.frameId === f.id))]);
-    for (const frame of frames) frame.hidden = hidden(frame.id);
-    return {top, frames, unread:unread.filter(f => !denied.has(f.origin)).length,
+    const gaps = TrustyFrameActs.textGaps(hits, [top, ...frames.map(f => roots.find(h => h.frameId === f.id))], denied);
+    for (const frame of text ? frames : []) frame.state = gaps.state(frame.id);
+    await settlePlaces(tabId, top.documentId, frames.filter(f => f.state === "unplaced"), gaps.rivals);
+    return {top, frames, unread:gaps.unread,
       denied:[...denied].map(([origin, reason]) => ({origin, reason}))};
+  }
+  // Why: a shown frame in a shadow tree must keep its text beside a hidden one that its place cannot tell apart (#14812).
+  // What: sets "shown" on each of `open` that Chrome reports on screen. Once as many of a place are found as the page
+  //   shows there, the others are "hidden", which ends the wait; else it ends after 400 ms and the rest stay
+  //   "unplaced". The agent's marks cover the page, so they are hidden meanwhile, as for a screenshot.
+  // Test: tests/extension/test_read_text_frames.py `test_only_shown_frames_in_shadow_trees_give_text`.
+  async function settlePlaces(tabId, document, open, rivals) {
+    if (!open.length) return;
+    const found = id => open.filter(f => f.state === "shown" && rivals(f.id)?.place === rivals(id)?.place).length;
+    const spent = f => f.state === "unplaced" && rivals(f.id) !== null && found(f.id) >= rivals(f.id).shown;
+    const look = async (frame, done) => {
+      try {
+        const [hit] = await chrome.scripting.executeScript({target:{tabId, documentIds:[frame.document]},
+          func:TrustyFrameActs.pageOnScreen});
+        if (hit?.documentId === frame.document && hit.result === true) frame.state = "shown";
+      } catch { /* The frame is gone, so nothing shows that it is on screen. */ }
+      if (open.every(f => f.state === "shown" || spent(f))) done();
+    };
+    await marks.conceal?.(tabId, document, true);
+    try {
+      await new Promise(done => Promise.all(open.map(frame => look(frame, done))).then(done));
+    } finally { await marks.conceal?.(tabId, document, false); }
+    for (const frame of open.filter(spent)) frame.state = "hidden";
   }
   const frameKey = (tab, id) => tab + ":" + id;
   // #11808: resolves a frame-scoped action ref to the child document a read recorded.
@@ -1014,6 +1039,11 @@ TrustyPages.commands = deps => {
   const inFrame = (id, entry) => id === 0 ? {...entry, frame:0} : {...entry, ref:id + ":" + entry.ref, frame:id,
     ...(entry.in ? {in:{...entry.in, ref:id + ":" + entry.in.ref}} : {})};
   const {tally} = TrustyFrameActs; // #14810
+  const withheld = frame => [{kind:frame?.state === "hidden" ? "hidden_frame" : "unplaced_frame", count:1}];
+  // #14812: the random start of every marker line of one read. It goes to the isolated worlds only, so page text
+  // cannot carry it, and the reply names it as `text_marker`.
+  const newMark = () => [...crypto.getRandomValues(new Uint8Array(5))].map(b => b.toString(16).padStart(2, "0")).join("");
+  const marked = options => options.include_text ? {text_marker:options.mark} : {};
   const size = value => new TextEncoder().encode(JSON.stringify(value)).length;
   // Cuts text first, then entries from the end (child frames come last), until `out` fits `budget`.
   function fit(out, list, budget) {
@@ -1050,9 +1080,10 @@ TrustyPages.commands = deps => {
     const out = {...base, [list]:base[list].map(e => inFrame(0, e))};
     const frames = [{id:0, origin:base.origin, url, document:base.document}], denied = [...plan.denied];
     const omitted = [base.text_omitted];
-    for (const {hidden, ...frame} of plan.frames) {
-      // #14810: the child cannot tell that the page hides its frame, so its text is not asked for.
-      const child = await childInspect(req.tab, frame, mode, hidden ? {...options, include_text:false} : options);
+    for (const {state, ...frame} of plan.frames) {
+      // #14810: a child cannot tell that the page hides its frame, so its text is asked for only when it is shown.
+      const mute = mode === "read" && options.include_text && state !== "shown";
+      const child = await childInspect(req.tab, frame, mode, mute ? {...options, include_text:false} : options);
       if (!Array.isArray(child?.[list])) {
         if (!denied.some(d => d.origin === frame.origin)) denied.push({origin:frame.origin, reason:"navigated"});
         continue;
@@ -1062,9 +1093,9 @@ TrustyPages.commands = deps => {
         top:base.document});
       out[list].push(...child[list].map(e => inFrame(frame.id, e)));
       // #11284: a child's text joins the result's text under a frame marker; it was read within its share.
-      if (mode === "read" && child.text) out.text += "\n\n[frame " + frame.id + "]\n" + child.text;
+      if (mode === "read" && child.text) out.text += "\n\n" + options.mark + " [frame " + frame.id + "]\n" + child.text;
       if (child.truncated) out.truncated = true;
-      omitted.push(hidden ? [{kind:"hidden_frame", count:1}] : child.text_omitted);
+      omitted.push(mute ? withheld({state}) : child.text_omitted);
     }
     // #14810: the plan knows which shown frames were read or denied; the in-page counts do not.
     delete out.text_omitted;
@@ -1084,10 +1115,11 @@ TrustyPages.commands = deps => {
     const top = await probe(req.tab, true);
     if (!top.access || !await granted(known.origin)) throw await needed(req.tab);
     const frame = {id:Number(id), document:known.document, origin:known.origin, url:known.url};
-    // #14810: the frame may be hidden since the read that gave the ref.
-    const hidden = options.include_text === true &&
-      (await framesOf(req.tab))?.frames.find(f => f.id === frame.id && f.document === frame.document)?.hidden === true;
-    const result = await childInspect(req.tab, frame, mode, {...options, [key]:local, ...(hidden ? {include_text:false} : {})});
+    // #14810: the frame may be hidden since the read that gave the ref. #14812: a lookup that fails withholds the text.
+    const now = options.include_text ?
+      (await framesOf(req.tab, true))?.frames.find(f => f.id === frame.id && f.document === frame.document) : null;
+    const mute = options.include_text === true && now?.state !== "shown";
+    const result = await childInspect(req.tab, frame, mode, {...options, [key]:local, ...(mute ? {include_text:false} : {})});
     const list = mode === "read" ? "elements" : "matches";
     if (!Array.isArray(result?.[list])) {
       frameDocs.delete(frameKey(req.tab, id));
@@ -1095,7 +1127,7 @@ TrustyPages.commands = deps => {
     }
     const head = {document:top.document, origin:top.origin};
     const out = mode === "read" ? {...head, url:top.url, title:top.title, text:result.text, elements:[],
-      truncated:result.truncated, ...tally([hidden ? [{kind:"hidden_frame", count:1}] : result.text_omitted])} : {...head, matches:[], truncated:result.truncated === true};
+      truncated:result.truncated, ...tally([mute ? withheld(now) : result.text_omitted]), ...marked(options)} : {...head, matches:[], truncated:result.truncated === true};
     out[list] = result[list].map(e => inFrame(frame.id, e));
     const frames = [{id:0, origin:top.origin, url:top.url, document:top.document},
       {id:frame.id, origin:known.origin, url:known.url, document:known.document}];
@@ -1810,10 +1842,11 @@ TrustyPages.commands = deps => {
       const unpainted = unhidden ? null : await painted(req);
       if (unpainted) throw refuse("NotPainted", {tab:req.tab, reason:unpainted});
       const options = {scope_ref:req.scope_ref, max_chars:req.max_chars, viewport_only:req.viewport_only,
-        include_text:req.include_text, ...(req.attributes ? {attributes:true} : {})}; // #12777
+        include_text:req.include_text, ...(req.include_text ? {mark:newMark()} : {}), // #14812
+        ...(req.attributes ? {attributes:true} : {})}; // #12777
       if (FRAME_REF.test(req.scope_ref ?? "")) return frameScoped(req, "read", "scope_ref", options);
       // #11301: an unscoped read also reads the granted cross-origin child frames, which share half the budget.
-      const plan = req.scope_ref === null ? await framesOf(req.tab) : null;
+      const plan = req.scope_ref === null ? await framesOf(req.tab, req.include_text) : null;
       const many = plan !== null && (plan.frames.length > 0 || plan.denied.length > 0);
       const budget = Math.min(READ_LIMIT, req.max_chars);
       const share = many ? Math.floor(budget / 2 / Math.max(1, plan.frames.length)) : 0;
@@ -1827,8 +1860,8 @@ TrustyPages.commands = deps => {
       if (!result || typeof hit.documentId !== "string" || typeof result.origin !== "string") throw await needed(req.tab);
       await deps.remember(req.tab, result.origin);
       const base = {document:hit.documentId, origin:result.origin, url:result.url, title:result.title,
-        text:result.text, elements:result.elements, truncated:result.truncated, ...tally([result.text_omitted])};
-      if (!many || hit.documentId !== plan.top.documentId) return base;
+        text:result.text, elements:result.elements, truncated:result.truncated, ...tally([result.text_omitted]), ...marked(options)};
+      if (!many || hit.documentId !== plan.top.documentId) return fit(base, "elements", budget);
       return withFrames(req, base, plan, "read", {...options, max_chars:Math.max(1, share)}, 500, budget);
     },
     // #11357: a read like page_read, of matches only.

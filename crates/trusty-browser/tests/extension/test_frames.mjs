@@ -47,7 +47,9 @@ function browser({frames, allowed = [TOP + "/*"], injected = null, cdp = {}}) {
   const answer = (f, func, args) => {
     if (func.name === "pageProbe") return [f.origin, "T", f.origin + "/"];
     if (func.name === "pageFrames") return {origin:f.origin, url:f.origin + "/", root:f.root ?? f.id !== 0,
-      children:f.children ?? []};
+      children:f.children ?? [], ...(f.place ?? {place:f.id === 0 ? "" : String(f.id), objects:0, drawn:true,
+        // #14812: the top lists each root child as a shown frame of its own.
+        frames:f.id === 0 ? frames.filter(c => c.id !== 0).map(c => ({place:String(c.id), boxed:true, shown:true})) : []})};
     // #12255: the child's witness reports `hit`; the top's reports where it saw the click (`landed`).
     if (func.name === "pageWitnessed") return f.id === 0 ? {ok:true, hit:false, landed:view.landed ?? null}
       : {ok:true, hit:view.hit, landed:null};

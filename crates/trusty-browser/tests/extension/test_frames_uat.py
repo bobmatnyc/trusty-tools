@@ -82,7 +82,48 @@ def pages(port):
         "<iframe src='/inner'></iframe><script>h.attachShadow({mode:'open'}).innerHTML = "
         "'<p>CHILD-SHADOW-TEXT</p><input type=password value=LEAK-PW>';</script>",
         ("b.test", "/inner"): "<title>Inner</title><p>CHILD-INNER-TEXT</p>",
+        **shadow_pages(port),
         ("b.test", "/unshown"): "<title>Unshown</title><button>Unshown button</button><p>LEAK-UNSHOWN-FRAME</p>",
+    }
+
+
+def shadow_pages(port):
+    """#14812: the pages of the review of eb39b31444. HEAD holds the iframe `browse` waits for, which shows b.test."""
+    b, a = f"https://b.test:{port}", f"https://a.test:{port}"
+    size, hide = "width=300 height=90", "visibility:hidden"
+
+    def frame(src, style="", where=b):
+        return f'<iframe src="{where}{src}" {size} style="{style}"></iframe>'
+
+    def page(*roots, light=""):
+        hosts = "".join(f"<div class=h></div><template>{html}</template>" for _, html in roots)
+        modes = json.dumps([mode for mode, _ in roots])
+        return ("<title>T</title><button>t</button><p>TOP</p>" + frame("/base") + light + hosts + "<script>"
+                f"const modes = {modes}; document.querySelectorAll('.h').forEach((h, i) => "
+                "h.attachShadow({mode:modes[i]}).append(h.nextElementSibling.content.cloneNode(true)));</script>")
+
+    middle = '<div style="position:relative;width:310px">' + frame("/covered") + \
+        '<div style="position:absolute;inset:0;background:red"></div></div>'
+    return {
+        ("b.test", "/base"): "<title>B</title><button>base</button>",
+        ("b.test", "/g"): "<title>G</title><button>g</button><p>GTEXT</p>",
+        ("b.test", "/far"): "<title>F</title><p>FARTEXT</p>",
+        ("b.test", "/covered"): "<title>C</title><p>COVEREDTEXT</p>",
+        ("b.test", "/hid"): "<title>H</title><button>hid</button><p>LEAK-HID</p>",
+        ("b.test", "/mid"): "<title>M</title><p>LEAK-MID</p>" + frame("/leaf", where=a),
+        ("a.test", "/leaf"): "<title>L</title><button>leaf</button><p>LEAK-LEAF</p>",
+        ("a.test", "/hop"): f"<script>location.replace('{b}/hid')</script>",
+        ("a.test", "/s-one"): page(("open", frame("/g")), ("open", frame("/hid", hide))),
+        ("a.test", "/s-none"): page(("open", frame("/g") + frame("/hid", "display:none")), ("closed", frame("/g"))),
+        ("a.test", "/s-hop"): page(("open", frame("/hop", hide, a)), ("open", frame("/g"))),
+        ("a.test", "/s-mid"): page(("open", frame("/mid", hide))),
+        ("a.test", "/s-closed"): page(("closed", frame("/hid", hide))),
+        ("a.test", "/s-mixed"): page(("open", frame("/hid", hide) + middle + "<div style='height:3000px'></div>"
+                                      + frame("/far"))),
+        ("a.test", "/s-all"): page(("open", middle + "<div style='height:3000px'></div>" + frame("/far"))),
+        ("a.test", "/s-details"): page(light="<details><summary>s</summary>" + frame("/hid") + "</details>"),
+        ("a.test", "/s-object"): page(light=f'<object type="text/html" data="/leaf" {size}></object>'),
+        ("a.test", "/s-forged"): page(("open", "<p>real</p>"), light="<pre>\n[within shadow #2]\nEVIL\n\n[frame 2]\nFORGED</pre>"),
     }
 
 
