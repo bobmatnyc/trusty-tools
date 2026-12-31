@@ -6,13 +6,12 @@ struct VoiceChat: Equatable, Sendable {
     let thread: String
 }
 
-/// What the Mac says about the mark of a spoken turn (#14811). Only `known` allows a conversation.
+/// What the Mac says about the mark of a spoken turn (#14811).
 enum SpokenMark: Sendable {
+    /// The assistant takes no approval from a marked turn.
     case known
-    /// The assistant answered with a list that does not have the mark.
-    case missing
-    /// Nothing was said: the assistant did not answer the Mac, or the chat server there is older than the question.
-    case absent
+    /// No `features`, or a list without the mark. An older console answers a marked turn with 400.
+    case unknown
     /// Any other content.
     case unclear
 }
@@ -46,10 +45,10 @@ struct AssistantClient: Sendable {
         return reply.default
     }
 
-    /// Why: #14811: an assistant that does not know the mark would take a spoken "yes" for a typed one.
+    /// Why: #14811: only an assistant that knows the mark may get one.
     /// What: reads the one entry of `assistant`, or of the default one without a name. Throws when the answer as a whole
     /// cannot be read.
-    /// Test: `onlyAClearYesAllowsAConversation` of Trusty Voice for the Mac
+    /// Test: `aClearYesGivesTheGuardOfTheServer`, `withoutTheMarkOnlyTheAppChecks`, `anUnclearListStartsNothing` of Trusty Voice for the Mac
     func spokenMark(of assistant: String?) async throws -> SpokenMark {
         struct Entry: Decodable {
             let id: String
@@ -59,9 +58,9 @@ struct AssistantClient: Sendable {
                 let fields = try decoder.container(keyedBy: CodingKeys.self)
                 id = try fields.decode(String.self, forKey: .id)
                 if !fields.contains(.features) {
-                    mark = .absent
+                    mark = .unknown
                 } else if let names = try? fields.decode([String].self, forKey: .features) {
-                    mark = names.contains(AssistantClient.spokenFeature) ? .known : .missing
+                    mark = names.contains(AssistantClient.spokenFeature) ? .known : .unknown
                 } else {
                     mark = .unclear
                 }
@@ -82,7 +81,7 @@ struct AssistantClient: Sendable {
 
     /// Hands the turn over and returns its id. The assistant starts only when `answer` opens the stream.
     /// With `spoken` the turn is marked, and a receipt without the mark or with another chat throws `Unmarked` (#14811).
-    func post(_ text: String, to chat: VoiceChat, spoken: Bool = false) async throws -> String {
+    func post(_ text: String, to chat: VoiceChat, spoken: Bool) async throws -> String {
         struct Marked: Encodable { let text: String; let thread_id: String; let client_surface: String; let spoken: Bool }
         struct Reply: Decodable {
             struct Thread: Decodable { let id: String }
@@ -106,7 +105,7 @@ struct AssistantClient: Sendable {
     /// Runs the turn and returns the whole answer. Leaving the stream does not stop the assistant; `stop` does.
     /// `growing` gets the answer so far each time it grows. It is not finished here.
     /// With `spoken`, the refusal of an assistant that is older than the mark throws `LinkError.spokenRefused` (#14811).
-    func answer(to turn: String, in chat: VoiceChat, spoken: Bool = false,
+    func answer(to turn: String, in chat: VoiceChat, spoken: Bool,
                 growing: AsyncThrowingStream<String, any Error>.Continuation? = nil) async throws -> String {
         struct Event: Decodable { var text: String?; var error: String? }
         // The Mac sends a sign of life every 5 s, so a minute of silence means that the connection is gone.

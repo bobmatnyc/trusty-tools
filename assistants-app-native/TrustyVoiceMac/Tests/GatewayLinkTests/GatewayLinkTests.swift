@@ -41,12 +41,22 @@ import TrustyVoiceKit
     }
 
     /// The whole of one turn: each state of the answer, and the failure.
-    func turn(_ text: String = "What time is it?") async -> (grown: [String], problem: LinkProblem?) {
+    func turn(_ text: String = "What time is it?", in conversation: (any AssistantTurn)? = nil) async -> (grown: [String], problem: LinkProblem?) {
+        let conversation: any AssistantTurn = conversation ?? GatewayConversation(gateway, guardedBy: .server)
         var grown: [String] = []
         do {
-            for try await answer in gateway.reply(to: text) { grown.append(answer) }
+            for try await answer in conversation.reply(to: text) { grown.append(answer) }
             return (grown, nil)
         } catch { return (grown, error as? LinkProblem) }
+    }
+
+    /// A new conversation, or why there is none.
+    func open() async -> (conversation: GatewayConversation?, refusal: SpokenTurnRefusal?) {
+        do { return (try await gateway.openConversation() as? GatewayConversation, nil) } catch {
+            if let refusal = error as? SpokenTurnRefusal { return (nil, refusal) }
+            Issue.record(error)
+            return (nil, nil)
+        }
     }
 
     /// The whole sound of one part, or its failure.
@@ -269,7 +279,7 @@ struct GatewayTurnTests {
         let answer = rig.mac[FakeMac.streamPath]
         rig.mac[FakeMac.streamPath] = .pieces("text/event-stream", [Data(chunk("It is").utf8)], ends: false)
         rig.mac[FakeMac.cancelPath] = .late(200, #"{"turn_id":"TURN","state":"interrupted"}"#)
-        #expect(rig.gateway.cancelsRunningTurn)
+        #expect(GatewayConversation(rig.gateway, guardedBy: .server).cancelsRunningTurn)
         let one = Task { await rig.turn("one") }
         try await until { rig.mac.count(FakeMac.streamPath) == 1 }
         one.cancel()
@@ -329,6 +339,49 @@ struct GatewayTurnTests {
     }
 }
 
+/// The server's `is_yes` (crates/trusty-assistants/src/ask/owner_turns.rs), written after it line by line.
+private func serverTakesAsYes(_ text: String, id: String) -> Bool {
+    func trimmed(_ text: Substring.UnicodeScalarView, start: Bool) -> Substring.UnicodeScalarView {
+        var text = text
+        while let last = text.last, last.properties.isWhitespace { text.removeLast() }
+        while start, let first = text.first, first.properties.isWhitespace { text.removeFirst() }
+        return text
+    }
+    var words = trimmed(text.unicodeScalars[...], start: true)
+    if let last = words.last, last == "." || last == "!" { words.removeLast() }
+    words = trimmed(words, start: false)
+    let lower = String(words).lowercased().unicodeScalars
+    guard lower.starts(with: "yes".unicodeScalars) else { return false }
+    let rest = lower.dropFirst(3)
+    guard let first = rest.first else { return true }
+    return first.properties.isWhitespace && trimmed(rest, start: true).elementsEqual(id.lowercased().unicodeScalars)
+}
+
+/// An id as the server makes it.
+private let actionID = "wa-0123456789"
+/// Every scalar that Unicode counts as white space, as Rust and Swift do.
+private let spaces = (UInt32(0)...0x3000).compactMap { Unicode.Scalar($0) }.filter { $0.properties.isWhitespace }.map { String($0) }
+/// The first five are the ones in the server's own test.
+private let serverForms = ["yes", " Yes. ", "YES!", "yes wa-0123456789", "Yes  WA-0123456789.", "yEs .", "\n yes\t!\n",
+                           "yes\u{A0}wa-0123456789 !", "\u{3000}YES\u{2009}\u{2009}Wa-0123456789"]
+/// The server's `reply_key` (crates/trusty-assistants/src/handoff/decline.rs), written after it line by line.
+private func serverDeclines(_ text: String) -> String? {
+    var words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if words.hasSuffix(".") || words.hasSuffix("!") { words.removeLast() }
+    let parts = words.split(whereSeparator: \.isWhitespace).map(String.init)
+    guard parts.count == 2, ["decline", "cancel", "no"].contains(parts[0].lowercased()) else { return nil }
+    return parts[1]
+}
+
+/// The two kinds that the server makes, the ones of its tests, and some that an assistant could choose.
+private let keys = ["pa-3f9c0a12be", "pa-0123456789", "7b1c2a60-9f4e-4d0a-8c55-0e6f1d2a3b4c", "k-1", "k-pending", "fix-login", "PR_42", "17", "task:login"]
+private let ordinaryNos = ["no", "No.", "no thanks", "No thanks!", "no, thanks", "No, thank you.", "cancel that", "Cancel it.", "cancel", "decline",
+                           "no problem", "no that's", "no that’s", "no thanks…", "no way?", "no no", "Decline politely.", "cancel the fix-login task", "no \u{FC}berhaupt"]
+
+/// Neither the server nor the app takes them as an approval.
+private let otherAnswers = ["yes, do it", "yes, send it", "yep", "ok", "okay.", "yeah", "y", "ok yes", "sure", "ja", "s\u{ED}", "da",
+                            "\u{434}\u{430}", "\u{306F}\u{3044}", "\u{FF59}\u{FF45}\u{FF53}", "\"yes\"", "yes?", "yes\u{3002}", "yes but change the subject", "yesterday"]
+
 /// The list of the assistants, with `fields` as the last ones of the default assistant.
 private func list(_ fields: String, others: String = "") -> String {
     #"{"default":"izzie","assistants":[{"id":"izzie","name":"Izzie"\#(fields)}\#(others)]}"#
@@ -336,17 +389,17 @@ private func list(_ fields: String, others: String = "") -> String {
 
 private let mark = #","features":["spoken_turn_v1"]"#
 
-private let unclearLists: [(String, SpokenTurnRefusal)] = [
-    (list(""), SpokenTurnRefusal.noAnswer), (list(#","features":[]"#), .needsUpdate), (list(#","features":null"#), .unusableAnswer),
-    (list(#","features":"spoken_turn_v1""#), .unusableAnswer), (list(#","features":{"spoken_turn_v1":true}"#), .unusableAnswer),
-    (list(#","features":true"#), .unusableAnswer), (list(#","features":["spoken_turn_v1",1]"#), .unusableAnswer),
-    (list(#","features":["spoken_turn_v2","spoken_turn","Spoken_Turn_V1"]"#), .needsUpdate),
-    (list(#","features":[["spoken_turn_v1"]]"#), .unusableAnswer),
-    (list("", others: #",{"id":"other"\#(mark)}"#), .noAnswer), (list(#","features":[]"#, others: #",{"id":"other"\#(mark)}"#), .needsUpdate),
-    (list(mark, others: #",{"id":"izzie","features":[]}"#), .unusableAnswer),
-    (#"{"default":"izzie","assistants":[],"features":["spoken_turn_v1"]}"#, .unusableAnswer),
-    (#"{"assistants":[{"id":"izzie"\#(mark)}]}"#, .unusableAnswer), (#"{"default":"izzie"}"#, .unusableAnswer),
-    ("", .unusableAnswer), ("<html>", .unusableAnswer)
+private let listsWithoutTheMark = [
+    list(""), list(#","features":[]"#), list(#","features":["spoken_turn_v2","spoken_turn","Spoken_Turn_V1"]"#),
+    list("", others: #",{"id":"other"\#(mark)}"#), list(#","features":[]"#, others: #",{"id":"other"\#(mark)}"#)
+]
+
+private let unclearLists = [
+    list(#","features":null"#), list(#","features":"spoken_turn_v1""#), list(#","features":{"spoken_turn_v1":true}"#),
+    list(#","features":true"#), list(#","features":["spoken_turn_v1",1]"#), list(#","features":[["spoken_turn_v1"]]"#),
+    list(mark, others: #",{"id":"izzie","features":[]}"#), list("", others: #",{"id":"izzie"}"#),
+    #"{"default":"izzie","assistants":[],"features":["spoken_turn_v1"]}"#, #"{"default":"izzie","assistants":[{"id":"other"}]}"#,
+    #"{"assistants":[{"id":"izzie"\#(mark)}]}"#, #"{"default":"izzie"}"#, "", "<html>"
 ]
 
 private let failedLists: [(FakeMac.Reply, SpokenTurnRefusal)] = [
@@ -366,47 +419,153 @@ private func failure(_ text: String, _ code: String) -> FakeMac.Reply {
 /// #14811: the mark of a spoken turn, from the question before the start to the receipt.
 @MainActor @Suite(.timeLimit(.minutes(1)))
 struct SpokenTurnTests {
-    private func refusal(_ rig: Rig) async -> SpokenTurnRefusal? {
-        do { try await rig.gateway.requireSpokenTurns() } catch {
-            if let refusal = error as? SpokenTurnRefusal { return refusal }
-            Issue.record(error)
-        }
-        return nil
+    /// The body of the last turn, and whether it is marked. Its length tells of any other field.
+    private func marked(_ rig: Rig, _ text: String) throws -> Bool {
+        let body = try #require(rig.mac.requests.last { $0.path == FakeMac.turnPath }).body
+        let start = #"{"client_surface":"macos","#, end = #""text":"\#(text)","thread_id":"\#(FakeMac.thread)"}"#
+        let fields = try JSONSerialization.jsonObject(with: body)
+        let sorted = String(decoding: try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys), as: UTF8.self)
+        #expect(body.count == sorted.utf8.count)
+        let isMarked = sorted == start + #""spoken":true,"# + end
+        #expect(isMarked || sorted == start + end, "\(sorted)")
+        return isMarked
     }
 
-    @Test func aKnownMarkAllowsAConversationAndIsAskedAnew() async throws {
+    @Test func aClearYesGivesTheGuardOfTheServer() async throws {
         let rig = try await Rig.ready()
         rig.mac["/api/assistants"] = .json(200, list(#","features":["other","spoken_turn_v1"]"#, others: #",{"id":"other","features":7}"#))
-        #expect(await refusal(rig) == nil)
-        #expect(await refusal(rig) == nil)
-        #expect(rig.mac.count("/api/assistants") == 2)
-        rig.mac["/api/assistants"] = .json(200, list(""))
-        #expect(await refusal(rig) == .noAnswer)
+        let conversation = try #require(await rig.open().conversation)
+        #expect(conversation.approvalGuard == .server)
+        #expect(rig.mac.count("/api/assistants") == 1)
         #expect(rig.mac.count("/api/assistants/izzie/threads") == 0, "the question starts nothing")
+        #expect(await rig.turn("one", in: conversation).grown == ["It is noon."])
+        #expect(try marked(rig, "one"))
+    }
+
+    /// The turn goes out as the iPhone app sends it, and its receipt needs no echo.
+    @Test(arguments: listsWithoutTheMark)
+    func withoutTheMarkOnlyTheAppChecks(body: String) async throws {
+        let rig = try await Rig.ready()
+        rig.mac["/api/assistants"] = .json(200, body)
+        rig.mac[FakeMac.turnPath] = receipt("")
+        let conversation = try #require(await rig.open().conversation)
+        #expect(conversation.approvalGuard == .appOnly)
+        let turn = await rig.turn("one", in: conversation)
+        #expect(turn.grown == ["It is noon."] && turn.problem == nil)
+        #expect(try !marked(rig, "one"))
+        #expect(rig.mac.count(FakeMac.cancelPath) == 0)
     }
 
     @Test(arguments: unclearLists)
-    func onlyAClearYesAllowsAConversation(body: String, expected: SpokenTurnRefusal) async throws {
+    func anUnclearListStartsNothing(body: String) async throws {
         let rig = try await Rig.ready()
         rig.mac["/api/assistants"] = .json(200, body)
-        #expect(await refusal(rig) == expected)
+        let start = await rig.open()
+        #expect(start.conversation == nil)
+        #expect(start.refusal == .unusableAnswer)
+    }
+
+    /// Neither a missing echo, nor a new sign-in, nor another answer of the Mac changes it. A new conversation is asked anew.
+    @Test func aConversationKeepsItsGuard() async throws {
+        let rig = try await Rig.ready()
+        rig.mac["/api/assistants"] = .json(200, list(mark))
+        let strict = try #require(await rig.open().conversation)
+        rig.mac["/api/assistants"] = .json(200, list(""))
+        rig.mac[FakeMac.turnPath] = receipt("")
+        for text in ["one", "two"] {
+            #expect(await rig.turn(text, in: strict).problem == LinkProblem(LinkError.spokenUnmarked(cancelled: true)))
+            #expect(try marked(rig, text))
+        }
+        rig.gateway.lock()
+        await rig.gateway.unlock()
+        #expect(await rig.turn("three", in: strict).problem == LinkProblem(LinkError.spokenUnmarked(cancelled: true)))
+        #expect(try marked(rig, "three"))
+        #expect(rig.mac.count(FakeMac.streamPath) == 0)
+
+        let weaker = try #require(await rig.open().conversation)
+        #expect(weaker.approvalGuard == .appOnly)
+        rig.mac["/api/assistants"] = .json(200, list(mark))
+        #expect(await rig.turn("four", in: weaker).problem == nil)
+        #expect(try !marked(rig, "four"))
+        #expect(await rig.open().conversation?.approvalGuard == .server)
+    }
+
+    /// #14811: the app sends nothing that the server takes as an approval: `is_yes` over the case, the spaces and the ends.
+    @Test func theAppHoldsEveryYesOfTheServer() {
+        for text in serverForms { #expect(serverTakesAsYes(text, id: actionID), "\(text)") }
+        for text in otherAnswers + ["yes please", "yes!!", "yes wa-9999999999"] { #expect(!serverTakesAsYes(text, id: actionID), "\(text)") }
+        #expect(spaces.count == 25)
+        var taken = 0
+        for word in ["yes", "Yes", "yEs", "yeS", "YEs", "YeS", "yES", "YES", "yes,", "yep", "ye\u{17F}", "yes\u{301}", "\u{200B}yes", "\u{FEFF}yes"] {
+            for space in spaces {
+                for rest in ["", space, space + actionID, space + space + actionID.uppercased()] {
+                    for end in ["", ".", "!", space + ".", "." + space, "!!", "?", ","] {
+                        let text = space + word + rest + end
+                        guard serverTakesAsYes(text, id: actionID) else { continue }
+                        taken += 1
+                        if !SpokenApproval.matches(text) { Issue.record("the app would send \(text.debugDescription)") }
+                    }
+                }
+            }
+        }
+        #expect(taken == 8 * 25 * 4 * 5)
+    }
+
+    @Test(arguments: [list(mark), list("")])
+    func aYesAndADeclineAreHeldWithBothGuards(body: String) async throws {
+        let rig = try await Rig.ready()
+        rig.mac["/api/assistants"] = .json(200, body)
+        let conversation = try #require(await rig.open().conversation)
+        let declines: [String] = keys.flatMap { ["no \($0)", "Cancel \($0).", " DECLINE  \($0) !"] }
+        for text in serverForms + ["yes please", "yes!!"] + declines {
+            let turn = await rig.turn(text, in: conversation)
+            #expect(turn.grown.isEmpty && turn.problem == LinkProblem(LinkError.approval), "\(text)")
+        }
+        #expect(rig.mac.count("/api/assistants") == 1, "nothing was sent for them, not even a question")
+        #expect(rig.mac.count(FakeMac.turnPath) == 0)
+        for text in otherAnswers { #expect(await rig.turn(text, in: conversation).problem == nil, "\(text)") }
+        #expect(rig.mac.count(FakeMac.turnPath) == otherAnswers.count)
+    }
+
+    @Test func theAppHoldsEveryDeclineOfTheServer() {
+        for verb in ["decline", "Decline", "CANCEL", "cancel", "no", "No"] {
+            for key in keys {
+                for (start, space, end) in [("", " ", ""), (" ", "  ", "."), ("\n", "\t", "!"), ("", "\u{A0}", " ."), ("", " ", "! ")] {
+                    let text = start + verb + space + key + end
+                    #expect(serverDeclines(text) == key, "\(text)")
+                    #expect(SpokenDecline.matches(text), "\(text)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [list(mark), list("")])
+    func anOrdinaryNoIsSent(body: String) async throws {
+        let rig = try await Rig.ready()
+        rig.mac["/api/assistants"] = .json(200, body)
+        let conversation = try #require(await rig.open().conversation)
+        for text in ordinaryNos {
+            if let key = serverDeclines(text) { #expect(!keys.contains(key), "\(text)") }
+            #expect(await rig.turn(text, in: conversation).problem == nil, "\(text)")
+        }
+        #expect(rig.mac.count(FakeMac.turnPath) == ordinaryNos.count)
     }
 
     @Test(arguments: failedLists)
     func aFailedCheckIsNamed(reply: FakeMac.Reply, expected: SpokenTurnRefusal) async throws {
         let rig = try await Rig.ready()
         rig.mac["/api/assistants"] = reply
-        #expect(await refusal(rig) == expected)
+        #expect(await rig.open().refusal == expected)
         #expect(rig.mac.count("/api/assistants") == 1)
         #expect(rig.gateway.state == (expected == .sessionEnded ? .locked : .ready))
     }
 
     @Test func withoutASessionNothingIsAsked() async throws {
         let new = Rig()
-        #expect(await refusal(new) == .notPaired)
+        #expect(await new.open().refusal == .notPaired)
         let rig = try await Rig.ready()
         rig.gateway.lock()
-        #expect(await refusal(rig) == .notConnected)
+        #expect(await rig.open().refusal == .notConnected)
         #expect(rig.mac.count("/api/assistants") == 0)
     }
 
@@ -415,9 +574,9 @@ struct SpokenTurnTests {
         let rig = try await Rig.ready()
         #expect(await rig.turn().problem == nil)
         rig.mac["/api/assistants"] = .json(200, #"{"default":"other","assistants":[{"id":"izzie"},{"id":"other"\#(mark)}]}"#)
-        #expect(await refusal(rig) == .noAnswer)
+        #expect(await rig.open().conversation?.approvalGuard == .appOnly)
         rig.mac["/api/assistants"] = .json(200, #"{"default":"other","assistants":[{"id":"izzie"\#(mark)},{"id":"other"}]}"#)
-        #expect(await refusal(rig) == nil)
+        #expect(await rig.open().conversation?.approvalGuard == .server)
     }
 
     @Test(arguments: ["", #","spoken":null"#, #","spoken":false"#, #","spoken":"true""#, #","spoken":1"#, #","spoken":[true]"#])
@@ -491,27 +650,35 @@ struct SpokenTurnTests {
     @Test func anotherDefaultAssistantAfterTheCheckIsStoppedByItsRefusal() async throws {
         let rig = try await Rig.ready()
         rig.mac["/api/assistants"] = .json(200, list(mark))
-        #expect(await refusal(rig) == nil)
+        let conversation = try #require(await rig.open().conversation)
         let other = "/api/assistants/other", turn = FakeMac.turn(9)
         rig.mac["/api/assistants"] = .json(200, #"{"default":"other","assistants":[{"id":"izzie"\#(mark)},{"id":"other","features":[]}]}"#)
         rig.mac[other + "/threads"] = .json(200, #"{"id":"\#(FakeMac.thread)","assistant":"other"}"#)
         rig.mac[other + "/chat/turn"] = .json(200, #"{"turn_id":"\#(turn)","thread":{"id":"\#(FakeMac.thread)"},"spoken":true}"#)
         rig.mac[other + "/chat/stream/*"] = failure(oldText, oldCode)
-        let end = await rig.turn()
+        let end = await rig.turn(in: conversation)
         #expect(end.grown.isEmpty)
         #expect(end.problem == LinkProblem(LinkError.spokenRefused))
         #expect(end.problem?.endsListening == true)
         #expect(rig.mac.count(other + "/chat/turn") == 1)
         #expect(rig.mac.count(FakeMac.turnPath) == 0)
-        #expect(await refusal(rig) == .needsUpdate, "the next check asks for the new one")
+        #expect(await rig.open().conversation?.approvalGuard == .appOnly, "the next conversation asks for the new one")
     }
 
     @Test func eachSpokenRefusalHasOneSentence() {
         let texts = SpokenTurnRefusal.allCases.map(\.localizedDescription)
         #expect(Set(texts).count == SpokenTurnRefusal.allCases.count)
         for text in texts { #expect(text.hasSuffix(".") && text.filter { $0 == "." }.count == 1, "\(text)") }
-        #expect(SpokenTurnRefusal.needsUpdate.localizedDescription.hasPrefix("Trusty Assistants must be updated first"))
-        #expect(SpokenTurnRefusal.noAnswer.localizedDescription.contains("check that the assistant is running"))
+    }
+
+    /// The page writes "Not sent." before the text.
+    @Test func noTextRepeatsNotSent() {
+        for error in [LinkError.locked, .unpaired, .expired, .connecting, .approval, .cancelledBeforeSending, .notSent("x")] {
+            let problem = LinkProblem(error)
+            #expect(problem.turn == .notSent && !problem.message.hasPrefix("Not sent"), "\(error)")
+        }
+        #expect(LinkProblem(LinkError.notSent("x")).message == "x")
+        #expect(LinkProblem(LinkError.approval).message.hasPrefix("Trusty Voice does not approve or decline actions. Do that in Trusty Assistants."))
     }
 }
 

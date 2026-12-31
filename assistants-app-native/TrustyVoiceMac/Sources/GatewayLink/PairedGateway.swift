@@ -4,6 +4,31 @@ import LocalAuthentication
 import Observation
 import TrustyVoiceKit
 
+/// What holds back a spoken "yes" or a decline (#14811). In both cases the app does not send one.
+enum ApprovalGuard: Sendable {
+    /// Each turn is marked as spoken, and a turn without the echo of the mark is cancelled.
+    case server
+    /// The turns go out as those of the iPhone app, without a mark.
+    case appOnly
+}
+
+/// Why: #14811: a conversation with the guard of the server must not lose it in the middle, whatever the Mac says later.
+/// What: the turns of one conversation. The guard is a constant, so only a new conversation can have another one.
+/// Test: `aConversationKeepsItsGuard`
+@MainActor final class GatewayConversation: AssistantTurn {
+    let approvalGuard: ApprovalGuard
+    private let gateway: PairedGateway
+
+    init(_ gateway: PairedGateway, guardedBy approvalGuard: ApprovalGuard) {
+        self.gateway = gateway
+        self.approvalGuard = approvalGuard
+    }
+
+    let cancelsRunningTurn = true
+    func reply(to text: String) -> AsyncThrowingStream<String, any Error> { gateway.reply(to: text, guardedBy: approvalGuard) }
+    func waitUntilIdle() async { await gateway.waitUntilIdle() }
+}
+
 /// Why: the conversation needs the assistant and Marin, and this app must hold no OpenAI key and no owner token.
 /// What: `ConversationLink` over the iPhone app's `AssistantLink`: a paired device of the phone gateway, over https,
 /// with a key in the Secure Enclave that needs Touch ID. Creating it reads the pairing only; it sends nothing and asks
@@ -102,32 +127,31 @@ import TrustyVoiceKit
 
     // MARK: Turns
 
-    public func requireSpokenTurns() async throws {
+    public func openConversation() async throws -> any AssistantTurn {
         let mark: SpokenMark
         do { mark = try await link.spokenMark() } catch {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
             throw SpokenTurnRefusal(error)
         }
         switch mark {
-        case .known: return
-        case .missing: throw SpokenTurnRefusal.needsUpdate
-        case .absent: throw SpokenTurnRefusal.noAnswer
+        case .known: return GatewayConversation(self, guardedBy: .server)
+        case .unknown: return GatewayConversation(self, guardedBy: .appOnly)
         case .unclear: throw SpokenTurnRefusal.unusableAnswer
         }
     }
 
-    public var cancelsRunningTurn: Bool { true }
-
-    /// `AssistantLink.ask` has the rules: one post at most, one turn at a time, a cancel also at the assistant.
-    /// #14811: this is the only call of `ask` in this app, and it marks every turn as spoken.
-    public func reply(to text: String) -> AsyncThrowingStream<String, any Error> {
+    /// `AssistantLink.ask` has the rules: one post at most, one turn at a time, a cancel also at the assistant, no short "yes".
+    /// A decline is held here, because the iPhone app sends it.
+    /// #14811: this is the only call of `ask` in this app.
+    func reply(to text: String, guardedBy approvalGuard: ApprovalGuard) -> AsyncThrowingStream<String, any Error> {
         let (stream, output) = AsyncThrowingStream.makeStream(of: String.self, throwing: (any Error).self)
         cancelProblem = nil
         let id = UUID()
         let work = Task {
             defer { turns[id] = nil }
             do {
-                _ = try await link.ask(text, spoken: true, growing: output)
+                guard !SpokenDecline.matches(text) else { throw LinkError.approval }
+                _ = try await link.ask(text, marked: approvalGuard == .server, growing: output)
                 output.finish()
             } catch {
                 let cause = error as? LinkError ?? .noAnswer
@@ -141,7 +165,7 @@ import TrustyVoiceKit
         return stream
     }
 
-    public func waitUntilIdle() async {
+    func waitUntilIdle() async {
         // Each turn takes itself out before it ends. One that starts meanwhile is waited for too.
         while let work = turns.values.first { await work.value }
     }

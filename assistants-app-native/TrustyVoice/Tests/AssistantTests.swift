@@ -35,7 +35,7 @@ import Testing
     }
 
     func failure(_ text: String = "What time is it?") async -> LinkError? {
-        do { _ = try await link.ask(text) } catch { return error as? LinkError }
+        do { _ = try await link.ask(text, marked: false) } catch { return error as? LinkError }
         return nil
     }
 }
@@ -112,7 +112,7 @@ struct AssistantLinkTests {
 
     @Test func theProofsAreSignedAsTheGatewayChecksThem() async throws {
         let rig = try await Rig.paired()
-        _ = try await rig.link.ask("What time is it?")
+        _ = try await rig.link.ask("What time is it?", marked: false)
         let publicKey = try #require(rig.keychain.mac?.publicKey)
         let keyBytes = try #require(Data(base64Encoded: publicKey))
         let key = try P256.Signing.PublicKey(x963Representation: keyBytes)
@@ -217,8 +217,8 @@ struct AssistantLinkTests {
 struct AssistantTurnTests {
     @Test func aTurnIsPostedOnceAsTextIntoOneNewChat() async throws {
         let rig = try await Rig.paired()
-        #expect(try await rig.link.ask("What time is it?") == "It is noon.")
-        #expect(try await rig.link.ask("And now?") == "It is noon.")
+        #expect(try await rig.link.ask("What time is it?", marked: false) == "It is noon.")
+        #expect(try await rig.link.ask("And now?", marked: false) == "It is noon.")
         #expect(rig.mac.count("/api/assistants/izzie/threads") == 1)
         let posts = rig.mac.requests.filter { $0.path == FakeMac.turnPath }
         #expect(posts.count == 2)
@@ -364,7 +364,7 @@ struct AssistantTurnTests {
 
     @Test func aCancelNamesTheTurnThatRuns() async throws {
         let rig = try await Rig.paired()
-        _ = try await rig.link.ask("one")
+        _ = try await rig.link.ask("one", marked: false)
         rig.mac[FakeMac.streamPath] = .silence
         let asking = Task { await rig.failure("two") }
         try await until { rig.mac.count(FakeMac.streamPath) == 2 }
@@ -452,11 +452,11 @@ struct AssistantTurnTests {
         rig.mac[FakeMac.streamPath] = answer
         await rig.link.unlock()
         #expect(rig.link.phase == .ready)
-        #expect(try await rig.link.ask("two") == "It is noon.")
+        #expect(try await rig.link.ask("two", marked: false) == "It is noon.")
         await leaving?.value
         #expect(await one.value == .stopped)
         #expect(rig.link.phase == .ready)
-        #expect(try await rig.link.ask("three") == "It is noon.")
+        #expect(try await rig.link.ask("three", marked: false) == "It is noon.")
     }
 
     /// The receipt of turn one arrives when another pairing is in use.
@@ -470,7 +470,7 @@ struct AssistantTurnTests {
         rig.mac[FakeMac.turnPath] = .json(200, receipt)
         await rig.pair()
         #expect(await one.value == .notConfirmed)
-        #expect(try await rig.link.ask("two") == "It is noon.")
+        #expect(try await rig.link.ask("two", marked: false) == "It is noon.")
         try await Task.sleep(for: .milliseconds(1_200))
         #expect(rig.link.phase == .ready)
         #expect(rig.link.issue == nil)

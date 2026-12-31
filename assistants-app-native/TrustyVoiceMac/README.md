@@ -202,9 +202,13 @@ protocol `ConversationLink`; `PairedGateway` is the real one.
 - The key is made in the Secure Enclave and works only with the fingerprints that this Mac has at that time. There is no way
   with a password. The Keychain item is `io.trusty.voice.mac.mobile-pairing`; Trusty Assistants and the iPhone app have others.
 - A turn is posted once at most. If the connection fails during the post, the app says "Not confirmed" and never sends it again.
-- Every turn is marked as spoken, so the assistant takes no approval from it (#14811). `requireSpokenTurns` asks before a start
-  whether the assistant knows the mark; anything but a clear yes starts nothing. A turn whose receipt does not repeat the mark or the chat is
-  cancelled and gets no stream. A short "yes" is still not sent at all.
+- Build 20 relies on the check in the app against a spoken "yes" until the server has its own (#14811). `SpokenApproval` holds back
+  each text that the server takes as an approval, before anything is sent. `SpokenDecline` does the same for "decline", "cancel" or
+  "no" with the key of a proposal; "no thanks" is sent. The page says to do that in Trusty Assistants. A key of letters only that an assistant
+  chose itself is not recognised; the server then declines, which runs nothing.
+- `openConversation` asks before each conversation whether the assistant can tell spoken turns from typed ones. If it can, each turn
+  is marked as spoken, and a turn whose receipt does not repeat the mark or the chat is cancelled and gets no stream. If it cannot, the turns go out without a mark,
+  as from the iPhone app. The way holds for the whole conversation. An unclear answer starts nothing.
 - `MarinConversations` asks the gateway before a conversation with Marin starts, and ends it there. Above the daily limit the
   gateway refuses a new one; a running one finishes. The amounts and the reset time are the gateway's own (#14837).
 - No key for OpenAI and no owner token is in this app. It writes nothing about the link, the session or the texts into a log.
