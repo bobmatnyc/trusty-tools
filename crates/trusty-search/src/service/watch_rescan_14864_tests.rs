@@ -154,3 +154,41 @@ async fn a_dropped_event_rescan_indexes_no_minified_file() {
         "#14864 dropped-event rescan: packed.js must not be indexed: {pass:?}"
     );
 }
+
+/// Why: a sops-encrypted `.js` compact enough to read as minified must still
+/// reach the sops purge (#8922), or its old plaintext chunks stay searchable.
+/// Red on 4d4e8a4096: the minified skip returned first, so `app.js` kept the
+/// chunks of its plaintext version.
+/// What: `app.js` is indexed as plaintext, then rewritten as one-line sops
+/// JSON and saved through the watcher.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_compact_sops_save_over_plaintext_leaves_no_plaintext_chunk() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
+    let (id, indexer, tracker) = fixture(&root);
+    let app = root.join("app.js");
+    std::fs::write(&app, NORMAL_JS).expect("write plaintext");
+    handle_modified(&app, &id, &root, &root, &indexer, &tracker).await;
+    let first = indexer.read().await.chunk_ids_for_file("app.js").await;
+    assert!(!first.is_empty(), "setup: the plaintext save must be indexed");
+
+    let data = crate::core::sops::enc(&"QUJD".repeat(150));
+    let mac = crate::core::sops::enc("bWFj");
+    let sops = format!(
+        "{{\"data\":\"{data}\",\"sops\":{{\"mac\":\"{mac}\",\"version\":\"3.8.1\"}}}}\n"
+    );
+    assert!(
+        crate::core::sops::is_sops_encrypted(&sops) && should_skip_content(&app, &sops),
+        "setup: the content must read as both sops and minified"
+    );
+    std::fs::write(&app, &sops).expect("write sops");
+    handle_modified(&app, &id, &root, &root, &indexer, &tracker).await;
+
+    let left = indexer.read().await.chunk_ids_for_file("app.js").await;
+    assert!(
+        left.is_empty(),
+        "#14864 sops: a compact sops save must leave no plaintext chunk: {left:?}"
+    );
+}

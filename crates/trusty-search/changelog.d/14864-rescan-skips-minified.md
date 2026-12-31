@@ -7,4 +7,6 @@ Fixed
   minified files the reindex had left out, so the chunk and vector counts
   grew. A skipped push answers `200` with `indexed: false`, `chunks: 0` and
   `reason: "minified"`, the shape of the other zero-chunk replies. Chunks an
-  older version already indexed are not removed (Refs #14864).
+  older version already indexed are not removed. Sops-encrypted content is
+  never read as minified, so its old plaintext chunks are still purged
+  (Refs #14864).
