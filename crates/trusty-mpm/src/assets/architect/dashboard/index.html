@@ -4099,11 +4099,11 @@ html.lib-strip.rd-open body { padding-right: 0; }
     }
     return out;
   }
-  /* Marks a URL as cut when its number may run on into the next line: only blanks or a border follow it, and the next line, or the same cell of it,
-     starts with a digit. listOk: a stored text's "2. " or "2) " there is a list item. */
-  function ticketWrap(refs, line, next, listOk) {
+  /* Panes only, a terminal wraps its lines and stored text is not wrapped. Marks a URL as cut when its number may run on into the next line: only blanks or a border follow it, and the next line, or the same cell of it,
+     starts with a digit. */
+  function ticketWrap(refs, line, next) {
     let col = 0, at = 0, cells = null;
-    const digit = listOk ? /^\s*\d+(?!\d*[.)]\s)/ : /^\s*\d/;
+    const digit = /^\s*\d/;
     refs.forEach((r) => {
       if (r.cut || r.hash !== r.start || line.charAt(r.start) !== "h" || !TK_CELL_END.test(line.slice(r.end))) return;
       for (; at < r.start; at++) if (TK_EDGE.test(line.charAt(at))) col++;
@@ -4126,7 +4126,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       if (TK_HOOK.test(line)) hookAt = pad;
       else if (hookAt >= 0 && (pad <= hookAt || pad === line.length)) hookAt = -1;
       let at = 0; if (i) buf += "\n";
-      ticketWrap(ticketRefs(line, ctx, hookAt >= 0), line, lines[i + 1] || "", false).forEach((r) => {
+      ticketWrap(ticketRefs(line, ctx, hookAt >= 0), line, lines[i + 1] || "").forEach((r) => {
         if (r.cut) return;
         buf += line.slice(at, r.start); if (buf) pre.append(buf);
         pre.append(ticketDress(el("a", null, line.slice(r.start, r.end)), r)); buf = ""; at = r.end;
@@ -4154,8 +4154,8 @@ html.lib-strip.rd-open body { padding-right: 0; }
     })(p, true, null);
     const lost = (r) => cutEnd && all.slice(r.end) === " \u2026";   /* the excerpt cut this one short */
     const refs = []; let base = 0, k = 0;
-    all.split("\n").forEach((line, i, lines) => {
-      ticketWrap(ticketRefs(line, ctx, false), line, lines[i + 1] || "", true).forEach((r) => { r.start += base; r.end += base; r.hash += base; refs.push(r); });
+    all.split("\n").forEach((line) => {
+      ticketRefs(line, ctx, false).forEach((r) => { r.start += base; r.end += base; r.hash += base; refs.push(r); });
       base += line.length + 1;
     });
     segs.forEach((s) => {   /* refs and segs are both in text order: k moves over the refs once */

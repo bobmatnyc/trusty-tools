@@ -278,19 +278,23 @@ class TestNeverLinked(TicketCase):
         got = self.out('load(); const u = "https://github.com/acme/widgets/issues/146"; console.log(JSON.stringify([refsOf(pre(await rowPane([u, "11 more"]))), refsOf(pre(await rowPane([u, "more"], { id: "D02" })))]));')
         self.assertEqual(got, [[], ["acme/widgets#146"]])
 
-    def test_a_wrapped_url_with_trailing_blanks_or_borders_does_not_link(self):
-        """Fails before the fix: blanks or a box border after the URL hid the wrap, and the link went to #146."""
+    def test_a_wrapped_url_with_trailing_blanks_or_borders_does_not_link_in_the_panes(self):
+        """Blanks or a box border after the URL hide no wrap in a pane; the detail text is not wrapped by a terminal, so there the URL links."""
         u = "https://github.com/acme/widgets/issues/146"
         cut = [[u + "   ", "11"], [u + "\t", "  11 more"], ["\u2502 " + u + " \u2502", "\u2502 11 \u2502"], ["| see " + u + " |", "| 11 |"], ["\u2502 a \u2502 " + u + " \u2502 b \u2502", "\u2502 \u2502 11 \u2502 \u2502"],
                ["\u2503" + u + " \u2503  ", "11"]]
         whole = [[u + "   ", "more"], ["\u2502 " + u + " \u2502", "\u2502 more 11 \u2502"], ["\u2502 " + u + " \u2502 b \u2502", "\u2502 \u2502 11 \u2502"], [u + " and", "11"], [u + "   "], [u, "-", "11"]]
         got = self.out("""load(); const out = []; for (const lines of %s) { const t = lines.join("\\n"), d = detail(t), r = pre(await rowPane(lines, { id: "D" + ++seq })), s = pre(await pagePane("tm-widgets-1", lines));
           out.push([[d, r, s].map((n) => links(n).length), [d, r, s].every((n) => n.textContent === t)]); } console.log(JSON.stringify(out));""" % json.dumps(cut + whole))
-        self.assertEqual(got, [[[0] * 3, True]] * len(cut) + [[[1] * 3, True]] * len(whole))
+        self.assertEqual(got, [[[1, 0, 0], True]] * len(cut) + [[[1] * 3, True]] * len(whole))
 
-    def test_a_list_item_after_a_url_in_the_detail_text_is_no_wrap(self):
-        got = self.out('load(); const u = "https://github.com/acme/widgets/issues/146"; console.log(JSON.stringify(["2. next", "12) next", "2.5 more"].map((t) => refsOf(detail(u + "\\n" + t)))));')
-        self.assertEqual(got, [["acme/widgets#146"], ["acme/widgets#146"], []])
+    def test_a_url_at_a_line_end_in_the_detail_text_links_whatever_the_next_line_starts_with(self):
+        """On the row and in the "more" reader. Fails before the fix: a digit there took the link away."""
+        nexts = ["3 files changed", "2026-12-28 merged", "10:30 merged", "2. next", "12) next", "11"]
+        got = self.out("""load(); const u = "https://github.com/acme/widgets/issues/146", out = []; for (const t of %s) {
+          const d = detail("See " + u + "\\n" + t + "\\n\\nmore text"), a = await reader(d); out.push([d, a].map((n) => links(n))); } console.log(JSON.stringify(out));""" % json.dumps(nexts))
+        u = "https://github.com/acme/widgets/issues/146"
+        self.assertEqual(got, [[[[u, "acme/widgets#146", u]]] * 2] * len(nexts))
 
 
 class TestLinks(TicketCase):
@@ -448,13 +452,13 @@ class TestReader(TicketCase):
         got = self.out("""load(); const d = detail(%s), a = await reader(d), row = refsOf(d); const as = a.tags("a").filter((x) => x.title);
         fire(as[0], "click"); console.log(JSON.stringify([row, refsOf(a), as.every((x) => x.href.indexOf("https://github.com/") === 0 && x.target === "_blank" && x.rel === "noopener noreferrer"), a.tags("a").filter((x) => !x.title).map((x) => x.textContent), a.tags("code").map((c) => c.tags("a").length)]));""" % json.dumps(self.LONG))
         self.assertEqual(got[0], ["acme/widgets#1"])
-        self.assertEqual(got[1], ["acme/widgets#1", "acme/Gadgets#2", "acme/Gadgets#3", "example/thing#7", "example/thing#7", "acme/widgets#8", "acme/widgets#9", "acme/widgets#12"])
+        self.assertEqual(got[1], ["acme/widgets#1", "acme/Gadgets#2", "acme/Gadgets#3", "example/thing#7", "example/thing#7", "acme/widgets#8", "acme/widgets#9", "acme/widgets#12", "acme/widgets#146"])
         self.assertEqual(got[2:], [True, ["see #13"], [0, 0]])
 
     def test_the_reader_keeps_the_text_and_uses_the_projects_known_when_it_opens(self):
         got = self.out("""const t = %s, d = detail(t); load(); const a = await reader(d), text = a.textContent, n = refsOf(a).length; const p = longField(el("p"), t); const b = await reader(p);
         console.log(JSON.stringify([n, text === b.textContent, refsOf(b), b.tags("a").map((x) => x.textContent)]));""" % json.dumps(self.LONG))
-        self.assertEqual(got[:3], [8, True, []])   # another field's text in the same reader gets no ticket links ...
+        self.assertEqual(got[:3], [9, True, []])   # another field's text in the same reader gets no ticket links ...
         self.assertEqual(got[3], ["https://github.com/example/thing/issues/7", "https://github.com/acme/widgets/issues/31ab", "see #13", "https://github.com/acme/widgets/issues/146"])   # ... and keeps its own
 
 
