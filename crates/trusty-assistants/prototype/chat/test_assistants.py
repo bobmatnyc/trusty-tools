@@ -312,8 +312,13 @@ class FeatureTests(LiveSelectorTests):
     def test_the_console_list_passes_unchanged_per_assistant(self) -> None:
         sent = ["spoken_turn_v1", "a_later_feature", 7]
         self.fake.statuses["uat"] = (200, {"instance": "uat", "running": True, "features": sent})
-        self.fake.statuses["other"] = (200, {"instance": "other", "running": False, "features": []})
+        self.fake.statuses["other"] = (200, {"instance": "other", "running": True, "features": []})
         self.assertEqual(self.features(), {"uat": sent, "other": []})
+
+    def test_a_status_with_no_running_daemon_leaves_the_key_out(self) -> None:
+        for sent in ([], ["spoken_turn_v1"]):
+            with self.subTest(features=sent):
+                self.assertNotIn("uat", self.fresh((200, {"instance": "uat", "running": False, "features": sent})))
 
     def test_a_daemon_that_answered_without_the_marker_gives_an_empty_list(self) -> None:
         cases = ((200, {"running": True}), (200, {"features": "spoken_turn_v1"}),

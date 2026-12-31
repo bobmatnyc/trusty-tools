@@ -6,7 +6,7 @@ What: ``FeatureCache.of`` reads ``GET /api/console/assistants/<id>/status``
 and keeps the console's ``features`` list unchanged for ``TTL`` seconds. A
 daemon that answered without the list (no key, a non-list, or a
 ``protocol_mismatch``) gives ``[]``, as mock mode does. No answer (a failed or
-unreachable read) gives None, and the entry then has no ``features`` key.
+unreachable read, or ``running: false``) gives None, and the entry then has no ``features`` key.
 Nothing is ever added here.
 Test: ``test_assistants.FeatureTests``.
 
@@ -28,11 +28,14 @@ TTL = 30.0  # seconds; the daemon still refuses per turn when an entry is stale
 
 def _read(backend: Any, instance: str) -> Optional[list[Any]]:
     try:
-        found = backend.status(instance).get("features")
+        body = backend.status(instance)
     except BackendError as e:  # an older console answers 404
         sys.stderr.write(f"assistant features: {instance}: {e}\n")
         old_daemon = isinstance(e, ConsoleStatus) and e.kind == "protocol_mismatch"  # it did answer
         return [] if old_daemon else None
+    if body.get("running") is False:  # #14811: no daemon answered the console
+        return None
+    found = body.get("features")
     return found if isinstance(found, list) else []
 
 
