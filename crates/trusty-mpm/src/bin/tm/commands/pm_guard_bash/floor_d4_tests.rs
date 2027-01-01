@@ -1128,6 +1128,13 @@ fn a_nested_subshell_still_reads_the_refspec() {
     assert_allowed(&["(true; (git push -f origin feat))"]);
 }
 
+/// A `(` inside `${…}` in `"$( … )"` is no nesting: the `;` after the
+/// substitution still ends it, so the push is its own segment.
+#[test]
+fn a_push_after_a_paren_in_a_parameter_expansion_is_denied() {
+    assert_denied(&["echo \"$(echo ${v//(/})\"; git push -f origin trunk; echo \")\""]);
+}
+
 /// Row 7: `find -exec` puts a file name where the refspec goes.
 #[test]
 fn a_push_find_runs_is_denied() {

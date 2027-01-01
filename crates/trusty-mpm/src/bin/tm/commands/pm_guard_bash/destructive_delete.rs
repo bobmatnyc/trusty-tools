@@ -1370,6 +1370,18 @@ mod tests {
         }
     }
 
+    /// The words after a `find -exec … \;` cut belong to the same `find`, so
+    /// a `-delete` or a delete `-exec` there is refused.
+    #[test]
+    fn a_find_delete_past_an_exec_cut_is_refused() {
+        for command in [
+            "find / -type f -exec true {} \\; -delete",
+            "find . -exec cat {} \\; -exec rm -rf {} +",
+        ] {
+            assert!(class_of(command).is_some(), "{command}");
+        }
+    }
+
     /// #8735: every row was allowed on main (bd712bcfa6).
     #[test]
     fn denies_a_delete_inside_a_substitution_body() {
