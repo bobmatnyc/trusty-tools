@@ -45,6 +45,7 @@ const AttachedPage = (() => {
     PermissionNeeded:"Trusty Browser has no access to this site. Select Connect in its popup.",
   };
   let card = null, pages = "unknown", removed = false, states = {}, window_ = null, asked = 0, drawn = "";
+  let polls = 0, newest = 0, told = new Set(); // `told`: the rows on the messages when `states` was asked for.
   const host = origin => { try { return new URL(origin).host; } catch { return ""; } };
   const usable = () => pages === "ready" && !removed && !!card?.page;
   const attached = () => usable() ? card.page : null;
@@ -94,10 +95,14 @@ const AttachedPage = (() => {
     void refresh();
     return poll();
   }
-  // What the broker says about pages, on every poll and after a send. A broker that does not answer changes nothing.
+  // What the broker says about pages, on every poll and after a send. A broker that does not answer changes nothing,
+  //   and neither does an answer that comes after the one to a later question.
   async function poll() {
+    const mine = ++polls, rows = new Set(data.threads.flatMap(t => (t.messages ?? []).map(m => m.page)));
     const reply = await ask({type:"panel_pages"});
-    if (reply?.ok !== true) return;
+    if (reply?.ok !== true || mine < newest) return;
+    newest = mine;
+    told = rows;
     if (reply.pages !== "unknown") pages = reply.pages;
     states = reply.states ?? {};
     draw();
@@ -105,11 +110,13 @@ const AttachedPage = (() => {
   }
   // Why: a title can read like the panel's own words. What: {title, site, state}: the page's name, its site and what
   //   became of it; `state` alone is the panel's. null for a message without a page, no `title` when the page is not known.
-  // Test: `the panel says what became of a message's page`, `a title cannot pass for the panel's own words`.
+  //   A row that no answer covers yet is null too: only a question asked after the send can find that a link has ended.
+  // Test: `the panel says what became of a message's page`, `a title cannot pass for the panel's own words`,
+  //   `a page link is called ended only by an answer to a question asked after the send`.
   function line(message) {
     if (typeof message.page !== "string") return null;
     const row = states[message.page];
-    if (!row) return {state:"The link to the attached page has ended."};
+    if (!row) return told.has(message.page) ? {state:"The link to the attached page has ended."} : null;
     const said = state => ({title:words(row.title ?? ""), site:host(row.origin), state});
     if (row.state === "ended") return said(ENDED[row.error] ?? "Its link has ended (" + row.error + ").");
     if (row.now) return said(NOW[row.now]);

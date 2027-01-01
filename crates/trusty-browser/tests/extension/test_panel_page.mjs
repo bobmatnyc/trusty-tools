@@ -202,7 +202,7 @@ chromium("a title cannot pass for the panel's own words", async env => {
   assert.deepEqual([shown.title, shown.site], [title, host], "no character that turns text round");
   await type(page, "look");
   await submit(page);
-  const sent = await until(page, "the message shows no page", v => v.states.length === 1);
+  const sent = await until(page, "the message shows no page", v => v.named.length === 1);
   assert.deepEqual([sent.named, sent.states], [[["Attached page", title, host]], ["The Architect has not opened it yet."]]);
   await run("() => { fake.rows[0].state = 'opened'; }");
   await ask(page);

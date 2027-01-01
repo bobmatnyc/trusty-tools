@@ -430,6 +430,5 @@ $("composer").addEventListener("submit", event => {
     renderComposer();
   });
 });
-void load();
-void poll();
+void load().finally(poll); // The first poll asks about the pages of the stored messages.
 setInterval(() => { refreshWaits(); void poll(); }, POLL_MS);

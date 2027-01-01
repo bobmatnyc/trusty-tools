@@ -174,16 +174,16 @@ function fakeDom() {
   return {document, created, el:id => document.getElementById(id)};
 }
 const pageSource = await readFile(new URL("../../extension/architect_panel.js", import.meta.url), "utf8");
-// #14813: loaded first, as architect_panel.html does. Its questions get no answer here, so no message has a page;
-//   tests/extension/test_panel_page.mjs drives it.
+// #14813: loaded first, as architect_panel.html does. Its questions get no answer unless `onPage` gives one;
+//   tests/extension/test_panel_page.mjs drives it in Chromium.
 const attachedSource = await readFile(new URL("../../extension/architect_page.js", import.meta.url), "utf8");
 // `clock.now` is the page's Date.now(). `f` binds the page to a worker fixture: it reads that worker's storage,
 //   hears its writes and sends it every message but panel_status.
 // `onSend` answers panel_send and `onThread` panel_thread, or throws as a stopped worker does.
-async function panelPage({data, state = "online", clock = {now:0}, f, onSend, onThread} = {}) {
+async function panelPage({data, state = "online", clock = {now:0}, f, onSend, onThread, onPage = () => null} = {}) {
   const dom = fakeDom(), sent = [], intervals = [], ticks = [], heard = [];
   const {local:store} = f?.chrome.storage ?? {};
-  const local = f ? {...store} : {get:async () => ({architect_panel:structuredClone(data)})};
+  const local = f ? {...store} : {get:async () => ({architect_panel:structuredClone(await data)})};
   if (f) {
     const set = f.chrome.storage.local.set;
     f.chrome.storage.local.set = async change => {
@@ -196,12 +196,12 @@ async function panelPage({data, state = "online", clock = {now:0}, f, onSend, on
   }
   const chrome = {windows:{getCurrent:async () => ({id:1})}, storage:{local, onChanged:{addListener(fn) { heard.push(fn); }}},
     runtime:{sendMessage:async msg => {
-      if (["panel_page", "panel_pages"].includes(msg.type)) return null;
+      if (["panel_page", "panel_pages"].includes(msg.type)) return onPage(plain(msg));
       sent.push(plain(msg));
       if (onSend && msg.type === "panel_send") return onSend(plain(msg));
       if (onThread && msg.type === "panel_thread") return onThread();
       return msg.type === "panel_status" ? {ok:true, state} : f ? ask(f, plain(msg)) : {ok:true}; }}};
-  const context = vm.createContext({document:dom.document, chrome, Date:{now:() => clock.now}, ResizeObserver:class { observe() {} },
+  const context = vm.createContext({document:dom.document, chrome, Date:{now:() => clock.now}, ResizeObserver:class { observe() {} }, URL,
     setInterval:(fn, ms) => { intervals.push(ms); ticks.push(fn); return 0; }});
   for (const source of [attachedSource, pageSource]) vm.runInContext(source, context);
   await settle();
@@ -604,4 +604,73 @@ test("a state in which messages queue says so and the others name the step to ta
     if (state === "unconfigured") assert.doesNotMatch(page.el("status").textContent, /not configured/i);
     assert.equal(/queue/.test(page.el("status").children[1].textContent), !page.el("send").disabled, state);
   }
+});
+
+// #14813: the page line of each message in the list, null for a message without one.
+const pageStates = page => page.el("messages").children.map(li => li.children.find(c => c.className === "page-state")?.textContent ?? null);
+const WAITS = "The Architect has not opened it yet.", LOST = "The link to the attached page has ended.";
+const RESTARTED = "Trusty Browser restarted, so the Architect cannot open this page any more. To share it again, attach it to a new message.";
+
+test("a page link is called ended only by an answer to a question asked after the send", async () => {
+  const f = await codeFixture({tabs:{7:{origin:"https://a.test", title:"Alpha", active:true}}}), rows = [];
+  f.perms.held = true;
+  await ask(f, {type:"panel_thread"});
+  let lost = false;
+  const onPage = msg => { if (lost) throw new Error("The worker stopped."); return ask(f, msg); };
+  const question = () => f.sent.findLast(m => m.op === "panel_pages").id;
+  const answer = async id => { await f.native.onMessage.fire({id, ok:true, ready:true, pages:rows}); await settle(); };
+  const send = async (page, row_id) => {
+    await submit(page, row_id);
+    rows.push({row_id, state:"waiting", error:null});
+    const frame = await brokerAnswers(f, "owner_panel_send", {ok:true, task_id:"pn-T01@1", row_id});
+    assert.equal(frame.page?.title, "Alpha", "the page went along");
+  };
+  const page = await panelPage({f, onPage});
+  await answer(question());
+  // The message is stored with its row, and the answer about it is held back.
+  await send(page, "row-1");
+  assert.equal(threadOf(f, page.sent.at(-1).thread).messages[0].page, "row-1");
+  assert.deepEqual(pageStates(page), [null], "sent, and not asked yet");
+  await answer(question());
+  assert.deepEqual(pageStates(page), [WAITS]);
+  // A question from before the second send is answered after it, and a later one fails.
+  await page.tick();
+  const before = question();
+  await send(page, "row-2");
+  const after = question();
+  await answer(before);
+  assert.deepEqual(pageStates(page), [WAITS, null], "an older question knows nothing of the second page");
+  lost = true;
+  await page.tick();
+  assert.deepEqual(pageStates(page), [WAITS, null], "a question without an answer ends no link");
+  lost = false;
+  await answer(after);
+  assert.deepEqual(pageStates(page), [WAITS, WAITS]);
+  // Two questions answered in the other order: the later one stands.
+  await page.tick();
+  const early = question();
+  await send(page, "row-3");
+  await answer(question());
+  await answer(early);
+  assert.deepEqual(pageStates(page), [WAITS, WAITS, WAITS]);
+  // A broker that restarted, and a worker that lost its rows, here and after a reload of the panel.
+  rows.length = 0;
+  await page.tick();
+  await answer(question());
+  assert.deepEqual(pageStates(page), [RESTARTED, RESTARTED, RESTARTED]);
+  delete f.sessionStore.architect_pages;
+  await page.tick();
+  await answer(question());
+  assert.deepEqual(pageStates(page), [LOST, LOST, LOST]);
+  const reloaded = await panelPage({f, onPage});
+  assert.deepEqual(pageStates(reloaded), [null, null, null], "not asked since the reload");
+  await answer(question());
+  assert.deepEqual(pageStates(reloaded), [LOST, LOST, LOST]);
+});
+
+test("the first answer after a reload covers messages that are slow to load", async () => {
+  const stored = gate(), messages = [{key:"m", role:"owner", text:"x", state:"sent", task_id:"pn-T01@1", at:0, page:"row-1"}];
+  const page = await panelPage({data:stored.until.then(() => oneThread(messages)), onPage:() => ({ok:true, card:{blocked:"no_tab"}, pages:"ready", states:{}})});
+  await stored.open();
+  assert.deepEqual(pageStates(page), [LOST]);
 });
