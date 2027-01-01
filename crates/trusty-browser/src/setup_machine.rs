@@ -208,6 +208,21 @@ mod tests {
         assert!(changed(&exe).expect("stat") > before);
     }
 
+    /// #14978: the real lookup that decides every restart, over this process's own socket.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_broker_lookup_names_the_process_that_listens() {
+        let dir = tempfile::tempdir().expect("dir");
+        assert!(ThisMac.broker(dir.path()).is_err(), "nobody listens");
+        let sock = dir.path().join("operator.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(sock).expect("bind");
+        let p = ThisMac.broker(dir.path()).expect("the listener");
+        let exe = std::env::current_exe().and_then(|e| e.canonicalize());
+        assert_eq!(p.exe, exe.expect("exe"));
+        assert!(p.started < SystemTime::now(), "{:?}", p.started);
+        assert!(p.runs(&p.exe, p.started));
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn the_kernel_names_this_process_and_its_start() {

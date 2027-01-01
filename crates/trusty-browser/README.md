@@ -41,9 +41,12 @@ These steps stay with you, because Chrome or your consent needs them:
   and select the folder that `setup` names.
 - Click the puzzle icon, **Trusty Browser**, **Connect**, then **Allow**, in
   each profile.
-- Say yes if agents may use the browser. The default is no, and an existing
-  entry is never changed. `setup` registers the MCP server with `tm`; for
-  Claude Code, or without a terminal, it prints the command.
+- Say yes if agents may use the browser. `setup` then registers the MCP server
+  with `tm` and prints no command. The default is no; `setup` remembers a no and
+  does not ask again. After a no, without a terminal, or without a working `tm`,
+  it prints the commands for `tm` and for Claude Code. An entry that `tm` already
+  has is never changed, and no command appears. For Claude Code, you can always
+  run `claude mcp add --scope user trusty-browser-mcp -- "$(which trusty-browser-mcp)"`.
 - After an upgrade, click **Reload** at `chrome://extensions` if the popup says
   the extension is out of date.
 

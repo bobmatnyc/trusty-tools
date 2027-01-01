@@ -4,9 +4,11 @@
 //! Mac without the release certificate.
 //! What: [`run`] takes the steps in order: the broker and the extension files,
 //! the Chrome clicks with Connect, the MCP choice, and the check of
-//! [`crate::link_check`]. It saves no progress. Each step reads the real state
-//! first and passes over what is done, so an interrupted run goes on by itself;
-//! Ctrl-C therefore keeps its normal meaning and no handler is installed.
+//! [`crate::link_check`]. Each step reads the real state first and passes over
+//! what is done, so an interrupted run goes on by itself; Ctrl-C therefore keeps
+//! its normal meaning and no handler is installed. One thing is remembered: a no
+//! to the MCP question, as the file [`MCP_DECLINED`] in the state folder, because
+//! no other state shows it (#14978). Progress is not saved.
 //! It never signs, revokes, unpairs or reads a Chrome profile file. A broker of
 //! an old build is restarted at once, also with agents attached (owner decision
 //! of 31 December 2026 in #14847).
@@ -35,6 +37,9 @@ const CONNECT_PAUSE: Duration = Duration::from_secs(1);
 /// the extension tries again at least once a minute.
 pub const RECONNECT_TRIES: u32 = 14;
 const RECONNECT_PAUSE: Duration = Duration::from_secs(5);
+
+/// The record of a no to the MCP question; its presence is the answer.
+pub const MCP_DECLINED: &str = "setup-mcp-declined";
 
 const UNSIGNED: &str = "This program does not have the Trusty release signature, so after each upgrade macOS can ask for your Keychain password until you choose Always Allow.";
 const RESTARTING: &str = "Restarting the broker on the new build: attached agents lose their browser session and must connect again; your Chrome connections stay.";
@@ -72,6 +77,11 @@ pub enum SetupError {
     /// The person said yes, but the entry could not be written.
     #[error("The MCP server was not registered: {0}. Register it with: {1}")]
     Mcp(String, String),
+    /// The person said no, but the answer could not be saved.
+    #[error(
+        "Your no to the MCP question could not be saved in {0}: {1}. The MCP server is not registered. Correct that, then run `trusty-browser setup` again."
+    )]
+    McpRecord(String, String),
     /// The check failed; its lines are printed already.
     #[error(
         "The connection is not proven. Follow the line above, then run `trusty-browser check`."
@@ -83,7 +93,7 @@ pub enum SetupError {
 ///
 /// Why: one command for each situation, which ends with a proof or a cause.
 /// What: `Ok` only when every checked profile answered and nothing that the
-/// person asked for failed. A failed MCP registration does not stop the check.
+/// person asked for failed. A failure in the MCP step does not stop the check.
 /// Test: `a_clean_install_ends_with_a_proven_connection`,
 /// `a_second_run_writes_nothing_and_calls_no_launchctl`.
 pub fn run(layout: &Layout, mac: &dyn Machine) -> Result<(), SetupError> {
@@ -92,7 +102,7 @@ pub fn run(layout: &Layout, mac: &dyn Machine) -> Result<(), SetupError> {
     }
     let started = broker_step(layout, mac)?;
     let fresh = connect_step(&layout.state, mac)?;
-    let mcp = mcp_step(&layout.exe, mac);
+    let mcp = mcp_step(layout, mac);
     check_step(&layout.state, mac, started, &fresh)?;
     mcp
 }
@@ -286,17 +296,22 @@ fn offer_copy(folder: &str, mac: &dyn Machine) {
     });
 }
 
+/// Why: the broker lists a grant a moment before the extension has stored it, and a
+/// call in between is answered `UnknownGrant`, which ends the new grant (#14978).
+/// What: polls for a grant, then waits one more [`CONNECT_PAUSE`] before it returns.
+/// Test: `the_check_waits_until_chrome_has_stored_the_new_grant`.
 fn wait_for_connect(state: &Path, mac: &dyn Machine) -> Result<Vec<String>, SetupError> {
     mac.say("Waiting up to 5 minutes for Connect. Ctrl-C stops; `trusty-browser setup` goes on from here later.");
     let audit = crate::audit::Audit::new(state).path().to_path_buf();
     let mut seen = std::fs::metadata(&audit).map_or(0, |m| m.len());
-    let mut hint = "If the popup shows \"No signed-in Chrome account\", sign in to Chrome in that profile. If it shows \"native messaging host not found\", use Google Chrome from /Applications. If you did not click Allow, click Connect again.";
+    let mut hint = "If the popup shows \"No signed-in Chrome account\", sign in to Chrome in that profile. If it shows \"could not reach its local service\", use Google Chrome from /Applications. If you did not click Allow, click Connect again.";
     for _ in 0..CONNECT_TRIES {
         let connected = links(state)?.connected;
         if !connected.is_empty() {
             for (_, email) in &connected {
                 mac.say(&format!("Chrome: {email} is connected."));
             }
+            mac.pause(CONNECT_PAUSE);
             return Ok(connected.into_iter().map(|(id, _)| id).collect());
         }
         if let Some(cause) = refusal_since(&audit, &mut seen).filter(|c| *c != hint) {
@@ -366,10 +381,14 @@ fn registered(mac: &dyn Machine) -> Option<bool> {
 /// registers it unasked (#14847), and an entry that exists is the person's own.
 /// What: `tm` owns its configuration, so its own commands read and write it.
 /// Without `tm`, without a terminal or without a yes, the commands are printed.
-/// Test: `the_mcp_server_needs_a_yes`, `an_existing_mcp_entry_is_kept_without_a_question`,
+/// A no, also by Enter, is kept in [`MCP_DECLINED`] and not asked again (#14978);
+/// the end of the input is no answer. A record that cannot be read counts as a no.
+/// Test: `the_mcp_server_needs_a_yes`, `a_no_to_the_mcp_server_is_remembered`,
+/// `a_no_that_cannot_be_saved_is_not_a_success`,
+/// `an_unclear_second_answer_of_tm_adds_nothing`, `an_existing_mcp_entry_is_kept_without_a_question`,
 /// `a_failed_mcp_registration_is_not_a_success`.
-fn mcp_step(exe: &Path, mac: &dyn Machine) -> Result<(), SetupError> {
-    let server = mcp_sibling(exe);
+fn mcp_step(layout: &Layout, mac: &dyn Machine) -> Result<(), SetupError> {
+    let server = mcp_sibling(&layout.exe);
     if !server.is_file() {
         mac.say(&format!(
             "Agents: {} is missing, so no MCP server can be registered. Install trusty-browser again.",
@@ -399,16 +418,30 @@ fn mcp_step(exe: &Path, mac: &dyn Machine) -> Result<(), SetupError> {
         Some(false) if mac.interactive() => {}
         _ => return manual(),
     }
+    let record = layout.state.join(MCP_DECLINED);
+    // Only a clear "no such file" leads to the question.
+    match record.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        _ => return manual(),
+    }
     let answer = mac.ask(
         "Let agents use this browser? A yes adds trusty-browser-mcp to tm's own MCP settings, for all tm sessions. [y/N] ",
     );
-    let yes = answer.is_some_and(|a| ["y", "yes"].contains(&a.to_lowercase().as_str()));
-    if !yes {
-        return manual();
+    match answer.map(|a| a.to_lowercase()).as_deref() {
+        Some("y" | "yes") => {}
+        Some("" | "n" | "no") => {
+            install_host::write_owned(&record, "no\n", 0o600)
+                .map_err(|e| SetupError::McpRecord(record.display().to_string(), e.to_string()))?;
+            return manual();
+        }
+        // The input ended, or the answer is neither: nothing to remember.
+        _ => return manual(),
     }
-    // `tm mcp add` replaces an entry, so look again after the person's pause.
-    if registered(mac) == Some(true) {
-        return kept();
+    // `tm mcp add` replaces an entry, so only a clear "not there" leads to it.
+    match registered(mac) {
+        Some(false) => {}
+        Some(true) => return kept(),
+        None => return manual(),
     }
     let failed = |why: &str| SetupError::Mcp(why.trim().to_owned(), command.clone());
     match mac.tm(&["mcp", "add", MCP_BINARY, &path]) {

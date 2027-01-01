@@ -28,7 +28,9 @@ use trusty_browser::install_host;
 use trusty_browser::launchd::{self, Launchctl, Layout, Outcome};
 use trusty_browser::mcp_session::CodeSession;
 use trusty_browser::pyjson::Json;
-use trusty_browser::setup::{CONNECT_TRIES, RECONNECT_TRIES, START_TRIES, SetupError, run};
+use trusty_browser::setup::{
+    CONNECT_TRIES, MCP_DECLINED, RECONNECT_TRIES, START_TRIES, SetupError, run,
+};
 use trusty_browser::setup_machine::{BrokerProcess, Machine};
 
 /// A Mac whose every effect is recorded.
@@ -48,6 +50,8 @@ struct FakeMac {
     chrome: Profile,
     /// Chrome clicks Connect at this pause.
     connects_at: Cell<Option<u32>>,
+    /// The extension has not stored the new grant yet; it has at the next pause.
+    storing: Cell<bool>,
     /// The worker comes back at a pause after the broker restarted.
     returns: Cell<bool>,
     pauses: Cell<u32>,
@@ -60,6 +64,10 @@ struct FakeMac {
     has_tm: bool,
     entry: RefCell<Option<String>>,
     add_fails: bool,
+    /// Something else takes the record's path while the MCP question is open.
+    record_taken: bool,
+    /// `tm mcp get` fails for another reason from this call on, counted from 0.
+    get_fails_from: usize,
     lines: RefCell<Vec<String>>,
     asked: RefCell<Vec<String>>,
     clipboard: RefCell<Vec<String>>,
@@ -93,6 +101,7 @@ impl FakeMac {
             answers: RefCell::default(),
             chrome: Profile::alpha(),
             connects_at: Cell::new(Some(1)),
+            storing: Cell::new(false),
             returns: Cell::new(true),
             pauses: Cell::new(0),
             refuses: Cell::new(None),
@@ -101,6 +110,8 @@ impl FakeMac {
             has_tm: true,
             entry: RefCell::new(None),
             add_fails: false,
+            record_taken: false,
+            get_fails_from: usize::MAX,
             lines: RefCell::default(),
             asked: RefCell::default(),
             clipboard: RefCell::default(),
@@ -171,7 +182,11 @@ impl FakeMac {
         let mut out = Vec::new();
         walk(&self.layout.home.join("Library"), &mut out);
         walk(&self.layout.state.join("extension"), &mut out);
-        for name in ["chrome-native-host", "chrome-native-host.enroll"] {
+        for name in [
+            "chrome-native-host",
+            "chrome-native-host.enroll",
+            MCP_DECLINED,
+        ] {
             if let Ok(m) = self.layout.state.join(name).symlink_metadata() {
                 out.push((name.into(), m.ino(), m.size(), m.ctime(), m.ctime_nsec()));
             }
@@ -264,6 +279,9 @@ impl Machine for FakeMac {
             "asked without a terminal: {question}"
         );
         self.asked.borrow_mut().push(question.to_owned());
+        if self.record_taken {
+            fs::create_dir(self.layout.state.join(MCP_DECLINED)).expect("mkdir");
+        }
         self.answers.borrow_mut().pop_front().map(str::to_owned)
     }
     fn copy(&self, text: &str) -> io::Result<()> {
@@ -274,9 +292,14 @@ impl Machine for FakeMac {
         if !self.has_tm {
             return Err(io::ErrorKind::NotFound.into());
         }
+        let calls = self.tm.borrow().len();
         self.tm.borrow_mut().push(args.join(" "));
         let mut out = Outcome::default();
         match args[1] {
+            "get" if calls >= self.get_fails_from => {
+                out.code = 1;
+                out.stderr = "Error: cannot read the settings".to_owned();
+            }
             "get" if self.entry.borrow().is_none() => {
                 out.code = 1;
                 out.stderr = "Error: MCP server 'trusty-browser-mcp' not found in /x".to_owned();
@@ -302,8 +325,15 @@ impl Machine for FakeMac {
         if self.service.borrow().is_none() {
             return;
         }
+        if self.storing.take() {
+            self.chrome.answers(Answer::NoSuchTab);
+        }
         if self.consent().0.is_empty() {
             if self.connects_at.get().is_some_and(|at| n >= at) {
+                // As `extension/codes.js`: the broker has the grant before the extension does.
+                self.chrome.answers(Answer::Refuse("UnknownGrant"));
+                self.storing.set(true);
+                self.returns.set(false);
                 self.chrome.connect(state);
             }
         } else if self.returns.replace(false) {
@@ -646,6 +676,15 @@ fn a_connect_that_never_comes_ends_with_the_cause() {
         "{err}"
     );
     assert_eq!(mac.pauses.get(), CONNECT_TRIES);
+    // The quoted words are the popup's own.
+    let extension = Path::new(env!("CARGO_MANIFEST_DIR")).join("extension");
+    for (file, words) in [
+        ("worker.js", "No signed-in Chrome account"),
+        ("setup.js", "could not reach its local service"),
+    ] {
+        let text = fs::read_to_string(extension.join(file)).expect(file);
+        assert!(text.contains(words) && err.to_string().contains(words));
+    }
     assert!(
         mac.tm.borrow().is_empty(),
         "the later steps wait for the next run"
@@ -748,6 +787,102 @@ fn the_mcp_server_needs_a_yes() {
 }
 
 #[test]
+fn the_check_waits_until_chrome_has_stored_the_new_grant() {
+    let dir = common::state_dir();
+    let mac = FakeMac::new(dir.path());
+    // No question stands between Connect and the check.
+    *mac.entry.borrow_mut() = Some("mine".to_owned());
+    mac.run().expect("proven");
+    assert_eq!(mac.pauses.get(), 2, "one for Connect, one for the store");
+    assert_eq!(mac.consent().0.len(), 1);
+    mac.assert_nothing_revoked();
+}
+
+#[test]
+fn a_no_to_the_mcp_server_is_remembered() {
+    for (answer, kept) in [
+        (Some(""), true),
+        (Some("n"), true),
+        (Some("No"), true),
+        (Some("x"), false),
+        (None, false),
+    ] {
+        let dir = common::state_dir();
+        let mac = FakeMac::finished(dir.path());
+        *mac.entry.borrow_mut() = None;
+        mac.answers.borrow_mut().extend(answer);
+        mac.run().expect("a no is no failure");
+        assert_eq!(mac.layout.state.join(MCP_DECLINED).exists(), kept);
+        let files = mac.files();
+        mac.asked.borrow_mut().clear();
+        mac.lines.borrow_mut().clear();
+        mac.run().expect("finished");
+        let asked = mac.asked.borrow().len();
+        assert_eq!(asked, usize::from(!kept), "{answer:?}");
+        assert_eq!(mac.files(), files, "{answer:?}");
+        assert!(mac.said("tm mcp add trusty-browser-mcp "), "{answer:?}");
+        assert!(mac.entry.borrow().is_none());
+    }
+}
+
+#[test]
+fn a_run_without_a_terminal_remembers_no_answer() {
+    let dir = common::state_dir();
+    let mac = FakeMac::finished(dir.path());
+    *mac.entry.borrow_mut() = None;
+    mac.interactive.set(false);
+    mac.run().expect("finished");
+    mac.interactive.set(true);
+    mac.run().expect("finished");
+    assert_eq!(mac.asked.borrow().len(), 1);
+}
+
+#[test]
+fn an_unreadable_record_is_not_a_yes() {
+    let dir = common::state_dir();
+    let mac = FakeMac::finished(dir.path());
+    *mac.entry.borrow_mut() = None;
+    fs::create_dir(mac.layout.state.join(MCP_DECLINED)).expect("mkdir");
+    mac.answers.borrow_mut().push_back("y");
+    mac.run().expect("finished");
+    assert!(mac.entry.borrow().is_none() && mac.asked.borrow().is_empty());
+    assert!(mac.said("tm mcp add trusty-browser-mcp "));
+}
+
+#[test]
+fn a_no_that_cannot_be_saved_is_not_a_success() {
+    let dir = common::state_dir();
+    let mut mac = FakeMac::finished(dir.path());
+    *mac.entry.borrow_mut() = None;
+    mac.record_taken = true;
+    mac.answers.borrow_mut().push_back("n");
+    let err = mac.run().expect_err("not saved");
+    assert!(matches!(err, SetupError::McpRecord(..)), "{err:?}");
+    assert!(err.to_string().contains(MCP_DECLINED), "{err}");
+    assert!(mac.entry.borrow().is_none());
+    assert!(
+        mac.said("alpha@example.test: connected."),
+        "the check still ran"
+    );
+}
+
+/// An entry may have come while the question was open, so an unclear look adds nothing.
+#[test]
+fn an_unclear_second_answer_of_tm_adds_nothing() {
+    let dir = common::state_dir();
+    let mut mac = FakeMac::finished(dir.path());
+    *mac.entry.borrow_mut() = None;
+    mac.get_fails_from = 1;
+    mac.answers.borrow_mut().push_back("y");
+    mac.run().expect("finished");
+    assert_eq!(
+        *mac.tm.borrow(),
+        ["mcp get trusty-browser-mcp", "mcp get trusty-browser-mcp"]
+    );
+    assert!(mac.said("tm mcp add trusty-browser-mcp "));
+}
+
+#[test]
 fn an_existing_mcp_entry_is_kept_without_a_question() {
     let dir = common::state_dir();
     let mac = FakeMac::finished(dir.path());
@@ -792,6 +927,9 @@ const CHILD_HOME: &str = "TRUSTY_BROWSER_TEST_CTRL_C_HOME";
 #[test]
 fn ctrl_c_ends_the_wait_and_the_next_run_goes_on() {
     if let Some(home) = std::env::var_os(CHILD_HOME) {
+        // #14978: a suite started in the background of a script ignores SIGINT, and a child
+        // inherits that. SAFETY: this process runs only this test; the default is restored.
+        unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
         let mut mac = FakeMac::new(Path::new(&home));
         mac.echo = true;
         mac.pause = Duration::from_millis(50);
