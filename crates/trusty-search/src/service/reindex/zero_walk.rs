@@ -23,7 +23,7 @@ use crate::core::bounded_io::run_bounded;
 use crate::core::cloud_file::is_dataless;
 use crate::core::registry::IndexHandle;
 use crate::service::deletion_proof::{for_key, Presence};
-use crate::service::index_admission::{admits, configured_file, Admission};
+use crate::service::index_admission::{admits, configured_file, Admission, RootsWalk};
 use crate::service::walker::WalkResult;
 use crate::service::watch_roots::WatchedRoot;
 
@@ -235,7 +235,7 @@ pub(super) async fn check_forced_walk(
 pub(super) async fn check_zero_walk(
     handle: &IndexHandle,
     force: bool,
-    walk: &WalkResult,
+    walk: &RootsWalk,
 ) -> Result<(), String> {
     let root_error = primary_root_error(handle).await;
     let unread = root_error.is_some() || walk.unreadable > 0;

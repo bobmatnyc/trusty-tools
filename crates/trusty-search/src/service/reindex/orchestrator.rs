@@ -86,7 +86,7 @@ pub(crate) fn spawn_reindex_awaitable(
 /// `include_paths` empty → walk the whole `root_path`; otherwise walk each
 /// configured subtree and concatenate (this is how `trusty-search.yaml` slices
 /// a polyrepo into independent indexes).
-/// What: returns the merged `WalkResult` whose `files` are sorted and unique.
+/// What: returns the merged `RootsWalk` whose `files` are sorted and unique.
 /// #7434: walks every index root, and records the additional roots that were
 /// absent on `walk_diagnostics.missing_index_roots` with one `warn!`. Runs on
 /// the blocking pool (`runner.rs`), so the diagnostics write blocks.
@@ -95,7 +95,9 @@ pub(crate) fn spawn_reindex_awaitable(
 /// Test: covered by `reindex_honours_include_paths_filter` below;
 /// `walk_covers_every_index_root`, `walk_records_a_missing_additional_root`,
 /// `a_reindex_reports_a_locked_folder_with_no_stored_files`.
-pub(super) fn collect_files_to_index(handle: &IndexHandle) -> crate::service::walker::WalkResult {
+pub(super) fn collect_files_to_index(
+    handle: &IndexHandle,
+) -> crate::service::index_admission::RootsWalk {
     let (walk, missing) = crate::service::index_admission::walk_roots(handle);
     let missing: Vec<String> = missing.iter().map(|p| p.display().to_string()).collect();
     if !missing.is_empty() {

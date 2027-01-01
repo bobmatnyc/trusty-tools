@@ -855,8 +855,6 @@ pub struct WalkResult {
     /// #13768: the `skipped_dirs` errors that hide content which may still
     /// exist (no permission, I/O error); see `hides_content`.
     pub unreadable: usize,
-    /// #13873: where each `unreadable` error was met, so a refusal can name it.
-    pub unread_paths: Vec<PathBuf>,
     /// #11651: files refused only for size, with their length in bytes.
     pub oversized: Vec<(PathBuf, u64)>,
     /// #13137: cloud-only (dataless) files skipped without being read.
@@ -955,6 +953,12 @@ pub fn walk_source_files(root: &Path) -> WalkResult {
 /// `test_walker_honors_dot_ignore`,
 /// `test_walker_still_skips_hardcoded_dirs`.
 pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkResult {
+    walk_noting_unread(root, opts).0
+}
+
+/// #13873: [`walk_source_files_with_options`], plus where each `unreadable`
+/// error was met, so a refusal can name it.
+pub(crate) fn walk_noting_unread(root: &Path, opts: &WalkOptions) -> (WalkResult, Vec<PathBuf>) {
     let mut files = Vec::new();
     let (mut skipped_dirs, mut unreadable) = (0usize, 0usize);
     let mut unread_paths = Vec::new();
@@ -1013,15 +1017,15 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
         }
     }
 
-    WalkResult {
+    let result = WalkResult {
         files,
         skipped_dirs,
         unreadable,
-        unread_paths,
         oversized,
         cloud_only,
         unsupported_ext,
-    }
+    };
+    (result, unread_paths)
 }
 
 /// Shared path checks for walker and live events (#7379).

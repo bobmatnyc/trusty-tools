@@ -1,7 +1,7 @@
 //! Shared initial-walk and live-event admission (#7379).
 use crate::core::registry::IndexHandle;
 use crate::service::deletion_proof::{for_event, Presence};
-use crate::service::walker::{self, walk_source_files_with_options, WalkOptions};
+use crate::service::walker::{self, walk_noting_unread, WalkOptions};
 use crate::service::watch_rescan::RescanGate;
 use std::path::{Path, PathBuf};
 
@@ -165,7 +165,22 @@ pub(crate) fn walk_options(handle: &IndexHandle) -> WalkOptions {
 }
 
 pub(crate) fn walk(handle: &IndexHandle) -> walker::WalkResult {
-    walk_roots(handle).0
+    walk_roots(handle).0.result
+}
+
+/// #13873: a walk of every root, plus the locations it could not read.
+/// `WalkResult` is published, so the list rides beside it, not in it.
+pub(crate) struct RootsWalk {
+    pub(crate) result: walker::WalkResult,
+    pub(crate) unread_paths: Vec<PathBuf>,
+}
+
+impl std::ops::Deref for RootsWalk {
+    type Target = walker::WalkResult;
+
+    fn deref(&self) -> &Self::Target {
+        &self.result
+    }
 }
 
 /// Walk every root of `handle`, and name the additional roots that are absent.
@@ -182,7 +197,7 @@ pub(crate) fn walk(handle: &IndexHandle) -> walker::WalkResult {
 /// Test: `walk_covers_every_index_root`, `walk_records_a_missing_additional_root`,
 /// `an_incremental_reindex_with_a_locked_include_parent_is_refused`,
 /// `an_incremental_zero_file_walk_ignores_an_unreadable_excluded_folder`.
-pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathBuf>) {
+pub(crate) fn walk_roots(handle: &IndexHandle) -> (RootsWalk, Vec<PathBuf>) {
     let missing: Vec<PathBuf> = handle
         .additional_roots
         .iter()
@@ -214,13 +229,13 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
     let (mut cloud_only, mut unsupported_ext) = (Vec::new(), 0usize);
     let walk_opts = walk_options(handle);
     for subtree in &include_paths {
-        let w = walk_source_files_with_options(subtree, &walk_opts);
+        let (w, w_unread) = walk_noting_unread(subtree, &walk_opts);
         walked_files.extend(w.files);
         oversized.extend(w.oversized);
         cloud_only.extend(w.cloud_only);
         unsupported_ext += w.unsupported_ext;
         total_skipped_dirs = total_skipped_dirs.saturating_add(w.skipped_dirs);
-        unread.extend(w.unread_paths);
+        unread.extend(w_unread);
     }
     // #13873: ruling 1, a folder the index excludes does not count.
     unread.retain(|dir| !excluded_dir(handle, dir));
@@ -245,10 +260,13 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         files: walked_files,
         skipped_dirs: total_skipped_dirs,
         unreadable: unread.len(),
-        unread_paths: unread,
         oversized,
         cloud_only,
         unsupported_ext,
+    };
+    let walked = RootsWalk {
+        result: walked,
+        unread_paths: unread,
     };
     (walked, missing)
 }
