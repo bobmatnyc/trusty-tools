@@ -1859,3 +1859,203 @@ fn seed_palace_off_registry(state: &AppState, name: &str) -> String {
         .expect("create the test palace off-registry");
     id.0
 }
+
+// ---------------------------------------------------------------------------
+// #14954: a recall whose client hangs up opens no widen; a write still lands
+// ---------------------------------------------------------------------------
+
+/// The session the scope gate would tag a Bound caller's recall with.
+const HANGUP_SESSION: &str = "sess-hangup";
+
+/// How long the test gives the server to see a hang-up before it releases the
+/// held open. The server polls for a closed peer every 50 ms
+/// (`trusty_common::uds::server::hangup`); this is a bound on that poll, not
+/// an ordering: the in-flight point is proven by [`until_open_started`].
+const HANGUP_GRACE: Duration = Duration::from_millis(500);
+
+/// How long a negative check watches for the widen to open once the released
+/// recall could have finished (the palace is resident by then).
+const SETTLE_BOUND: Duration = Duration::from_secs(2);
+
+/// A state whose palace `name` is on disk and not resident, with a long
+/// recall open wait, so a held open keeps a call in flight (the gate waits at
+/// most its 3 s exchange-safe bound).
+fn held_open_state(name: &str) -> (AppState, crate::engine::palace::PalaceId) {
+    let state = test_state().with_recall_limits(crate::service::op_limits::RecallLimits {
+        open_wait: Duration::from_secs(10),
+        all_deadline: Duration::from_secs(20),
+    });
+    let id = crate::engine::palace::PalaceId::new(seed_palace_off_registry(&state, name));
+    (state, id)
+}
+
+/// A Bound-style `tools/call` frame: `tool` with `arguments`, newline-ended.
+fn tool_call_bytes(tool: &str, arguments: Value) -> Vec<u8> {
+    let request = frame(
+        1,
+        "tools/call",
+        json!({ "name": tool, "arguments": arguments }),
+    );
+    let mut bytes = serde_json::to_vec(&request).expect("encode frame");
+    bytes.push(b'\n');
+    bytes
+}
+
+/// The `arguments` of a tagged recall of `palace`, as the gate leaves them.
+fn tagged_recall(palace: &str) -> Value {
+    json!({
+        "palace": palace,
+        "query": "nothing is stored here",
+        crate::scope::SCOPE_SESSION_ARG: HANGUP_SESSION,
+    })
+}
+
+/// Wait, bounded, until a call has joined the held open: it is mid-flight.
+async fn until_open_started(state: &AppState) {
+    let bound = tokio::time::Instant::now() + CALL_TIMEOUT;
+    while state.recall_opens.opens_started() == 0 {
+        assert!(
+            tokio::time::Instant::now() < bound,
+            "the call never reached the palace open"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Wait, bounded, until the registry holds `id` (the held open finished).
+async fn until_resident(state: &AppState, id: &crate::engine::palace::PalaceId) {
+    let bound = tokio::time::Instant::now() + CALL_TIMEOUT;
+    while state.registry.peek(id).is_none() {
+        assert!(
+            tokio::time::Instant::now() < bound,
+            "the open never registered {id:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Send `bytes` on a fresh connection, wait until the call is mid-flight,
+/// then hang up fully (both halves) before the answer is written.
+async fn send_then_hang_up(daemon: &Daemon, state: &AppState, bytes: &[u8]) {
+    use tokio::io::AsyncWriteExt;
+    let mut client = tokio::net::UnixStream::connect(daemon.socket())
+        .await
+        .expect("dial the daemon");
+    client.write_all(bytes).await.expect("write the frame");
+    client.flush().await.expect("flush the frame");
+    until_open_started(state).await;
+    drop(client);
+    tokio::time::sleep(HANGUP_GRACE).await;
+}
+
+/// Why (#14954): a Bound caller's recall whose client hangs up mid-flight has
+/// no caller left to read its miss, so that miss must never open the widen.
+/// What: holds the palace open so a tagged `tools/call` `memory_recall` is in
+/// flight, drops the client socket, releases the open, and then watches the
+/// widen for [`SETTLE_BOUND`]: it must stay closed.
+/// Catches: the server running a recall to completion after its client is
+/// gone (no cancel-on-hangup for a `tools/call` recall), so the miss counts.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::await_holding_lock)] // #14954: holding the open lock is the point
+async fn rpc_a_tools_call_recall_whose_client_hangs_up_opens_no_widen_14954() {
+    let (state, id) = held_open_state("hangup-recall");
+    let daemon = Daemon::start(state.clone()).await;
+    let lock = state.registry.open_lock_for_test(&id);
+    let held = lock.lock();
+    let bytes = tool_call_bytes("memory_recall", tagged_recall("hangup-recall"));
+    send_then_hang_up(&daemon, &state, &bytes).await;
+    drop(held);
+    until_resident(&state, &id).await;
+
+    let settle = tokio::time::Instant::now() + SETTLE_BOUND;
+    while tokio::time::Instant::now() < settle {
+        assert!(
+            !state.scope.sequence.may_widen(HANGUP_SESSION),
+            "the abandoned recall's miss opened the widen"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    daemon.shutdown().await;
+}
+
+/// Why (#14954): the control. The same held recall, with the client still
+/// connected, delivers its miss, and that miss opens the widen.
+/// Catches: a fix that cancels or discards a recall whose client waits.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::await_holding_lock)] // #14954: holding the open lock is the point
+async fn rpc_a_tools_call_recall_whose_client_waits_opens_the_widen_14954() {
+    let (state, id) = held_open_state("connected-recall");
+    let daemon = Daemon::start(state.clone()).await;
+    let lock = state.registry.open_lock_for_test(&id);
+    let held = lock.lock();
+    let socket = daemon.socket().to_path_buf();
+    let request = frame(
+        1,
+        "tools/call",
+        json!({ "name": "memory_recall", "arguments": tagged_recall("connected-recall") }),
+    );
+    let call = tokio::spawn(async move {
+        send_framed_request_capped(&socket, &request, CALL_TIMEOUT, MAX_FRAME_BYTES).await
+    });
+    until_open_started(&state).await;
+    drop(held);
+    let response = call
+        .await
+        .expect("the call task")
+        .expect("the connected recall answers");
+    assert!(response.error.is_none(), "{:?}", response.error);
+    assert!(
+        state.scope.sequence.may_widen(HANGUP_SESSION),
+        "a delivered miss opens the widen"
+    );
+    daemon.shutdown().await;
+}
+
+/// Why (#14954): cancel-on-hangup must never reach a write. A `tools/call`
+/// `memory_remember` whose client hangs up mid-flight still stores its drawer.
+/// What: holds the palace open so the write is in flight, drops the client,
+/// releases the open, and waits, bounded, for the drawer to appear.
+/// Catches: a cancel marker matched on `tools/call` alone, which would drop
+/// every write sent in that envelope.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::await_holding_lock)] // #14954: holding the open lock is the point
+async fn rpc_a_tools_call_write_whose_client_hangs_up_still_completes_14954() {
+    let (state, id) = held_open_state("hangup-write");
+    let daemon = Daemon::start(state.clone()).await;
+    let lock = state.registry.open_lock_for_test(&id);
+    let held = lock.lock();
+    let bytes = tool_call_bytes(
+        "memory_remember",
+        json!({
+            "palace": "hangup-write",
+            "text": "A write whose client hung up is still applied",
+            "room": "General",
+        }),
+    );
+    send_then_hang_up(&daemon, &state, &bytes).await;
+    drop(held);
+    until_resident(&state, &id).await;
+
+    let bound = tokio::time::Instant::now() + CALL_TIMEOUT;
+    loop {
+        let listed = crate::tools::dispatch_tool(
+            &state,
+            "memory_list",
+            json!({ "palace": "hangup-write", "limit": 50 }),
+        )
+        .await
+        .expect("memory_list");
+        if listed["drawers"].as_array().is_some_and(|d| d.len() == 1) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < bound,
+            "the write was not applied: {listed}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    daemon.shutdown().await;
+}
