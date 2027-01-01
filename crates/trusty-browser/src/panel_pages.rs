@@ -310,18 +310,20 @@ impl Pages {
     /// Note a use of the lease fixed to `pin` at `now`; answers the seconds it lives on.
     ///
     /// Why: no use may bring a handed-over lease back whose time is over (#14815).
-    /// What: the refusal of its ended link, else the idle time, which a lease that
-    /// was not handed over has as [`crate::leases::TTL`] whatever its link says.
-    /// Test: `a_handed_over_lease_ends_after_its_idle_time` in `handoffs_tests.rs`.
+    /// What: the refusal of its ended link, or of one whose message was dropped, else the
+    /// idle time, which a lease that was not handed over has as [`crate::leases::TTL`]
+    /// whatever its link says.
+    /// Test: `a_handed_over_lease_ends_after_its_idle_time`,
+    /// `a_handed_over_lease_whose_message_was_dropped_is_refused` in `handoffs_tests.rs`.
     pub(crate) fn used(&self, pin: Option<&Pin>, now: f64) -> Result<f64, Refusal> {
         let Some(pin) = pin.filter(|p| p.handed) else {
             return Ok(crate::leases::TTL);
         };
         let mut entries = self.entries(now);
-        if let Some(entry) = entries.iter_mut().find(|e| e.row_id == pin.row_id) {
-            entry.over().map_or(Ok(()), Err)?;
-            entry.used = entry.used.max(now);
-        }
+        let entry = entries.iter_mut().find(|e| e.row_id == pin.row_id);
+        let entry = entry.ok_or_else(|| ended(crate::panel_open::LINK_LOST))?;
+        entry.over().map_or(Ok(()), Err)?;
+        entry.used = entry.used.max(now);
         Ok(crate::handoffs::HANDED_LEASE_IDLE_SECS)
     }
 

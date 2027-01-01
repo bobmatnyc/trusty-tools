@@ -140,6 +140,8 @@ async fn a_command_of_the_giver_after_the_transfer_is_not_sent() {
     core.lock().claims[0] = claim("page.receiver", 1000.0 + HANDED_LEASE_IDLE_SECS);
     core.pages
         .fix("page.receiver", pin(true), &["page.receiver".into()]);
+    let now = core.wall_clock.now();
+    Pages::keep(&mut core.pages.entries(now), entry(now));
     let code = |r: Result<(), Refusal>| r.err().map(|e| e.code);
     let got = code(begin(core, "gen", 7, &pin(false)));
     assert_eq!(got.as_deref(), Some("StaleLease"));
@@ -160,6 +162,8 @@ async fn a_handed_over_lease_ends_after_its_idle_time() {
     for (handed, idle) in [(false, TTL), (true, HANDED_LEASE_IDLE_SECS)] {
         let (_dir, broker, clock) = table("page.x", handed).await;
         let core = broker.core();
+        let now = core.wall_clock.now();
+        Pages::keep(&mut core.pages.entries(now), entry(now));
         clock.set(1010.0);
         renew(core, "page.x");
         assert_eq!(deadline(core), 1010.0 + idle, "handed: {handed}");
@@ -218,6 +222,34 @@ async fn an_expired_receiver_ends_the_link() {
     assert!(core.lock().claims.is_empty(), "the tab is free");
     let named = core.pages.idled("page.x", now).map(|r| r.code);
     assert_eq!(named.as_deref(), Some(IDLE));
+    broker.close().await;
+}
+
+/// Later messages push the handed-over one out of the queue: no use of its lease counts any more.
+#[tokio::test]
+async fn a_handed_over_lease_whose_message_was_dropped_is_refused() {
+    let (_dir, broker, clock) = table("page.x", true).await;
+    let core = broker.core();
+    let now = core.wall_clock.now();
+    Pages::keep(&mut core.pages.entries(now), entry(now));
+    assert!(begin(core, "gen", 7, &pin(true)).is_ok());
+    let held = 1000.0 + HANDED_LEASE_IDLE_SECS;
+    assert_eq!(deadline(core), held);
+    // More messages than the queue keeps.
+    for i in 0..1000 {
+        let later = Entry {
+            row_id: format!("later-{i}"),
+            ..entry(now)
+        };
+        Pages::keep(&mut core.pages.entries(now), later);
+    }
+    assert!(core.pages.entries(now).iter().all(|e| e.row_id != "r1"));
+    clock.set(1010.0);
+    renew(core, "page.x");
+    assert_eq!(deadline(core), held, "renew");
+    let got = begin(core, "gen", 7, &pin(true)).err().map(|e| e.code);
+    assert_eq!(got.as_deref(), Some(LINK_LOST));
+    assert_eq!(deadline(core), held, "begin");
     broker.close().await;
 }
 
