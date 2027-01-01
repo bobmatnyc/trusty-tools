@@ -166,6 +166,21 @@ class SpokenTurnTests(ServerCase):
                 self.assertEqual(status, 400, body)
                 self.assert_nothing_made()
 
+    def test_the_input_mark_is_echoed_and_spoken_wins(self) -> None:
+        """#14811: the receipt names the mark the server kept; no mark, no key."""
+        for extra, want in (({"input": "typed"}, "typed"), ({"input": "spoken"}, "spoken"),
+                            ({"input": "typed", "spoken": True}, "spoken"), ({}, None)):
+            with self.subTest(extra=extra):
+                status, body = self.post({"text": "hi", **extra})
+                self.assertEqual((status, body.get("input")), (200, want), body)
+
+    def test_a_malformed_input_mark_is_400_and_makes_nothing(self) -> None:
+        for bad in ("Typed", "voice", "", None, True, 1, ["typed"]):
+            with self.subTest(input=bad):
+                status, body = self.post({"text": "hi", "input": bad})
+                self.assertEqual((status, body), (400, {"error": 'input must be "typed", "spoken" or absent'}))
+                self.assert_nothing_made()
+
     def test_the_device_path_refuses_a_bad_type(self) -> None:
         status, body = self.post({"text": "hi", "device_inference": "bedrock-converse-v1", "spoken": "yes"})
         self.assertEqual((status, body), (400, {"error": "spoken must be true, false or absent"}))

@@ -219,6 +219,13 @@ class SpokenAskTests(LiveCase):
         for extra in ({}, {"spoken": False}):
             self.assertNotIn("spoken", self.asked(extra))
 
+    def test_only_a_typed_mark_is_asked_as_typed(self) -> None:
+        """#14811: ``input: typed`` goes to the console as ``input``; no mark sends no key; spoken wins."""
+        self.assertEqual(self.asked({"input": "typed"}).get("input"), "typed")
+        self.assertNotIn("input", self.asked({}))
+        said = self.asked({"input": "typed", "spoken": True})
+        self.assertEqual((said.get("spoken"), said.get("input")), (True, None))
+
 
 class SpokenRefusalCodeTests(LiveCase):
     """#14811: a fixed code when the daemon is too old for a spoken turn."""

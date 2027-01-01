@@ -244,6 +244,8 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
             extra["reply_feedback"] = ratings
         if assistant.spoken_of(turn_id):  # #14811: the daemon refuses it as an approval
             extra["spoken"] = True
+        elif assistant.typed_of(turn_id):  # #14811: only a typed yes skips Touch ID
+            extra["turn_input"] = "typed"
         if progress:
             out._send_event("progress", {"state": "dispatched"})
         # #14330: the turn's files, where the ask daemon reads them, until the ask ends.

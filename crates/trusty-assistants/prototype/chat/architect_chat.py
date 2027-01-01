@@ -116,7 +116,8 @@ def check_turn(handler, aid, body):
     if not configured(aid):
         raise WorkspaceError(HTTPStatus.CONFLICT, NOT_CONFIGURED)
     # #14811: the relay carries typed words only.
-    if "device_inference" in body or "kind" in body or body.get("attachments") or body.get("spoken", False) is not False:
+    if ("device_inference" in body or "kind" in body or body.get("attachments")
+            or body.get("spoken", False) is not False or body.get("input", "typed") != "typed"):
         raise WorkspaceError(HTTPStatus.BAD_REQUEST, "Architect accepts direct text messages only.")
     text = body.get("text")
     if not isinstance(text, str) or len(text) > 3700:

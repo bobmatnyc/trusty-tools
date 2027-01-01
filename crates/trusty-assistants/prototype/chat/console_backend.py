@@ -278,7 +278,8 @@ class ConsoleBackend:
             thread_key: Optional[str] = None, thread: Optional[str] = None,
             kind: Optional[str] = None, on_activity: Optional[Callable[[Any], None]] = None,
             reply_feedback: Optional[list[tuple[str, bool]]] = None,
-            attachments: Optional[list[str]] = None, spoken: bool = False) -> str:
+            attachments: Optional[list[str]] = None, spoken: bool = False,
+            turn_input: Optional[str] = None) -> str:
         """One question to ``instance``; the final answer text, or ``BackendError``.
 
         With ``key``, ``cancel(key)`` from another thread stops it: ``Cancelled`` (#12453 I7).
@@ -295,6 +296,7 @@ class ConsoleBackend:
         #14330: ``attachments``, upload names of ``thread`` (``ask_attachments.staged``), go in the body as
         ``attachments``; none leaves the body unchanged. A console without them answers 400, a failure.
         #14811: ``spoken`` goes in the body as ``spoken: true``; a typed ask has no such key.
+        ``turn_input`` (``"typed"`` or ``"spoken"``) goes in the body as ``input``; None sends no key.
         Test: ``test_ask_attachments.LiveTurnTests``, ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``, ``test_draft_dialog.AskDraftsTests``,
         ``test_live_steps.BackendStepTests``.
         """
@@ -314,6 +316,8 @@ class ConsoleBackend:
             payload["attachments"] = attachments
         if spoken:  # #14811
             payload["spoken"] = True
+        if turn_input is not None:  # #14811: the console refuses any other value
+            payload["input"] = turn_input
         body = self._call("POST", path, payload, ASK_TIMEOUT, key, on_activity)
         answer = body.get("answer")
         files = body.get("files", [])
