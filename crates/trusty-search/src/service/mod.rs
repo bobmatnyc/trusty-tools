@@ -109,6 +109,8 @@ mod watch_budget_tests;
 pub(crate) mod deletion_proof;
 // #14284: the one rescan retry an index has outstanding, split from watch_rescan.
 pub(crate) mod rescan_retry;
+// #14284: the files a rescan sweep judges, split from watch_rescan.
+pub(crate) mod stored_files;
 pub mod watch_rescan;
 // #7434: per-root watch identity and state for a multi-root index.
 pub mod watch_roots;

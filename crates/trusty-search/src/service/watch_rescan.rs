@@ -47,7 +47,7 @@
 //! [`WalkOptions::default`]: crate::service::walker::WalkOptions::default
 //! [`deletion_proof`]: crate::service::deletion_proof
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,6 +61,7 @@ use crate::core::registry::IndexId;
 use crate::core::CodeIndexer;
 use crate::service::deletion_proof::{for_key, Presence};
 use crate::service::indexed_files::IndexedFiles;
+use crate::service::stored_files::stored_files;
 // #13888: parks a test inside the rescan windows below.
 #[cfg(test)]
 use crate::service::reindex::detach_hook;
@@ -732,26 +733,6 @@ async fn raise_generation(index_id: &IndexId, indexer: &Arc<RwLock<CodeIndexer>>
     if !matches!(raised, Ok(true)) {
         tracing::warn!(index_id = %index_id, "rescan: the index generation was not raised (#14284)");
     }
-}
-
-/// Every file the index holds something for: tracked, chunked or hashed.
-///
-/// Why (#14284): the tracker is empty after a restart, and a file with no
-/// chunks has only a hash row.
-/// What: `hashes` is the pass's own read. A failed listing is `Err`, and the
-/// caller then judges the other two sources only.
-async fn stored_files(
-    tracked: &HashSet<PathBuf>,
-    hashes: &HashMap<PathBuf, String>,
-    indexer: &Arc<RwLock<CodeIndexer>>,
-) -> (BTreeSet<PathBuf>, anyhow::Result<()>) {
-    let mut files: BTreeSet<PathBuf> = tracked.iter().chain(hashes.keys()).cloned().collect();
-    let idx = indexer.read().await;
-    // #13905: no store lists a refused write's file once the chunk map is evicted.
-    files.extend(idx.unsaved_files().into_iter().map(PathBuf::from));
-    let chunked = idx.indexed_file_set().await;
-    let listed = chunked.map(|chunked| files.extend(chunked.into_iter().map(PathBuf::from)));
-    (files, listed)
 }
 
 /// Remove stored files that the walk did not find: files proven deleted, and
