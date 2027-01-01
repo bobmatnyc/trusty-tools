@@ -529,6 +529,8 @@ globalThis.TrustyConsoleRead = (() => {
     // What: starts an empty buffer, reloads through the gate, which throws ReloadRefused, and waits for the new document.
     //   Answers the check to make after the window: that the tab showed that one document, which page_read could read,
     //   from the reload to the check. Chrome looks at a page only once it is parsed, so the look runs beside the window.
+    //   #14938: Chrome can name the document before a look finds it, so a look that failed or found the old one is made
+    //   once more after the window; both share START_WAIT, and none goes out after that, a move, a stop or a detach.
     // Test: tests/js/console_reload.test.mjs.
     async function reloaded() {
       at("reload");
@@ -547,11 +549,18 @@ globalThis.TrustyConsoleRead = (() => {
       await bounded(Promise.race([shown, finished]), LOAD_WAIT);
       if (state.loading && !over() && !state.stopped) throw lost("start_timeout", "console.reload");
       let good = false;
-      const look = deps.probe(tabId).then(now => {
+      const look = () => deps.probe(tabId).then(now => {
         good = !state.moved && now.access === true && now.document !== req.document;
         if (good) state.document = now.document;
       }, () => {});
-      return async () => { if (!state.moved) await bounded(look, START_WAIT); return good; };
+      const first = look();
+      return async () => {
+        let waiting = true;
+        const again = () => waiting && !good && !state.moved && !over() ? look() : null;
+        if (!state.moved) await bounded(first.then(again), START_WAIT);
+        waiting = false;
+        return good;
+      };
     }
     // Control 15: sent together, since Chrome runs them in order whether or not it answers.
     async function teardown() {

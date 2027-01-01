@@ -242,6 +242,96 @@ test("the reload's own cleared contexts do not end the read, also when its docum
   clean("named later");
 });
 
+// #14938: Chrome can name the reload's document before a look at the page finds it. The looks after the reload answer as
+//   `answers` says, one by one and then as the page is; `looks` has the time of each, that of the refusal included.
+async function looking(...answers) {
+  const all = await open(), {f, page} = all, real = f.chrome.scripting.executeScript, looks = [];
+  page.reload = {load:[own("mine")]};
+  f.chrome.scripting.executeScript = async (...args) => {
+    if (page.served.length === 0) return real(...args);
+    looks.push(f.clock.now);
+    const answer = answers[looks.length - 1];
+    return answer ? answer(() => real(...args), all) : real(...args);
+  };
+  return {...all, looks};
+}
+const rejected = async () => { throw new Error("Frame with ID 0 was removed."); };
+const named = doc => async look => (await look()).map(hit => ({...hit, documentId:doc}));
+// Answers as `how` does, once `now()` is called.
+const held = how => {
+  let now;
+  const until = new Promise(done => { now = done; });
+  return Object.assign(async (...args) => { await until; return how(...args); }, {now});
+};
+const after = (ms, how) => async (look, all) => { await new Promise(done => all.f.ctx.setTimeout(done, ms)); return how(look, all); };
+
+for (const [name, first] of [["is rejected", rejected], ["still finds the old document", named("doc-7")]]) {
+  test(`a first look after the reload that ${name} is made once more after the window`, async () => {
+    const {page, read, looks, clean} = await looking(first);
+    const r = ok(await read([], {reload:true}));
+    assert.deepEqual([r.reloaded, r.document, r.stopped, texts(r)], [true, "doc-new", "window", ["mine"]], name);
+    assert.deepEqual([looks.length, looks[1] - looks[0], page.served], [2, 1000, ["GET"]], name);
+    clean(name);
+  });
+}
+
+test("a second look does not let through a page that moved on, has no access or stays unconfirmed", async () => {
+  const leaves = async (look, {f, fire}) => {
+    f.tabs.get(7).doc = "doc-next";
+    fire([navigated("L9"), context({...main, id:31}), log(CANARY, {executionContextId:31})]);
+    return look();
+  };
+  const failing = async (look, all) => { await leaves(look, all); return rejected(); };
+  // The count of looks includes the one the refusal itself makes.
+  for (const [name, answers, count, access, document] of [["moved on during the first look", [failing], 2, true, "doc-next"],
+    ["moved on while the read waits for the first look", [after(3000, failing)], 2, true, "doc-next"],
+    ["moved on during the second look", [rejected, leaves], 3, true, "doc-next"], ["no access", [rejected, rejected, rejected], 3, false, null],
+    ["rejected twice", [rejected, rejected], 3, true, "doc-new"], ["the old document twice", [named("doc-7"), named("doc-7")], 3, true, "doc-new"]]) {
+    const {page, read, looks, clean} = await looking(...answers);
+    const reply = await read([], {reload:true});
+    assert.deepEqual([reply.error, reply.access, reply.document, looks.length], ["DocumentChanged", access, document, count], `${name}: ${JSON.stringify(reply)}`);
+    assert.ok(!("result" in reply) && !JSON.stringify(reply).includes(CANARY), name);
+    assert.deepEqual(page.served, ["GET"], name);
+    clean(name);
+  }
+});
+
+test("both looks together end 5 s after the window, and a late answer starts nothing", async () => {
+  const never = held(rejected), slow = held(rejected);
+  for (const [name, answers, late, count] of [["the first never ends", [never], never, 2],
+    ["the second never ends", [after(4000, rejected), slow], slow, 3]]) {
+    const {f, page, read, looks, pass, clean} = await looking(...answers);
+    const reply = await read([], {reload:true}), sent = page.log.length;
+    assert.equal(reply.error, "DocumentChanged", `${name}: ${JSON.stringify(reply)}`);
+    assert.deepEqual([f.clock.now - looks[0], looks.length], [1000 + 5000, count], name);
+    assert.deepEqual([...f.timers.values()].filter(t => t.ms <= 5000), [], `${name}: a timer stayed`);
+    late.now();
+    await pass(20000);
+    assert.deepEqual([looks.length, page.log.length], [count, sent], `${name}: something went out after the read`);
+    clean(name);
+  }
+});
+
+test("no second look goes out after a good one, or once the read was stopped or lost its debugger", async () => {
+  const good = await looking();
+  ok(await good.read([], {reload:true}));
+  assert.equal(good.looks.length, 1);
+  const ends = {...STOPS, "Chrome's own detach":({f}) => f.chrome.debugger.onDetach.fire("target_closed"),
+    "our own detach":({f}) => { void f.chrome.debugger.detach({tabId:7}); }};
+  for (const [name, end] of Object.entries(ends)) for (const [when, ms] of [["in the window", 500], ["while it waits for the look", 2500]]) {
+    const first = held(rejected), all = await looking(first), {start, pass, looks, clean} = all, why = `${name}, ${when}`;
+    const one = await start({reload:true});
+    await pass(ms);
+    assert.deepEqual([one.reply, looks.length], [null, 1], why);
+    end(all);
+    first.now(); // At once: the read still has its own commands to undo.
+    await pass(20000);
+    assert.notEqual(one.reply?.ok, true, why);
+    assert.equal(looks.length, 1, `${why}: the page was looked at again`);
+    clean(why);
+  }
+});
+
 test("active header rules keep their own bypass through a reload", async () => {
   const {f, page, read} = await open();
   await f.ctx.TrustyEmulation.holdForHeaders(7);
