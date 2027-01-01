@@ -282,7 +282,7 @@ chromium("a send whose frames line is not true any more is refused with the new 
     await type(page, "frame " + what);
     await submit(page);
     const view = await until(page, what + " was not refused", v => v.text !== "" && /frames changed/.test(v.notice));
-    assert.deepEqual([view.frames, view.title, view.text, view.sent], [line, "Synthetic one", "frame " + what, 0], what);
+    assert.deepEqual([view.frames, view.title, view.note, view.text, view.sent], [line, "Synthetic one", RULE, "frame " + what, 0], what); // #14960: `note` names the reason.
     assert.equal((await frames("owner_panel_send")).length, 0, what);
   }
   await run(FRAME, {tab:tabs[0], src:far});

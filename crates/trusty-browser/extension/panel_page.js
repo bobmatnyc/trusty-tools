@@ -13,16 +13,16 @@ globalThis.TrustyPanelPage = ({request, deniedFrames}) => {
   const FRAMES_MS = 1500; // A frame that never loads would hold the answer.
   const LIFE_MS = 30 * 60000; // panel_pages.rs LIFE_SECS
   // Injected; a page that cannot run it cannot be read by the page tools either.
-  function pageCard() { return [location.href, location.origin, document.title]; }
+  function pageCard() { return [location.href, location.origin, document.title, document.readyState]; }
 
   async function look(tab) {
     try {
       const [hit] = await chrome.scripting.executeScript({target:{tabId:tab, frameIds:[0]}, func:pageCard});
-      const [url, origin, title] = Array.isArray(hit?.result) ? hit.result : [];
+      const [url, origin, title, state] = Array.isArray(hit?.result) ? hit.result : [];
       if ([url, origin, title, hit?.documentId].some(v => typeof v !== "string")) return null;
       // A cut can leave half a character, which the native port cannot carry.
       const cut = [...title].slice(0, MAX_TITLE).join("");
-      return {tab, document:hit.documentId, url, origin, title:cut.toWellFormed?.() ?? cut};
+      return {tab, document:hit.documentId, url, origin, title:cut.toWellFormed?.() ?? cut, done:state === "complete"};
     } catch { return null; }
   }
   // Why: Chrome names no reason for a page it keeps closed. What: with every https site granted it is a page of Chrome
@@ -37,10 +37,12 @@ globalThis.TrustyPanelPage = ({request, deniedFrames}) => {
     let tab;
     try { [tab] = await chrome.tabs.query({active:true, windowId:window}); } catch { /* The window is gone. */ }
     if (!Number.isInteger(tab?.id)) return {blocked:"no_tab"};
-    const page = await look(tab.id);
-    if (!page) return {blocked:tab.status === "loading" ? "loading" : await closed()};
+    const {done, ...page} = await look(tab.id) ?? {};
+    if (!page.document) return {blocked:tab.status === "loading" ? "loading" : await closed()};
     // A page that is still arriving can be the one before it.
-    if (tab.status === "loading") return {blocked:"loading"};
+    // #14960: a tab also loads while only a frame does, and no event tells when that ends: then the page stays.
+    // Test: `a loading frame keeps the page, and a loading page does not`.
+    if (tab.status === "loading" && !done) return {blocked:"loading"};
     const {origin, url} = page;
     if (!/^https?:\/\//.test(origin) || !url.startsWith(origin) || !["", "/", "?", "#"].includes(url.charAt(origin.length))) {
       return {blocked:"restricted"};

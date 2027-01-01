@@ -84,6 +84,22 @@ test("a page that cannot be attached gives its reason and no address", async () 
   }
 });
 
+// #14960
+test("a loading frame keeps the page, and a loading page does not", async () => {
+  const {f, thread} = await panel();
+  const card = async () => (await ask(f, {type:"panel_page", window:1})).card;
+  // Chrome gives the tab as loading in both cases; `ready` is the document's own readyState.
+  Object.assign(f.tabs.get(7), {status:"loading", ready:"complete"});
+  assert.deepEqual(await card(), {page:ALPHA});
+  assert.deepEqual((await send(f, thread, ALPHA)).frame.page, ALPHA);
+  for (const ready of ["loading", "interactive"]) {
+    f.tabs.get(7).ready = ready;
+    assert.deepEqual(await card(), {blocked:"loading"}, ready);
+  }
+  const refused = await ask(f, {type:"panel_send", thread, text:"look", page:ALPHA, window:1});
+  assert.deepEqual([refused.error, refused.card, sends(f).length], ["PageChanged", {blocked:"loading"}, 1]);
+});
+
 test("a send carries exactly the page shown, and only its row id is stored on disk", async () => {
   const {f, thread, messages} = await panel();
   f.tabs.get(7).title = "SYNTHETIC-TITLE " + "x".repeat(300);

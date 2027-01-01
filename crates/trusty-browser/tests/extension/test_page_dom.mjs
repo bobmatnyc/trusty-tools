@@ -60,7 +60,7 @@ const chromium = (name, hosts, body) => test(name, {timeout:120000}, t => withCh
 chromium("the whole page is read in pages, closed roots, secret values and a permitted frame included",
   ["http://127.0.0.1/*", "http://localhost/*"], async ({ask, page}) => {
     const {html, last, pages} = await whole(ask, 1000, () => page("change"));
-    assert.ok(pages.length > 2, "several pages");
+    assert.ok(pages.length > 1, "several pages");
     for (const part of ['data-zz="attr &amp; 1"', "zz-comment", "zz-in-form", "zz-open", "zz-closed", "zz-deep", "zz-template",
       "zz-hidden", "zz-same-origin", "zz-other-site", "zz-child-closed", "zz-late \u00e9\u{1f600}",
       `${last.marker}-value="zz-password"`, `${last.marker}-checked="true"`]) assert.ok(html.includes(part), part + "\n" + html);

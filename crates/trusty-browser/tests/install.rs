@@ -92,7 +92,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #14813: pages_pin.js holds the checks of a lease on an attached page, which pages.js wires in;
 /// #14814: pages_dom.js holds page_dom, the full DOM of an attached page in pages, which pages.js wires in and cancel.js
 /// drops.
-const EMBEDDED_SIGNATURE: &str = "c0491278496f39b011f858e493d85f91e644a200ee2c1bdd19d26b66adfb1ccc";
+const EMBEDDED_SIGNATURE: &str = "44475d6222fc6faf6cfb29e349442759195ae112ea9aeba0a48ce30516b57bbb";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

@@ -252,7 +252,8 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
         // #14813: `t.children` are the origins of the page's cross-origin frames, none of which answers.
         : func.name === "pageFrames" ? {origin:t.origin, url:t.url ?? t.origin + "/", root:true, children:t.children ?? [], place:"",
           frames:(t.children ?? []).map((origin, i) => ({place:String(i), boxed:true, shown:true, origin, unread:true}))}
-        : func.name === "pageCard" ? [t.url ?? t.origin + "/", t.origin, t.title]
+        // #14960: `t.ready` is the document's readyState, which a loading frame leaves at "complete".
+        : func.name === "pageCard" ? [t.url ?? t.origin + "/", t.origin, t.title, t.ready ?? t.status ?? "complete"]
         : func.name === "pageProbe" ? [t.origin, t.title, undefined, t.visibility]
         : func.name === "pageInspect" ? t.readResult ?? {origin:t.origin, url:t.origin + "/secret-path?q=1", title:t.title,
           text:"private page text", elements:[{ref:"1.0", tag:"button", role:"button", name:"Go"}], truncated:false}
