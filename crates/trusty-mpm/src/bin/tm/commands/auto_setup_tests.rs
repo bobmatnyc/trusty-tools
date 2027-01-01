@@ -701,3 +701,122 @@ fn the_verdict_names_the_first_failed_step_13045() {
     let skipped = [Step::Skipped("python3 not found".to_owned())];
     assert!(failed_verdict("init", &skipped).is_ok());
 }
+
+/// Why (#11795): a tm session runs at most 3 MCP servers by default, so
+/// `tm install` and `tm fleet init` must not add the browser and computer
+/// servers at user scope.
+/// What: for every `CargoInstall` choice the two commands make, with the
+/// binaries already in place or left to cargo, `ensure` leaves no
+/// `trusty-browser-mcp` or `trusty-computer-mcp` entry in the user-scope
+/// config, and the browser line names the per-project opt-in.
+/// Test: This is the test.
+#[test]
+fn install_and_fleet_init_write_no_user_scope_browser_or_computer_entry_11795() {
+    let choices = [
+        CargoInstall::for_install(false),
+        CargoInstall::for_install(true),
+        CargoInstall::for_fleet_init(false),
+        CargoInstall::for_fleet_init(true),
+    ];
+    for choice in choices {
+        for placed in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+            env.cargo_install = choice;
+            if placed {
+                place_bins(&env);
+            }
+            let out = ensure(&env);
+            for s in SERVERS {
+                let got = mcp_config::get_server(&env.config_dir, s.bin).unwrap();
+                assert_eq!(
+                    got, None,
+                    "{choice:?} placed={placed}: {} at user scope",
+                    s.bin
+                );
+            }
+            let lines = report_lines(&out);
+            assert!(
+                lines[0].contains("tm mcp add --project trusty-browser-mcp"),
+                "{choice:?} placed={placed}: {lines:?}"
+            );
+        }
+    }
+}
+
+/// Why (#11795): configs written before the fix still hold tm's browser entry
+/// at user scope; a server tm did not write is never touched.
+/// What: the user-scope config holds tm's exact browser entry, the operator's
+/// own computer entry and an unrelated server. `ensure` removes only the
+/// first, says so, and a second run writes nothing.
+/// Test: This is the test.
+#[test]
+fn a_tm_written_user_scope_entry_is_removed_and_others_kept_11795() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = env_in(tmp.path(), None);
+    place_bins(&env);
+    let browser = env.cargo_bin.join("trusty-browser-mcp");
+    let tm_wrote = mcp_config::build_stdio_entry(&browser.to_string_lossy(), &[], &Map::new());
+    mcp_config::add_server(&env.config_dir, "trusty-browser-mcp", tm_wrote).unwrap();
+    let mine = serde_json::json!({"type":"stdio","command":"/opt/mine/trusty-computer-mcp"});
+    mcp_config::add_server(&env.config_dir, "trusty-computer-mcp", mine.clone()).unwrap();
+    let other = serde_json::json!({"type":"stdio","command":"/opt/gworkspace-mcp"});
+    mcp_config::add_server(&env.config_dir, "gworkspace", other.clone()).unwrap();
+
+    let lines = report_lines(&ensure(&env));
+    let get = |name| mcp_config::get_server(&env.config_dir, name).unwrap();
+    assert_eq!(get("trusty-browser-mcp"), None, "{lines:?}");
+    assert_eq!(get("trusty-computer-mcp"), Some(mine));
+    assert_eq!(get("gworkspace"), Some(other));
+    assert!(
+        lines[0].contains("removed the user-scope entry tm wrote"),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("trusty-computer-mcp: ") && l.contains("/opt/mine")),
+        "{lines:?}"
+    );
+    let file = env.config_dir.join(".claude.json");
+    let before = std::fs::read(&file).unwrap();
+    ensure(&env);
+    assert_eq!(std::fs::read(&file).unwrap(), before, "a second run wrote");
+}
+
+/// Why (#11795): a project that needs the browser or computer server opts in
+/// per project, with `tm mcp add --project <bin> <path>`.
+/// What: after `ensure`, the declaration that opt-in makes
+/// (`declare_project_server` with tm's entry) puts both servers in the
+/// project's `.mcp.json` with their approval, and the user scope stays empty.
+/// Test: This is the test.
+#[test]
+fn a_project_opt_in_still_declares_browser_and_computer_11795() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = env_in(tmp.path(), None);
+    place_bins(&env);
+    ensure(&env);
+    let project = tmp.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    for s in SERVERS {
+        let done = trusty_mpm::core::project_mcp_local_approval::declare_project_server(
+            &project,
+            s.bin,
+            entry(&env, &s),
+        )
+        .unwrap();
+        assert!(done.entry_changed && done.approval.added, "{}", s.bin);
+    }
+    let text = std::fs::read_to_string(project.join(mcp_config::MCP_JSON)).unwrap();
+    let json: Value = serde_json::from_str(&text).unwrap();
+    for s in SERVERS {
+        let want = env.cargo_bin.join(s.bin);
+        assert_eq!(
+            json["mcpServers"][s.bin]["command"],
+            want.to_string_lossy().as_ref(),
+            "{text}"
+        );
+        let user = mcp_config::get_server(&env.config_dir, s.bin).unwrap();
+        assert_eq!(user, None, "{} at user scope", s.bin);
+    }
+}
