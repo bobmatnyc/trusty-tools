@@ -781,3 +781,373 @@ async fn summary_carries_the_resume_park_reason() {
         "the summary must not restate the reason in its own words"
     );
 }
+
+// -------------------------------------------------------------------------
+// #14317: a total limit of 5 automatic resumes in 24 hours
+// -------------------------------------------------------------------------
+
+/// A relauncher that counts its calls and always reports a verified runtime.
+#[derive(Default)]
+struct CountingRuns(std::sync::atomic::AtomicUsize);
+
+impl CountingRuns {
+    fn calls(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl super::relaunch::RuntimeRelauncher for CountingRuns {
+    async fn relaunch(&self, _record: &super::SessionRecord) -> Result<(), String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// A manager whose 120 s rule never fires, with one `Active` session.
+///
+/// Why (#14317): a zero flap window makes every death a slow one, so only the
+/// total limit can park the session.
+async fn slow_dying(
+    dir: &tempfile::TempDir,
+    boot_grace: Duration,
+) -> (Arc<SessionManager>, ManagedSessionId, Arc<CountingRuns>) {
+    let mut mgr = SessionManager::new(dir.path(), Arc::new(FakeNoopTmuxDriver))
+        .await
+        .expect("session manager");
+    mgr.set_resume_breaker_config(ResumeBreakerConfig {
+        flap_window: Duration::ZERO,
+        max_consecutive: DEFAULT_MAX_CONSECUTIVE,
+        boot_grace,
+    });
+    let mgr = Arc::new(mgr);
+    let runs = Arc::new(CountingRuns::default());
+    assert!(mgr.install_relauncher(runs.clone()));
+    let ws = fixture_workspace(dir);
+    let record = mgr
+        .create(
+            "slow-death".into(),
+            Some(ws.clone()),
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("create");
+    mgr.set_workspace(&record.id, ws, ManagedSessionState::Active)
+        .await
+        .expect("set Active");
+    (mgr, record.id, runs)
+}
+
+/// Run up to `max` cycles of death then automatic resume. Returns the cycle
+/// and the record at the first death that leaves the session parked.
+async fn until_parked(
+    mgr: &Arc<SessionManager>,
+    id: &ManagedSessionId,
+    max: u32,
+) -> Option<(u32, super::SessionRecord)> {
+    for cycle in 1..=max {
+        let stopped = mgr
+            .mark_runtime_exited_stopped(id)
+            .await
+            .expect("mark stopped");
+        if !stopped.is_auto_resumable() {
+            return Some((cycle, stopped));
+        }
+        mgr.resume_auto(id).await.expect("auto-resume");
+    }
+    None
+}
+
+/// Set the record `Stopped` / `Unexpected` without asking the breaker, as
+/// boot reconcile, adoption and the tmux route do.
+async fn stop_without_the_breaker(mgr: &SessionManager, id: &ManagedSessionId) {
+    let mut store = mgr.store.write().await;
+    let mut record = store.cached_get(id).expect("record");
+    record.state = ManagedSessionState::Stopped;
+    record.stop_cause = Some(StopCause::Unexpected);
+    store.upsert(record).await.expect("upsert");
+}
+
+/// #14317: a run that dies slowly after each resume is parked after five.
+///
+/// Test: this is the test. RED on main: no total is kept, so seven slow deaths
+/// never park the session.
+#[tokio::test]
+async fn slow_deaths_are_parked_after_five_auto_resumes() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let (mgr, id, runs) = slow_dying(&tmp, Duration::ZERO).await;
+
+    let (cycle, parked) = until_parked(&mgr, &id, 7)
+        .await
+        .expect("seven slow deaths must park the session (#14317)");
+    assert_eq!(runs.calls(), 5, "exactly five automatic resumes may run");
+    assert_eq!(cycle, 6, "the death after the fifth resume parks");
+    assert_eq!(parked.stop_cause, Some(StopCause::ResumeFlapping));
+}
+
+/// #14317: the limit holds on a path that sets `Stopped` without the breaker.
+///
+/// Test: this is the test. RED on main: `resume_auto` launches a sixth time.
+#[tokio::test]
+async fn a_sixth_resume_is_refused_after_boot_reconcile() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let (mgr, id, runs) = slow_dying(&tmp, Duration::ZERO).await;
+    for _ in 0..5 {
+        stop_without_the_breaker(&mgr, &id).await;
+        mgr.resume_auto(&id).await.expect("auto-resume");
+    }
+    assert_eq!(runs.calls(), 5);
+
+    stop_without_the_breaker(&mgr, &id).await;
+    assert!(
+        mgr.resume_auto(&id).await.is_err(),
+        "a sixth automatic resume in 24 h must be refused"
+    );
+    assert_eq!(runs.calls(), 5, "the refused resume must launch nothing");
+    let after = mgr.get(&id).await.expect("get");
+    assert_eq!(after.state, ManagedSessionState::Stopped);
+    assert_eq!(after.stop_cause, Some(StopCause::ResumeFlapping));
+    assert!(!after.is_auto_resumable());
+}
+
+/// #14317: a corrupt counter file stops automatic resume and is never
+/// overwritten; a hand resume still works.
+///
+/// Test: this is the test. RED on main: the corrupt file reads as empty and
+/// the auto-resume launches, then overwrites the file.
+#[tokio::test]
+async fn a_corrupt_counter_file_refuses_auto_resume() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let (mgr, id, runs) = slow_dying(&tmp, Duration::ZERO).await;
+    mgr.mark_runtime_exited_stopped(&id)
+        .await
+        .expect("mark stopped");
+    let path = tmp.path().join(ResumeBreakerStore::FILE_NAME);
+    std::fs::write(&path, "{ not json").expect("write corrupt sidecar");
+
+    assert!(mgr.resume_auto(&id).await.is_err());
+    assert_eq!(runs.calls(), 0, "no launch without a readable counter");
+    assert_eq!(
+        mgr.get(&id).await.expect("get").state,
+        ManagedSessionState::Stopped
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read sidecar"),
+        "{ not json",
+        "no write may replace a corrupt counter file"
+    );
+
+    let revived = mgr
+        .resume(&id)
+        .await
+        .expect("a hand resume must still work");
+    assert_eq!(revived.state, ManagedSessionState::Active);
+    mgr.mark_runtime_exited_stopped(&id)
+        .await
+        .expect("mark stopped");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read sidecar"),
+        "{ not json",
+        "neither a hand resume nor a death may overwrite it"
+    );
+}
+
+/// #14317: a counter that cannot be read or written stops automatic resume.
+///
+/// Test: this is the test. RED on main: the persist failure is logged and the
+/// relaunch still runs.
+#[tokio::test]
+async fn an_unwritable_counter_file_refuses_auto_resume() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let (mgr, id, runs) = slow_dying(&tmp, Duration::ZERO).await;
+    mgr.mark_runtime_exited_stopped(&id)
+        .await
+        .expect("mark stopped");
+    let path = tmp.path().join(ResumeBreakerStore::FILE_NAME);
+    let _ = std::fs::remove_file(&path);
+    std::fs::create_dir(&path).expect("a directory where the counter file goes");
+
+    assert!(mgr.resume_auto(&id).await.is_err());
+    assert_eq!(
+        runs.calls(),
+        0,
+        "no launch without a counter that can be kept"
+    );
+}
+
+/// #14317: a counter that reads cleanly but cannot be written launches nothing.
+///
+/// What: a valid `{}` counter in a read-only directory, so the read passes
+/// and the stamp's write fails. The manager's breaker is swapped for one over
+/// that directory: a read-only session-manager directory would fail the
+/// `sessions.json` write in `resume_inner` before the stamp is reached.
+/// Test: this is the test. RED on main: the failed write is logged and the
+/// relaunch still runs.
+#[tokio::test]
+async fn a_counter_that_cannot_be_written_refuses_auto_resume() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let (mgr, id, runs) = slow_dying(&tmp, Duration::ZERO).await;
+    mgr.mark_runtime_exited_stopped(&id)
+        .await
+        .expect("mark stopped");
+    let counter_dir = tmp.path().join("read-only-counter");
+    std::fs::create_dir(&counter_dir).expect("create the counter directory");
+    let path = counter_dir.join(ResumeBreakerStore::FILE_NAME);
+    std::fs::write(&path, "{}").expect("write a valid counter");
+    *mgr.resume_breaker.write().await = ResumeBreakerStore::load(&counter_dir).await;
+
+    let read_only = super::worktree_git_fixture::deny_writes(&counter_dir);
+    let result = mgr.resume_auto(&id).await;
+    drop(read_only);
+
+    assert_eq!(
+        runs.calls(),
+        0,
+        "a stamp that cannot be kept launches nothing"
+    );
+    match result {
+        Err(super::manager::ManagedError::AutoResumeRecorded(alert)) => {
+            assert!(alert.contains("cannot be written"), "{alert}");
+            assert!(alert.contains("tm session resume"), "{alert}");
+        }
+        other => panic!("expected AutoResumeRecorded, got {other:?}"),
+    }
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read the counter"),
+        "{}",
+        "the counter file is left as it was"
+    );
+}
+
+/// #14317: the refusal is visible and names the way out.
+///
+/// What: with a corrupt counter, the sweep resumes nothing and does not mark
+/// the session errored; the refusal text names the file and the hand-resume
+/// command.
+/// Test: this is the test. RED on main: the sweep resumes the session.
+#[tokio::test]
+async fn a_refused_auto_resume_names_the_counter_file_and_the_hand_resume_command() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let (mgr, id, runs) = slow_dying(&tmp, Duration::ZERO).await;
+    mgr.mark_runtime_exited_stopped(&id)
+        .await
+        .expect("mark stopped");
+    let before = mgr.get(&id).await.expect("get");
+    std::fs::write(tmp.path().join(ResumeBreakerStore::FILE_NAME), "{ not json")
+        .expect("write corrupt sidecar");
+
+    let cfg = crate::supervisor::SupervisorConfig {
+        auto_resume: true,
+        classify_idle: false,
+        ..crate::supervisor::SupervisorConfig::default()
+    };
+    let report = crate::supervisor::resume_sweep(&mgr, &cfg).await;
+    assert!(report.resumed.is_empty(), "{report:?}");
+    assert_eq!(runs.calls(), 0);
+    let after = mgr.get(&id).await.expect("get");
+    assert_eq!(after.state, ManagedSessionState::Stopped);
+    assert_eq!(after.task, before.task, "no error note on the task");
+
+    let alert = mgr
+        .resume_auto(&id)
+        .await
+        .expect_err("auto-resume must be refused")
+        .to_string();
+    assert!(alert.contains(ResumeBreakerStore::FILE_NAME), "{alert}");
+    assert!(alert.contains("tm session resume"), "{alert}");
+}
+
+/// #14317: a park by the total limit says so, and how to clear it.
+///
+/// Test: this is the test. RED on main: the session is never parked.
+#[tokio::test]
+async fn a_slow_death_park_reason_names_the_total_limit() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let (mgr, id, _runs) = slow_dying(&tmp, Duration::ZERO).await;
+    let (_, parked) = until_parked(&mgr, &id, 7)
+        .await
+        .expect("parked by the total limit");
+    let reason = parked
+        .auto_resume_park_reason()
+        .expect("a parked record names its reason");
+    assert!(reason.contains("5 automatic resumes in 24 h"), "{reason}");
+    assert!(reason.contains("tm session resume"), "{reason}");
+}
+
+/// #14317: the 24 h boundary, with the clock passed in.
+///
+/// What: eight automatic resumes six hours apart, each followed by a slow
+/// death ten minutes later. At most four fall inside any 24 h, so no death
+/// parks; if old resumes were kept, the fifth death would.
+/// Test: this is the test. A control: it passes before and after the change.
+#[tokio::test]
+async fn resumes_older_than_24h_do_not_count() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let id = ManagedSessionId::new();
+    let base = Utc::now() - TimeDelta::days(3);
+    let mut store = ResumeBreakerStore::load(tmp.path()).await;
+    for i in 0..8 {
+        let resumed_at = base + TimeDelta::hours(6 * i);
+        store.note_auto_resume(&id, resumed_at).await;
+        let verdict = store
+            .record_death(&id, &cfg(120, 5), resumed_at + TimeDelta::minutes(10))
+            .await;
+        assert_eq!(verdict, BreakerVerdict::Reset, "death {i}");
+    }
+}
+
+/// #14317 with #10356: resumes inside the boot grace do not count.
+///
+/// Test: this is the test. A control: it passes before and after the change.
+#[tokio::test]
+async fn resumes_in_boot_grace_do_not_count() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let (mgr, id, runs) = slow_dying(&tmp, Duration::from_secs(3600)).await;
+    assert!(until_parked(&mgr, &id, 7).await.is_none(), "inside grace");
+    mgr.end_resume_boot_grace().await;
+    assert!(
+        until_parked(&mgr, &id, 5).await.is_none(),
+        "the seven resumes inside the grace must not count"
+    );
+    assert_eq!(runs.calls(), 12);
+}
+
+/// #14317: a hand resume sets the total back.
+///
+/// Test: this is the test. A control: it passes before and after the change.
+#[tokio::test]
+async fn a_hand_resume_resets_the_total() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let (mgr, id, _runs) = slow_dying(&tmp, Duration::ZERO).await;
+    assert!(until_parked(&mgr, &id, 4).await.is_none());
+    mgr.mark_runtime_exited_stopped(&id)
+        .await
+        .expect("mark stopped");
+    mgr.resume(&id).await.expect("hand resume");
+    assert!(
+        until_parked(&mgr, &id, 5).await.is_none(),
+        "a hand resume must give the session its full total back"
+    );
+}
+
+/// #14317: a finished run sets the total back.
+///
+/// Test: this is the test. RED on main: `__run-finished` leaves the counter.
+#[tokio::test]
+async fn a_finished_run_resets_the_total() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let (mgr, id, _runs) = slow_dying(&tmp, Duration::ZERO).await;
+    assert!(until_parked(&mgr, &id, 4).await.is_none());
+    let outcome = super::run_finished::record_run_finished(tmp.path(), &id.to_string(), 0)
+        .await
+        .expect("run finished");
+    assert_eq!(outcome, super::run_finished::RunFinished::Recorded);
+    assert_eq!(
+        mgr.resume_breaker.write().await.state_of(&id).await,
+        FlapState::default(),
+        "a finished run must clear the session's counter"
+    );
+}
