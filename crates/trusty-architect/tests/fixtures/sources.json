@@ -503,6 +503,13 @@
  },
  {
   "commit": "unknown",
+  "from": "written by hand, not recorded: forward is the port's own verb (issue 14516) and no architect-mcp.py has it (tests/replay_architect_mcp.rs)",
+  "paths": [
+   "replay/architect_mcp/help-forward.json"
+  ]
+ },
+ {
+  "commit": "unknown",
   "from": "il_body_tests.rs: the shared cases of the staged il_event.py (sha256 3d32cde00b1a, in no repo, issue 14516); the file is its il_event_cases.json (sha256 a066a98fd3f4)",
   "paths": [
    "il_event"
