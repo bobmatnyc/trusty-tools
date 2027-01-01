@@ -61,19 +61,47 @@ impl QuoteScan {
 
     /// The nesting quote map of `command`, starting in `nest`, and the
     /// contexts still open after its last byte.
-    pub(in super::super) fn nested_from(command: &str, mut nest: Nest) -> (Self, Nest) {
+    pub(in super::super) fn nested_from(command: &str, nest: Nest) -> (Self, Nest) {
+        Self::scan_nested(command, nest, false)
+    }
+
+    /// The quote map the segment splitter reads: [`QuoteScan::nested`], with
+    /// every byte of a substitution that sits inside `"…"` marked quoted, so
+    /// `"$(a; b)"` still holds no separator; [`QuoteScan::new`] when that map
+    /// does not balance.
+    ///
+    /// Why: [`QuoteScan::new`] closed the outer `"…"` at the first inner `"`
+    /// of `"$(grep "it's" f)"`, so the apostrophe opened a `'…'` span and the
+    /// splitter cut later commands inside their own quoted text.
+    /// What: the plain map is built first, so the work budget is spent as
+    /// before; the nesting map replaces it only when it balances.
+    /// Test: `split_shell_segments_read_quotes_inside_a_quoted_substitution`.
+    pub(in super::super) fn for_separators(command: &str) -> Self {
+        let plain = Self::new(command);
+        let framed = Self::scan_nested(command, Nest::default(), true).0;
+        if framed.balanced { framed } else { plain }
+    }
+
+    /// [`QuoteScan::nested_from`]; with `framed`, a byte inside a substitution
+    /// that any open context quotes is recorded as [`Quote::Double`].
+    fn scan_nested(command: &str, mut nest: Nest, framed: bool) -> (Self, Nest) {
         let bytes = command.as_bytes();
         let mut states = Vec::with_capacity(bytes.len());
         let mut i = 0;
         while i < bytes.len() {
             let (c, quote) = (bytes[i], nest.quote);
-            states.push(quote);
+            let shown = if framed && nest.inside_quotes() {
+                Quote::Double
+            } else {
+                quote
+            };
+            states.push(shown);
             i += 1;
             match (quote, c) {
                 (Quote::Single, b'\'') | (Quote::Double, b'"') => nest.quote = Quote::None,
                 (Quote::Single, _) => {}
                 (_, b'\\') if i < bytes.len() => {
-                    states.push(quote);
+                    states.push(shown);
                     i += 1;
                 }
                 (Quote::None, b'\'' | b'"') => {
@@ -88,7 +116,7 @@ impl QuoteScan {
                 // #13057: a `$(` or backtick outside single quotes starts a
                 // fresh quoting context.
                 (_, b'$') if bytes.get(i) == Some(&b'(') => {
-                    states.push(quote);
+                    states.push(shown);
                     i += 1;
                     nest.push(quote, false);
                 }
