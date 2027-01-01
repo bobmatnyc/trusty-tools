@@ -18,6 +18,8 @@ mod console;
 mod headers;
 #[path = "parity_pages/marks.rs"]
 mod marks;
+#[path = "parity_pages/omitted.rs"]
+mod omitted;
 #[path = "common/secrets.rs"]
 mod secrets;
 
