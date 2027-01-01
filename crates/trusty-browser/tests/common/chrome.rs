@@ -131,7 +131,7 @@ impl Profile {
     pub fn alpha() -> Profile {
         Profile::new(
             "0dcdaf05-6de3-4872-9ad0-186105244c23",
-            "alpha@example.test",
+            "alpha@example.com",
             "bc1755f18c664ce836300569acb31692fca2cbfa21aeb25edf99aa8127951418",
         )
     }
@@ -139,7 +139,7 @@ impl Profile {
     pub fn beta() -> Profile {
         Profile::new(
             "73670307-8744-4354-b70b-4ec41884ea1f",
-            "beta@example.test",
+            "beta@example.com",
             "cd1755f18c664ce836300569acb31692fca2cbfa21aeb25edf99aa8127951418",
         )
     }

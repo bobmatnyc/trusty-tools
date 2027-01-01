@@ -47,7 +47,7 @@ fn a_connected_profile_is_proven_and_nothing_of_a_page_is_told() {
     let out = run_check(state, &[]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(text.starts_with("alpha@example.test: connected."), "{text}");
+    assert!(text.starts_with("alpha@example.com: connected."), "{text}");
     assert_eq!(text.lines().count(), 1, "{text}");
     assert!(out.stderr.is_empty(), "{out:?}");
 
@@ -83,9 +83,9 @@ fn several_profiles_are_each_checked() {
     beta.answers(Answer::Refuse("InvalidOperation"));
     let out = run_check(state, &[]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stdout).starts_with("alpha@example.test: connected."));
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("alpha@example.com: connected."));
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(err.starts_with("beta@example.test: not proven."), "{err}");
+    assert!(err.starts_with("beta@example.com: not proven."), "{err}");
     assert!(proven(&check(state, Some(alpha.id))));
 }
 

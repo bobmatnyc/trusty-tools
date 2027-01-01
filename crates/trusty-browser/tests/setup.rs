@@ -362,7 +362,7 @@ fn a_clean_install_ends_with_a_proven_connection() {
     assert!(at("signed in to a Google account") < at("chrome://extensions"));
     assert!(at("Load unpacked") < at(&folder.display().to_string()));
     assert!(at("then Connect, then Allow") < at("Waiting up to 5 minutes"));
-    assert!(at("alpha@example.test: connected.") == lines.len() - 1);
+    assert!(at("alpha@example.com: connected.") == lines.len() - 1);
     drop(lines);
     assert!(!mac.said("signature"), "a signed program needs no warning");
     mac.assert_nothing_revoked();
@@ -861,7 +861,7 @@ fn a_no_that_cannot_be_saved_is_not_a_success() {
     assert!(err.to_string().contains(MCP_DECLINED), "{err}");
     assert!(mac.entry.borrow().is_none());
     assert!(
-        mac.said("alpha@example.test: connected."),
+        mac.said("alpha@example.com: connected."),
         "the check still ran"
     );
 }
@@ -914,7 +914,7 @@ fn a_failed_mcp_registration_is_not_a_success() {
     assert!(matches!(err, SetupError::Mcp(..)), "{err:?}");
     assert!(err.to_string().contains("read-only"), "{err}");
     assert!(
-        mac.said("alpha@example.test: connected."),
+        mac.said("alpha@example.com: connected."),
         "the check still ran"
     );
 }
