@@ -138,7 +138,7 @@
 #     crates/trusty-mpm/src/core/testdata/pm-prompt-*.md tripped exactly that.
 #   - the path is instruction content ADDED or MODIFIED under the Cargo-inert
 #     asset roots (is_inert_instruction_asset in lib/source_class.sh, the same
-#     list scripts/detect-docs-only.sh reads). Owner ruling 2026-09-27: these
+#     list scripts/detect-docs-only.sh reads). Since 2026-09-27 (#8830) these
 #     assets count as docs. A DELETE or type change there is still source.
 #
 #   There is deliberately NO "trivial change" escape hatch: adding a fragment is
@@ -909,9 +909,10 @@ assembled_into_cut_section() {
 
   # `-e` on both greps: a bullet begins with `-`, which grep otherwise reads as
   # an option and answers with a usage error instead of a mismatch.
+  # #14531: here-strings, not `printf | grep -q` (same reason as above).
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
-    if ! printf '%s\n' "$head_bullets" | grep -qxF -e "$line"; then
+    if ! grep -qxF -e "$line" <<<"$head_bullets"; then
       ASSEMBLED_WHY="a bullet '## [${version}]' already carried was edited or removed, which a fold never does — gone: ${line}"
       return 1
     fi
@@ -920,7 +921,7 @@ assembled_into_cut_section() {
   ASSEMBLED_WHY="'## [${version}]' carries no bullet this branch added — every one of them was already there at the merge base"
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
-    if ! printf '%s\n' "$base_bullets" | grep -qxF -e "$line"; then
+    if ! grep -qxF -e "$line" <<<"$base_bullets"; then
       ASSEMBLED_WHY=""
       break
     fi
@@ -1026,8 +1027,11 @@ while IFS= read -r path; do
       crate="$(printf '%s' "$path" | sed -E 's#^crates/([^/]+)/CHANGELOG.md$#\1#')"
       [[ "$crate" == */* ]] && continue
       # A whitespace-only touch is not a changelog entry.
-      if changelog_evidence_diff "$path" |
-        grep -qE '^\+[[:space:]]*-[[:space:]]'; then
+      # #14531: read the whole diff first. Piped, `grep -q` exits on the first
+      # bullet, git takes SIGPIPE, and pipefail turns a found entry into a miss.
+      # A failed diff still counts as no entry, as it did through pipefail.
+      if evidence="$(changelog_evidence_diff "$path")" &&
+        grep -qE '^\+[[:space:]]*-[[:space:]]' <<<"$evidence"; then
         has_changelog="${has_changelog}${crate}"$'\n'
       fi
       ;;
@@ -1102,10 +1106,11 @@ while IFS= read -r crate; do
   [[ -z "$crate" ]] && continue
   ASSEMBLED_WHY=""
   has_bullet=0
-  if printf '%s' "$has_changelog" | grep -qx "$crate"; then
+  # #14531: here-strings, so an early grep exit cannot SIGPIPE a producer.
+  if grep -qx "$crate" <<<"$has_changelog"; then
     has_bullet=1
   fi
-  if printf '%s' "$has_fragment" | grep -qx "$crate"; then
+  if grep -qx "$crate" <<<"$has_fragment"; then
     # Ask the assembler, rather than trusting the filename. This is what turns a
     # presence check into a validation: an empty, bodyless, mis-categorised or
     # nested fragment fails HERE, in the PR that wrote it, instead of at release.

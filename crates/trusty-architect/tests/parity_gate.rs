@@ -112,6 +112,7 @@ fn exit_code(records: &[ShadowRecord], live: &[LiveAlert], min_cycles: u64) -> T
         home: dir.path().to_owned(),
         cwd: dir.path().to_owned(),
         scratch: dir.path().join("scratch"),
+        core_activity: None,
     };
     let argv: Vec<String> = [
         "parity",

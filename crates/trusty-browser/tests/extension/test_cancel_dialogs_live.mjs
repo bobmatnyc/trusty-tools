@@ -126,7 +126,9 @@ test("reads in a dialog inside a shadow root are the same with and without the m
           // #12777: nor do the marks show in an answer that names each entry's class and id.
           {op:"page_read", scope_ref:null, max_chars:50000, viewport_only:false, include_text:false, attributes:true},
           {op:"page_find", ...find, role:"generic", attributes:true}]) {
-          answers.push(await run(ASK, {...base, ...ask}));
+          // #14812: each read has a new random marker value, so one name stands for it in both rounds.
+          const reply = await run(ASK, {...base, ...ask}), mark = reply.result?.text_marker;
+          answers.push(mark ? JSON.parse(JSON.stringify(reply).replaceAll(mark, "MARK")) : reply);
           assert.equal(answers.at(-1).ok, true, JSON.stringify(answers.at(-1)));
         }
         if (off) assert.equal(await run(BUTTON, tab), null, "the marks are still drawn");

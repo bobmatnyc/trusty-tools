@@ -420,6 +420,8 @@ async fn query(
     };
     // #12440: an older extension's read of a hidden tab that forced no frame is refused, never answered ok.
     let raw = crate::pages_frames::painted(&raw, op == "page_read")?;
+    // #14810, #14812: a read's optional counts of the text it did not collect, and its marker value.
+    let (raw, text_fields) = crate::pages_frames::text_fields(&raw, op == "page_read")?;
     // #11301: the optional `frames` and `denied_frames` of a cross-origin child-frame read.
     let result = crate::pages_frames::framed(&raw, shape)?;
     let document = opt_str(result.get("document"));
@@ -432,6 +434,9 @@ async fn query(
         c.deadline = deadline;
     });
     let mut reply = reply_with(ok_tab(claim.tab), result);
+    for (key, value) in text_fields {
+        reply.insert(key, value);
+    }
     reply.insert("document_changed", Json::Bool(changed));
     Ok((reply, Some(claim.tab), hosted(origin.as_deref())?))
 }

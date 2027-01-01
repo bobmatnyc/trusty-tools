@@ -34,6 +34,12 @@ concurrency:
   group: architect-bundle-meta-${{ github.ref }}
   cancel-in-progress: ${{ github.event.action != 'edited' && github.event.action != 'ready_for_review' }}
 
+# #14590: abort a git HTTP transfer that stays under 1000 B/s for 60 s, so a
+# silent checkout fetch fails fast and actions/checkout retries it.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   bundle-meta:
     name: Architect bundle history/provenance check

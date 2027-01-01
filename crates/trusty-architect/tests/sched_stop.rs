@@ -97,6 +97,7 @@ fn run_once_refuses_while_another_scheduler_holds_the_lock() {
         home: dir.path().to_owned(),
         cwd: dir.path().to_owned(),
         scratch: dir.path().join("scratch"),
+        core_activity: None,
     };
     let argv: Vec<String> = ["run", "--once", "--root", dir.path().to_str().unwrap()]
         .map(str::to_owned)

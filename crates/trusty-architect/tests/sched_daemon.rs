@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use sched_support::*;
 use trusty_architect::FakeClock;
 use trusty_architect::sched::SchedError;
-use trusty_architect::sched::daemon::{Instance, Reload, load_initial, read_alive, run_loop};
+use trusty_architect::sched::daemon::{
+    Instance, Reload, STOP_WAIT, load_initial, read_alive, run_loop, run_loop_sampling,
+};
 
 fn write_registry(dir: &std::path::Path, jobs: &str) -> std::path::PathBuf {
     let path = dir.join("local/meta/registry.json");
@@ -123,6 +125,34 @@ fn liveness_file_is_fresh_after_a_tick() {
     assert!(
         read_alive(&l).unwrap().unix >= T0 + 10,
         "the loop slept between ticks"
+    );
+}
+
+/// #14894: the daemon's core activity sampler runs exactly once per tick.
+#[test]
+fn run_loop_sampling_calls_the_sampler_once_per_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_registry(dir.path(), &script("job1", "10m", ""));
+    let (reg, sha) = load_initial(&path).unwrap();
+    let (clock, runner) = (FakeClock::new(T0 as f64), FakeRunner::new());
+    let mut e = engine(dir.path(), &clock, &runner, reg);
+    let mut calls = 0u64;
+    let mut sample = || calls += 1;
+    run_loop_sampling(
+        &mut e,
+        &mut Reload::new(&path, sha),
+        &clock,
+        &AtomicBool::new(false),
+        Some(4),
+        STOP_WAIT,
+        &mut sample,
+    )
+    .unwrap();
+    assert_eq!(calls, 4, "one sample per tick");
+    assert_eq!(
+        clock.sleeps().len(),
+        3,
+        "four ticks, three sleeps between them"
     );
 }
 
