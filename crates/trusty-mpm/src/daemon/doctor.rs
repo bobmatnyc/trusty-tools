@@ -352,7 +352,7 @@ pub use doctor_search_park::repair_duplicate_indexes;
 // every write and was previously invisible to every diagnostic).
 #[path = "doctor_session_store.rs"]
 mod doctor_session_store;
-use doctor_session_store::check_session_store;
+use doctor_session_store::{check_resume_breaker, check_session_store};
 // #8980: a `session-claudes.json` the daemon cannot trust seals the registry.
 #[path = "doctor_session_claudes.rs"]
 mod doctor_session_claudes;
@@ -877,16 +877,18 @@ pub(crate) async fn run_doctor_with_claims(
         // every write while `tm ls` keeps serving the daemon's in-memory copy, so
         // without this probe the condition is invisible until someone attempts a
         // mutation. Read-only; the repair is `tm repair session-store`.
-        checks.push(check_session_store(&FrameworkPaths::default().root));
+        let fw_root = FrameworkPaths::default().root;
+        checks.push(check_session_store(&fw_root));
+        // #14317: a counter the daemon cannot read or write stops every automatic
+        // resume. Read-only; names the held sessions and `tm session resume <id>`.
+        checks.push(check_resume_breaker(&fw_root));
         // #8980: whether `session-claudes.json` is one the daemon trusts. An
         // untrusted file seals the registry until the daemon restarts. Read-only.
-        checks.push(check_session_claudes(&FrameworkPaths::default().root));
+        checks.push(check_session_claudes(&fw_root));
         // #6556: undelivered `SubagentStop` records waiting on disk, or a spool the
         // hook cannot write into — the one branch where a stop is dropped outright
         // and its delegation stays Running for six hours. Read-only.
-        checks.push(crate::core::stop_spool::check_stop_spool(
-            &FrameworkPaths::default().root,
-        ));
+        checks.push(crate::core::stop_spool::check_stop_spool(&fw_root));
         // A `.mcp.json` ABOVE the workspace is read by every session whose cwd is
         // beneath it — including agent scratchpads under /tmp — and nothing else
         // reports it. Read-only, and it names the provenance verdict per file so

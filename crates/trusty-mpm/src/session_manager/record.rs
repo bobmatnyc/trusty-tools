@@ -283,10 +283,12 @@ pub enum StopCause {
     /// SUCCEEDING resume that restores nothing is not a transient failure, so it
     /// needs a cause of its own rather than a retry budget layered onto
     /// `Unexpected`.
-    /// What: written only by
-    /// [`super::SessionManager::mark_runtime_exited_stopped`], only when
+    /// What: written by
+    /// [`super::SessionManager::mark_runtime_exited_stopped`] when
     /// [`super::resume_breaker::evaluate`] returns
-    /// [`super::resume_breaker::BreakerVerdict::Park`]. Read back by
+    /// [`super::resume_breaker::BreakerVerdict::Park`], and (#14317) when a
+    /// session has used its total of automatic resumes in 24 hours — at its
+    /// next death, or by `SessionManager::resume_auto` refusing. Read back by
     /// [`SessionRecord::is_auto_resumable`] (false) and
     /// [`SessionRecord::auto_resume_park_reason`] (the operator-facing string).
     /// An operator's own `tm session resume` clears it like any other cause.
@@ -832,14 +834,17 @@ impl SessionRecord {
     /// [`StopCause::ResumeFlapping`]; `None` for every other record, including a
     /// deliberately stopped one — that is an operator's own decision, not a
     /// circuit-breaker trip.
-    /// Test: `park_reason_is_set_only_for_a_flapping_record` in
+    /// Test: `a_slow_death_park_reason_names_the_total_limit`,
+    /// `park_reason_is_set_only_for_a_flapping_record` in
     /// `resume_breaker_tests.rs`.
     pub fn auto_resume_park_reason(&self) -> Option<&'static str> {
         match self.stop_cause {
+            // #14317: one cause covers both parks, so the text names both.
             Some(StopCause::ResumeFlapping) => Some(
-                "auto-resume parked: the runtime kept exiting within seconds of \
-                 each auto-resume (#6568). Resume it by hand once the cause is \
-                 fixed — `tm session resume <id>` clears the park.",
+                "auto-resume parked: the runtime kept exiting after auto-resume — \
+                 within seconds of each of several auto-resumes in a row (#6568), \
+                 or after 5 automatic resumes in 24 h (#14317). Resume it by hand \
+                 once the cause is fixed — `tm session resume <id>` clears the park.",
             ),
             _ => None,
         }

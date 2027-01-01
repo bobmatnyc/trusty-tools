@@ -16,8 +16,9 @@ use chrono::{TimeDelta, Utc};
 
 use super::record::{ManagedSessionId, ManagedSessionState, StopCause};
 use super::resume_breaker::{
-    BreakerVerdict, DEFAULT_MAX_CONSECUTIVE, ENV_BOOT_GRACE_SECS, ENV_FLAP_WINDOW_SECS,
-    ENV_MAX_CONSECUTIVE, FlapState, ResumeBreakerConfig, ResumeBreakerStore, evaluate,
+    AUTO_RESUME_TOTAL_WINDOW_SECS, AutoResumeRefusal, BreakerVerdict, DEFAULT_MAX_CONSECUTIVE,
+    ENV_BOOT_GRACE_SECS, ENV_FLAP_WINDOW_SECS, ENV_MAX_CONSECUTIVE, FlapState, ResumeBreakerConfig,
+    ResumeBreakerStore, counted_resumes, evaluate,
 };
 use super::{FakeNoopTmuxDriver, SessionManager};
 
@@ -81,6 +82,7 @@ fn evaluate_resets_for_a_slow_death() {
     let state = FlapState {
         last_auto_resume_at: Some(now - TimeDelta::seconds(500)),
         consecutive: 2,
+        ..FlapState::default()
     };
     assert_eq!(evaluate(&cfg(120, 3), &state, now), BreakerVerdict::Reset);
 }
@@ -91,6 +93,7 @@ fn evaluate_counts_a_fast_death() {
     let state = FlapState {
         last_auto_resume_at: Some(now - TimeDelta::seconds(60)),
         consecutive: 1,
+        ..FlapState::default()
     };
     assert_eq!(
         evaluate(&cfg(120, 5), &state, now),
@@ -104,6 +107,7 @@ fn evaluate_parks_at_the_threshold() {
     let state = FlapState {
         last_auto_resume_at: Some(now - TimeDelta::seconds(60)),
         consecutive: 2,
+        ..FlapState::default()
     };
     assert_eq!(
         evaluate(&cfg(120, 3), &state, now),
@@ -120,6 +124,7 @@ fn evaluate_resets_on_a_backwards_clock() {
     let state = FlapState {
         last_auto_resume_at: Some(now + TimeDelta::seconds(600)),
         consecutive: 4,
+        ..FlapState::default()
     };
     assert_eq!(evaluate(&cfg(120, 5), &state, now), BreakerVerdict::Reset);
 }
@@ -132,6 +137,7 @@ fn a_zero_window_disables_the_breaker() {
     let state = FlapState {
         last_auto_resume_at: Some(now),
         consecutive: 99,
+        ..FlapState::default()
     };
     assert_eq!(evaluate(&cfg(0, 1), &state, now), BreakerVerdict::Reset);
 }
@@ -154,7 +160,7 @@ async fn store_round_trips_state() {
     let now = Utc::now();
     {
         let mut store = ResumeBreakerStore::load(tmp.path()).await;
-        store.note_auto_resume(&id, now).await;
+        store.note_auto_resume(&id, now).await.expect("stamp");
         assert_eq!(
             store.record_death(&id, &cfg(120, 3), now).await,
             BreakerVerdict::Counting { consecutive: 1 }
@@ -184,7 +190,7 @@ async fn an_external_write_is_picked_up_by_the_next_read() {
     let mut store_b = ResumeBreakerStore::load(tmp.path()).await;
     assert_eq!(store_b.state_of(&id).await, FlapState::default());
 
-    store_a.note_auto_resume(&id, now).await;
+    store_a.note_auto_resume(&id, now).await.expect("stamp");
 
     assert_eq!(
         store_b.state_of(&id).await.last_auto_resume_at,
@@ -215,7 +221,7 @@ async fn a_same_length_external_rewrite_is_still_picked_up() {
     let mut writer = ResumeBreakerStore::load(tmp.path()).await;
     let mut reader = ResumeBreakerStore::load(tmp.path()).await;
 
-    writer.note_auto_resume(&id, now).await;
+    writer.note_auto_resume(&id, now).await.expect("stamp");
     let first = writer.record_death(&id, &cfg(3600, 9), now).await;
     assert_eq!(first, BreakerVerdict::Counting { consecutive: 1 });
     let len_after_first = std::fs::metadata(tmp.path().join(ResumeBreakerStore::FILE_NAME))
@@ -251,8 +257,8 @@ async fn a_write_does_not_erase_another_instances_rows() {
     let mut store_a = ResumeBreakerStore::load(tmp.path()).await;
     let mut store_b = ResumeBreakerStore::load(tmp.path()).await;
 
-    store_a.note_auto_resume(&a, now).await;
-    store_b.note_auto_resume(&b, now).await;
+    store_a.note_auto_resume(&a, now).await.expect("stamp");
+    store_b.note_auto_resume(&b, now).await.expect("stamp");
 
     let mut reader = ResumeBreakerStore::load(tmp.path()).await;
     assert_eq!(reader.state_of(&a).await.last_auto_resume_at, Some(now));
@@ -269,18 +275,62 @@ async fn store_survives_a_missing_file() {
     );
 }
 
+/// #14317: a corrupt sidecar opens without an error, but FAILS CLOSED.
+///
+/// What: the store loads and a death still gets a verdict, but no automatic
+/// resume may be stamped and no write replaces the corrupt bytes.
+/// Test: this is the test.
 #[tokio::test]
 async fn store_survives_a_corrupt_file() {
-    // Fail-open: a corrupt sidecar starts empty rather than erroring. Losing
-    // the counter can only DELAY a park; it can never cause one, because the
-    // park itself lives on the record.
     let tmp = tempfile::TempDir::new().expect("tempdir");
-    std::fs::write(tmp.path().join(ResumeBreakerStore::FILE_NAME), "{ not json")
-        .expect("write corrupt sidecar");
+    let path = tmp.path().join(ResumeBreakerStore::FILE_NAME);
+    std::fs::write(&path, "{ not json").expect("write corrupt sidecar");
+    let id = ManagedSessionId::new();
+    let now = Utc::now();
     let mut store = ResumeBreakerStore::load(tmp.path()).await;
+    assert_eq!(store.state_of(&id).await, FlapState::default());
     assert_eq!(
-        store.state_of(&ManagedSessionId::new()).await,
-        FlapState::default()
+        store.record_death(&id, &cfg(120, 1), now).await,
+        BreakerVerdict::Reset,
+        "an uncountable death is not counted"
+    );
+    let refused = store
+        .note_auto_resume(&id, now)
+        .await
+        .expect_err("no stamp over a corrupt file");
+    assert!(refused.contains("tm session resume"), "{refused}");
+    assert!(matches!(
+        store.auto_resume_check(&id, now).await,
+        Err(AutoResumeRefusal::Unreadable(_))
+    ));
+    store.note_operator_resume(&id).await;
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read sidecar"),
+        "{ not json",
+        "no write may replace a corrupt counter file"
+    );
+}
+
+/// #14317: the 24 h boundary of the total, with the clock passed in.
+///
+/// Test: this is the test.
+#[test]
+fn the_total_window_is_24_hours() {
+    let now = Utc::now();
+    let day = TimeDelta::seconds(AUTO_RESUME_TOTAL_WINDOW_SECS);
+    let state = FlapState {
+        auto_resumes: vec![
+            now - day,
+            now - day + TimeDelta::seconds(1),
+            now,
+            now + TimeDelta::seconds(5),
+        ],
+        ..FlapState::default()
+    };
+    assert_eq!(
+        counted_resumes(&state, now),
+        3,
+        "exactly 24 h old no longer counts; a future stamp still does"
     );
 }
 
@@ -288,18 +338,27 @@ async fn store_survives_a_corrupt_file() {
 async fn a_reset_forgets_the_stamp_as_well_as_the_count() {
     // After a slow death the previous auto-resume is no longer the thing this
     // session died after, so the NEXT death must not be attributed to it.
+    // #14317: the reset keeps the 24 h total of automatic resumes.
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let id = ManagedSessionId::new();
     let now = Utc::now();
+    let resumed_at = now - TimeDelta::seconds(500);
     let mut store = ResumeBreakerStore::load(tmp.path()).await;
     store
-        .note_auto_resume(&id, now - TimeDelta::seconds(500))
-        .await;
+        .note_auto_resume(&id, resumed_at)
+        .await
+        .expect("stamp");
     assert_eq!(
         store.record_death(&id, &cfg(120, 2), now).await,
         BreakerVerdict::Reset
     );
-    assert_eq!(store.state_of(&id).await, FlapState::default());
+    assert_eq!(
+        store.state_of(&id).await,
+        FlapState {
+            auto_resumes: vec![resumed_at],
+            ..FlapState::default()
+        }
+    );
     // A second death immediately afterwards is still not a flap.
     assert_eq!(
         store.record_death(&id, &cfg(120, 2), now).await,
@@ -313,7 +372,7 @@ async fn a_fast_death_after_an_auto_resume_counts() {
     let id = ManagedSessionId::new();
     let now = Utc::now();
     let mut store = ResumeBreakerStore::load(tmp.path()).await;
-    store.note_auto_resume(&id, now).await;
+    store.note_auto_resume(&id, now).await.expect("stamp");
     assert_eq!(
         store
             .record_death(&id, &cfg(120, 9), now + TimeDelta::seconds(30))
@@ -626,12 +685,14 @@ async fn a_session_that_dies_slowly_is_never_parked() {
         .await
         .expect("set Active");
 
-    for cycle in 1..=6 {
+    // #14317: five cycles, because the death after the fifth automatic resume
+    // parks by the total limit (`slow_deaths_are_parked_after_five_auto_resumes`).
+    for cycle in 1..=5 {
         let r = one_cycle(&mgr, &id).await;
         assert_eq!(
             r.stop_cause,
             Some(StopCause::Unexpected),
-            "cycle {cycle}: a slow death must never park the session"
+            "cycle {cycle}: a slow death must never trip the 120 s streak"
         );
         assert!(r.is_auto_resumable(), "cycle {cycle}");
     }
@@ -1091,7 +1152,10 @@ async fn resumes_older_than_24h_do_not_count() {
     let mut store = ResumeBreakerStore::load(tmp.path()).await;
     for i in 0..8 {
         let resumed_at = base + TimeDelta::hours(6 * i);
-        store.note_auto_resume(&id, resumed_at).await;
+        store
+            .note_auto_resume(&id, resumed_at)
+            .await
+            .expect("stamp");
         let verdict = store
             .record_death(&id, &cfg(120, 5), resumed_at + TimeDelta::minutes(10))
             .await;
