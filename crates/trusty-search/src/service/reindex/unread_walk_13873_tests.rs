@@ -628,3 +628,30 @@ async fn an_incremental_zero_file_walk_ignores_an_unreadable_excluded_folder() {
     assert_eq!(status, ReindexStatus::Complete, "{}", report(&index).await);
     assert!(files(&index).await.is_empty(), "criterion 3: pruned");
 }
+
+/// Why: the zero-file refusal gave a count of unread entries, so the operator
+/// could not tell which folder to unlock or exclude.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_zero_file_refusal_names_the_unread_folder() {
+    if is_root() {
+        return;
+    }
+    let id = "ts-13873-named";
+    let index = Index::new(id);
+    write(&index.root, "nested/betazulu.rs", "betazulu");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    let before = rows(&index).await;
+    let nested = index.root.join("nested");
+    mode(&nested, 0o000);
+
+    let status = index.reindex(false).await;
+    mode(&nested, 0o755);
+    assert_eq!(rows(&index).await, before, "#13768: pruned");
+    index.assert_refused(id, status).await;
+    let reason = report(&index).await;
+    assert!(reason.contains(&nested.display().to_string()), "{reason}");
+    assert!(reason.contains("exclude_globs"), "the way out: {reason}");
+}
