@@ -85,11 +85,16 @@ function render(state) {
   $("connected-email").textContent = state.connected ? state.email : "";
   connectButton.disabled = false;
 }
+// Why: the popup opens on the worker's state, including a pairing that failed without a refusal (#11529).
+// What: asks the worker for `status` and renders it; a `pairing_error` string goes to the status line as text.
+// Test: tests/js/popup.test.mjs `a pairing that failed without a refusal is shown in the status line`.
 async function load() {
   try {
     const state = await request({type:"status"});
     await checkReach();
     render(state);
+    // #11529: a pairing that timed out or closed without a refusal is shown, never silent.
+    if (typeof state.pairing_error === "string" && state.pairing_error) statusLine.textContent = state.pairing_error;
     return state;
   } catch (error) {
     $("offline").hidden = $("online").hidden = badge.hidden = true;

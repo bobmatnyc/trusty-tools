@@ -283,3 +283,17 @@ test("the version lines are plain text after the controls, wrap inside the popup
   assert.doesNotMatch(html.slice(at("version") - 80, at("build") + 40), /aria-hidden/);
   assert.match(css, /\.about p \{[^}]*overflow-wrap: anywhere;/);
 });
+
+// #11529 GAP: the worker's `pairing_error` (a handshake that timed out or closed with no refusal) reaches the status
+//   line as text; without one the line stays empty.
+test("a pairing that failed without a refusal is shown in the status line", async () => {
+  const text = "Pairing timed out: the broker did not answer. After an upgrade, reload the extension at chrome://extensions.";
+  for (const connected of [null, "g-1"]) {
+    const ctx = await buildPopup(LOADED, {connected, email:"qa@example.org", pairing_error:text});
+    assert.equal(ctx.el("status").textContent, text, String(connected));
+  }
+  for (const pairing_error of [null, "", undefined, 7]) {
+    const ctx = await buildPopup(LOADED, {connected:null, email:"qa@example.org", pairing_error});
+    assert.equal(ctx.el("status").textContent, "", String(pairing_error));
+  }
+});
