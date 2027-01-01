@@ -1123,7 +1123,8 @@ fn live_workspace_paths(active: &LiveClaims) -> Vec<PathBuf> {
     active
         .claims
         .iter()
-        .filter(|c| c.liveness != ClaimLiveness::SessionGone)
+        // #12224: only `workspace_path` claims name a provisioned workspace.
+        .filter(|c| c.liveness != ClaimLiveness::SessionGone && c.is_workspace())
         .map(|c| c.path.clone())
         .collect()
 }

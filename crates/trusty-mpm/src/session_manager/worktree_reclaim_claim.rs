@@ -45,6 +45,28 @@ pub(crate) struct WorkspaceClaim {
     pub path: PathBuf,
     /// Whether the claiming session is still running (#7232).
     pub liveness: ClaimLiveness,
+    /// Which candidates this claim can cover (#12224).
+    pub reach: ClaimReach,
+}
+
+/// Which candidates a claim can cover (#12224).
+///
+/// Why: a `workspace_path` is normally a whole project checkout, so it counts
+/// in both containment directions (see [`LiveClaims::claim_state`]). A live
+/// record's `cwd` is where the session stands: it keeps the tree it is in, and
+/// a cwd at a project root says nothing about the worktrees under it.
+/// Test: `a_live_cwd_covers_only_the_tree_it_stands_in_12224`,
+/// `reclaim_spares_a_live_records_cwd_12224`,
+/// `reclaim_keeps_every_tree_when_the_store_is_unreadable_12224`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ClaimReach {
+    /// A `workspace_path`: a candidate it is, contains, or nests in.
+    #[default]
+    Workspace,
+    /// A live record's `cwd`: only a candidate that is it or contains it.
+    Cwd,
+    /// No live cwd could be ruled out, so every candidate is covered.
+    Everywhere,
 }
 
 /// Whether the session behind a claim is still running (#7232).
@@ -99,7 +121,34 @@ impl WorkspaceClaim {
             session: session.into(),
             path: path.into(),
             liveness,
+            reach: ClaimReach::Workspace,
         }
+    }
+
+    /// #12224: a live record's `cwd`, which covers only a candidate holding it.
+    pub(crate) fn cwd(
+        session: impl Into<String>,
+        path: impl Into<PathBuf>,
+        liveness: ClaimLiveness,
+    ) -> Self {
+        Self {
+            reach: ClaimReach::Cwd,
+            ..Self::with_liveness(session, path, liveness)
+        }
+    }
+
+    /// #12224: a claim over every candidate, labelled with why nothing could
+    /// be ruled out — an unreadable store, or a live cwd that is not a path.
+    pub(crate) fn unverifiable(label: impl Into<String>) -> Self {
+        Self {
+            reach: ClaimReach::Everywhere,
+            ..Self::new(label, PathBuf::new())
+        }
+    }
+
+    /// Whether this is a `workspace_path` claim (#12224).
+    pub(crate) fn is_workspace(&self) -> bool {
+        self.reach == ClaimReach::Workspace
     }
 
     /// A claim whose producer knows the path but not the session that holds it.
@@ -211,7 +260,7 @@ impl LiveClaims {
         let mut foreign_nested: Option<&str> = None;
         let mut discarded: Vec<String> = Vec::new();
         for claim in &self.claims {
-            let overlap = overlap_of(&candidate_forms, &claim.path);
+            let overlap = overlap_of(&candidate_forms, claim);
             if overlap == Overlap::None {
                 continue;
             }
@@ -420,20 +469,24 @@ fn path_forms(path: &Path) -> [PathBuf; 2] {
     ]
 }
 
-/// How `claimed` overlaps a candidate already reduced to its two spellings.
+/// How `claim` overlaps a candidate already reduced to its two spellings.
 ///
 /// Containment is checked over every spelling pair; the STRONGEST overlap any
 /// pair reports wins, so a claim that covers the candidate under one spelling
-/// is never downgraded to nested by another.
-fn overlap_of(candidate_forms: &[PathBuf; 2], claimed: &Path) -> Overlap {
-    let claimed_forms = path_forms(claimed);
+/// is never downgraded to nested by another. #12224: an `Everywhere` claim
+/// covers every candidate, and a `Cwd` claim is never `Nested`.
+fn overlap_of(candidate_forms: &[PathBuf; 2], claim: &WorkspaceClaim) -> Overlap {
+    if claim.reach == ClaimReach::Everywhere {
+        return Overlap::CoversWorkspace;
+    }
+    let claimed_forms = path_forms(&claim.path);
     let mut best = Overlap::None;
     for c in &claimed_forms {
         for p in candidate_forms {
             // `c` is the claimed workspace, `p` the candidate directory.
             let overlap = if c == p || c.starts_with(p) {
                 Overlap::CoversWorkspace
-            } else if p.starts_with(c) {
+            } else if p.starts_with(c) && claim.reach == ClaimReach::Workspace {
                 Overlap::Nested
             } else {
                 Overlap::None

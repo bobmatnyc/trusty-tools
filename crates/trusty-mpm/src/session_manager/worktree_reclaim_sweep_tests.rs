@@ -2821,3 +2821,83 @@ fn reclaim_spares_a_live_records_cwd_12224() {
         record.id
     );
 }
+
+/// Rewrite `<store_dir>/sessions.json` to hold `record` with an unknown state
+/// and `cwd`, so the store no longer loads (#12224).
+fn write_unknown_state_store_12224(
+    store_dir: &Path,
+    record: &crate::session_manager::record::SessionRecord,
+    cwd: &Path,
+) {
+    let mut value = serde_json::to_value(record).expect("record as json");
+    value["state"] = serde_json::json!("zombie-12224");
+    value["cwd"] = serde_json::json!(cwd);
+    let mut sessions = serde_json::Map::new();
+    sessions.insert(record.id.to_string(), value);
+    let doc = serde_json::json!({ "sessions": sessions });
+    std::fs::write(store_dir.join("sessions.json"), doc.to_string()).expect("write the store");
+}
+
+/// Why: #12224 fail-closed arm, reclaim side. A record of unknown state makes
+/// `sessions.json` unloadable, and `list` then serves its cached set, which can
+/// miss the live session standing in a tree.
+/// What: adopts a live pane whose cwd is elsewhere, so the cached set claims
+/// nothing on the tree, then rewrites the store with that record's state
+/// unknown and its cwd the merged, clean tree. Claims come from the real
+/// `workspace_claims`; a Remove-mode reclaim runs. The tree must survive and
+/// the outcome must say the store could not be read.
+/// Test: this function IS the test; on 923dd0f960 the tree is removed.
+#[test]
+fn reclaim_keeps_every_tree_when_the_store_is_unreadable_12224() {
+    const ADOPTED: &str = "tm-adopted-unreadable-12224";
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build a test runtime");
+    let fx = GitWorktreeFixture::new();
+    let path = fx.add_worktree("unreadable-store-12224");
+    land(&path);
+    let store_dir = tempfile::TempDir::new().expect("store tempdir");
+    let elsewhere = tempfile::TempDir::new().expect("elsewhere tempdir");
+    let claims = rt.block_on(async {
+        let (mgr, fake) = crate::session_manager::tests::make_manager(&store_dir).await;
+        fake.seeded_names.lock().unwrap().push(ADOPTED.into());
+        let record = mgr
+            .adopt_existing(
+                ADOPTED,
+                elsewhere.path().to_path_buf(),
+                "adopted pane standing elsewhere".into(),
+                crate::runtime::RuntimeKind::default(),
+                false,
+            )
+            .await
+            .expect("adopt the live pane");
+        write_unknown_state_store_12224(store_dir.path(), &record, &path);
+        mgr.workspace_claims(None).await
+    });
+
+    let out = reclaim_scoped(
+        &fx.repos_root,
+        &FreshProbes {
+            prove: &crate::session_manager::worktree_reclaim_landed::reclaim_landed_proof,
+            launched_from: &[],
+            cwd_holder: &|_| None,
+            keep_list: &no_keeps,
+            agent_state: &no_agents,
+            in_use_now: &|| Some(claims.clone()),
+            index_for: &|_: &Path| merged_index("session/unreadable-store-12224", 12224),
+        },
+        ReclaimMode::Remove,
+        &[],
+        &crate::session_manager::worktree_scope::WorktreeScope::all(),
+    );
+    assert!(
+        path.exists(),
+        "an unreadable store let the sweep delete a tree (#12224): {out:?}"
+    );
+    assert!(out.removed.is_empty(), "outcome: {out:?}");
+    assert!(
+        format!("{out:?}").contains("session store could not be read"),
+        "the keep names the unreadable store: {out:?}"
+    );
+}

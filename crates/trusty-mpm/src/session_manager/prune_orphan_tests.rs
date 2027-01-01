@@ -1888,3 +1888,71 @@ async fn orphan_sweep_spares_a_live_records_cwd_12224() {
         outcome.removed
     );
 }
+
+/// Rewrite `<store_dir>/sessions.json` to hold `record` with an unknown state
+/// and `cwd`, so the store no longer loads (#12224).
+fn write_unknown_state_store_12224(
+    store_dir: &std::path::Path,
+    record: &crate::session_manager::record::SessionRecord,
+    cwd: &std::path::Path,
+) {
+    let mut value = serde_json::to_value(record).expect("record as json");
+    value["state"] = serde_json::json!("zombie-12224");
+    value["cwd"] = serde_json::json!(cwd);
+    let mut sessions = serde_json::Map::new();
+    sessions.insert(record.id.to_string(), value);
+    let doc = serde_json::json!({ "sessions": sessions });
+    std::fs::write(store_dir.join("sessions.json"), doc.to_string()).expect("write the store");
+}
+
+/// Why: #12224 fail-closed arm, orphan side. A record of unknown state makes
+/// `sessions.json` unloadable, and the sweep's reads then serve the cached set,
+/// which can miss the live session standing in a tree.
+/// What: adopts a live pane whose cwd is elsewhere, then rewrites the store
+/// with that record's state unknown and its cwd an orphan candidate (aged
+/// sentinel, an owner no record names), and runs the unattended reap. The tree
+/// must survive and the outcome must say the store could not be read.
+/// Test: this function IS the test; on 923dd0f960 the tree is removed.
+#[tokio::test]
+// #12224: the sweep evicts the shared #3715 streak map the #12386 tests read.
+#[serial_test::serial]
+async fn orphan_sweep_keeps_every_tree_when_the_store_is_unreadable_12224() {
+    const ADOPTED: &str = "tm-adopted-unreadable-orphan-12224";
+    let store_dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let fake = crate::session_manager::tests::FakeTmuxDriver::new();
+    fake.seeded_names.lock().unwrap().push(ADOPTED.into());
+    let mgr = SessionManager::new(store_dir.path(), fake)
+        .await
+        .expect("manager");
+    assert!(mgr.install_pr_state_probe(no_open_pr));
+    let fx = GitWorktreeFixture::new();
+    let wt = fx.add_worktree("unreadable-store-orphan-12224");
+    GitWorktreeFixture::stamp_reclaimable_sentinel(&wt);
+    let record = mgr
+        .adopt_existing(
+            ADOPTED,
+            elsewhere.path().to_path_buf(),
+            "adopted pane standing elsewhere".into(),
+            crate::runtime::RuntimeKind::default(),
+            false,
+        )
+        .await
+        .expect("adopt the live pane");
+    write_unknown_state_store_12224(store_dir.path(), &record, &wt);
+
+    let outcome = mgr
+        .reap_orphaned_worktrees(&fx.repos_root, &[])
+        .await
+        .expect("the reap must not error");
+
+    assert!(
+        wt.exists(),
+        "an unreadable store let the orphan sweep delete a tree (#12224): {:?}",
+        outcome.removed
+    );
+    assert!(
+        format!("{outcome:?}").contains("session store could not be read"),
+        "the keep names the unreadable store: {outcome:?}"
+    );
+}
