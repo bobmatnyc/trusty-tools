@@ -74,10 +74,17 @@ impl QuoteScan {
     /// of `"$(grep "it's" f)"`, so the apostrophe opened a `'…'` span and the
     /// splitter cut later commands inside their own quoted text.
     /// What: the plain map is built first, so the work budget is spent as
-    /// before; the nesting map replaces it only when it balances.
-    /// Test: `split_shell_segments_read_quotes_inside_a_quoted_substitution`.
+    /// before; the nesting map replaces it only when it balances and the
+    /// command holds nothing that may misplace a substitution's closing `)`
+    /// ([`may_misplace_a_close`]). In doubt the plain map stands, as it did
+    /// before this map existed.
+    /// Test: `split_shell_segments_read_quotes_inside_a_quoted_substitution`,
+    /// `floor_d4_tests::a_push_after_a_paren_in_a_parameter_expansion_is_denied`.
     pub(in super::super) fn for_separators(command: &str) -> Self {
         let plain = Self::new(command);
+        if may_misplace_a_close(command) {
+            return plain;
+        }
         let framed = Self::scan_nested(command, Nest::default(), true).0;
         if framed.balanced { framed } else { plain }
     }
@@ -134,6 +141,16 @@ impl QuoteScan {
         let balanced = nest.frames.is_empty() && nest.quote == Quote::None;
         (QuoteScan { states, balanced }, nest)
     }
+}
+
+/// Whether `command` holds text whose `(` or `)` the nesting map may count
+/// wrongly: a `(` that opens no `$(` (subshell, arithmetic, extglob, a
+/// `${v//(/}` pattern), a `${…}`, a `case` pattern's `)`, a `#` comment or a
+/// here-document body.
+fn may_misplace_a_close(command: &str) -> bool {
+    let mut pairs = command.as_bytes().windows(2);
+    let bare_open = command.starts_with('(') || pairs.any(|w| w[1] == b'(' && w[0] != b'$');
+    bare_open || ["${", "esac", "#", "<<"].iter().any(|t| command.contains(t))
 }
 
 impl Nest {

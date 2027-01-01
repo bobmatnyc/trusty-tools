@@ -117,6 +117,7 @@ use super::substitutions::{
     HEREDOC_RUNNERS, Substitution, blank_inert_heredocs, segment_substitutions,
     shell_run_heredoc_bodies,
 };
+use super::write_targets::segments_past_escapes;
 use super::{MAX_WRAPPER_DEPTH, PathEnv, resolve_target_path, shell_lex, split_shell_segments_raw};
 use super::{body_reading, brace_bodies, segment_groups};
 use crate::commands::hook_rewrite::first_command_token;
@@ -474,7 +475,9 @@ fn classify_at_depth(
             // CLOSED (item 2) only when the raw text plausibly names one of
             // the delete verbs as a whole word; an unparseable segment with
             // nothing suspicious in it is simply not this rule's business.
-            if segment_mentions_a_delete_verb(trimmed) && !find_exec_runs_no_delete(trimmed) {
+            if segment_mentions_a_delete_verb(trimmed)
+                && !find_exec_runs_no_delete(trimmed, command)
+            {
                 return Some(DeleteTarget::Unresolved);
             }
             continue;
@@ -614,23 +617,39 @@ fn segment_mentions_a_delete_verb(text: &str) -> bool {
 }
 
 /// Whether `segment`, which [`shlex::split`] could not tokenize, is a plain
-/// `find` cut at the `\;` that ends an `-exec` action, and runs no delete.
+/// `find` cut at the `\;` that ends an `-exec` action, and the whole `find`
+/// runs no delete.
 ///
 /// Why: the segment splitter cuts `find … -exec grep x {} \;` at its `\;`,
 /// and the `\` left at the end does not lex, so a read-only search was
-/// refused as an unresolved delete.
-/// What: `true` when the segment ends in an odd run of `\`, lexes without the
-/// last one, its first word is `find`, and no later word is `-delete` or
-/// names a [`DELETE_VERBS`] verb, so `-exec rm`, `-exec sh -c 'rm …'` and a
-/// nested `find` still refuse.
+/// refused as an unresolved delete. The words after the cut are the same
+/// `find` (`… \; -delete`), so they are judged with it.
+/// What: `true` when the segment ends in an odd run of `\`, and every segment
+/// of `command` joined past its escaped cuts ([`segments_past_escapes`]) that
+/// starts with it lexes, has `find` as its first word, and no later word that
+/// is `-delete` or names a [`DELETE_VERBS`] verb. So `-exec rm`,
+/// `-exec sh -c 'rm …'`, a nested `find` and a `-delete` past the cut still
+/// refuse, as does a segment found in no joined one.
 /// Test: `a_find_exec_that_runs_no_delete_is_not_refused`,
-/// `a_find_exec_that_runs_a_delete_is_still_refused`.
-fn find_exec_runs_no_delete(segment: &str) -> bool {
-    let Some(head) = segment.strip_suffix('\\') else {
+/// `a_find_exec_that_runs_a_delete_is_still_refused`,
+/// `a_find_delete_past_an_exec_cut_is_refused`.
+fn find_exec_runs_no_delete(segment: &str, command: &str) -> bool {
+    let escaped = segment.bytes().rev().take_while(|b| *b == b'\\').count();
+    if escaped.is_multiple_of(2) {
         return false;
-    };
-    let escaped = head.bytes().rev().take_while(|b| *b == b'\\').count();
-    let Some(argv) = shlex::split(head).filter(|_| escaped.is_multiple_of(2)) else {
+    }
+    let whole: Vec<&str> = segments_past_escapes(command)
+        .into_iter()
+        .map(str::trim)
+        .filter(|joined| joined.starts_with(segment))
+        .collect();
+    !whole.is_empty() && whole.into_iter().all(find_runs_no_delete)
+}
+
+/// Whether `text` lexes as a `find` with no `-delete` and no word naming a
+/// [`DELETE_VERBS`] verb after its first.
+fn find_runs_no_delete(text: &str) -> bool {
+    let Some(argv) = shlex::split(text) else {
         return false;
     };
     let Some((first, rest)) = argv.split_first() else {

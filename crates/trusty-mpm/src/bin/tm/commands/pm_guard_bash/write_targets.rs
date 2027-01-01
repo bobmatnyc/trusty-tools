@@ -244,10 +244,11 @@ fn targets_at<T>(
 /// and was cut at a one-byte `;`, `&` or `|` runs on through the next
 /// segment. A two-byte cut (`\&&`, `\||`) is left alone: bash ends the word
 /// at the escaped byte and reads the second as an operator. Only the write
-/// readers join; every other rule keeps the splitter's reading.
+/// readers and the delete rule's `find -exec` check join; every other rule
+/// keeps the splitter's reading.
 /// Test: `an_escaped_separator_is_one_word_13057`,
 /// `an_escaped_separator_and_a_continued_chain_are_allowed_13057`.
-fn segments_past_escapes(command: &str) -> Vec<&str> {
+pub(super) fn segments_past_escapes(command: &str) -> Vec<&str> {
     let raw = split_shell_segments_raw(command);
     if !command.contains('\\') || !shell_lex::QuoteScan::new(command).balanced {
         return raw;
