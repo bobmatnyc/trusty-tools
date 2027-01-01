@@ -506,16 +506,16 @@ globalThis.TrustyPageRead = (() => {
         const href = use.href?.baseVal ?? "", el = href.startsWith("#") ? root.getElementById(href.slice(1)) : null;
         if (!el || found.has(el)) continue;
         found.add(el);
-        for (const inner of el.querySelectorAll("use")) if (draws(inner)) next.push(inner);
+        for (const inner of dom(el, "querySelectorAll")("use")) if (draws(inner)) next.push(inner);
       }
       usedIn.set(root, found);
       return found;
     }
     // The text of what is drawn of `node`, an SVG definition or an element in one.
     function usedText(node, whole) {
-      const found = usedElements(node.getRootNode());
+      const found = usedElements(dom(node, "getRootNode")());
       if (!found.size) return "";
-      return found.has(node) ? rendered(node) ? shownText(node, whole) : "" : [...node.children].map(el => usedText(el, whole)).join("");
+      return found.has(node) ? rendered(node) ? shownText(node, whole) : "" : [...dom(node, "children")].map(el => usedText(el, whole)).join("");
     }
     // #14812: true when `el` is shown and holds text of its own that no read returned, because an off-screen
     // content-visibility:auto skips it. Asks only for the state; the text is neither read nor laid out for this.

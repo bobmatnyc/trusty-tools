@@ -611,8 +611,17 @@ def test_a_scoped_read_counts_the_skipped_text_of_its_scope_only(show):
 
 
 # #14812: a form answers each of these with its field of that name, before the property of the element.
-NAMES = ["assignedSlot", "checkVisibility", "childNodes", "closest", "getRootNode", "innerText", "lastChild", "nodeType",
-         "parentElement", "previousSibling", "querySelector", "shadowRoot"]
+NAMES = ["assignedSlot", "checkVisibility", "childNodes", "children", "closest", "getRootNode", "innerText", "lastChild",
+         "nodeType", "parentElement", "previousSibling", "querySelector", "querySelectorAll", "shadowRoot"]
+
+
+def bounded(tab):
+    """A read that Chromium ends after 20 s: a reader that takes a field for the parentElement climbs in a circle."""
+    session = tab.context.new_cdp_session(tab)
+    answer = session.send("Runtime.evaluate", {"expression": "TrustyPageRead.pageRead(512, {include_text:true})",
+                                               "returnByValue": True, "timeout": 20000})
+    assert "exceptionDetails" not in answer, answer
+    return answer["result"]["value"]
 
 
 def form(name, attrs=""):
@@ -623,8 +632,8 @@ def form(name, attrs=""):
 @pytest.mark.parametrize("name", NAMES)
 def test_a_field_name_does_not_change_the_text_of_a_page(show, name):
     def result(field):
-        return read(show("<p>TOP</p>" + UNDRAWN + form(field) + shadow(form(field)) +
-                         shadow("<slot></slot>", light=UNDRAWN + form(field, CONTENTS))))
+        return bounded(show("<p>TOP</p>" + UNDRAWN + form(field) + shadow(form(field)) +
+                            shadow("<slot></slot>", light=UNDRAWN + form(field, CONTENTS))))
 
     named = result(name)
     assert [named["text"].count(word) for word in ["TOP", "FORM", "KID", "NEST", "LEAK"]] == [1, 3, 3, 3, 0], named
@@ -635,10 +644,22 @@ def test_a_field_name_does_not_change_the_text_of_a_page(show, name):
 @pytest.mark.parametrize("name", NAMES)
 def test_a_field_name_hides_neither_a_secret_nor_skipped_text(show, name):
     field = f'<input type="hidden" name="{name}">'
-    result = read(show(f'<div autocomplete="one-time-code" style="display:none">8841<form>{field}<b>2210</b></form></div>'
-                       f'<p>COPY 8841 2210</p>{FAR}<form style="content-visibility:auto">OWN{field}</form>'))
+    result = bounded(show(f'<div autocomplete="one-time-code" style="display:none">8841<form>{field}<b>2210</b></form></div>'
+                          f'<p>COPY 8841 2210</p>{FAR}<form style="content-visibility:auto">OWN{field}</form>'))
     assert result["text"].split() == ["COPY", "TOP"], result
     assert result["text_omitted"] == [{"kind": "offscreen_text", "count": 1}], result
+
+
+@pytest.mark.parametrize("drawn", ["form", "part"])
+@pytest.mark.parametrize("name", NAMES)
+def test_a_field_name_does_not_change_the_text_of_an_svg_definition(show, name, drawn):
+    def text(field):
+        attrs, part = ('id="d"', "WORD") if drawn == "form" else ("", '<p id="d">WORD</p>')
+        return bounded(show(f'<p>TOP</p><svg width=90 height=30><defs><text>x</text><foreignObject width=90 height=30><form {attrs}>'
+                            f'<input type="hidden" name="{field}">{part}</form></foreignObject></defs><use href="#d" /></svg>'))["text"]
+
+    named = text(name)
+    assert "TOP" in named and named == text("plain"), named
 
 
 # #14812: <use> draws a definition elsewhere; a definition that no shown <use> draws gives no text.

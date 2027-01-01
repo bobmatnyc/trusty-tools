@@ -30,18 +30,23 @@ class Node {
     return root ? all(root).find(el => of(el).tag === "slot") ?? null : null;
   }
   getRootNode() { let n = this; while (of(n).parent) n = of(n).parent; return n; }
-  querySelectorAll(css) { return css === "*" ? all(this) : css === "slot" ? all(this).filter(el => of(el).tag === "slot") : []; }
+  get children() { return of(this).kids.filter(k => of(k).type === 1); }
+  querySelectorAll(css) { return css === "*" ? all(this) : ["slot", "use"].includes(css) ? all(this).filter(el => of(el).tag === css) : []; }
   querySelector(css) { return css === "defs text,symbol text,clipPath text,mask text,pattern text,marker text" ?
     all(this).find(el => of(el).tag === "icon") ?? null : null; }
 }
 class Text extends Node { get data() { return of(this).data; } }
-class Root extends Node { get host() { return of(this).host; } }
+class Root extends Node {
+  get host() { return of(this).host; }
+  getElementById(id) { return all(this).find(el => of(el).attrs.id === id) ?? null; }
+}
 class Element extends Node {
   get localName() { return of(this).tag; }
   get shadowRoot() { return of(this).root ?? null; }
   get isContentEditable() { return false; }
   get innerText() { return shown(this) ? drawn(this) : ""; }
   get labels() { return []; }
+  get href() { return {baseVal:of(this).attrs.href}; }
   getAttribute(name) { return of(this).attrs[name] ?? null; }
   hasAttribute(name) { return name in of(this).attrs; }
   matches() { return false; }
@@ -96,8 +101,8 @@ const ICON = ["icon"], HIDDEN = {css:{display:"none"}};
 const field = name => ["input", {name, ...HIDDEN}];
 const form = (name, more = {}) => ["form", {field:name, ...more}, "FORM", ["p", {}, "KID"], ["p", HIDDEN, "LEAK"],
   ["p", {autocomplete:"one-time-code"}, "LEAK7"], ["div", {root:["NEST"]}], field(name)];
-const NAMES = ["assignedSlot", "checkVisibility", "childNodes", "closest", "getRootNode", "innerText", "lastChild", "nodeType",
-  "parentElement", "previousSibling", "querySelector", "shadowRoot"];
+const NAMES = ["assignedSlot", "checkVisibility", "childNodes", "children", "closest", "getRootNode", "innerText", "lastChild",
+  "nodeType", "parentElement", "previousSibling", "querySelector", "querySelectorAll", "shadowRoot"];
 
 for (const name of NAMES) {
   test(`a form with a field named ${name} gives the text of its page and its own`, () => {
@@ -106,6 +111,13 @@ for (const name of NAMES) {
     const result = read(...page(name)), count = word => result.text.split(word).length - 1;
     assert.deepEqual([count("TOP"), count("FORM"), count("KID"), count("NEST"), count("LEAK")], [1, 3, 3, 3, 0], result.text);
     assert.deepEqual(result, read(...page("plain")));
+  });
+
+  test(`a form with a field named ${name} in an SVG definition gives what a <use> draws of it`, () => {
+    for (const [drawn, attrs, part] of [["the form", {id:"d"}, "WORD"], ["a part of it", {}, ["p", {id:"d"}, "WORD"]]]) {
+      const result = read(["p", {}, "TOP"], ICON, ["defs", {}, ["form", {field:name, ...attrs}, field(name), part]], ["use", {href:"#d"}]);
+      assert.deepEqual(result.text.split(/\s+/).filter(Boolean), ["TOP", "WORD"], drawn);
+    }
   });
 
   test(`a form with a field named ${name} is counted when it is skipped off-screen`, () => {
