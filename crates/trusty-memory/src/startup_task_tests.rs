@@ -252,10 +252,10 @@ fn hydration_never_exceeds_the_startup_open_limit() {
     );
 }
 
-/// Why (#14699, critic on ef242944cb): `daemon_state` is the one builder
-/// `main` uses, and nothing proved it mounts the scope gate. A builder chain
-/// that dropped `with_scope_from_data_dir` would serve every palace unscoped
-/// and still compile.
+/// Why (#14699): `daemon_state` is the one builder `main` uses, and nothing
+/// proved it mounts the scope gate. A builder chain that dropped
+/// `with_scope_from_data_dir` would serve every palace unscoped and still
+/// compile.
 /// What: an enforce `scope.toml` in a temp data dir, `daemon_state` given
 /// that dir, then two calls with no peer (an unbound caller) through the
 /// daemon's own router: `palace_list` (daemon-wide) and `memory_recall` of a

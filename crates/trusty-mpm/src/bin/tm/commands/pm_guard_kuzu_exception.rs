@@ -262,9 +262,8 @@ fn plain(component: &str) -> bool {
 
 /// The deny text for an import call outside the grammar (#9794).
 ///
-/// mm-T0r (see #14699): it names the kuzu import as an
-/// operator-only `trusty-memory-admin` action and gives no command shape an
-/// agent could copy.
+/// see #14699: it names the kuzu import as an operator-only
+/// `trusty-memory-admin` action and gives no command shape an agent could copy.
 /// Test: `the_kuzu_import_deny_texts_point_at_the_operator_only_admin_binary`.
 pub(crate) fn grammar_reason() -> String {
     "kuzu-store-read: this kuzu import call is denied (#9794). A kuzu import is an \
@@ -275,7 +274,7 @@ pub(crate) fn grammar_reason() -> String {
 
 /// The deny text for an import call carrying `--python` (answer Q1).
 ///
-/// mm-T0r: as [`grammar_reason`], operator-only and with no command shape.
+/// #14699: as [`grammar_reason`], operator-only and with no command shape.
 /// Test: `the_kuzu_import_deny_texts_point_at_the_operator_only_admin_binary`.
 pub(crate) fn python_reason() -> String {
     format!(

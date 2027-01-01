@@ -71,7 +71,7 @@ pub(crate) async fn recall_context(state: &AppState, palace_id: &str, message: &
 /// Test: `every_failure_reaches_the_chat_tool_and_the_context`.
 pub(super) fn context_lines(ranked: &RankedRecall) -> String {
     let mut context = String::new();
-    // mm-T0r: the matches, then the L0/L1 rows, which take no match slot.
+    // #14699: the matches, then the L0/L1 rows, which take no match slot.
     let matches = ranked.hits.iter().map(|h| &h.result).take(5);
     for r in matches.chain(&ranked.context) {
         context.push_str(&format!("- (L{}) {}\n", r.layer, r.drawer.content()));

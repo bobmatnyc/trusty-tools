@@ -510,10 +510,10 @@ fn no_reason_speaks_of_another_store() {
     }
 }
 
-/// Why: mm-T0r (#14699) — the daemon now returns each searched palace's
-/// identity and essential rows in `context`. A bound recall held to the own
-/// palace must drop another palace's context rows, and rows that name no
-/// palace, as it drops such hits.
+/// Why: #14699 — the daemon now returns each searched palace's identity and
+/// essential rows in `context`. A bound recall held to the own palace must drop
+/// another palace's context rows, and rows that name no palace, as it drops
+/// such hits.
 /// Catches: a filter that holds `results` only and passes `context` through.
 /// Test: itself.
 #[test]

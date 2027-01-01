@@ -10,7 +10,7 @@
 //! opens, writes the audit, and in enforce mode refuses with
 //! [`super::ScopeDenied`]. In enforce mode a Bound caller that omits the
 //! palace gets its own, and its `memory_recall_all` is narrowed to its own and
-//! granted palaces through [`SCOPE_PALACES_ARG`]. mm-T0q: a Bound caller's
+//! granted palaces through [`SCOPE_PALACES_ARG`]. #14699: a Bound caller's
 //! `memory_recall_all` is allowed only after a real miss on its own selected
 //! palace ([`RecallSequence`]); the gate tags its recalls of that palace
 //! with [`SCOPE_SESSION_ARG`] so the handler records the outcome. Apart from
@@ -37,7 +37,7 @@ pub const SCOPE_PALACES_ARG: &str = "_scope_palaces";
 /// How many grant checks a narrowed `memory_recall_all` runs at once.
 const GRANT_CHECK_CONCURRENCY: usize = 8;
 
-/// The tools whose recall folds in the configured rulings palaces (F8).
+/// The tools whose recall folds in the configured rulings palaces.
 const RULINGS_TOOLS: &[&str] = &["memory_recall", "memory_recall_deep"];
 
 /// The scope gate.
@@ -64,7 +64,7 @@ impl ScopeAdmission {
         }
     }
 
-    /// Share `sequence` with the recall handlers (mm-T0q); the daemon passes
+    /// Share `sequence` with the recall handlers (#14699); the daemon passes
     /// its `AppState`'s.
     pub fn with_sequence(mut self, sequence: Arc<RecallSequence>) -> Self {
         self.sequence = sequence;
@@ -155,7 +155,7 @@ impl ScopeAdmission {
                 }
             }
         }
-        // mm-T0r: the recall is tagged only when every palace it reaches is
+        // #14699: the recall is tagged only when every palace it reaches is
         // allowed and is the session's own selected palace.
         let mut own_and_allowed = true;
         for requested in named {
@@ -182,9 +182,9 @@ impl ScopeAdmission {
 
     /// Tag a Bound caller's recall of its own selected palace with its tm
     /// session, so the handler records the outcome for [`RecallSequence`]
-    /// (mm-T0q). A recall of a granted palace, or an out-of-scope one (allowed
+    /// (#14699). A recall of a granted palace, or an out-of-scope one (allowed
     /// only in report mode), is not tagged: its miss says nothing about the
-    /// selected palace, so it must not open the widen (mm-T0r).
+    /// selected palace, so it must not open the widen (#14699).
     /// Test: `the_gate_tags_a_bound_recall_and_strips_a_forged_tag`,
     /// `a_miss_on_a_granted_palace_does_not_widen`.
     fn tag_session(&self, scope: &CallerScope, label: &str, args: &mut Value) {
@@ -264,7 +264,7 @@ impl ScopeAdmission {
         label: &str,
         args: &mut Value,
     ) -> Result<(), ScopeDenied> {
-        // mm-T0q: a Bound caller widens only after a real miss on its own
+        // #14699: a Bound caller widens only after a real miss on its own
         // selected palace; access rights are unchanged (own and granted).
         let decision = match (&scope.class, self.engine.mode()) {
             (CallerClass::External { .. }, _) => Decision::allow("external: full access (D73)"),

@@ -1128,11 +1128,12 @@ impl PalaceHandle {
     /// keeps logging off the critical path while still capturing every event.
     /// What: If `handle.recall_log` is set, spawns a task that records one event
     /// per query match, or a single miss event when `results` holds none.
-    /// mm-T0r: a match is layer 2 and up; the L0 identity and L1 essential rows
+    /// #14699: a match is layer 2 and up; the L0 identity and L1 essential rows
     /// are context every recall carries, now beside `top_k` matches rather than
-    /// in their slots, so counting them would record them on every recall. #9141: all of one recall's events go
-    /// in ONE `record_batch` commit, and a failed write is logged at `warn`
-    /// with the row count it lost — the recall itself still succeeds.
+    /// in their slots, so counting them would record them on every recall.
+    /// #9141: all of one recall's events go in ONE `record_batch` commit, and a
+    /// failed write is logged at `warn` with the row count it lost — the recall
+    /// itself still succeeds.
     /// Test: `recall_logs_events_when_log_present`,
     /// `log_recall_writes_every_hit_in_one_commit`,
     /// `log_recall_reports_a_failed_write`.
@@ -1144,7 +1145,7 @@ impl PalaceHandle {
         let query_hash = query_hash(query);
         let occurred_at = chrono::Utc::now();
         // Only count query matches — the L0/L1 context is always present and
-        // would otherwise drown out genuine miss signals (mm-T0r).
+        // would otherwise drown out genuine miss signals (#14699).
         let mut events: Vec<RecallEvent> = results
             .iter()
             .filter(|r| r.layer >= super::l1::FIRST_MATCH_LAYER)

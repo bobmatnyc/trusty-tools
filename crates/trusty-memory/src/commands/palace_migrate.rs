@@ -81,11 +81,10 @@ pub async fn handle_migrate(req: MigrateRequest) -> Result<()> {
 }
 
 /// `trusty-memory palace migrate`: through the daemon at `socket` only
-/// (mm-T0q).
+/// (#14699).
 ///
-/// Why: owner direction 2026-12-30 — normal access is daemon-only; the
-/// offline migration is `trusty-memory-admin palace migrate`
-/// ([`handle_migrate`]).
+/// Why: normal access is daemon-only (#14699); the offline migration is
+/// `trusty-memory-admin palace migrate` ([`handle_migrate`]).
 /// What: [`handle_migrate`]'s flow (the `--all` preview table, then the
 /// request, then [`outcome`]) with every call through
 /// `client::call_daemon_only_at`. With the daemon down that is

@@ -1,21 +1,20 @@
-//! Recall order: one palace first, widen after a real miss (mm-T0q, refs
+//! Recall order: one palace first, widen after a real miss (refs
 //! #14699).
 //!
-//! Why: owner direction 2026-12-30 — "fan out is not restricted, it is
-//! sequenced. All recall happens on one palace. If a memory is not found,
-//! agents can fan out." No owner request is needed to widen; a real miss on
-//! the selected palace is. A timeout or an error is not a miss, so it never
-//! opens the wider search.
+//! Why: recall is sequenced, not restricted (#14699). All recall starts on one
+//! palace. If a memory is not found, agents can fan out. No request is needed
+//! to widen; a real miss on the selected palace is. A timeout or an error is
+//! not a miss, so it never opens the wider search.
 //! What: [`RecallSequence`] remembers, per tm session, the outcome of that
 //! session's last single-palace recall. The scope gate tags a Bound caller's
 //! `memory_recall` / `memory_recall_deep` with its session
 //! ([`SCOPE_SESSION_ARG`], set only by the gate); `tools::dispatch_tool` runs
-//! it through [`sequenced`], which records `Failed` before the recall starts and the real
-//! outcome when it ends, so a recall that is dropped (timeout, cancelled
-//! connection) leaves `Failed`. The gate allows a Bound `memory_recall_all`
-//! only when [`RecallSequence::may_widen`] says the last outcome was a miss.
-//! Access rights do not change: the widened search still covers only the
-//! caller's own and granted palaces. External callers (D73) are not
+//! it through [`sequenced`], which records `Failed` before the recall starts
+//! and the real outcome when it ends, so a recall that is dropped (timeout,
+//! cancelled connection) leaves `Failed`. The gate allows a Bound
+//! `memory_recall_all` only when [`RecallSequence::may_widen`] says the last
+//! outcome was a miss. Access rights do not change: the widened search still
+//! covers only the caller's own and granted palaces. External callers are not
 //! sequenced.
 //! Test: `widen_after_a_real_miss_is_allowed_and_narrowed`,
 //! `widen_without_a_miss_or_after_a_hit_is_refused_and_audited`,
@@ -36,7 +35,7 @@ use crate::tools::recall_projection::FIRST_FILTERABLE_LAYER;
 pub const SCOPE_SESSION_ARG: &str = "_scope_session";
 
 /// The key a sequenced recall's handler puts on its response: whether a
-/// query match cleared the floor before the `top_k` cut (mm-T0r).
+/// query match cleared the floor before the `top_k` cut (#14699).
 /// [`sequenced`] reads it and removes it, so no caller sees it.
 pub const SCOPE_QUERY_HIT: &str = "_scope_query_hit";
 
@@ -98,18 +97,17 @@ pub fn tagged_session(args: &Value) -> Option<String> {
 
 /// Classify one recall's result.
 ///
-/// Why: mm-T0r, see #14699 — a miss is an empty
-/// result after the floor recall already applies; no new threshold. The
-/// response already leaves out every row below that floor and counts them in
-/// `dropped_below_floor` (`tools::recall_projection::apply_score_floor`,
-/// `tools::recall_exact::cut`). Bob's ruling (mm-T0r, 16:09:54Z): `results`
-/// holds the query matches, at most `top_k`, and the always-on L0 identity and
-/// L1 essential rows ride apart in `context`, so they take no slot and are no
-/// evidence the memory was found. The user-scope rulings join `results` at
-/// layer 1 and are not counted as a hit either. A lifted ruling can take the
-/// one slot of a `top_k = 1` recall, so the handler also reports
-/// [`SCOPE_QUERY_HIT`], judged in the same pass on the match set it cuts
-/// `results` from.
+/// Why: see #14699 — a miss is an empty result after the floor recall already
+/// applies; no new threshold. The response already leaves out every row below
+/// that floor and counts them in `dropped_below_floor`
+/// (`tools::recall_projection::apply_score_floor`, `tools::recall_exact::cut`).
+/// See #14699: `results` holds the query matches, at most `top_k`, and the
+/// always-on L0 identity and L1 essential rows ride apart in `context`, so they
+/// take no slot and are no evidence the memory was found. The user-scope
+/// rulings join `results` at layer 1 and are not counted as a hit either. A
+/// lifted ruling can take the one slot of a `top_k = 1` recall, so the handler
+/// also reports [`SCOPE_QUERY_HIT`], judged in the same pass on the match set
+/// it cuts `results` from.
 /// What: an error is `Failed`. A `results` array is `Hit` when
 /// [`SCOPE_QUERY_HIT`] is `true` or a row is query-scored (layer
 /// [`FIRST_FILTERABLE_LAYER`] or up, or a row with no layer).

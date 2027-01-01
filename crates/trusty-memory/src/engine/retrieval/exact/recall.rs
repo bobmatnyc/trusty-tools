@@ -129,9 +129,9 @@ impl RecallHit {
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct CheckedRecall {
-    /// The query matches, at most `top_k` (mm-T0r: no L0/L1 row takes a slot).
+    /// The query matches, at most `top_k` (#14699: no L0/L1 row takes a slot).
     pub hits: Vec<RecallHit>,
-    /// mm-T0r: the L0 identity and L1 essential rows, best first, none of
+    /// #14699: the L0 identity and L1 essential rows, best first, none of
     /// them also in `hits`.
     pub context: Vec<RecallHit>,
     /// `None` when exact lookup is off, so nothing was looked up.
@@ -195,7 +195,7 @@ pub(super) async fn recall_request(
 
 /// The context rows of `context` that are not among the matches `placed`.
 ///
-/// Why: mm-T0r — a drawer that is a match and an essential row is shown
+/// Why (#14699): a drawer that is a match and an essential row is shown
 /// once, as a match.
 pub(super) fn beside(placed: &[RecallResult], mut context: Vec<RecallResult>) -> Vec<RecallResult> {
     context.retain(|c| !placed.iter().any(|p| p.drawer.id == c.drawer.id));
@@ -279,7 +279,7 @@ pub(in crate::engine::retrieval) async fn recall_checked(
         Budgets::default(),
     )
     .await?;
-    // mm-T0r: `top_k` query matches; the L0/L1 rows follow them.
+    // #14699: `top_k` query matches; the L0/L1 rows follow them.
     let (ranked, context) = split_context(found.ranked);
     let mut placed = found.matches.place(ranked, None, top_k);
     if let Some(report) = &found.report {
@@ -307,7 +307,8 @@ pub(in crate::engine::retrieval) async fn recall_listed(
     if let Some(report) = &found.text_search {
         log_state(handle.id.as_str(), report);
     }
-    // mm-T0r: one list, as the non-exact path returns it: matches, then context.
+    // #14699: one list, as the non-exact path returns it: matches, then
+    // context.
     let rows = found.hits.into_iter().chain(found.context);
     Ok(rows.map(|h| h.result).collect())
 }

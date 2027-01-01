@@ -142,7 +142,7 @@ pub async fn is_running() -> bool {
     trusty_common::uds::socket_is_serving(&socket, Duration::from_millis(500)).await
 }
 
-/// Why the daemon could not be reached by a daemon-only CLI verb (mm-T0q).
+/// Why the daemon could not be reached by a daemon-only CLI verb (#14699).
 #[derive(Debug, thiserror::Error)]
 #[error(
     "the trusty-memory daemon is not running (nothing serves {socket}). `trusty-memory` \
@@ -155,11 +155,11 @@ pub struct DaemonDown {
     pub socket: String,
 }
 
-/// [`call_at`] for a CLI verb that has no direct-store fallback (mm-T0q).
+/// [`call_at`] for a CLI verb that has no direct-store fallback (#14699).
 ///
-/// Why: owner direction 2026-12-30 — normal memory access is daemon-only. A
-/// verb that used to open the store when the daemon was down now answers a
-/// clear error instead, and only the daemon's own answer is ever returned.
+/// Why: normal memory access is daemon-only (#14699). A verb that used to open
+/// the store when the daemon was down now answers a clear error instead, and
+/// only the daemon's own answer is ever returned.
 /// What: probes `socket` first; a socket the kernel proves unserved is
 /// [`DaemonDown`]. A serving or inconclusive probe goes on to [`call_at`],
 /// whose dial or daemon error is returned as is. No branch opens anything

@@ -63,10 +63,10 @@ struct ScopeFile {
 
 /// The policy one daemon runs under.
 ///
-/// What: `external_exes` are executables whose process, with no tm root
-/// above it, is External (owner ruling D73: full access, audited).
-/// `tm_exes` are the executables the tm daemon may run as; a server on the
-/// tm socket running anything else is refused. Paths compare canonicalized.
+/// What: `external_exes` are executables whose process, with no tm root above
+/// it, is External (full access, audited; #14699). `tm_exes` are the
+/// executables the tm daemon may run as; a server on the tm socket running
+/// anything else is refused. Paths compare canonicalized.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopePolicy {
     /// Report or enforce.

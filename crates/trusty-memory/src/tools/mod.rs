@@ -184,7 +184,7 @@ use {
 /// no-op for every uncapped tool; a measurement failure propagates as a tool
 /// error rather than returning an unmeasured body.
 ///
-/// mm-T0q: a `memory_recall` / `memory_recall_deep` the scope gate tagged
+/// #14699: a `memory_recall` / `memory_recall_deep` the scope gate tagged
 /// with a session (`scope::SCOPE_SESSION_ARG`) runs through
 /// `scope::sequenced`, so its outcome — the palace-open gate, the handler and
 /// the byte cap included — decides whether that session may widen. A miss

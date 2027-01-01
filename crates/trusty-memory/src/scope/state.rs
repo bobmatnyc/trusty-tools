@@ -23,7 +23,7 @@ pub struct StateScope {
     pub engine: Option<Arc<ScopeEngine>>,
     /// When set, the palace listing keeps only these ids.
     pub palace_filter: Option<Arc<[String]>>,
-    /// The per-session recall order (mm-T0q), shared by the gate and the
+    /// The per-session recall order (#14699), shared by the gate and the
     /// recall handlers.
     pub sequence: Arc<RecallSequence>,
 }

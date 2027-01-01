@@ -414,7 +414,7 @@ pub fn build_router(state: AppState) -> RpcRouter {
                 state.default_palace.clone(),
                 state.rulings.palaces().to_vec(),
             )
-            // mm-T0q: the recall handlers record into the same sequence.
+            // #14699: the recall handlers record into the same sequence.
             .with_sequence(state.scope.sequence.clone()),
         ),
         None => router,

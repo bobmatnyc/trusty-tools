@@ -10,11 +10,12 @@
 #   `memory.status` call.
 # What: samples the 1-minute load average, then reads (a) per-file byte sizes of
 #   each sampled palace and `du -sk` of the data root, (b) `trusty-memory-admin
-#   palace stats <name> --json` (mm-T0r: the verb moved to the operator-only
-#   admin binary, which refuses an agent caller) for the N largest palaces, one at a time, (c)
-#   `memory.status` over the daemon socket (newline-framed JSON-RPC), and (d)
-#   each sampled palace's `dream_stats.json`. It then samples load again and
-#   prints one JSON envelope (schema 1) on stdout, and to --out FILE if given.
+#   palace stats <name> --json` (#14699: the verb moved to the operator-only
+#   admin binary, which refuses an agent caller) for the N largest palaces,
+#   one at a time, (c) `memory.status` over the daemon socket (newline-framed
+#   JSON-RPC), and (d) each sampled palace's `dream_stats.json`. It then
+#   samples load again and prints one JSON envelope (schema 1) on stdout, and
+#   to --out FILE if given.
 #   READ-ONLY: it never calls memory_recall, memory_recall_all,
 #   palace_embed_sweep or any write, compact, dream or reembed verb, and never
 #   starts, stops or restarts a daemon.
@@ -244,7 +245,7 @@ while IFS="$(printf '\t')" read -r _kb dirname; do
       row indexing index_bytes_per_drawer bytes 1 "$((INDEX_BYTES / DRAWERS))" "index.usearch.redb bytes / drawers" "$P"
     fi
   elif grep -q 'trusty-memory-admin refuses' "$SCRATCH/stats.err"; then
-    # mm-T0r: the admin binary refuses an agent caller; say so, not "failed".
+    # #14699: the admin binary refuses an agent caller; say so, not "failed".
     row storage kg_stats_read bool 1 0 "trusty-memory-admin refused an agent caller; run the collector from a plain terminal" "$P"
   elif grep -q 'moved to the operator-only admin binary' "$SCRATCH/stats.err"; then
     row storage kg_stats_read bool 1 0 "palace stats moved to trusty-memory-admin; pass --bin trusty-memory-admin" "$P"

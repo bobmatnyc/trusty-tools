@@ -1,10 +1,9 @@
-//! mm-T0r (refs #14699): what a single-palace recall shows the caller.
+//! What a single-palace recall shows the caller (refs #14699).
 //!
-//! Why: Bob's ruling, verified by the Architect at 16:09:54Z — "If I ask for
-//! one result, I should get the actual matching memory." `top_k` counts query
-//! matches only; the L0 identity row and the L1 essential rows ride beside
-//! them in `context` and take no slot. These are the visible-result tests;
-//! the widen verdict tests stay in `recall_sequence_tests`.
+//! Why: see #14699. `top_k` counts query matches only; the L0 identity row and
+//! the L1 essential rows ride beside them in `context` and take no slot. These
+//! are the visible-result tests; the widen verdict tests stay in
+//! `recall_sequence_tests`.
 //! What: drives `dispatch_tool` (the native path) and `handle_message`
 //! `tools/call` (the MCP path) against a tempdir-rooted `AppState` with the
 //! mock embedder. Each query is the exact text of the drawer it must find, so
@@ -38,7 +37,7 @@ fn identity_id() -> String {
     uuid::Uuid::nil().to_string()
 }
 
-/// Why: Bob's ruling — a `top_k = 1` recall of a palace with an identity row
+/// Why (#14699): a `top_k = 1` recall of a palace with an identity row
 /// and an essential row returns the matched drawer in its one slot, on both
 /// recall tools, with and without the scope gate's session tag; the identity
 /// row is in `context`.
@@ -68,7 +67,7 @@ async fn a_top_k_one_recall_returns_the_matched_drawer_on_both_tools() {
     }
 }
 
-/// Why: Bob's ruling for `top_k > 1` — with an identity row and six essential
+/// Why (#14699): for `top_k > 1` with an identity row and six essential
 /// notes, a `top_k = 3` recall returns three query matches, the best first;
 /// every L0/L1 row is in `context` and none appears twice.
 /// Catches: L0/L1 rows taking `top_k` slots at the engine's cut or the
@@ -123,8 +122,8 @@ async fn top_k_counts_matches_only_behind_crowded_context() {
     );
 }
 
-/// Why: Bob's ruling, point 3 — a drawer that is both essential (an L1 note)
-/// and a query match appears once, as a match.
+/// Why (#14699): a drawer that is both essential (an L1 note) and a query match
+/// appears once, as a match.
 /// Catches: the L1 copy left in `context` beside its match row.
 /// Test: itself.
 #[tokio::test]
@@ -155,7 +154,7 @@ async fn a_match_that_is_also_essential_appears_once_as_a_match() {
     }
 }
 
-/// Why: Bob's ruling — a recall whose every query-scored row falls below the
+/// Why (#14699): a recall whose every query-scored row falls below the
 /// floor returns no matches, still delivers the identity row in `context`,
 /// counts the floored rows, and is the miss that may widen.
 /// Catches: an L0/L1 row shown as a result of a miss.
@@ -181,10 +180,10 @@ async fn a_true_miss_returns_no_matches_and_keeps_the_context() {
     assert!(state.scope.sequence.may_widen("sess-a"), "a miss: {out}");
 }
 
-/// Why: Bob's ruling, point 5 — the floor is unchanged, and
-/// `dropped_below_floor` counts the match rows it removes. Without a floor a
-/// `top_k = 10` recall of a two-drawer palace returns its matches; a floor
-/// above any similarity removes exactly those, and the context is the same.
+/// Why (#14699): the floor is unchanged, and `dropped_below_floor` counts the
+/// match rows it removes. Without a floor a `top_k = 10` recall of a two-drawer
+/// palace returns its matches; a floor above any similarity removes exactly
+/// those, and the context is the same.
 /// Catches: the floor applied to, or counted over, the context rows.
 /// Test: itself.
 #[tokio::test]
@@ -229,7 +228,7 @@ fn tool_result(reply: &Value) -> Value {
     serde_json::from_str(text).expect("tool result is JSON")
 }
 
-/// Why: Bob's ruling on the MCP path — a `tools/call` of either recall tool at
+/// Why (#14699): on the MCP path a `tools/call` of either recall tool at
 /// `top_k = 1` returns the matched drawer in its one slot, with the BM25 lane
 /// off and on, and the identity row in `context`.
 /// Catches: a fix applied to `dispatch_tool` callers only, or lost in the
@@ -354,11 +353,11 @@ async fn bm25_split_palace(state: &AppState, name: &str) -> (String, String) {
     (v, e)
 }
 
-/// Why: Architect, 16:46Z (mm-T0r) — evidence that the BM25 lane decides a
-/// `top_k = 1` answer. The vector lane alone ranks `V` first; with BM25 on,
-/// the fused score puts `E` first. Asserted with each recall tool on the
-/// native path (`dispatch_tool`) and the MCP path (`tools/call`), each case on
-/// a fresh state, so no earlier recall's access boost moves a score.
+/// Why: #14699. Evidence that the BM25 lane decides a `top_k = 1` answer. The
+/// vector lane alone ranks `V` first; with BM25 on, the fused score puts `E`
+/// first. Asserted with each recall tool on the native path (`dispatch_tool`)
+/// and the MCP path (`tools/call`), each case on a fresh state, so no earlier
+/// recall's access boost moves a score.
 /// Catches: the identity row (score 1.0) taking the one slot, and a fusion
 /// that does not reach the match the caller is shown.
 /// Test: itself.
@@ -403,11 +402,11 @@ async fn bm25_decides_the_one_slot() {
     }
 }
 
-/// Why: mm-T0r owner default (b) — `memory_recall_all` follows the same rule
-/// as the single-palace tools: `top_k` counts query matches only, and each
-/// palace's L0/L1 rows come back in a separate `context` array. Two crowded
-/// palaces each carry an identity row (score 1.0) and an essential row, which
-/// filled a `top_k = 1` cross-palace answer before.
+/// Why: see #14699. `memory_recall_all` follows the same rule as the
+/// single-palace tools: `top_k` counts query matches only, and each palace's
+/// L0/L1 rows come back in a separate `context` array. Two crowded palaces each
+/// carry an identity row (score 1.0) and an essential row, which filled a
+/// `top_k = 1` cross-palace answer before.
 /// Catches: an identity or essential row taking the one slot at any of the
 /// cross-palace cuts (per palace, the batch merge, or the final rank), on the
 /// MCP tool or on `MemoryService::recall_all_scoped`.

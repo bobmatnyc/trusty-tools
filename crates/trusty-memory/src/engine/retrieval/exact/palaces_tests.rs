@@ -21,7 +21,7 @@ async fn ask(handles: &[Arc<PalaceHandle>], request: &RecallRequest) -> CheckedP
     recall_all(handles, &embedder, request, policy, Budgets::default()).await
 }
 
-/// How many of `layers` are query matches (mm-T0r).
+/// How many of `layers` are query matches (#14699).
 fn matches_in(layers: &[u8]) -> usize {
     layers.iter().filter(|l| **l >= FIRST_MATCH_LAYER).count()
 }
@@ -45,7 +45,7 @@ async fn a_drawer_in_two_palaces_is_counted_and_shown_once() {
 
     let got = ask(&[a, b], &RecallRequest::new("#5290", 10)).await;
     let ids: Vec<_> = got.hits.iter().map(|(_, h)| h.result.drawer.id).collect();
-    // mm-T0r: `top_k` counts the matches; the identity row follows them once.
+    // #14699: `top_k` counts the matches; the identity row follows them once.
     let layers: Vec<u8> = got.hits.iter().map(|(_, h)| h.result.layer).collect();
     assert_eq!(layers.len(), 11, "{layers:?}");
     assert_eq!(matches_in(&layers), 10, "{layers:?}");
@@ -141,7 +141,7 @@ async fn the_older_cross_palace_function_finds_the_holder() {
         let handles = [Arc::clone(&a), Arc::clone(&b)];
         let got = recall_across_palaces_reporting(&handles, &embedder, "#5290", 10, false).await;
         let got = got.expect("recall").results;
-        // mm-T0r: `top_k` counts the matches; the identity row appears once.
+        // #14699: `top_k` counts the matches; the identity row appears once.
         let layers: Vec<u8> = got.iter().map(|r| r.result.layer).collect();
         assert_eq!(layers.len(), 11, "on={on}: {layers:?}");
         assert_eq!(matches_in(&layers), 10, "on={on}: {layers:?}");

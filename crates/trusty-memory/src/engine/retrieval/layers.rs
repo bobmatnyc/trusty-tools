@@ -611,10 +611,10 @@ pub(crate) fn expand_query(query: &str) -> String {
 /// L1 entries so importance alone can't dominate relevance-first ranking
 /// (issue #633), deduplicates by drawer id, sorts the merged list by score
 /// descending, and finally keeps **`top_k` query matches** (issue #877;
-/// mm-T0r: the L0/L1 rows ride beside them and take no slot) so the caller
-/// always receives at most `top_k` matches regardless of how many L0/L1
-/// entries the palace has.  Applies `expand_query` before embedding
-/// to bridge the user-vocabulary / technical-vocabulary gap.
+/// #14699: the L0/L1 rows ride beside them and take no slot) so the caller
+/// always receives at most `top_k` matches regardless of how many L0/L1 entries
+/// the palace has. Applies `expand_query` before embedding to bridge the
+/// user-vocabulary / technical-vocabulary gap.
 /// Test: `recall_ranks_by_similarity_over_importance` verifies that a
 /// low-importance but on-topic drawer outranks a high-importance but
 /// off-topic drawer after this function returns.
@@ -691,9 +691,9 @@ pub(crate) async fn recall_scoped(
     let l2 = retrieve_l2_scoped(handle, embedder, &expanded, scope, top_k).await?;
     let mut combined = super::l1::merge_lane(handle, scope, l2);
 
-    // Issue #877: enforce the top_k contract. mm-T0r (Bob's ruling): `top_k`
-    // counts query matches only, so the L0 row and the L1 rows (up to
-    // L1_CAP+1) ride beside the first `top_k` lane hits and take no slot.
+    // Issue #877: enforce the top_k contract. #14699: `top_k` counts query
+    // matches only, so the L0 row and the L1 rows (up to L1_CAP+1) ride beside
+    // the first `top_k` lane hits and take no slot.
     // #5037: this stays a length cap, not a quality gate — callers that must
     // not show a weak match apply `super::relevance::apply_relevance_floor` to
     // what comes back. Gating here would silently change every MCP and CLI
@@ -711,7 +711,7 @@ pub(crate) async fn recall_scoped(
 /// What: Same as `recall` but uses `retrieve_l3` for the heavy layer.
 /// L1 entries are still re-scored via `rescore_l1_by_similarity` so the
 /// final ranking is similarity-first (issue #633). The merged list keeps
-/// **`top_k` query matches** (issue #877, mm-T0r) and every L0/L1 row.
+/// **`top_k` query matches** (issue #877, #14699) and every L0/L1 row.
 /// Test: Symmetric with `recall`; covered indirectly.
 pub(crate) async fn recall_deep(
     handle: &PalaceHandle,
@@ -767,7 +767,7 @@ pub(crate) async fn recall_deep_scoped(
     let l3 = retrieve_l3_scoped(handle, embedder, &expanded, scope, top_k).await?;
     let mut combined = super::l1::merge_lane(handle, scope, l3);
 
-    // Issue #877 / mm-T0r: `top_k` query matches, as in `recall_scoped`.
+    // Issue #877 / #14699: `top_k` query matches, as in `recall_scoped`.
     super::l1::keep_matches(&mut combined, top_k);
 
     handle.log_recall(query, &combined);
@@ -941,7 +941,7 @@ pub(crate) async fn recall_across_palaces_reporting(
             .partial_cmp(&a.result.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    // mm-T0r: `top_k` query matches; every palace's L0/L1 rows stay.
+    // #14699: `top_k` query matches; every palace's L0/L1 rows stay.
     super::l1::keep_matches_by(&mut merged, top_k, |r| r.result.layer);
     Ok(CrossPalaceRecall {
         results: merged,

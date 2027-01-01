@@ -41,9 +41,9 @@ use crate::tools::recall_supersede_view::settle_superseded;
 /// memories could not be checked.
 #[derive(Debug, Default)]
 pub(crate) struct RankedRecall {
-    /// The query matches, at most `top_k` (mm-T0r).
+    /// The query matches, at most `top_k` (#14699).
     pub(crate) hits: Vec<RankedHit>,
-    /// mm-T0r: the L0 identity and L1 essential rows, which take no `top_k`
+    /// #14699: the L0 identity and L1 essential rows, which take no `top_k`
     /// slot; none of them is also in `hits`.
     pub(crate) context: Vec<RecallResult>,
     /// `None` with exact lookup off.
@@ -65,11 +65,11 @@ impl MemoryService {
     /// Why: the chat `recall_memories` tool and the chat context injection
     /// called the retrieval layer directly and so skipped demotion (#8246).
     /// What: opens the palace with the bounded recall open (#11255: past the
-    /// open wait it fails with `ServiceError::PalaceOpening`), runs the
-    /// shallow or deep vector recall and the
-    /// optional BM25 lane over a [`ranking_window`] of candidates, RRF-fuses
-    /// them, demotes stale snapshots, and cuts to `top_k` query matches
-    /// (mm-T0r: the L0/L1 context rows are not in this list).
+    /// open wait it fails with `ServiceError::PalaceOpening`), runs the shallow
+    /// or deep vector recall and the optional BM25 lane over a
+    /// [`ranking_window`] of candidates, RRF-fuses them, demotes stale
+    /// snapshots, and cuts to `top_k` query matches (#14699: the L0/L1 context
+    /// rows are not in this list).
     /// #14232: [`Self::recall_ranked_checked`] without its report. The list
     /// cannot carry the report, so an incomplete text search is logged.
     /// Test: `demotion_applies_on_every_recall_surface`,
@@ -128,8 +128,8 @@ impl MemoryService {
         let (results, mut exact) = recalled
             .await
             .map_err(|e: anyhow::Error| ServiceError::internal(format!("recall: {e:#}")))?;
-        // mm-T0r (Bob's ruling): `top_k` counts query matches; the L0/L1 rows
-        // are set aside before the fusion and the cut.
+        // #14699: `top_k` counts query matches; the L0/L1 rows are set aside
+        // before the fusion and the cut.
         let (mut results, mut context) = split_context(results);
         // #5036: the lexical lane, keyed on the RESOLVED palace id, never the
         // caller's slug — `open_handle` follows aliases. `fuse_bm25_into_recall`
@@ -221,8 +221,8 @@ impl MemoryService {
     /// demotes stale snapshots (#8246) and superseded drawers (#9421) in either
     /// scope, cuts to `top_k` query matches, and returns
     /// `{"results": [...], "context": [...]}` plus the D4 coverage fields;
-    /// `context` holds the L0/L1 rows (mm-T0r). Each hit carries its
-    /// palace id. A listing or search error returns `{"error": ...}`.
+    /// `context` holds the L0/L1 rows (#14699). Each hit carries its palace id.
+    /// A listing or search error returns `{"error": ...}`.
     /// Test: `demotion_applies_on_every_recall_surface`;
     /// `open_failure_is_reported_on_every_surface`;
     /// `recall_all_returns_open_palaces_to_baseline`;
@@ -271,7 +271,7 @@ impl MemoryService {
                     })
                 };
                 let rows: Vec<Value> = ranked.results.iter().map(row).collect();
-                // mm-T0r: the L0/L1 rows, apart from the `top_k` matches.
+                // #14699: the L0/L1 rows, apart from the `top_k` matches.
                 let context: Vec<Value> = ranked.context.iter().map(row).collect();
                 let mut out = serde_json::Map::new();
                 out.insert("results".into(), json!(rows));

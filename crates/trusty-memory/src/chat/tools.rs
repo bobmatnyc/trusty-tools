@@ -361,7 +361,7 @@ async fn execute_recall(state: &AppState, palace_id: &str, query: &str, top_k: u
 pub(super) fn recall_answer(ranked: &RankedRecall) -> Value {
     let rows: Vec<Value> = ranked.hits.iter().map(recall_row).collect();
     let mut out = json!({ "results": rows });
-    // mm-T0r: the L0/L1 rows, apart from the matches; absent when none.
+    // #14699: the L0/L1 rows, apart from the matches; absent when none.
     if !ranked.context.is_empty() {
         let context: Vec<Value> = ranked.context.iter().map(context_row).collect();
         out["context"] = json!(context);

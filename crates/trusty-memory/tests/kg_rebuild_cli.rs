@@ -23,9 +23,9 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Locate the binary Cargo built for this crate.
-/// mm-T0q: this verb moved to the operator-only admin binary, which refuses
-/// to run under an agent, so these tests run in CI or on the Linux build host, not from an
-/// agent shell.
+/// #14699: this verb moved to the operator-only admin binary, which refuses to
+/// run under an agent, so these tests run in CI or on the Linux build host, not
+/// from an agent shell.
 fn locate_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_trusty-memory-admin"))
 }

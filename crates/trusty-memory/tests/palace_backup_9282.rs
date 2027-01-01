@@ -509,9 +509,10 @@ async fn palace_backup_refuses_dotdot_after_a_missing_component() {
 
 // --------------------------------------------------------------------- CLI
 
-/// mm-T0q: the offline backup and restore moved to the operator-only admin
+/// #14699: the offline backup and restore moved to the operator-only admin
 /// binary, which refuses to run under an agent (a Claude Code ancestor or
-/// marker), so these CLI tests run in CI or on the Linux build host, not from an agent shell.
+/// marker), so these CLI tests run in CI or on the Linux build host, not from
+/// an agent shell.
 fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_trusty-memory-admin"))
 }
@@ -889,9 +890,9 @@ fn sized_tree(dir: &Path) -> Vec<(PathBuf, u64)> {
     out
 }
 
-/// Why (mm-T0q, owner direction 2026-12-30): normal access is daemon-only. With
-/// the daemon down, `trusty-memory palace backup` and `palace migrate` must
-/// fail with a clear error and must not open the store, as both did before.
+/// Why (#14699): normal access is daemon-only. With the daemon down,
+/// `trusty-memory palace backup` and `palace migrate` must fail with a clear
+/// error and must not open the store, as both did before.
 /// Catches: a reintroduced direct-open fallback, which on this seeded palace
 /// would succeed and write a backup directory.
 /// Test: itself.
@@ -925,7 +926,7 @@ fn normal_cli_with_the_daemon_down_errors_and_leaves_the_store_alone() {
     assert!(!dd.join("backups").join("format-migration").exists());
 }
 
-/// Why (mm-T0q): a verb that moved to the admin binary answers a pointer
+/// Why (#14699): a verb that moved to the admin binary answers a pointer
 /// from the normal binary, and opens nothing.
 /// Catches: a moved verb still dispatched to its store-opening handler.
 /// Test: itself.
@@ -945,7 +946,7 @@ fn normal_cli_moved_verb_points_at_the_admin_binary() {
     assert_eq!(sized_tree(&palaces), before);
 }
 
-/// Why (mm-T0r): normal doctor opens no palace store. The format check
+/// Why (#14699): normal doctor opens no palace store. The format check
 /// (`kg.redb` read-only) and the embedder check (an observer copy of the
 /// vector store) run only in `trusty-memory-admin doctor`.
 /// Catches: either store check put back in the normal doctor, which on this
@@ -992,7 +993,7 @@ fn stamped_tree(dir: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
         .collect()
 }
 
-/// Why (mm-T0r): the agent check must run before any verb. With an agent
+/// Why (#14699): the agent check must run before any verb. With an agent
 /// marker set, `trusty-memory-admin palace backup` must refuse and write
 /// nothing.
 /// Catches: the check removed from `run_admin`, or moved after the dispatch:
@@ -1039,9 +1040,9 @@ fn admin_binary_refuses_an_agent_marker_before_any_verb_runs() {
     );
 }
 
-/// Why (#14843): owner ruling 2026-12-31 — a person at the Mac approves every
-/// admin run. A declined or unavailable presence check must refuse with exit
-/// 77 and touch nothing: no store opens and no backup is written.
+/// Why (#14843): a person at the Mac approves every admin run. A declined or
+/// unavailable presence check must refuse with exit 77 and touch nothing: no
+/// store opens and no backup is written.
 /// Catches: the presence check removed from `run_admin`, or moved after the
 /// dispatch: on this seeded palace the backup would then succeed. Red before
 /// #14843: the binary ignored the seam and wrote the backup.

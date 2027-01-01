@@ -399,7 +399,7 @@ impl Fold<'_> {
 /// Otherwise it measures the whole response, returns it unchanged when it fits
 /// (adding only `truncated: false`), and otherwise binary-searches the longest
 /// prefix of whole droppable entries that fits, keeping every protected entry
-/// and never folding a non-empty result set to an empty one. mm-T0r: on a
+/// and never folding a non-empty result set to an empty one. #14699: on a
 /// recall tool the `context` rows are dropped first ([`shed_context`]), and
 /// `context_withheld` counts them. Propagates a measurement failure instead of
 /// returning an unmeasured body.
@@ -412,7 +412,7 @@ pub(super) fn apply(tool: &str, args: &Value, resp: &mut Value) -> Result<()> {
     // Before the body is inspected: an unusable argument is an error whatever
     // the handler happened to answer with.
     let bounds = Bounds::parse(args, tool)?;
-    // mm-T0r: a recall's `context` rows go before any match does.
+    // #14699: a recall's `context` rows go before any match does.
     let shed = if spec.protect_layers && !bounds.full {
         shed_context(resp, bounds.ceiling)?
     } else {
@@ -451,11 +451,11 @@ const CONTEXT_NOTICE_RESERVE: usize = 512;
 /// Drop a recall's `context` rows, last first, until the response fits under
 /// `ceiling` with room for the notice; returns how many were dropped.
 ///
-/// Why: mm-T0r (critic HIGH) — the identity and essential rows are context,
-/// not matches. Large essential drawers must never push a match out of
-/// `results`, so over the ceiling they go first, and a match goes only once
-/// no context row is left. The notice reserve keeps the fold that follows
-/// from cutting a match to make room for the notice this adds.
+/// Why: #14699 — the identity and essential rows are context, not matches.
+/// Large essential drawers must never push a match out of `results`, so over
+/// the ceiling they go first, and a match goes only once no context row is
+/// left. The notice reserve keeps the fold that follows from cutting a match to
+/// make room for the notice this adds.
 /// What: a no-op for a body that fits as it is. Otherwise pops `context`
 /// rows while the body is over `ceiling` less [`CONTEXT_NOTICE_RESERVE`].
 /// Test: `large_context_rows_go_before_any_match`.

@@ -373,10 +373,9 @@ fn recall_row(palace_id: &str, r: &RecallResult, include_creator_tags: bool) -> 
 
 /// The `context` array of a single-palace recall: its L0/L1 rows.
 ///
-/// Why: Bob's ruling (mm-T0r, refs #14699) — `top_k` counts query matches
-/// only, and the identity and essential rows are still delivered, apart from
-/// the matches, so a caller that asked for one result gets the matching
-/// memory in `results`.
+/// Why: see #14699. `top_k` counts query matches only, and the identity and
+/// essential rows are still delivered, apart from the matches, so a caller that
+/// asked for one result gets the matching memory in `results`.
 /// What: one row per context hit, in the `results` row shape, labelled with
 /// `target`, the palace searched: L0 and L1 come only from it.
 /// Test: `a_top_k_one_recall_returns_the_matched_drawer_on_both_tools`.

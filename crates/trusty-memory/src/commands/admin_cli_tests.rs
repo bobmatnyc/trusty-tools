@@ -1,4 +1,4 @@
-//! Tests for the `trusty-memory-admin` clap tree (mm-T0q, refs #14699).
+//! Tests for the `trusty-memory-admin` clap tree (refs #14699).
 
 use clap::{CommandFactory, Parser};
 

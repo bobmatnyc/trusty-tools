@@ -654,7 +654,7 @@ impl Merger {
                 .partial_cmp(&a.result.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        // mm-T0r: `top_k` query matches; the L0/L1 rows stay as context.
+        // #14699: `top_k` query matches; the L0/L1 rows stay as context.
         keep_matches_by(&mut self.merged, top_k, |r| r.result.layer);
         self.merged
     }

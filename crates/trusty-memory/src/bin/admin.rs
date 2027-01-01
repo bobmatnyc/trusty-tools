@@ -1,5 +1,5 @@
 //! `trusty-memory-admin`: offline maintenance and recovery, operator only
-//! (mm-T0q, refs #14699).
+//! (refs #14699).
 //!
 //! Why: the verbs that open palace stores directly left `trusty-memory`, whose
 //! normal access is daemon-only; this binary runs them and refuses an agent

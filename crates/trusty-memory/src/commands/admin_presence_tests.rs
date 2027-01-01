@@ -184,14 +184,14 @@ fn seam_answer_with(
     answer
 }
 
-/// Why: #14843 critic HIGH — `std::env::temp_dir()` follows the caller's
-/// `TMPDIR`, so `TMPDIR=$HOME/Library` with the override at
-/// `$HOME/Library/Application Support` reached the real store. The seam's
-/// root must not move with `TMPDIR`.
+/// Why: #14843 — `std::env::temp_dir()` follows the caller's `TMPDIR`, so
+/// `TMPDIR=$HOME/Library` with the override at
+/// `$HOME/Library/Application Support` reached the real store. The seam's root
+/// must not move with `TMPDIR`.
 /// What: `TMPDIR` is the crate's `src`, a parent of the override
 /// `src/commands`, and neither lies under the seam root.
-/// Test: itself. Red at cfb9416538, where the seam read `temp_dir()` and
-/// granted.
+/// Test: itself. Red before the fix (#14843), where the seam read `temp_dir()`
+/// and granted.
 #[cfg(all(feature = "admin-presence-fake", debug_assertions))]
 #[test]
 fn the_seam_ignores_tmpdir() {
@@ -203,13 +203,13 @@ fn the_seam_ignores_tmpdir() {
     );
 }
 
-/// Why: #14843 critic HIGH — `cargo test` leaves the debug admin binary in a
-/// shared target directory, where a detached worker could run it against
-/// the real palaces. `granted` must hold only for a data dir inside the temp
-/// directory; anything else falls back to the real prompt (`None`).
-/// `declined` and `unavailable` refuse anywhere.
-/// Test: itself. Red at c909ab1ee8, where `granted` held for any data dir
-/// (the no-override assertion fails first).
+/// Why: #14843 — `cargo test` leaves the debug admin binary in a shared target
+/// directory, where a detached worker could run it against the real palaces.
+/// `granted` must hold only for a data dir inside the temp directory; anything
+/// else falls back to the real prompt (`None`). `declined` and `unavailable`
+/// refuse anywhere.
+/// Test: itself. Red before the fix (#14843), where `granted` held for any data
+/// dir (the no-override assertion fails first).
 #[cfg(all(feature = "admin-presence-fake", debug_assertions))]
 #[test]
 fn the_seam_grants_only_for_a_data_dir_inside_temp() {
@@ -239,10 +239,9 @@ fn the_seam_grants_only_for_a_data_dir_inside_temp() {
     ));
 }
 
-/// Why: #14843 critic HIGH — a symlink inside temp that points outside it
-/// must not grant, whether it is the override itself or the `trusty-memory`
-/// data dir under it.
-/// Test: itself. Red at c909ab1ee8 on the first assertion.
+/// Why: #14843 — a symlink inside temp that points outside it must not grant,
+/// whether it is the override itself or the `trusty-memory` data dir under it.
+/// Test: itself. Red before the fix (#14843) on the first assertion.
 #[cfg(all(feature = "admin-presence-fake", debug_assertions, unix))]
 #[test]
 fn a_symlink_out_of_temp_does_not_grant() {
@@ -261,12 +260,12 @@ fn a_symlink_out_of_temp_does_not_grant() {
     );
 }
 
-/// Why: #14843 critic HIGH — the resolver treats a whitespace-only override
-/// as unset and opens the real store, so the seam must not grant for it.
+/// Why: #14843 — the resolver treats a whitespace-only override as unset and
+/// opens the real store, so the seam must not grant for it.
 /// What: the override is `" "`, the working directory is a temp dir under
 /// the seam root, and a `" "` directory exists there.
-/// Test: itself. Red at bd4a4231ff, where the seam canonicalized `" "`
-/// against the working directory and granted.
+/// Test: itself. Red before the fix (#14843), where the seam canonicalized
+/// `" "` against the working directory and granted.
 #[cfg(all(feature = "admin-presence-fake", debug_assertions))]
 #[test]
 fn a_blank_override_does_not_grant() {
@@ -281,12 +280,12 @@ fn a_blank_override_does_not_grant() {
     assert_eq!(answer, None);
 }
 
-/// Why: #14843 critic HIGH — the resolver reads the override with
-/// `env::var`, so a non-UTF-8 value falls back to the real store; the seam
-/// must not grant for it.
+/// Why: #14843 — the resolver reads the override with `env::var`, so a
+/// non-UTF-8 value falls back to the real store; the seam must not grant for
+/// it.
 /// What: an absolute override inside the seam root whose last component is
 /// not UTF-8, and which exists. Linux only: APFS refuses a non-UTF-8 name.
-/// Test: itself. Red at bd4a4231ff, where the seam read `var_os` and
+/// Test: itself. Red before the fix (#14843), where the seam read `var_os` and
 /// granted.
 #[cfg(all(feature = "admin-presence-fake", debug_assertions, target_os = "linux"))]
 #[test]

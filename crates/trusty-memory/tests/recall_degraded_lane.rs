@@ -558,13 +558,12 @@ async fn warming_bm25_palace(tmp: &TempDir, with_lane: bool) -> (AppState, Strin
     (state, id)
 }
 
-/// Why: mm-T0r (Codex ask a90c1eda1d50, item 2) — evidence that the BM25
-/// lane contributes a match. While the embedder is cold the BM25 lane is the
-/// only one that ranks by the query. A one-word query gives the target a
-/// low BM25 score, below the essential decoy's 1.0, so before Bob's ruling
-/// the decoy took the one slot. Now, with the lane on, a `top_k = 1` recall
-/// returns exactly the target; with it off there is no match and the target
-/// is only an essential row in `context`.
+/// Why: see #14699. Evidence that the BM25 lane contributes a match. While the
+/// embedder is cold the BM25 lane is the only one that ranks by the query. A
+/// one-word query gives the target a low BM25 score, below the essential
+/// decoy's 1.0, so before #14699 the decoy took the one slot. Now, with the
+/// lane on, a `top_k = 1` recall returns exactly the target; with it off there
+/// is no match and the target is only an essential row in `context`.
 /// Catches: L0/L1 rows taking the slot on the warming path, and a match the
 /// BM25 lane did not produce.
 /// Test: itself.

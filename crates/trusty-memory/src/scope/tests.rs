@@ -154,7 +154,7 @@ async fn admit(
         .map_err(|e| (e.code, e.message))
 }
 
-/// Why: R — a Bound caller reaches its own palace and no other, through
+/// Why: a Bound caller reaches its own palace and no other, through
 /// each of the three request paths, whatever its arguments claim.
 /// Test: itself.
 #[tokio::test]
@@ -234,7 +234,7 @@ async fn bound_peer_is_scoped_to_its_own_palace() {
     assert_eq!(audit[0].verdict, "would_deny", "{audit:?}");
 }
 
-/// Why: R — cwd, the pin file, the git remote and `TRUSTY_MEMORY_PALACE` all
+/// Why: cwd, the pin file, the git remote and `TRUSTY_MEMORY_PALACE` all
 /// naming B leave the scope at A: none of them is read.
 /// Test: itself.
 #[tokio::test]
@@ -309,9 +309,9 @@ async fn grant_for_read_allows_recall_only_for_its_session() {
     );
 }
 
-/// Why: F8 — `recall_all` from Bound searches its own and granted palaces
+/// Why: `recall_all` from Bound searches its own and granted palaces
 /// only; a caller-sent palace set is discarded. In report mode, with no miss
-/// recorded, the widen is audited `would_deny` (mm-T0q).
+/// recorded, the widen is audited `would_deny` (#14699).
 /// Test: itself.
 #[tokio::test]
 async fn recall_all_from_bound_is_narrowed_to_own_and_granted() {
@@ -320,7 +320,7 @@ async fn recall_all_from_bound_is_narrowed_to_own_and_granted() {
         .grants
         .insert(("sess-a".into(), "b".into(), Access::Read), "g-1".into());
     let enforce = rig(ScopeMode::Enforce, source);
-    // mm-T0q: a widen follows a real miss on the selected palace.
+    // #14699: a widen follows a real miss on the selected palace.
     enforce
         .gate
         .sequence()
@@ -370,7 +370,7 @@ async fn recall_all_from_bound_searches_only_own_and_granted() {
     assert!(!out.to_string().contains("gamma"), "{out}");
 }
 
-/// Why: rulings palaces are daemon config: allowed and audited (F8).
+/// Why: rulings palaces are daemon config: allowed and audited.
 /// Test: itself.
 #[tokio::test]
 async fn rulings_fold_in_is_allowed_and_audited() {
@@ -420,7 +420,7 @@ async fn inbox_send_is_allowed_to_a_foreign_palace() {
 }
 
 /// Why: every method and tool must carry a rule, and an unclassified name is
-/// denied; the palace-open gate's list is not the list (F3).
+/// denied; the palace-open gate's list is not the list.
 /// Test: itself.
 #[tokio::test]
 async fn every_method_and_tool_has_a_scope_rule() {
@@ -502,8 +502,8 @@ async fn assert_unknown(rig: &Rig, pid: Option<u32>, expected: &str) {
     );
 }
 
-/// Why: R — a chain with no tm root and no allowlisted executable is Unknown,
-/// never "unbound with full access" (F1).
+/// Why: a chain with no tm root and no allowlisted executable is Unknown,
+/// never "unbound with full access".
 /// Test: itself.
 #[tokio::test]
 async fn fail_open_chain_ending_at_pid_1_is_unknown() {
@@ -511,7 +511,7 @@ async fn fail_open_chain_ending_at_pid_1_is_unknown() {
     assert_unknown(&rig, Some(SHIM), "no tm session root").await;
 }
 
-/// Why: R — any read failure is Unknown.
+/// Why: any read failure is Unknown.
 /// Test: itself.
 #[tokio::test]
 async fn fail_open_unreadable_pid_is_unknown() {
@@ -526,7 +526,7 @@ async fn fail_open_unreadable_pid_is_unknown() {
     assert_unknown(&rig, Some(SHIM), "unreadable pid 50").await;
 }
 
-/// Why: R — a start time that changes mid-walk, or a peer that started after
+/// Why: a start time that changes mid-walk, or a peer that started after
 /// the accept, is a reused pid.
 /// Test: itself.
 #[tokio::test]
@@ -551,7 +551,7 @@ async fn fail_open_start_time_mismatch_is_unknown() {
     ));
 }
 
-/// Why: R — a parent that started after its child is a reused parent pid.
+/// Why: a parent that started after its child is a reused parent pid.
 /// Test: itself.
 #[tokio::test]
 async fn fail_open_parent_started_after_child_is_unknown() {
@@ -566,7 +566,7 @@ async fn fail_open_parent_started_after_child_is_unknown() {
     assert_unknown(&rig, Some(SHIM), "parent pid 100 started after its child").await;
 }
 
-/// Why: R — a chain past the depth cap is Unknown.
+/// Why: a chain past the depth cap is Unknown.
 /// Test: itself.
 #[tokio::test]
 async fn fail_open_chain_over_the_depth_cap_is_unknown() {
@@ -589,7 +589,7 @@ async fn fail_open_chain_over_the_depth_cap_is_unknown() {
     assert_unknown(&rig, Some(1_000), "ancestry over 64 hops").await;
 }
 
-/// Why: R (F4) — no peer pid is Unknown, never unbound.
+/// Why: no peer pid is Unknown, never unbound.
 /// Test: itself.
 #[tokio::test]
 async fn fail_open_missing_peer_is_unknown() {
@@ -597,8 +597,8 @@ async fn fail_open_missing_peer_is_unknown() {
     assert_unknown(&rig, None, "no peer pid").await;
 }
 
-/// Why: R (F6) — a tm lookup that times out, is refused, answers from the
-/// wrong server or names a root off the chain is Unknown.
+/// Why: a tm lookup that times out, is refused, answers from the wrong server
+/// or names a root off the chain is Unknown.
 /// Test: itself.
 #[tokio::test]
 async fn fail_open_tm_timeout_refusal_or_identity_is_unknown() {
@@ -622,8 +622,8 @@ async fn fail_open_tm_timeout_refusal_or_identity_is_unknown() {
     assert_unknown(&rig, Some(SHIM), "root not on the chain").await;
 }
 
-/// Why: owner ruling D73 — an allowlisted root with no tm root above it has
-/// full access, and every call is audited `class=external`.
+/// Why: an allowlisted root with no tm root above it has full access, and every
+/// call is audited `class=external`.
 /// Test: itself.
 #[tokio::test]
 async fn external_root_without_tm_root_gets_full_access_audited() {
@@ -686,8 +686,8 @@ async fn unbound_chain_with_claude_above_an_external_exe_is_unknown() {
     assert_unknown(&rig, Some(SHIM), "claude code on the chain at pid 200").await;
 }
 
-/// Why: D73 still holds — an unbound chain with an allowlisted executable
-/// and no agent on it is External.
+/// Why: See #14699. An unbound chain with an allowlisted executable and no
+/// agent on it is External.
 /// Test: itself.
 #[tokio::test]
 async fn unbound_agent_free_chain_with_an_external_exe_is_external() {
@@ -744,7 +744,7 @@ async fn known_gap_detached_caller_is_external() {
     assert_eq!(audit[0].root_pid, Some(CODEX));
 }
 
-/// Why: F3 — a refusal must not reveal whether the palace exists: a foreign
+/// Why: a refusal must not reveal whether the palace exists: a foreign
 /// palace, a missing one, and the ungated read path's missing palace answer
 /// the same code and message.
 /// Test: itself.
@@ -883,7 +883,7 @@ fn audit_file_appends_one_json_line_per_record() {
     assert_eq!(keys, expected);
 }
 
-/// Why: F6 — a tm pid or start-time change is logged and every binding
+/// Why: a tm pid or start-time change is logged and every binding
 /// learned after it is marked rebound.
 /// Test: itself.
 #[test]
@@ -956,7 +956,7 @@ mod live_tm {
         vec![std::env::current_exe().expect("current exe")]
     }
 
-    /// Why: F6 — only a server running a tm executable is believed.
+    /// Why: only a server running a tm executable is believed.
     /// Test: itself.
     #[tokio::test]
     async fn tm_source_refuses_a_server_that_is_not_tm() {
@@ -1013,7 +1013,7 @@ mod live_tm {
     }
 }
 
-// ------------------------------------------------- recall order (mm-T0q)
+// ------------------------------------------------- recall order (#14699)
 
 /// The refusal a widen before a miss answers.
 fn widen_refused() -> Result<(), (i64, String)> {
@@ -1023,9 +1023,9 @@ fn widen_refused() -> Result<(), (i64, String)> {
     ))
 }
 
-/// Why: owner direction 2026-12-30 — after a real miss on its own palace, a
-/// Bound caller widens with no new request, and the widen still covers only
-/// its own and granted palaces.
+/// Why: after a real miss on its own palace (#14699), a Bound caller widens
+/// with no new request, and the widen still covers only its own and granted
+/// palaces.
 /// Catches: a widen refused after a miss (the old would-deny), or a widen
 /// that reaches a palace with no grant.
 /// Test: itself.
@@ -1229,7 +1229,7 @@ async fn the_gate_tags_a_bound_recall_and_strips_a_forged_tag() {
     assert!(unknown.get(SCOPE_SESSION_ARG).is_none(), "{unknown}");
 }
 
-/// Why: mm-T0r — only a miss on the session's own selected palace opens the
+/// Why (#14699): only a miss on the session's own selected palace opens the
 /// widen. A granted palace is readable, but a miss there says nothing about
 /// the selected one.
 /// Catches: the gate tagging a granted-palace recall, so its empty answer
@@ -1267,10 +1267,10 @@ async fn a_miss_on_a_granted_palace_does_not_widen() {
     assert_eq!(tagged_session(&own).as_deref(), Some("sess-a"));
 }
 
-/// Why: mm-T0r, see #14699 — a miss is an empty
-/// result after the floor recall already applies. The response leaves the
-/// below-floor rows out and counts them in `dropped_below_floor`; the L0/L1
-/// rows it still carries come back for every query, so they are not a hit.
+/// Why: see #14699 — a miss is an empty result after the floor recall already
+/// applies. The response leaves the below-floor rows out and counts them in
+/// `dropped_below_floor`; the L0/L1 rows it still carries come back for every
+/// query, so they are not a hit.
 /// Catches: an always-on identity or essential row read as a hit (no palace
 /// with one could ever widen), or a query-scored row read as a miss.
 /// Test: itself.
@@ -1321,7 +1321,7 @@ async fn every_row_below_the_floor_is_a_miss_and_one_above_is_a_hit() {
     );
 }
 
-/// Why: mm-T0r — the handler's before-the-cut verdict decides the outcome
+/// Why (#14699): the handler's before-the-cut verdict decides the outcome
 /// when the L0/L1 rows fill `top_k`, and no caller ever sees the key.
 /// Catches: the key ignored (a crowded hit read as a miss), the key leaking
 /// into the response, or a `false` key turning a visible hit into a miss.

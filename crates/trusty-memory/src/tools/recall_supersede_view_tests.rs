@@ -133,7 +133,7 @@ async fn a_lookup_overrun_does_not_leak_a_slot_retiree() {
     assert_eq!(out["supersession_unverified"], json!(true));
 }
 
-/// Why: mm-T0r (critic) — a historical search keeps a superseded essential
+/// Why: #14699 — a historical search keeps a superseded essential
 /// drawer in `context`, and it must say what replaced it, as a `results` row
 /// does.
 /// Test: itself.

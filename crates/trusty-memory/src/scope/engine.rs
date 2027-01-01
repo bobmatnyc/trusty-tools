@@ -1,7 +1,7 @@
 //! The scope engine: resolve a caller once, decide each palace (#14699).
 //!
 //! Why: every route of the daemon must make the same decision from the same
-//! evidence. mm-T0q: the trusty-memory CLI opens no store, so the daemon's
+//! evidence. #14699: the trusty-memory CLI opens no store, so the daemon's
 //! router gate is the only caller; the CLI-side check is gone.
 //! What: [`ScopeEngine`] holds the policy, the process table, the binding
 //! source, the audit sink and the registry directory aliases resolve under.
@@ -256,7 +256,7 @@ impl ScopeEngine {
     /// Judge one alias-resolved palace for `scope`.
     ///
     /// Why: one rule for every route.
-    /// What: External is allowed (D73). Unknown is denied. For Bound, an
+    /// What: External is allowed. Unknown is denied. For Bound, an
     /// absent palace is denied (unless `creates`), the bound palace is
     /// allowed, and any other palace needs tm's grant for this session and
     /// verb.

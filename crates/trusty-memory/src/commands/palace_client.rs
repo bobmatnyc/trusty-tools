@@ -1,10 +1,10 @@
-//! `trusty-memory palace …` on the normal binary: daemon only (mm-T0q, refs
+//! `trusty-memory palace …` on the normal binary: daemon only (refs
 //! #14699).
 //!
-//! Why: owner direction 2026-12-30 — normal memory access goes through the
-//! daemon, and offline maintenance moved to `trusty-memory-admin`. Before,
-//! `palace backup` and `palace migrate` opened the store when no daemon was
-//! up, and the other palace verbs always did.
+//! Why: normal memory access goes through the daemon (#14699), and offline
+//! maintenance moved to `trusty-memory-admin`. Before, `palace backup` and
+//! `palace migrate` opened the store when no daemon was up, and the other
+//! palace verbs always did.
 //! What: [`dispatch`] answers `backup` and `migrate` through the daemon only
 //! (`palace_backup::backup_via_daemon_at`,
 //! `palace_migrate::migrate_via_daemon_at`); a daemon that is down is

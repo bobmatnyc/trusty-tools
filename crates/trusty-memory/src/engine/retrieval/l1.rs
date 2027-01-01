@@ -99,9 +99,8 @@ pub(crate) const FIRST_MATCH_LAYER: u8 = 2;
 
 /// Keep the first `top_k` query matches of `rows` and every context row.
 ///
-/// Why: Bob's ruling (mm-T0r, refs #14699) — "If I ask for one result, I
-/// should get the actual matching memory." `top_k` counts query matches only,
-/// so the identity row and the essential rows take no slot at any cut.
+/// Why: see #14699. `top_k` counts query matches only, so the identity row and
+/// the essential rows take no slot at any cut.
 /// What: the order is kept; each match after the `top_k`-th is dropped.
 /// Test: `keep_matches_counts_only_query_matches`.
 pub(crate) fn keep_matches(rows: &mut Vec<RecallResult>, top_k: usize) {
@@ -110,7 +109,7 @@ pub(crate) fn keep_matches(rows: &mut Vec<RecallResult>, top_k: usize) {
 
 /// [`keep_matches`] over any row that knows its layer.
 ///
-/// Why: mm-T0r — the cross-palace merges (`memory_recall_all`, the service's
+/// Why (#14699): the cross-palace merges (`memory_recall_all`, the service's
 /// `recall_all`) cut a list of palace-tagged rows by the same rule.
 /// Test: `keep_matches_counts_only_query_matches`.
 pub(crate) fn keep_matches_by<T>(rows: &mut Vec<T>, top_k: usize, layer: impl Fn(&T) -> u8) {
@@ -132,7 +131,7 @@ pub(crate) fn keep_matches_by<T>(rows: &mut Vec<T>, top_k: usize, layer: impl Fn
 
 /// Split `rows` into its query matches and its context rows, each in order.
 ///
-/// Why: mm-T0r — a surface that cuts, fuses and floors the matches does it
+/// Why (#14699): a surface that cuts, fuses and floors the matches does it
 /// with the context set aside, and shows the context separately.
 /// Test: `keep_matches_counts_only_query_matches`.
 pub(crate) fn split_context(rows: Vec<RecallResult>) -> (Vec<RecallResult>, Vec<RecallResult>) {
@@ -141,7 +140,7 @@ pub(crate) fn split_context(rows: Vec<RecallResult>) -> (Vec<RecallResult>, Vec<
 
 /// The shortest prefix of `rows` that holds its first `k` query matches.
 ///
-/// Why: mm-T0r — the recall log of a surface that cuts later records the
+/// Why (#14699): the recall log of a surface that cuts later records the
 /// first `k` matches, with no copy of the rows.
 /// Test: `keep_matches_counts_only_query_matches`.
 #[cfg(any(test, feature = "server"))]

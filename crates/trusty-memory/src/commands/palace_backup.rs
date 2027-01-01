@@ -14,7 +14,7 @@
 //! palace id and a live or unknown daemon before PR 1's
 //! `restore_palace_snapshot` verifies and writes. Every refusal is a typed
 //! [`RestoreError`] and nothing is written.
-//! mm-T0q: [`handle_backup`] and [`handle_restore`] are the admin binary's;
+//! #14699: [`handle_backup`] and [`handle_restore`] are the admin binary's;
 //! `trusty-memory palace backup` is [`backup_via_daemon_at`], daemon only.
 //! Test: `palace_backup_9282.rs` (the binary end to end) and
 //! `palace_backup_tests.rs` (the typed refusals).
@@ -113,10 +113,10 @@ pub async fn handle_backup(name: String, dest: Option<PathBuf>) -> Result<()> {
 }
 
 /// `trusty-memory palace backup`: through the daemon at `socket` only
-/// (mm-T0q). Returns the text to print.
+/// (#14699). Returns the text to print.
 ///
-/// Why: owner direction 2026-12-30 — normal access is daemon-only; the
-/// offline backup is `trusty-memory-admin palace backup` ([`handle_backup`]).
+/// Why: normal access is daemon-only (#14699); the offline backup is
+/// `trusty-memory-admin palace backup` ([`handle_backup`]).
 /// What: refuses a bad `--dest` first, then `palace_backup` on the daemon via
 /// `client::call_daemon_only_at`. With the daemon down that is
 /// `client::DaemonDown`; nothing on disk is opened.

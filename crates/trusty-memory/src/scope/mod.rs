@@ -11,14 +11,14 @@
 //!     root on that chain and its palace, and answers grants.
 //!   - [`ScopeEngine::resolve`] classifies the caller once: [`CallerClass`]
 //!     Bound, External (an allowlisted executable with no tm root above it,
-//!     full access and audited, owner ruling D73) or Unknown (everything
+//!     full access and audited, see #14699) or Unknown (everything
 //!     else, including every read error).
 //!   - [`ScopeEngine::decide`] and [`ScopeEngine::conclude`] judge one palace
 //!     and verb and audit it; the daemon's router gate ([`ScopeAdmission`])
-//!     refuses in enforce mode with [`ScopeDenied`]. mm-T0q: the CLI opens no
+//!     refuses in enforce mode with [`ScopeDenied`]. #14699: the CLI opens no
 //!     store, so it has no scope check of its own.
 //!
-//!   - [`RecallSequence`] orders recall (mm-T0q): a Bound caller recalls one
+//!   - [`RecallSequence`] orders recall (#14699): a Bound caller recalls one
 //!     palace first and may widen (`memory_recall_all`) after a real miss
 //!     there, with no further request; a timeout or an error opens nothing.
 //!
@@ -153,7 +153,7 @@ pub enum UnknownReason {
 pub enum CallerClass {
     /// A tm session root sits above the caller.
     Bound(Binding),
-    /// An allowlisted executable with no tm root above it (D73).
+    /// An allowlisted executable with no tm root above it.
     External {
         /// The allowlisted process.
         root_pid: u32,

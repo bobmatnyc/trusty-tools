@@ -190,9 +190,9 @@ enum Command {
         limit: Option<usize>,
     },
 
-    /// Moved to `trusty-memory-admin import` (mm-T0q): it opens palace stores
+    /// Moved to `trusty-memory-admin import` (#14699): it opens palace stores
     /// directly. Kept parseable so a call gets the pointer, not a usage error.
-    #[allow(dead_code, reason = "parsed only to answer the admin pointer (mm-T0q)")]
+    #[allow(dead_code, reason = "parsed only to answer the admin pointer (#14699)")]
     #[command(hide = true)]
     Import {
         #[command(subcommand)]
@@ -364,10 +364,10 @@ enum Command {
         tags: Vec<String>,
     },
 
-    /// Moved to `trusty-memory-admin kg-rebuild` (mm-T0q).
+    /// Moved to `trusty-memory-admin kg-rebuild` (#14699).
     // #5401: --dry-run previews whichever maintenance pass was asked for, so it
     // requires the GROUP rather than one named flag.
-    #[allow(dead_code, reason = "parsed only to answer the admin pointer (mm-T0q)")]
+    #[allow(dead_code, reason = "parsed only to answer the admin pointer (#14699)")]
     #[command(
         name = "kg-rebuild",
         hide = true,
@@ -377,15 +377,15 @@ enum Command {
     )]
     KgRebuild(trusty_memory::commands::kg_rebuild::KgRebuildOptions),
 
-    /// Moved to `trusty-memory-admin rooms` (mm-T0q).
-    #[allow(dead_code, reason = "parsed only to answer the admin pointer (mm-T0q)")]
+    /// Moved to `trusty-memory-admin rooms` (#14699).
+    #[allow(dead_code, reason = "parsed only to answer the admin pointer (#14699)")]
     #[command(subcommand_required = true, hide = true)]
     Rooms {
         #[command(subcommand)]
         action: RoomsAction,
     },
 
-    /// Palace backup and format migration, through the daemon only (mm-T0q).
+    /// Palace backup and format migration, through the daemon only (#14699).
     ///
     /// `backup` and `migrate` call the running daemon and fail with a clear
     /// error when it is down. The store-maintenance verbs (stats, compact,
@@ -400,13 +400,13 @@ enum Command {
         action: PalaceAction,
     },
 
-    /// Moved to `trusty-memory-admin audit` (mm-T0q).
-    #[allow(dead_code, reason = "parsed only to answer the admin pointer (mm-T0q)")]
+    /// Moved to `trusty-memory-admin audit` (#14699).
+    #[allow(dead_code, reason = "parsed only to answer the admin pointer (#14699)")]
     #[command(hide = true)]
     Audit(trusty_memory::commands::audit_secrets::AuditArgs),
 
-    /// Moved to `trusty-memory-admin backfill-report` (mm-T0q).
-    #[allow(dead_code, reason = "parsed only to answer the admin pointer (mm-T0q)")]
+    /// Moved to `trusty-memory-admin backfill-report` (#14699).
+    #[allow(dead_code, reason = "parsed only to answer the admin pointer (#14699)")]
     #[command(hide = true)]
     BackfillReport(trusty_memory::commands::backfill_report::ReportOptions),
 
@@ -662,11 +662,11 @@ async fn run() -> Result<()> {
             palace,
             limit,
         } => match target {
-            // mm-T0q: the deprecated alias of `import kuzu` opens stores.
+            // #14699: the deprecated alias of `import kuzu` opens stores.
             MigrateTarget::KuzuData => Err(moved_to_admin("import kuzu")),
             target => handle_migrate(target, dry_run, config_only, from, palace, limit),
         },
-        // mm-T0q: the store-opening verbs answer a pointer to the admin binary.
+        // #14699: the store-opening verbs answer a pointer to the admin binary.
         Command::Import { .. } => Err(moved_to_admin("import")),
         // #6307: `--client <name>` emits a GUI client's registration instead of
         // running the local install phases, which a GUI client does not need.

@@ -26,7 +26,7 @@ use super::CheckResult;
 const LABEL: &str = "palace format";
 
 /// `trusty-memory-admin doctor`'s palace-format check, on this machine's data
-/// dir (mm-T0r: it opens `kg.redb`, so the normal doctor no longer runs it).
+/// dir (#14699: it opens `kg.redb`, so the normal doctor no longer runs it).
 pub fn check_palace_formats() -> CheckResult {
     let data_dir = match trusty_common::resolve_data_dir("trusty-memory") {
         Ok(d) => d,

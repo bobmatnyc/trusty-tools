@@ -454,7 +454,7 @@ fn an_adoption_that_overran_its_budget_never_commits() {
     );
 }
 
-/// Why: mm-T0r (Bob's ruling) — `top_k` counts query matches only.
+/// Why: see #14699. `top_k` counts query matches only.
 /// What: with L0/L1 rows ahead of and between the matches, `keep_matches`
 /// keeps every context row and the first `top_k` matches in order;
 /// `split_context` parts them; `matches_prefix` ends before the next match.

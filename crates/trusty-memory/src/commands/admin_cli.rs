@@ -1,10 +1,10 @@
-//! `trusty-memory-admin`: offline maintenance and recovery (mm-T0q, refs
+//! `trusty-memory-admin`: offline maintenance and recovery (refs
 //! #14699).
 //!
-//! Why: owner direction 2026-12-30 — all normal memory access goes through
-//! the daemon, and the verbs that open palace stores directly (repair,
-//! compaction, migration, import, backup and restore, reclaim, audits) move to
-//! a separate binary that agents cannot use.
+//! Why: all normal memory access goes through the daemon (#14699), and the
+//! verbs that open palace stores directly (repair, compaction, migration,
+//! import, backup and restore, reclaim, audits) move to a separate binary that
+//! agents cannot use.
 //! What: [`AdminCli`] is the binary's clap tree; [`run_admin`] runs the agent
 //! check ([`super::admin_gate::admin_caller_check`]), then the operator
 //! presence check ([`super::admin_presence`], #14843), and then dispatches to
@@ -52,7 +52,7 @@ pub struct AdminCli {
     pub command: AdminCommand,
 }
 
-/// The admin verbs. Each one was a `trusty-memory` verb before mm-T0q, with
+/// The admin verbs. Each one was a `trusty-memory` verb before #14699, with
 /// the same arguments.
 #[derive(Debug, Subcommand)]
 pub enum AdminCommand {
@@ -98,7 +98,7 @@ pub enum AdminCommand {
     BackfillReport(ReportOptions),
 
     /// The doctor checks that open palace stores: palace format and embedder
-    /// identity (mm-T0r). `trusty-memory doctor` runs the rest.
+    /// identity (#14699). `trusty-memory doctor` runs the rest.
     Doctor,
 }
 

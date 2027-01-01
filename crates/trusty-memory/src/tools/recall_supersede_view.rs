@@ -75,11 +75,11 @@ pub(crate) fn settle_superseded<T: RankedHit>(
 ///
 /// Why: a historical search must say which rows are replaced facts and by
 /// what, and a recall whose edge lookup failed must say it could not check.
-/// What: for each `out["results"]` row, and (mm-T0r) each `out["context"]`
-/// row, whose `drawer_id` is in `sup`, sets `superseded: true` and
-/// `superseded_by: "<id>"`. When `unverified`, sets the
-/// top-level `supersession_unverified: true`. Both keys are absent otherwise,
-/// so a response with nothing to report keeps its prior shape.
+/// What: for each `out["results"]` row, and (#14699) each `out["context"]` row,
+/// whose `drawer_id` is in `sup`, sets `superseded: true` and
+/// `superseded_by: "<id>"`. When `unverified`, sets the top-level
+/// `supersession_unverified: true`. Both keys are absent otherwise, so a
+/// response with nothing to report keeps its prior shape.
 /// Test: `include_superseded_keeps_and_records_the_replacement`,
 /// `an_unverified_lookup_is_flagged_on_the_response`,
 /// `a_superseded_context_row_is_tagged_like_a_result_row`.

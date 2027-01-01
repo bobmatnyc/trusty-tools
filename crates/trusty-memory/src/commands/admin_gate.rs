@@ -1,10 +1,10 @@
-//! The agent check `trusty-memory-admin` runs before any verb (mm-T0q, refs
+//! The agent check `trusty-memory-admin` runs before any verb (refs
 //! #14699).
 //!
 //! Why: offline maintenance and recovery open palace stores directly, with no
-//! daemon and no scope gate in between. Owner direction 2026-12-30: agents use
-//! memory through the daemon only, so the binary that opens stores must refuse
-//! an agent caller, and refuse when it cannot tell.
+//! daemon and no scope gate in between. See #14699: agents use memory through
+//! the daemon only, so the binary that opens stores must refuse an agent
+//! caller, and refuse when it cannot tell.
 //! What: [`admin_caller_check`] is the one entry point; [`check_admin_caller`]
 //! is the same decision over an injected process table and environment. The
 //! checks run in order and the first failure refuses:
@@ -46,7 +46,7 @@ use trusty_secrets::ancestry::{OsProcessTable, ProcessTable, has_agent_ancestor}
 /// (`crates/trusty-mpm/src/core/claude_env_scrub.rs`), which reads them out of
 /// the `claude` bundle's child-env injector. trusty-memory does not depend on
 /// trusty-mpm, so the list is copied and a test compares it with the source
-/// (mm-T0r).
+/// (#14699).
 /// Test: `markers_match_trusty_mpm_scrub_list`, `each_env_marker_is_refused`.
 pub const CLAUDE_CHILD_MARKERS: &[&str] = &[
     "CLAUDE_CODE_CHILD_SESSION",

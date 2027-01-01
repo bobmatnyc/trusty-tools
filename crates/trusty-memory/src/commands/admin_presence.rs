@@ -1,8 +1,7 @@
 //! The operator-presence check of `trusty-memory-admin` (#14843, refs
 //! #14699).
 //!
-//! Why: owner ruling 2026-12-31, "close the admin isolation gap before
-//! shipping". The agent check refuses a caller with Claude Code in its
+//! Why: see #14843. The agent check refuses a caller with Claude Code in its
 //! ancestry, but an agent can start the binary detached, with no agent above
 //! it. A person at the Mac must approve each run.
 //! What: [`run_present`] asks an [`Authenticator`] with a prompt that names

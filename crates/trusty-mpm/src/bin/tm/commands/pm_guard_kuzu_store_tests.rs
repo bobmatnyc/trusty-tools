@@ -1161,9 +1161,9 @@ fn every_command_the_skill_tells_a_pm_to_run_is_allowed() {
     assert!(SKILL.contains("Do not pass `--python`"));
 }
 
-/// Why: mm-T0r, see #14699 — a kuzu import is an
-/// operator-only `trusty-memory-admin` action. Each skill command, spelled for
-/// the admin binary, must be denied to an agent.
+/// Why: see #14699 — a kuzu import is an operator-only `trusty-memory-admin`
+/// action. Each skill command, spelled for the admin binary, must be denied to
+/// an agent.
 /// Catches: the #9794 exception widened to the admin binary.
 /// Test: itself.
 #[test]
@@ -1182,7 +1182,7 @@ fn every_skill_command_through_the_admin_binary_is_denied() {
     }
 }
 
-/// Why: mm-T0r — the three kuzu-import deny texts must send an agent to no
+/// Why (#14699): the three kuzu-import deny texts must send an agent to no
 /// command: they name the import as operator-only through
 /// `trusty-memory-admin`, and no longer show the old verb.
 /// Catches: a deny text that still spells `trusty-memory import kuzu`.

@@ -24,7 +24,7 @@ use super::CheckResult;
 const LABEL: &str = "embedder identity";
 
 /// `trusty-memory-admin doctor`'s embedder-identity check, on this machine's
-/// data dir (mm-T0r: it reads the vector store, so the normal doctor no longer
+/// data dir (#14699: it reads the vector store, so the normal doctor no longer
 /// runs it).
 pub fn check_embedder_identity() -> CheckResult {
     let data_dir = match trusty_common::resolve_data_dir("trusty-memory") {

@@ -2381,7 +2381,7 @@ async fn a_shortened_prompt_still_finds_an_aged_note_and_a_name() {
     }
 }
 
-/// Why: mm-T0r owner default (a) — `memory_recall` moved the L0/L1 rows into
+/// Why: see #14699. `memory_recall` moved the L0/L1 rows into
 /// `context`; the hook must keep injecting the essential rows, in score order
 /// with the matches, and keep leaving the L0 identity row out.
 /// Catches: a hook that reads only `results` and silently stops injecting

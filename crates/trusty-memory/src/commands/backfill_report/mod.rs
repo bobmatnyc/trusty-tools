@@ -41,7 +41,7 @@ const DEFAULT_LIMIT: usize = 25;
 
 /// Options for one report run.
 ///
-/// mm-T0q: also the clap arguments of `backfill-report`, shared by
+/// #14699: also the clap arguments of `backfill-report`, shared by
 /// `trusty-memory` (pointer only) and `trusty-memory-admin`.
 #[derive(Debug, Clone, Default, clap::Args)]
 pub struct ReportOptions {

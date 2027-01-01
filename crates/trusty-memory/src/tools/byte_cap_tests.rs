@@ -577,11 +577,11 @@ fn a_holder_larger_than_the_ceiling_is_returned() {
     }
 }
 
-/// Why: mm-T0r (critic HIGH) — a recall's `context` rows (the identity and
-/// essential drawers) are not matches, so large ones must never push a match
-/// out of `results`. Under the default ceiling the fold drops context rows,
-/// last first, until the body fits; under a ceiling that only the matches fit
-/// it drops every context row and keeps every match.
+/// Why: #14699 — a recall's `context` rows (the identity and essential drawers)
+/// are not matches, so large ones must never push a match out of `results`.
+/// Under the default ceiling the fold drops context rows, last first, until the
+/// body fits; under a ceiling that only the matches fit it drops every context
+/// row and keeps every match.
 /// Catches: a fold that measures `context` as untouchable and cuts `results`.
 /// Test: itself.
 #[test]

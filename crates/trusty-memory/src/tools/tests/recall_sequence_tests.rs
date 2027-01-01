@@ -1,4 +1,4 @@
-//! mm-T0q: the recall handlers record each tagged recall's outcome for the
+//! #14699: the recall handlers record each tagged recall's outcome for the
 //! scope gate's widen rule.
 //!
 //! Why: the gate decides `memory_recall_all` on what the selected palace's
@@ -107,7 +107,7 @@ async fn a_miss_on_an_empty_palace_opens_the_widen() {
     );
 }
 
-/// Why: mm-T0r — the real recall path must leave the below-floor rows out of
+/// Why (#14699): the real recall path must leave the below-floor rows out of
 /// `results`, or the sequence would read them as a hit. With `min_score` above
 /// any similarity, the remembered drawer is cut and counted, and the recall is
 /// a miss; without a floor the same recall is a hit.
@@ -255,10 +255,9 @@ fn top_one(palace: &str, query: &str, min_score: Option<f64>) -> Value {
     args
 }
 
-/// Why: mm-T0r (delta critic MEDIUM, owner "fix the false miss ASAP") — a
-/// `top_k = 1` recall of a palace with an identity row (score 1.0) and an
-/// essential row is a hit, and must not open the widen. Bob's ruling (mm-T0r,
-/// 16:09:54Z): the one slot holds the matched drawer, not the identity row.
+/// Why: see #14699. A `top_k = 1` recall of a palace with an identity row
+/// (score 1.0) and an essential row is a hit, and must not open the widen. See
+/// #14699: the one slot holds the matched drawer, not the identity row.
 /// Catches: the hit/miss decision taken on rows the identity row crowded out.
 /// Test: itself.
 #[tokio::test]
@@ -281,7 +280,7 @@ async fn a_top_k_one_hit_behind_the_identity_row_does_not_widen() {
     );
 }
 
-/// Why: mm-T0r — the paired true miss. With a floor above any similarity no
+/// Why (#14699): the paired true miss. With a floor above any similarity no
 /// query-scored row survives, so the same crowded recall is a miss and may
 /// widen; the identity and essential rows are no hit.
 /// Catches: a fix that reads every crowded recall as a hit.
@@ -313,11 +312,10 @@ async fn a_floored_miss_behind_the_identity_row_widens() {
     );
 }
 
-/// Why: mm-T0r (delta critic HIGH) — with the opt-in BM25 lane on, the fused
-/// rows are cut again before the handler judges them, so the verdict must not
-/// depend on what that cut keeps. A `top_k = 1` recall of a crowded palace,
-/// with a matching drawer in both lanes, is a hit, and (Bob's ruling) its one
-/// slot holds that drawer.
+/// Why: #14699 — with the opt-in BM25 lane on, the fused rows are cut again
+/// before the handler judges them, so the verdict must not depend on what that
+/// cut keeps. A `top_k = 1` recall of a crowded palace, with a matching drawer
+/// in both lanes, is a hit, and its one slot holds that drawer.
 /// Catches: a verdict read off the cut rows on the BM25 fusion path.
 /// Test: itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

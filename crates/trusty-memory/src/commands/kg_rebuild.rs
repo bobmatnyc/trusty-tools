@@ -75,7 +75,7 @@ pub struct PalaceRebuildSummary {
 /// What: the palace filter plus the maintenance switches — #4678's purge,
 /// #5401's twin merge, and the shared dry run. `Default` is an ordinary rebuild
 /// of every palace, which is the pre-#4678 behaviour.
-/// mm-T0q: also the clap arguments of `kg-rebuild`, so `trusty-memory` (which
+/// #14699: also the clap arguments of `kg-rebuild`, so `trusty-memory` (which
 /// now only points at the admin binary) and `trusty-memory-admin` parse one
 /// definition. The `kg_maintenance` group lives on each subcommand variant.
 /// Test: `purge_is_off_by_default`.

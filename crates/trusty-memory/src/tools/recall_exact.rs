@@ -266,7 +266,7 @@ pub(crate) struct AcrossSearch {
 pub(crate) struct RankedAcross {
     /// The query matches, at most `top_k`.
     pub(crate) results: Vec<CrossPalaceResult>,
-    /// mm-T0r: each palace's L0/L1 rows, best first, none also in `results`.
+    /// #14699: each palace's L0/L1 rows, best first, none also in `results`.
     pub(crate) context: Vec<CrossPalaceResult>,
     sup: Supersessions,
     unverified: bool,
@@ -339,7 +339,7 @@ impl AcrossSearch {
     ///
     /// What: superseded drawers leave the list first (#10609), unless this is
     /// a historical search. Any palace the coverage counts as not searched
-    /// makes the report `partial`. mm-T0r: the L0/L1 rows are set aside
+    /// makes the report `partial`. #14699: the L0/L1 rows are set aside
     /// before the cut, so `top_k` counts query matches, and come back in
     /// `context` without any drawer the matches already show.
     /// Test: `a_palace_not_searched_makes_recall_all_partial`,

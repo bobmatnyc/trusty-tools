@@ -1820,9 +1820,9 @@ fn rescore_l1_by_similarity_patches_scores() {
 /// L0+L1+L2 results, which can far exceed the requested top_k (e.g.
 /// top_k=5 → 15 results when the palace has 14 L1 drawers plus identity).
 /// What: Populate a palace with more drawers than top_k, run recall with a
-/// small top_k, and assert at most `top_k` query matches (layer 2 and up)
-/// for both the shallow and deep paths. mm-T0r (Bob's ruling): `top_k`
-/// counts query matches only; the L0/L1 rows ride beside them.
+/// small top_k, and assert at most `top_k` query matches (layer 2 and up) for
+/// both the shallow and deep paths. #14699: `top_k` counts query matches only;
+/// the L0/L1 rows ride beside them.
 /// Test: This test itself.
 #[tokio::test]
 async fn recall_top_k_caps_result_count() {

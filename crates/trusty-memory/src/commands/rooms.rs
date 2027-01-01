@@ -43,7 +43,7 @@ impl PalaceRoomAudit {
     }
 }
 
-/// Actions under `rooms` (mm-T0q: shared by `trusty-memory`, which points at
+/// Actions under `rooms` (#14699: shared by `trusty-memory`, which points at
 /// the admin binary, and `trusty-memory-admin`, which runs them).
 #[derive(Debug, clap::Subcommand)]
 pub enum RoomsAction {

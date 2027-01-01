@@ -1,4 +1,4 @@
-//! Tests for the daemon-only `trusty-memory palace` verbs (mm-T0q).
+//! Tests for the daemon-only `trusty-memory palace` verbs (#14699).
 
 use clap::Parser;
 
@@ -36,8 +36,8 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 
-/// Why: owner direction 2026-12-30 — with the daemon down, the daemon verbs
-/// must fail with the clear `DaemonDown` error, never fall back to a store.
+/// Why: with the daemon down, the daemon verbs (#14699) must fail with the
+/// clear `DaemonDown` error, never fall back to a store.
 /// Catches: a probe failure downgraded to "go offline", or a dial error that
 /// loses the not-running explanation.
 /// Test: itself.

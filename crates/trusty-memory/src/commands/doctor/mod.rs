@@ -17,7 +17,7 @@
 //!      `mcp_registration`)
 //!   7. No palace's drawer count dropped further than its deletion journal
 //!      explains (#9283, `drawer_counts`)
-//!   8. Moved to `trusty-memory-admin doctor` (mm-T0r), because both open
+//!   8. Moved to `trusty-memory-admin doctor` (#14699), because both open
 //!      palace stores: every palace at this binary's format (#9274,
 //!      `palace_format`), and each palace's embedder stamp (#12271)
 //!   9. The daemon can read every memory of its open palaces, with the model
@@ -343,7 +343,7 @@ pub async fn handle_doctor() -> Result<()> {
         crate::commands::setup::MCP_SERVER_KEY,
     ));
 
-    // mm-T0r: the checks that open palace stores run only in the admin binary.
+    // #14699: the checks that open palace stores run only in the admin binary.
     println!(
         "{} palace format and embedder identity open palace stores: run \
          `trusty-memory-admin doctor` (operator only)\n",
@@ -352,12 +352,11 @@ pub async fn handle_doctor() -> Result<()> {
     report(&results)
 }
 
-/// Entry point for `trusty-memory-admin doctor` (mm-T0r).
+/// Entry point for `trusty-memory-admin doctor` (#14699).
 ///
-/// Why: owner direction 2026-12-30 — normal access never opens a store, so
-/// the doctor checks that do (the format check opens `kg.redb` read-only, the
-/// embedder check reads an observer copy of the vector store) moved to the
-/// operator-only binary.
+/// Why: normal access never opens a store (#14699), so the doctor checks that
+/// do (the format check opens `kg.redb` read-only, the embedder check reads an
+/// observer copy of the vector store) moved to the operator-only binary.
 /// What: runs [`check_palace_formats`] and the embedder-identity check, prints
 /// them and exits like [`handle_doctor`].
 /// Test: the checks are unit-tested in `palace_format_tests.rs` and

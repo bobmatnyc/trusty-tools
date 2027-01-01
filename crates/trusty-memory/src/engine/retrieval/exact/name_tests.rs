@@ -185,12 +185,12 @@ async fn with_the_switch_off_recall_is_unchanged() {
 
     let asked = bed.ask().await;
     assert!(asked.text_search.is_none(), "nothing was looked up");
-    // mm-T0r: the hits are the matches; the L0/L1 rows are the context.
+    // #14699: the hits are the matches; the L0/L1 rows are the context.
     let asked_context: Vec<_> = asked.context.iter().map(|h| row(&h.result)).collect();
     let asked: Vec<_> = asked.hits.iter().map(|h| row(&h.result)).collect();
     let lane = retrieve_l2(handle, embedder, "#5290", None, 10).await;
     let mut want = merge_lane(handle, &RecallScope::All, lane.expect("l2"));
-    // mm-T0r: `top_k` query matches, and every L0/L1 row beside them.
+    // #14699: `top_k` query matches, and every L0/L1 row beside them.
     keep_matches(&mut want, 10);
     let want_matches: Vec<_> = want
         .iter()

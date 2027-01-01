@@ -122,7 +122,7 @@ pub(super) async fn fetch_palace_recall(
 
 /// The drawers to inject: the matches and the essential rows, best first.
 ///
-/// Why: mm-T0r — `memory_recall` now returns the L0/L1 rows in `context`,
+/// Why (#14699): `memory_recall` now returns the L0/L1 rows in `context`,
 /// apart from the matches. The hook injected the essential rows before, so it
 /// keeps doing so: same rows, same score order, same `top_k` bound.
 /// What: merges `results` with the `context` rows, sorts by `score`

@@ -241,7 +241,7 @@ fn filter_page(held: Held<'_>, page: &mut Value) -> Result<Dropped, &'static str
         );
         return Err(UNCHECKED);
     }
-    // mm-T0r (#14699): the daemon returns each palace's identity and essential
+    // #14699: the daemon returns each palace's identity and essential
     // rows in `context`, apart from the hits; they pass the same palace rule.
     let foreign_context = hold_context(map, &is_own);
     if foreign_context > 0 {
@@ -271,9 +271,9 @@ fn filter_page(held: Held<'_>, page: &mut Value) -> Result<Dropped, &'static str
 /// Keep only the `context` rows of `page` that `is_own` accepts; returns how
 /// many were dropped.
 ///
-/// Why: mm-T0r (#14699) — `memory_recall_all` returns the identity and
-/// essential rows of every palace it searched in `context`. Unfiltered, a
-/// bound recall held to the own palace would pass another assistant's rows.
+/// Why: #14699 — `memory_recall_all` returns the identity and essential rows of
+/// every palace it searched in `context`. Unfiltered, a bound recall held to
+/// the own palace would pass another assistant's rows.
 /// What: the [`filter_page`] rule on each row: a row whose `palace_id` is not
 /// an own palace, or names none, is dropped (fail closed). A page without the
 /// field is not touched.

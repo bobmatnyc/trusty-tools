@@ -1,4 +1,4 @@
-//! Tests for the admin binary's agent check (mm-T0q, refs #14699).
+//! Tests for the admin binary's agent check (refs #14699).
 
 use std::collections::HashMap;
 
@@ -122,7 +122,7 @@ fn each_env_marker_is_refused() {
     }
 }
 
-/// Why: mm-T0r — the gate must check every marker trusty-mpm scrubs, so a
+/// Why (#14699): the gate must check every marker trusty-mpm scrubs, so a
 /// marker Claude Code adds there cannot be missed here.
 /// What: reads `INHERITED_SESSION_MARKERS` out of trusty-mpm's source,
 /// resolving its `TRANSCRIPT_SUPPRESSING_MARKER` entry, and compares the set

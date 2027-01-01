@@ -32,7 +32,7 @@ pub enum Rule {
         /// Whether the call may name a palace that does not exist yet.
         creates: bool,
     },
-    /// An append-only message into the palace `key` names (F8): allowed for
+    /// An append-only message into the palace `key` names: allowed for
     /// Bound and External.
     Inbox {
         /// The argument naming the recipient palace.
