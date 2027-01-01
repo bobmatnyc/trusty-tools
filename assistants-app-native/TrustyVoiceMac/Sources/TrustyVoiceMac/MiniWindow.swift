@@ -54,7 +54,7 @@ import VoiceMacCore
     private let panel: Panel
     private let host: Host
     private var folding: Task<Void, Never>?
-    private let held = HeldControls(pause: { try? await Task.sleep(for: $0) })
+    private let held: HeldControls
     /// The last signal of a kept text that Mini has told.
     private var lastSignal = 0
     private var hasHeldText = false
@@ -68,6 +68,8 @@ import VoiceMacCore
 
     init(app: DictationController, menu: NSMenu) {
         self.app = app
+        let held = HeldControls(pause: { try? await Task.sleep(for: $0) })
+        self.held = held
         panel = Panel(contentRect: FacePlace.window(isOpen: false, at: .zero, in: .zero), styleMask: [.borderless, .nonactivatingPanel],
                       backing: .buffered, defer: true)
         host = Host(rootView: MiniView(app: app, menu: menu, held: held))
