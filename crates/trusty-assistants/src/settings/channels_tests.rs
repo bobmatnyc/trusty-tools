@@ -270,3 +270,33 @@ async fn an_unknown_assistant_is_not_found() {
         assert_absent(&fx.channels_file(id));
     }
 }
+
+/// #14066 review HIGH: a `config.toml` that exists but does not parse fails
+/// the read instead of answering with the harness channels missing.
+#[tokio::test]
+async fn an_unparsable_global_config_fails_the_channels_read() {
+    let _guard = crate::test_env::lock_home();
+    let home = tempfile::tempdir().expect("tempdir");
+    let app = crate::assistants::app_dir(home.path());
+    std::fs::create_dir_all(app.join("agents")).expect("mkdir agents");
+    std::fs::write(app.join("agents/solo.toml"), "[agent]\nname = 'solo'\n").expect("agent");
+    std::fs::write(app.join("config.toml"), "[[channels]\nid = 'team'\n").expect("config");
+    let root = home.path().join("assistants");
+    std::fs::create_dir_all(root.join("solo")).expect("mkdir home");
+    let before = std::env::var_os("HOME");
+    // SAFETY: `lock_home` serializes every test that changes HOME.
+    unsafe { std::env::set_var("HOME", home.path()) };
+    let words = vec!["--assistant".to_owned(), "solo".to_owned()];
+    let mut flags = parse_flags(&words).expect("flags");
+    let answer = run(&root, "get", &mut flags).await;
+    // SAFETY: as above.
+    unsafe {
+        match before {
+            Some(h) => std::env::set_var("HOME", h),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+    let err = answer.expect_err("a broken config.toml is an error, not an empty list");
+    assert!(matches!(err, SettingsError::Failed(_)), "{err}");
+    assert!(err.to_string().contains("config"), "{err}");
+}
