@@ -185,6 +185,7 @@ struct AskLog {
 /// body over [`MAX_ASK_BODY_BYTES`] or question over [`MAX_QUESTION_BYTES`];
 /// `400` malformed body, blank question, a `thread_id` that is not a thread
 /// id, bad `thread_key`, bad `client_surface` or #14811 a non-boolean `spoken`
+/// or an `input` that is not `"typed"` or `"spoken"`
 /// (before any dial); `404` an id `ta list` does not
 /// name, with `available`; `409` `{"error","kind":"stopped","reason"}` when the
 /// instance was stopped with `ta stop` (#12453), before any dial; `503` with a `ta ask-daemon` hint when no daemon serves
@@ -355,6 +356,8 @@ async fn ask(
     };
     // #13193: the reply names it. #12975: only `chat` plus the flag counts.
     let owner = super::owner_origin::is_owner(identity);
+    // #14811: checked by `parse_question`; read before its fields move.
+    let input = parsed.turn_input();
     let call = AskCall {
         socket: socket_path_in(&data_dir, &id),
         question: parsed.question,
@@ -370,8 +373,8 @@ async fn ask(
         // #14330: checked by `parse_question`; the daemon checks them again.
         attachments: parsed.attachments,
         identity,
-        // #14811: checked by `parse_question`; only `true` reaches the wire.
-        spoken: parsed.spoken == Some(true),
+        // #14811: a spoken marker wins over typed.
+        input,
         limits: state.assistants_ask_limits,
     };
     if progress {

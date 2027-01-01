@@ -100,6 +100,15 @@ fn the_mirrored_constants_match_the_source() {
         DAEMON,
         "skip_serializing_if = \"Option::is_none\"\n    )]\n    pub spoken: Option<bool>,",
     );
+    // #14811: the typed or spoken mark, and its two wire values.
+    declares(
+        DAEMON,
+        "skip_serializing_if = \"Option::is_none\"\n    )]\n    pub input: Option<TurnInput>,",
+    );
+    declares(
+        "trusty-assistants/src/ask/spoken.rs",
+        "#[serde(rename_all = \"snake_case\")]\npub enum TurnInput {\n    /// The owner typed the turn.\n    Typed,\n    /// The owner spoke the turn.\n    Spoken,\n}",
+    );
     // #14811: the feature the status route passes through.
     declares(
         "trusty-assistants/src/ask/daemon/status.rs",
@@ -256,7 +265,9 @@ fn the_wire_structs_match_the_source() {
             // #14330: upload names, sent at protocol 7, omitted when empty.
             "attachments: Vec<AttachmentName>",
             // #14811: the spoken marker, sent at protocol 9, omitted when absent.
-            "spoken: Option<bool>"
+            "spoken: Option<bool>",
+            // #14811: the typed or spoken mark, sent at protocol 9.
+            "input: Option<TurnInput>"
         ]
     );
     // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.
@@ -487,6 +498,7 @@ fn the_wire_shapes_are_pinned() {
         progress: None,
         attachments: Vec::new(),
         spoken: None,
+        input: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -538,6 +550,24 @@ fn the_wire_shapes_are_pinned() {
     assert_eq!(
         serde_json::to_string(&spoken).expect("ser"),
         r#"{"protocol":9,"question":"q","origin":"chat","spoken":true}"#
+    );
+    // #14811: the mark goes as `"input"` at protocol 9, after `spoken`.
+    let typed = AskRequest {
+        spoken: None,
+        input: Some(TurnInput::Typed),
+        ..spoken.clone()
+    };
+    assert_eq!(
+        serde_json::to_string(&typed).expect("ser"),
+        r#"{"protocol":9,"question":"q","origin":"chat","input":"typed"}"#
+    );
+    let said = AskRequest {
+        input: Some(TurnInput::Spoken),
+        ..spoken
+    };
+    assert_eq!(
+        serde_json::to_string(&said).expect("ser"),
+        r#"{"protocol":9,"question":"q","origin":"chat","spoken":true,"input":"spoken"}"#
     );
     // #12975: `cli` stays the daemon's value for `ta ask`; the console has
     // no `Cli` (`the_console_origin_cannot_name_cli`).
@@ -608,6 +638,7 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         progress: None,
         attachments: Vec::new(),
         spoken: None,
+        input: None,
     };
     let line = serde_json::to_string(&req).expect("ser");
     assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);
@@ -645,6 +676,7 @@ fn a_files_session_goes_at_version_4_and_a_bad_one_is_refused() {
         progress: None,
         attachments: Vec::new(),
         spoken: None,
+        input: None,
     };
     let wire = json!({"protocol": 4, "question": "q", "files_session": "thr_0123456789abcdef"});
     assert_eq!(serde_json::to_value(&req).expect("ser"), wire);

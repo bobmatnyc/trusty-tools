@@ -1271,6 +1271,61 @@ async fn ask_with_a_non_boolean_spoken_is_400_and_never_dials() {
     }
 }
 
+/// #14811: the mark goes to the daemon as `"input"` at protocol 9. A typed
+/// mark goes alone; a spoken one also as `"spoken": true`, so a daemon that
+/// reads only the older marker still refuses its yes; `spoken: true` wins
+/// over a typed mark.
+#[tokio::test]
+async fn ask_forwards_the_input_mark_at_protocol_9() {
+    let cases = [
+        (
+            json!({ "question": "yes", "input": "typed" }),
+            json!({ "protocol": 9, "question": "yes", "origin": "chat", "input": "typed" }),
+        ),
+        (
+            json!({ "question": "yes", "input": "spoken" }),
+            json!({ "protocol": 9, "question": "yes", "origin": "chat", "spoken": true,
+                    "input": "spoken" }),
+        ),
+        (
+            json!({ "question": "yes", "input": "typed", "spoken": true }),
+            json!({ "protocol": 9, "question": "yes", "origin": "chat", "spoken": true,
+                    "input": "spoken" }),
+        ),
+    ];
+    for (body, want) in cases {
+        let fx = Fixture::new(&["izzie"]);
+        let reply = reply_line(&json!({
+            "protocol": 9, "daemon_pid": 1, "outcome": "answer", "answer": "ok"
+        }));
+        let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+        let sent = body.to_string();
+        let (status, got) = post_ask(fx.state(), "izzie", &sent, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::OK, "{sent}: {got}");
+        assert_eq!(daemon.await.expect("daemon task").request, want, "{sent}");
+    }
+}
+
+/// #14811: an `input` that is not `"typed"` or `"spoken"`, `null` included,
+/// is `400` before any dial. No daemon listens, so a dial would be `503`.
+#[tokio::test]
+async fn ask_with_a_malformed_input_mark_is_400_and_never_dials() {
+    let fx = Fixture::new(&["izzie"]);
+    for input in [
+        json!("Typed"),
+        json!("voice"),
+        json!(""),
+        json!(true),
+        Value::Null,
+        json!(["typed"]),
+    ] {
+        let body = json!({ "question": "yes", "input": input }).to_string();
+        let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {got}");
+        assert!(got.to_string().contains("input"), "{body}: {got}");
+    }
+}
+
 /// #14811: a daemon built before the spoken protocol answers 1 to 5, 7 and 8
 /// and refuses 9. The spoken ask is a `502 protocol_mismatch`, never an
 /// answer; the same daemon still answers a typed ask.

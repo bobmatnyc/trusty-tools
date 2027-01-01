@@ -170,10 +170,12 @@ pub fn attachments_protocol(attachments: &[String]) -> u32 {
 /// Test: `tests::the_mirrored_constants_match_the_source`.
 pub const SPOKEN_PROTOCOL_VERSION: u32 = 9;
 
-/// [`SPOKEN_PROTOCOL_VERSION`] for a spoken ask, else no floor (#14811).
-/// Test: `ask_forwards_spoken_at_protocol_9` (`tests/assistants_ask.rs`).
-pub fn spoken_protocol(spoken: bool) -> u32 {
-    if spoken {
+/// [`SPOKEN_PROTOCOL_VERSION`] for a marked ask, typed or spoken, else no
+/// floor (#14811). A daemon older than 9 would drop the mark, so it refuses.
+/// Test: `ask_forwards_spoken_at_protocol_9`,
+/// `ask_forwards_the_input_mark_at_protocol_9` (`tests/assistants_ask.rs`).
+pub fn spoken_protocol(marked: bool) -> u32 {
+    if marked {
         SPOKEN_PROTOCOL_VERSION
     } else {
         MIN_PROTOCOL_VERSION
@@ -434,6 +436,25 @@ pub struct AskRequest {
     /// `a_typed_ask_carries_no_spoken_key` (`tests/assistants_ask.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoken: Option<bool>,
+    /// #14811: how the owner gave the turn, sent at
+    /// [`SPOKEN_PROTOCOL_VERSION`]; only `typed` lets the daemon grant an
+    /// owner chat yes with no Touch ID. `None` is omitted from the wire.
+    /// Test: `tests::the_wire_shapes_are_pinned`,
+    /// `ask_forwards_the_input_mark_at_protocol_9` (`tests/assistants_ask.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<TurnInput>,
+}
+
+/// How the owner gave a turn (#14811); mirror of trusty-assistants'
+/// `ask/spoken.rs` `TurnInput`.
+/// Test: `tests::the_mirrored_constants_match_the_source`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnInput {
+    /// The owner typed the turn.
+    Typed,
+    /// The owner spoke the turn.
+    Spoken,
 }
 
 /// The daemon's one reply on a connection.

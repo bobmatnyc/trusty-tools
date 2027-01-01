@@ -12,8 +12,8 @@ use axum::body::{Body, Bytes};
 use axum::http::StatusCode;
 use serde::Deserialize;
 
-use super::FilesSession;
 use super::ask_route::{MAX_ASK_BODY_BYTES, MAX_QUESTION_BYTES};
+use super::{FilesSession, TurnInput};
 
 /// The ask body.
 #[derive(Debug, Deserialize)]
@@ -42,14 +42,35 @@ pub(super) struct AskBody {
     pub(super) attachments: Vec<String>,
     /// #14811: `true` marks a spoken turn; it only removes rights. Any value
     /// but a JSON boolean, `null` included, is a `400` before any dial.
-    #[serde(default, deserialize_with = "present_bool")]
+    #[serde(default, deserialize_with = "present")]
     pub(super) spoken: Option<bool>,
+    /// #14811: `"typed"` or `"spoken"`, how the owner gave the turn. Any
+    /// other value, `null` included, is a `400` before any dial. Only a typed
+    /// mark lets the daemon grant an owner chat yes with no Touch ID.
+    #[serde(default, deserialize_with = "present")]
+    pub(super) input: Option<TurnInput>,
 }
 
-/// A field that, when present, must be a JSON boolean (#14811).
-/// Test: `ask_with_a_non_boolean_spoken_is_400_and_never_dials` (`tests/assistants_ask.rs`).
-fn present_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
-    bool::deserialize(d).map(Some)
+impl AskBody {
+    /// The mark the console forwards (#14811): spoken when `spoken` is `true`
+    /// or `input` says spoken, typed only when `input` says typed and
+    /// nothing says spoken, else no mark. It fails closed.
+    /// Test: `ask_forwards_the_input_mark_at_protocol_9` (`tests/assistants_ask.rs`).
+    pub(super) fn turn_input(&self) -> Option<TurnInput> {
+        if self.spoken == Some(true) || self.input == Some(TurnInput::Spoken) {
+            return Some(TurnInput::Spoken);
+        }
+        self.input
+    }
+}
+
+/// A field that, when present, must parse as `T`; `null` is refused too (#14811).
+/// Test: `ask_with_a_non_boolean_spoken_is_400_and_never_dials`,
+/// `ask_with_a_malformed_input_mark_is_400_and_never_dials` (`tests/assistants_ask.rs`).
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 /// Most files one ask names; a mirror of trusty-assistants'
@@ -157,7 +178,7 @@ pub(super) fn parse_question(
             "bad_body",
             format!(
                 "the body must be {{\"question\": \"…\", \"thread_id\"?: \"thr_…\", \
-                 \"kind\"?: \"digest\", \"spoken\"?: true}}: {e}"
+                 \"kind\"?: \"digest\", \"spoken\"?: true, \"input\"?: \"typed\"}}: {e}"
             ),
         )
     })?;
