@@ -473,10 +473,12 @@ trusty-console crates/trusty-assistants/src/ask/config.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/activity.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/mod.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/run.rs
+trusty-console crates/trusty-assistants/src/ask/daemon/status.rs
 trusty-console crates/trusty-assistants/src/ask/owner_turns.rs
 trusty-console crates/trusty-assistants/src/ask/reply_drafts.rs
 trusty-console crates/trusty-assistants/src/ask/reply_drafts/filter.rs
 trusty-console crates/trusty-assistants/src/ask/save_markdown.rs
+trusty-console crates/trusty-assistants/src/ask/spoken.rs
 trusty-console crates/trusty-assistants/src/ask/threads.rs
 trusty-console crates/trusty-assistants/src/ask/turn_log.rs
 trusty-console crates/trusty-assistants/src/assistants/home.rs

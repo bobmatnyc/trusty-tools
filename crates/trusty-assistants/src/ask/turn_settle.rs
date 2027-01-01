@@ -32,7 +32,7 @@ use super::{
     ThreadStore, TurnLog, TurnRecord, approval, artifact_claims, attachments_notes, cited_sources,
     coverage_totals, live_state, memory_forget, owner_turns, relayed_status, replay_window,
     reply_drafts, save_markdown, source_labels, source_lookup, step_timing, store_claims, threads,
-    turn_for, writing, writing_flow,
+    writing, writing_flow,
 };
 use crate::assistants::AssistantHome;
 
@@ -253,7 +253,8 @@ impl AskEngine {
         system.push_str(&profile_time_line());
         let text = open.text().to_string();
         // #12453: the open turn is already in the thread file.
-        let ask_turn = turn_for(self.home.id(), Some(thread), None, &text, self.origin);
+        // #14811: the turn carries the client's typed or spoken mark.
+        let ask_turn = self.turn_of(Some(thread), None, &text);
         let pending_turn = ask_turn.clone();
         let run = self.run_turns(
             &system,
@@ -483,7 +484,7 @@ impl AskEngine {
     /// cannot be read, so the turn is logged as before (#13309).
     async fn action_open_at(&self, question: &str) -> bool {
         let key = self.thread_key.as_deref();
-        let turn = turn_for(self.home.id(), None, key, question, self.origin);
+        let turn = self.turn_of(None, key, question);
         let home = self.home.path().to_path_buf();
         let instance = self.home.id().as_str().to_string();
         tokio::task::spawn_blocking(move || approval::open_at_turn(&home, &instance, &turn))
