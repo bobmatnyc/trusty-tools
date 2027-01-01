@@ -87,7 +87,7 @@ chromium("the composer follows the tab in front of its own window, and what it s
   const {page, tabs, other, host, frames, url, run} = await opened(env, ["one", "two"], ["three", "four"]);
   const first = await titled(page, "Synthetic one");
   assert.deepEqual([first.site, first.button, first.canSend], [host, "Remove page", true]);
-  assert.match(first.note, /only this page, for 30 minutes/);
+  assert.equal(first.note, "This gives the Architect access to this page only, for 30 minutes at most and not after it changes. Its other browser access stays as it is.");
   // A tab of another window does not change this composer.
   await run(FRONT, other.tabs[1]);
   await sleep(400);
@@ -228,7 +228,7 @@ chromium("the composer says how many sites have frames that stay closed", async 
   await run(FRONT, tabs[1]);
   const seen = await titled(page, "Synthetic frames");
   assert.equal(seen.frames, "The Architect cannot read the frames of 1 other site in this page.");
-  assert.match(seen.note, /only this page/);
+  assert.match(seen.note, /access to this page only/);
   await shoot(page, "composer-closed-frames");
   // The page is sent without the count: the frame has the five fields the broker takes.
   await type(page, "look");

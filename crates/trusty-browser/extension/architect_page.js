@@ -9,7 +9,7 @@
 // Test: tests/extension/test_panel_page.mjs.
 const AttachedPage = (() => {
   const el = id => document.getElementById(id);
-  const RULE = "The Architect can use only this page, for 30 minutes at most and not after it changes.";
+  const RULE = "This gives the Architect access to this page only, for 30 minutes at most and not after it changes. Its other browser access stays as it is.";
   // `card`: why the page on screen cannot go along; `pages`: why no page can (panel_page.js).
   const BLOCKED = {
     no_tab:"This window shows no tab to attach.",
