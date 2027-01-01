@@ -109,7 +109,8 @@ guesses.
 include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
 `NavigationPending`, `StaleElement`, `NotEditable`, `NotTypable`, `NotSelectable`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
-`InvalidUrl`, `NotPainted`, `InvalidRequest`, `UserCancelled`, `BrowserDisconnected`, `ReloadRefused`, `BrowserTooOld` and `OutcomeUnknown`.
+`InvalidUrl`, `NotPainted`, `InvalidRequest`, `UserCancelled`, `BrowserDisconnected`, `ReloadRefused`, `BrowserTooOld` and `OutcomeUnknown`;
+a workflow-mode claim adds `AmbiguousTab`.
 `UserCancelled` answers every page op on a tab the user cancelled; see [Cancel](#cancel).
 `NotPainted` answers a `page_read` of a background tab that drew no frame
 within 2 s, so its page may still show a loading fallback. It names a
@@ -269,14 +270,18 @@ Read-only observe capabilities are specified in [DOC-97](../../docs/specs/DOC-97
 
 ### Workflow mode (`--workflow NAME` or `--credential FILE`)
 
-A narrower mode for a QA workflow tied to one enrolled page and identity.
+A narrower mode with four tools. The session opens on the profile's Connect
+grant, like `browser_connect`, and acts only through the page ops below. The
+credential's ticket is checked for shape only; the Connect grant authorizes
+the session. Binding a credential to one profile is tracked in #11212. There
+is no site-identity check.
 
 | Tool | What it does |
 |---|---|
-| `browser_claim` | Verifies the configured Chrome and site identities, then claims the workflow's tab. |
-| `browser_snapshot` | Reads the claimed tab after checking both identities again. |
-| `browser_click` | Submits the marker to the enrolled page. |
-| `browser_release` | Releases the workflow's claim. |
+| `browser_claim` | Leases the grant's tab, or the profile's one active tab. No active tab is `TabNotFound`; several are `AmbiguousTab`; a tab another agent holds is `TabClaimed`. |
+| `browser_snapshot` | Reads the leased tab, as `page_read` does. |
+| `browser_click` | Clicks the element whose ref is the marker, as `page_click` does. |
+| `browser_release` | Releases the lease. |
 
 **Screenshots and coordinates.** `page_screenshot` uses CDP
 `Page.captureScreenshot` over the existing `debugger` permission and adds no

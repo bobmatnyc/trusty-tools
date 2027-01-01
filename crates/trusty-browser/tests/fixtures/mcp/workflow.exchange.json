@@ -5,7 +5,7 @@
   "frames": [
    {
     "request": "{\"op\": \"open\", \"workflow\": \"fixture\", \"ticket\": \"plain-ticket\"}",
-    "reply": "{\"ok\":true}"
+    "reply": "{\"ok\":true,\"grant\":\"<grant>\",\"scope\":\"profile\",\"profile\":\"0dcdaf05-6de3-4872-9ad0-186105244c23\",\"email\":\"alpha@example.com\"}"
    }
   ]
  },
@@ -16,87 +16,138 @@
  },
  {
   "send": "{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_claim\", \"arguments\": {}}}",
-  "recv": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true,\\n  \\\"lease\\\": \\\"W1\\\",\\n  \\\"tab\\\": 4\\n}\"}],\"structuredContent\":{\"ok\":true,\"lease\":\"W1\",\"tab\":4},\"isError\":false}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true,\\n  \\\"lease\\\": \\\"<lease>\\\",\\n  \\\"tab\\\": 7,\\n  \\\"access\\\": true,\\n  \\\"document\\\": \\\"doc-1\\\",\\n  \\\"origin\\\": \\\"https://example.test\\\",\\n  \\\"title\\\": \\\"Example\\\"\\n}\"}],\"structuredContent\":{\"ok\":true,\"lease\":\"<lease>\",\"tab\":7,\"access\":true,\"document\":\"doc-1\",\"origin\":\"https://example.test\",\"title\":\"Example\"},\"isError\":false}}",
   "frames": [
    {
     "request": "{\"op\": \"claim\"}",
-    "reply": "{\"ok\":true,\"lease\":\"W1\",\"tab\":4}"
+    "reply": "{\"ok\":true,\"lease\":\"<lease>\",\"tab\":7,\"access\":true,\"document\":\"doc-1\",\"origin\":\"https://example.test\",\"title\":\"Example\"}"
    }
   ]
  },
  {
-  "send": "{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_snapshot\", \"arguments\": {\"lease\": \"W1\", \"request_id\": \"s1\"}}}",
-  "recv": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true\\n}\"}],\"structuredContent\":{\"ok\":true},\"isError\":false}}",
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_snapshot\", \"arguments\": {\"lease\": \"<lease>\", \"request_id\": \"s1\"}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true,\\n  \\\"tab\\\": 7,\\n  \\\"document\\\": \\\"doc-1\\\",\\n  \\\"origin\\\": \\\"https://example.test\\\",\\n  \\\"url\\\": \\\"https://example.test/a\\\",\\n  \\\"title\\\": \\\"Example\\\",\\n  \\\"text\\\": \\\"\\\",\\n  \\\"elements\\\": [\\n    {\\n      \\\"ref\\\": \\\"e1\\\",\\n      \\\"role\\\": \\\"button\\\",\\n      \\\"name\\\": \\\"Go\\\"\\n    }\\n  ],\\n  \\\"truncated\\\": false,\\n  \\\"document_changed\\\": false\\n}\"}],\"structuredContent\":{\"ok\":true,\"tab\":7,\"document\":\"doc-1\",\"origin\":\"https://example.test\",\"url\":\"https://example.test/a\",\"title\":\"Example\",\"text\":\"\",\"elements\":[{\"ref\":\"e1\",\"role\":\"button\",\"name\":\"Go\"}],\"truncated\":false,\"document_changed\":false},\"isError\":false}}",
   "frames": [
    {
-    "request": "{\"op\": \"snapshot\", \"lease\": \"W1\", \"request_id\": \"s1\"}",
-    "reply": "{\"ok\":true}"
+    "request": "{\"op\": \"snapshot\", \"lease\": \"<lease>\", \"request_id\": \"s1\"}",
+    "reply": "{\"ok\":true,\"tab\":7,\"document\":\"doc-1\",\"origin\":\"https://example.test\",\"url\":\"https://example.test/a\",\"title\":\"Example\",\"text\":\"\",\"elements\":[{\"ref\":\"e1\",\"role\":\"button\",\"name\":\"Go\"}],\"truncated\":false,\"document_changed\":false}"
    }
   ]
  },
  {
-  "send": "{\"jsonrpc\": \"2.0\", \"id\": 4, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_snapshot\", \"arguments\": {\"lease\": \"W1\"}}}",
-  "recv": "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true\\n}\"}],\"structuredContent\":{\"ok\":true},\"isError\":false}}",
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 4, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_snapshot\", \"arguments\": {\"lease\": \"<lease>\"}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true,\\n  \\\"tab\\\": 7,\\n  \\\"document\\\": \\\"doc-1\\\",\\n  \\\"origin\\\": \\\"https://example.test\\\",\\n  \\\"url\\\": \\\"https://example.test/a\\\",\\n  \\\"title\\\": \\\"Example\\\",\\n  \\\"text\\\": \\\"\\\",\\n  \\\"elements\\\": [\\n    {\\n      \\\"ref\\\": \\\"e1\\\",\\n      \\\"role\\\": \\\"button\\\",\\n      \\\"name\\\": \\\"Go\\\"\\n    }\\n  ],\\n  \\\"truncated\\\": false,\\n  \\\"document_changed\\\": false\\n}\"}],\"structuredContent\":{\"ok\":true,\"tab\":7,\"document\":\"doc-1\",\"origin\":\"https://example.test\",\"url\":\"https://example.test/a\",\"title\":\"Example\",\"text\":\"\",\"elements\":[{\"ref\":\"e1\",\"role\":\"button\",\"name\":\"Go\"}],\"truncated\":false,\"document_changed\":false},\"isError\":false}}",
   "frames": [
    {
-    "request": "{\"op\": \"snapshot\", \"lease\": \"W1\", \"request_id\": \"<uuid4>\"}",
-    "reply": "{\"ok\":true}"
+    "request": "{\"op\": \"snapshot\", \"lease\": \"<lease>\", \"request_id\": \"<uuid4>\"}",
+    "reply": "{\"ok\":true,\"tab\":7,\"document\":\"doc-1\",\"origin\":\"https://example.test\",\"url\":\"https://example.test/a\",\"title\":\"Example\",\"text\":\"\",\"elements\":[{\"ref\":\"e1\",\"role\":\"button\",\"name\":\"Go\"}],\"truncated\":false,\"document_changed\":false}"
    }
   ]
  },
  {
-  "send": "{\"jsonrpc\": \"2.0\", \"id\": 5, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_click\", \"arguments\": {\"lease\": \"W1\", \"marker\": \"m\\u00e9\"}}}",
-  "recv": "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true\\n}\"}],\"structuredContent\":{\"ok\":true},\"isError\":false}}",
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 5, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_click\", \"arguments\": {\"lease\": \"<lease>\", \"marker\": \"e1\", \"request_id\": \"c1\"}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true,\\n  \\\"tab\\\": 7,\\n  \\\"document\\\": \\\"doc-1\\\"\\n}\"}],\"structuredContent\":{\"ok\":true,\"tab\":7,\"document\":\"doc-1\"},\"isError\":false}}",
   "frames": [
    {
-    "request": "{\"op\": \"click\", \"lease\": \"W1\", \"request_id\": \"<uuid4>\", \"marker\": \"m\\u00e9\"}",
-    "reply": "{\"ok\":true}"
+    "request": "{\"op\": \"click\", \"lease\": \"<lease>\", \"request_id\": \"c1\", \"marker\": \"e1\"}",
+    "reply": "{\"ok\":true,\"tab\":7,\"document\":\"doc-1\"}"
    }
   ]
  },
  {
-  "send": "{\"jsonrpc\": \"2.0\", \"id\": 6, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_click\", \"arguments\": {\"lease\": \"W1\"}}}",
-  "recv": "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Error executing tool browser_click: 1 validation error for browser_clickArguments\\nmarker\\n  Field required [type=missing, input_value={'lease': 'W1'}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\"}],\"isError\":true}}",
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 6, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_click\", \"arguments\": {\"lease\": \"<lease>\", \"marker\": \"e1\", \"request_id\": \"c1\"}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true,\\n  \\\"tab\\\": 7,\\n  \\\"document\\\": \\\"doc-1\\\"\\n}\"}],\"structuredContent\":{\"ok\":true,\"tab\":7,\"document\":\"doc-1\"},\"isError\":false}}",
+  "frames": [
+   {
+    "request": "{\"op\": \"click\", \"lease\": \"<lease>\", \"request_id\": \"c1\", \"marker\": \"e1\"}",
+    "reply": "{\"ok\":true,\"tab\":7,\"document\":\"doc-1\"}"
+   }
+  ]
+ },
+ {
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 7, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_click\", \"arguments\": {\"lease\": \"<lease>\", \"marker\": \"e2\", \"request_id\": \"c1\"}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Error executing tool browser_click: Conflict\"}],\"isError\":true}}",
+  "frames": [
+   {
+    "request": "{\"op\": \"click\", \"lease\": \"<lease>\", \"request_id\": \"c1\", \"marker\": \"e2\"}",
+    "reply": "{\"ok\":false,\"error\":\"Conflict\"}"
+   }
+  ]
+ },
+ {
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 8, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_click\", \"arguments\": {\"lease\": \"<lease>\"}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Error executing tool browser_click: 1 validation error for browser_clickArguments\\nmarker\\n  Field required [type=missing, input_value={'lease': '<lease>'}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\"}],\"isError\":true}}",
   "frames": []
  },
  {
-  "send": "{\"jsonrpc\": \"2.0\", \"id\": 7, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_claim\", \"arguments\": {}}}",
-  "recv": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Error executing tool browser_claim: StaleLease\"}],\"isError\":true}}",
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 9, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_snapshot\", \"arguments\": {\"lease\": \"<lease>\", \"request_id\": \"s1\"}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true,\\n  \\\"tab\\\": 7,\\n  \\\"document\\\": \\\"doc-1\\\",\\n  \\\"origin\\\": \\\"https://example.test\\\",\\n  \\\"url\\\": \\\"https://example.test/a\\\",\\n  \\\"title\\\": \\\"Example\\\",\\n  \\\"text\\\": \\\"\\\",\\n  \\\"elements\\\": [\\n    {\\n      \\\"ref\\\": \\\"e1\\\",\\n      \\\"role\\\": \\\"button\\\",\\n      \\\"name\\\": \\\"Go\\\"\\n    }\\n  ],\\n  \\\"truncated\\\": false,\\n  \\\"document_changed\\\": false\\n}\"}],\"structuredContent\":{\"ok\":true,\"tab\":7,\"document\":\"doc-1\",\"origin\":\"https://example.test\",\"url\":\"https://example.test/a\",\"title\":\"Example\",\"text\":\"\",\"elements\":[{\"ref\":\"e1\",\"role\":\"button\",\"name\":\"Go\"}],\"truncated\":false,\"document_changed\":false},\"isError\":false}}",
+  "frames": [
+   {
+    "request": "{\"op\": \"snapshot\", \"lease\": \"<lease>\", \"request_id\": \"s1\"}",
+    "reply": "{\"ok\":true,\"tab\":7,\"document\":\"doc-1\",\"origin\":\"https://example.test\",\"url\":\"https://example.test/a\",\"title\":\"Example\",\"text\":\"\",\"elements\":[{\"ref\":\"e1\",\"role\":\"button\",\"name\":\"Go\"}],\"truncated\":false,\"document_changed\":false}"
+   }
+  ]
+ },
+ {
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 10, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_claim\", \"arguments\": {}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true,\\n  \\\"lease\\\": \\\"<lease>\\\",\\n  \\\"tab\\\": 7,\\n  \\\"access\\\": true,\\n  \\\"document\\\": \\\"doc-1\\\",\\n  \\\"origin\\\": \\\"https://example.test\\\",\\n  \\\"title\\\": \\\"Example\\\"\\n}\"}],\"structuredContent\":{\"ok\":true,\"lease\":\"<lease>\",\"tab\":7,\"access\":true,\"document\":\"doc-1\",\"origin\":\"https://example.test\",\"title\":\"Example\"},\"isError\":false}}",
   "frames": [
    {
     "request": "{\"op\": \"claim\"}",
+    "reply": "{\"ok\":true,\"lease\":\"<lease>\",\"tab\":7,\"access\":true,\"document\":\"doc-1\",\"origin\":\"https://example.test\",\"title\":\"Example\"}"
+   }
+  ]
+ },
+ {
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 11, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_release\", \"arguments\": {\"lease\": \"<lease>\"}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"ok\\\": true\\n}\"}],\"structuredContent\":{\"ok\":true},\"isError\":false}}",
+  "frames": [
+   {
+    "request": "{\"op\": \"release\", \"lease\": \"<lease>\"}",
+    "reply": "{\"ok\":true}"
+   }
+  ]
+ },
+ {
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 12, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_snapshot\", \"arguments\": {\"lease\": \"<lease>\", \"request_id\": \"s2\"}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":12,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Error executing tool browser_snapshot: StaleLease\"}],\"isError\":true}}",
+  "frames": [
+   {
+    "request": "{\"op\": \"snapshot\", \"lease\": \"<lease>\", \"request_id\": \"s2\"}",
     "reply": "{\"ok\":false,\"error\":\"StaleLease\"}"
    }
   ]
  },
  {
-  "send": "{\"jsonrpc\": \"2.0\", \"id\": 8, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_release\", \"arguments\": {\"lease\": \"W1\"}}}",
-  "recv": "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Error executing tool browser_release: Request refused\"}],\"isError\":true}}",
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 13, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_tabs\", \"arguments\": {}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":13,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Unknown tool: browser_tabs\"}],\"isError\":true}}",
+  "frames": []
+ },
+ {
+  "action": "revoke",
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 14, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_claim\", \"arguments\": {}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":14,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Error executing tool browser_claim: GrantEnded\"}],\"isError\":true}}",
   "frames": [
    {
-    "request": "{\"op\": \"release\", \"lease\": \"W1\"}",
-    "reply": "{\"ok\":false}"
+    "request": "{\"op\": \"claim\"}",
+    "reply": "{\"ok\":false,\"error\":\"GrantEnded\",\"reason\":\"revoked\"}"
    }
   ]
  },
  {
-  "send": "{\"jsonrpc\": \"2.0\", \"id\": 9, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_tabs\", \"arguments\": {}}}",
-  "recv": "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Unknown tool: browser_tabs\"}],\"isError\":true}}",
-  "frames": []
- },
- {
-  "send": "{\"jsonrpc\": \"2.0\", \"id\": 10, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_release\", \"arguments\": {\"lease\": \"W1\"}}}",
-  "recv": "{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Error executing tool browser_release: Trusty Browser closed the connection\"}],\"isError\":true}}",
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 15, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_release\", \"arguments\": {\"lease\": \"<lease>\"}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":15,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Error executing tool browser_release: Trusty Browser closed the connection\"}],\"isError\":true}}",
   "frames": [
    {
-    "request": "{\"op\": \"release\", \"lease\": \"W1\"}",
+    "request": "{\"op\": \"release\", \"lease\": \"<lease>\"}",
     "reply": null
    }
   ]
  },
  {
-  "send": "{\"jsonrpc\": \"2.0\", \"id\": 11, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_release\", \"arguments\": {\"lease\": \"W1\"}}}",
-  "recv": "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Error executing tool browser_release: [Errno 9] Bad file descriptor\"}],\"isError\":true}}",
+  "send": "{\"jsonrpc\": \"2.0\", \"id\": 16, \"method\": \"tools/call\", \"params\": {\"name\": \"browser_release\", \"arguments\": {\"lease\": \"<lease>\"}}}",
+  "recv": "{\"jsonrpc\":\"2.0\",\"id\":16,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Error executing tool browser_release: [Errno 9] Bad file descriptor\"}],\"isError\":true}}",
   "frames": []
  }
 ]

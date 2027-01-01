@@ -9,8 +9,8 @@
 //! [`JOURNAL_LIMIT`]. [`indicator`] and [`clear`] send `lease_show` and
 //! `lease_clear` with the route expectations of `Peer.command`. Code-session
 //! leases carry `indicator = false`, so in 0.7.0, as in Python, [`clear`]
-//! sends nothing for them; the workflow-session lease ops that set it are
-//! unreachable since #11239 removed the ticket `open`.
+//! sends nothing for them. #11207: a workflow session's `claim` takes the
+//! same code-session lease through `select`, so no lease sets it.
 //! Test: `an_idle_lease_expires_and_a_busy_one_does_not`,
 //! `indicator_commands_carry_the_route_and_python_reply_rules` below; the
 //! lease paths of `page_ops_replay_byte_identically` in `tests/parity_pages.rs`.

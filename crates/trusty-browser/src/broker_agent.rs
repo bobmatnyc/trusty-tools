@@ -1,10 +1,12 @@
-//! `agent.sock`: `profiles`, `attach`, and the session's op loop (`Broker.agent`, `Pages.dispatch`).
+//! `agent.sock`: `profiles`, `attach` or a workflow `open`, and the session's op loop
+//! (`Broker.agent`, `Pages.dispatch`).
 //!
 //! Why: a local agent reaches a profile only through a grant Connect made;
 //! every op is admitted and resolved in the fail-closed audit log, and a
 //! grant that ended answers `GrantEnded` and closes the session.
-//! What: [`agent`] serves one connection (`profiles`, or `attach` then the
-//! op loop); [`dispatch`] is the check order of `Pages.dispatch` (liveness,
+//! What: [`agent`] serves one connection (`profiles`, or `attach` or `open`
+//! then the op loop; an `open` session runs only the workflow verbs of
+//! `broker_workflow`, #11207); [`dispatch`] is the check order of `Pages.dispatch` (liveness,
 //! the fail-closed `admitted` line, validation, the op in `pages_ops`, the
 //! result line). A mutating op whose grant ended mid-flight, or whose result
 //! line failed, answers a journaled `OutcomeUnknown` instead of `GrantEnded`.
@@ -17,7 +19,7 @@ use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::Notify;
 
-use crate::broker::{Core, SessionRef, peer_ok, relayed};
+use crate::broker::{Core, Inner, SessionRef, peer_ok, relayed};
 use crate::entropy::token_urlsafe;
 use crate::grants::{Grant, gone, with};
 use crate::leases::clear;
@@ -55,37 +57,16 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
         let _ = write_frame(&mut writer, &reply).await;
         return;
     }
-    let attached = if op == Some("attach") {
+    // #11207: a workflow `open` ends in the same attach-style grant session.
+    let workflow = op == Some("open");
+    let attached = {
         let mut inner = core.lock();
-        core.attach(&mut inner, &hello).map(|(grant, id)| {
-            let owner = token_urlsafe(&*core.entropy, 12);
-            let kill = Arc::new(Notify::new());
-            let profile = inner
-                .grant(&grant)
-                .map(|g| g.route.profile.clone())
-                .unwrap_or_default();
-            inner.sessions.push(SessionRef {
-                id,
-                profile,
-                kill: Arc::clone(&kill),
-            });
-            let ack = inner.grant(&grant).map(ack_of).unwrap_or(Json::Null);
-            let journal = Default::default();
-            (
-                Session {
-                    id,
-                    owner,
-                    grant,
-                    journal,
-                    captures: Vec::new(),
-                    opened: Vec::new(),
-                },
-                kill,
-                ack,
-            )
-        })
-    } else {
-        Err(Refusal::new("InvalidRequest"))
+        let found = match op {
+            Some("attach") => core.attach(&mut inner, &hello),
+            Some("open") => crate::broker_workflow::open(&core, &mut inner, &hello),
+            _ => Err(Refusal::new("InvalidRequest")),
+        };
+        found.map(|(grant, id)| session_for(&core, &mut inner, grant, id))
     };
     let (mut session, kill, ack) = match attached {
         Ok(found) => found,
@@ -108,17 +89,22 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
                 }
             };
             // #12983: names for the banner, which touch no tab, so outside the grant's checks.
-            if request.get("op").and_then(Json::as_str) == Some(crate::marks::DESCRIBE) {
+            // #11207: a workflow session answers its verbs only, so `describe` is its unknown op.
+            let op = request.get("op").and_then(Json::as_str);
+            if !workflow && op == Some(crate::marks::DESCRIBE) {
                 let named = crate::marks::describe(&core, session.id, &request);
                 if write_frame(&mut writer, &named).await.is_err() {
                     break;
                 }
                 continue;
             }
-            // #11213: an agent that leaves during a console read stops it; the read still ends in its own order.
-            let (grant, owner) = (session.grant.clone(), session.owner.clone());
-            let gone = crate::pages_console::stop_when_gone(&core, grant, owner, &request, &reader);
-            let ran = {
+            let ran = if workflow {
+                crate::broker_workflow::dispatch(&core, &mut session, &request).await
+            } else {
+                // #11213: an agent that leaves during a console read stops it; the read still ends in its own order.
+                let (grant, owner) = (session.grant.clone(), session.owner.clone());
+                let gone =
+                    crate::pages_console::stop_when_gone(&core, grant, owner, &request, &reader);
                 let mut ran = std::pin::pin!(dispatch(&core, &mut session, &request));
                 tokio::select! {
                     done = &mut ran => done,
@@ -181,6 +167,36 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
     crate::emulation::reconcile(&core).await; // #11371: reset the session's emulated tabs.
 }
 
+/// The attached session, its kill switch and the attach acknowledgement.
+fn session_for(
+    core: &Core,
+    inner: &mut Inner,
+    grant: String,
+    id: u64,
+) -> (Session, Arc<Notify>, Json) {
+    let owner = token_urlsafe(&*core.entropy, 12);
+    let kill = Arc::new(Notify::new());
+    let profile = inner
+        .grant(&grant)
+        .map(|g| g.route.profile.clone())
+        .unwrap_or_default();
+    inner.sessions.push(SessionRef {
+        id,
+        profile,
+        kill: Arc::clone(&kill),
+    });
+    let ack = inner.grant(&grant).map(ack_of).unwrap_or(Json::Null);
+    let session = Session {
+        id,
+        owner,
+        grant,
+        journal: Default::default(),
+        captures: Vec::new(),
+        opened: Vec::new(),
+    };
+    (session, kill, ack)
+}
+
 async fn refuse_wire(e: WireError, writer: &mut OwnedWriteHalf) {
     if let Some(r) = e.refusal() {
         let _ = write_frame(writer, &relayed(&r)).await;
@@ -237,15 +253,12 @@ fn touch(core: &Core, ident: &str) {
 /// failed result line ends the grant with `audit`.
 /// Test: `page_ops_replay_byte_identically`, `a_failed_result_line_ends_the_grant`
 /// in `tests/parity_pages.rs`.
-async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Result<Json, Stop> {
-    {
-        let mut inner = core.lock();
-        core.check_live(&mut inner, &session.grant).map_err(fault)?;
-    }
-    let grant = current(core, &session.grant)?;
-    if !grant.active {
-        return Err(gone(&grant).into());
-    }
+pub(crate) async fn dispatch(
+    core: &Arc<Core>,
+    session: &mut Session,
+    request: &Json,
+) -> Result<Json, Stop> {
+    let grant = live_grant(core, session)?;
     let op = request.get("op").and_then(Json::as_str);
     let name = op
         .filter(|o| pages::op_entry(o).is_some())
@@ -360,6 +373,32 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
         return unknown(session, name, request).ok_or_else(|| gone(&ended).into());
     }
     Ok(reply)
+}
+
+/// The session's grant once the worker and pairing stand and the grant is active.
+///
+/// Why: every op, and every refusal before one, answers `GrantEnded` or
+/// `BrowserDisconnected` first (#11207). What: `check_live`, then the grant,
+/// which must be active. Test: `a_revoked_grant_ends_the_workflow_session`.
+pub(crate) fn live_grant(core: &Core, session: &Session) -> Result<Grant, Stop> {
+    {
+        let mut inner = core.lock();
+        core.check_live(&mut inner, &session.grant).map_err(fault)?;
+    }
+    let grant = current(core, &session.grant)?;
+    if !grant.active {
+        return Err(gone(&grant).into());
+    }
+    Ok(grant)
+}
+
+/// #11207: the best-effort `operation` line of a refusal raised before `op` runs.
+pub(crate) fn refused_before(core: &Core, grant: &Grant, op: &str, exc: &Refusal) {
+    let extra = vec![
+        ("op", Some(Json::from(op))),
+        ("outcome", Some(Json::from(exc.code.as_str()))),
+    ];
+    core.audit.best_effort("operation", &line(grant, extra));
 }
 
 /// A mutating op's journaled `OutcomeUnknown`; `None` for a read.
