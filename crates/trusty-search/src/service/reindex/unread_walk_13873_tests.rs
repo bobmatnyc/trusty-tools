@@ -655,3 +655,62 @@ async fn a_zero_file_refusal_names_the_unread_folder() {
     assert!(reason.contains(&nested.display().to_string()), "{reason}");
     assert!(reason.contains("exclude_globs"), "the way out: {reason}");
 }
+
+/// Refuse an incremental run over `index`, whose include path `include` lost
+/// its readable parent `locked`; nothing stored changes.
+#[cfg(unix)]
+async fn assert_locked_include_refused(id: &str, index: &Index, include: &Path, locked: &Path) {
+    let before = rows(index).await;
+    mode(locked, 0o000);
+    let status = index.reindex(false).await;
+    mode(locked, 0o755);
+    assert_eq!(rows(index).await, before, "#13873: rows changed");
+    index.assert_refused(id, status).await;
+    let reason = report(index).await;
+    assert!(reason.contains(&include.display().to_string()), "{reason}");
+}
+
+/// Why: criterion 6. An include path under a parent that cannot be entered
+/// failed to resolve and was dropped uncounted, so the zero-file run went
+/// through as if every file were deleted.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_reindex_with_a_locked_include_parent_is_refused() {
+    if is_root() {
+        return;
+    }
+    let id = "ts-13873-include-parent";
+    let index = Index::configured(id, |handle, root| {
+        handle.include_paths = vec![root.join("pkg/src")];
+    });
+    write(&index.root, "pkg/src/lib.rs", "includealpha");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    assert!(holds(&index, "pkg/src/lib.rs").await, "setup");
+    let (include, locked) = (index.root.join("pkg/src"), index.root.join("pkg"));
+    assert_locked_include_refused(id, &index, &include, &locked).await;
+}
+
+/// Why: criterion 6 for an include path that is a symlink inside the root
+/// (`pkg -> vendor/pkg`): its target's folder cannot be entered, so the link
+/// does not resolve and the path was dropped uncounted.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_reindex_with_a_locked_symlinked_include_path_is_refused() {
+    if is_root() {
+        return;
+    }
+    let id = "ts-13873-linked-include";
+    let index = Index::configured(id, |handle, root| {
+        handle.include_paths = vec![root.join("pkg")];
+    });
+    write(&index.root, "vendor/pkg/lib.rs", "linkedalpha");
+    std::os::unix::fs::symlink("vendor/pkg", index.root.join("pkg")).expect("symlink");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    assert!(holds(&index, "vendor/pkg/lib.rs").await, "setup");
+    let (include, locked) = (index.root.join("pkg"), index.root.join("vendor"));
+    assert_locked_include_refused(id, &index, &include, &locked).await;
+}

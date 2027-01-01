@@ -177,8 +177,10 @@ pub(crate) fn walk(handle: &IndexHandle) -> walker::WalkResult {
 /// What: the merged, filtered, sorted and de-duplicated walk of
 /// [`configured_roots`], plus each additional root that is not a directory.
 /// #13873: `unread_paths` and `unreadable` hold the entries the walker could
-/// not read, less the folders `exclude_globs` leave out.
+/// not read and each include path that failed to resolve with an error other
+/// than not-found, less the folders `exclude_globs` leave out.
 /// Test: `walk_covers_every_index_root`, `walk_records_a_missing_additional_root`,
+/// `an_incremental_reindex_with_a_locked_include_parent_is_refused`,
 /// `an_incremental_zero_file_walk_ignores_an_unreadable_excluded_folder`.
 pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathBuf>) {
     let missing: Vec<PathBuf> = handle
@@ -197,6 +199,12 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         .filter_map(|r| match r.resolution {
             RootResolution::Inside(real) => Some(real),
             RootResolution::Unresolved(_) if !r.include => Some(r.raw),
+            // #13873 (criterion 6): a locked parent or a failing mount may
+            // hide the include path's files, so it counts as unread.
+            RootResolution::Unresolved(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                unread.push(r.raw);
+                None
+            }
             _ => None,
         })
         .collect();
