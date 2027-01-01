@@ -98,6 +98,11 @@ pub(crate) fn router(
             "/api/console/assistants/{id}/handoffs",
             get(super::handoffs::handoffs_handler).route_layer(owner_read()),
         )
+        // #14811: one daemon's features, behind the owner guard of `/turns`.
+        .route(
+            "/api/console/assistants/{id}/status",
+            get(super::status_route::status_handler).route_layer(owner_read()),
+        )
         .route(
             "/api/console/assistants/{id}/ask",
             post(ask_handler)
@@ -179,7 +184,9 @@ struct AskLog {
 /// order: `400` invalid id (before any filesystem or socket access); `413`
 /// body over [`MAX_ASK_BODY_BYTES`] or question over [`MAX_QUESTION_BYTES`];
 /// `400` malformed body, blank question, a `thread_id` that is not a thread
-/// id, bad `thread_key` or bad `client_surface` (before any dial); `404` an id `ta list` does not
+/// id, bad `thread_key`, bad `client_surface` or #14811 a non-boolean `spoken`
+/// or an `input` that is not `"typed"` or `"spoken"`
+/// (before any dial); `404` an id `ta list` does not
 /// name, with `available`; `409` `{"error","kind":"stopped","reason"}` when the
 /// instance was stopped with `ta stop` (#12453), before any dial; `503` with a `ta ask-daemon` hint when no daemon serves
 /// the socket (the console never starts one); `504` on a connect or ask
@@ -349,6 +356,8 @@ async fn ask(
     };
     // #13193: the reply names it. #12975: only `chat` plus the flag counts.
     let owner = super::owner_origin::is_owner(identity);
+    // #14811: checked by `parse_question`; read before its fields move.
+    let input = parsed.turn_input();
     let call = AskCall {
         socket: socket_path_in(&data_dir, &id),
         question: parsed.question,
@@ -364,6 +373,8 @@ async fn ask(
         // #14330: checked by `parse_question`; the daemon checks them again.
         attachments: parsed.attachments,
         identity,
+        // #14811: a spoken marker wins over typed.
+        input,
         limits: state.assistants_ask_limits,
     };
     if progress {

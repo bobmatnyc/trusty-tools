@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::error::AskError;
+use super::spoken::TurnInput;
 use super::threads::{Origin, THREADS_DIR};
 use super::turn_log::TurnLog;
 use crate::assistants::AssistantInstanceId;
@@ -223,6 +224,8 @@ pub struct AskTurn {
     life: TurnLife,
     approved_run: bool,
     said: Option<String>,
+    // #14811: the client's mark; only `Typed` lets a chat yes skip Touch ID.
+    input: Option<TurnInput>,
 }
 
 impl AskTurn {
@@ -238,6 +241,7 @@ impl AskTurn {
             origin: None,
             life: TurnLife::running(),
             approved_run: false,
+            input: None,
         }
     }
 
@@ -271,6 +275,19 @@ impl AskTurn {
         self.origin
     }
 
+    /// This turn, marked as the client marked its ask (#14811); `None` is no
+    /// mark, which never lets a chat yes skip the Touch ID step.
+    /// Test: `crate::ask::tests::chat_yes_tests::only_a_typed_chat_yes_grants_each_kind_with_no_prompt`.
+    pub(in crate::ask) fn with_input(mut self, input: Option<TurnInput>) -> Self {
+        self.input = input;
+        self
+    }
+
+    /// How the owner gave this turn, when the client marked it (#14811).
+    pub fn input(&self) -> Option<TurnInput> {
+        self.input
+    }
+
     /// This turn, marked as not from an owner channel (#12453).
     /// Test: `super::approval::tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`.
     pub(in crate::ask) fn off_owner_channel(mut self) -> Self {
@@ -293,6 +310,7 @@ impl AskTurn {
             origin: None,
             life: TurnLife::running(),
             approved_run: false,
+            input: None,
         })
     }
 

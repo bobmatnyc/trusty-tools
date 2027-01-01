@@ -34,6 +34,7 @@ use crate::ask::mail::{Draft, MailError, MailSender, SendEmailTool};
 use crate::ask::memory_change::CHANGE_KIND;
 use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::engine_turn;
+use crate::ask::spoken::TurnInput;
 use crate::ask::threads::thread_id;
 use crate::ask::tools::approved_write::store::ActionState;
 use crate::ask::tools::approved_write::{ACTION_AUDIENCE, ActionRunner, LiveRunner, StoredAction};
@@ -185,9 +186,13 @@ fn ctx(home: &AssistantHome, turn: AskTurn) -> ApprovalCtx {
 
 /// An engine turn from `origin` in `home`'s plain thread with window key
 /// `key`, whose current message is `text`.
+/// #14811: marked typed, as the app marks a typed turn, so an owner chat yes
+/// may grant a listed kind with no prompt.
 fn turn_in(home: &AssistantHome, key: Option<&str>, origin: AskOrigin, text: &str) -> AskTurn {
     let thread = crate::ask::owner_turns::plain_thread_id(home.id(), key);
-    engine_turn(&thread, Some(text)).with_origin(Some(origin))
+    engine_turn(&thread, Some(text))
+        .with_origin(Some(origin))
+        .with_input(Some(TurnInput::Typed))
 }
 
 /// An owner chat turn in `home`'s plain thread whose message is `text`.

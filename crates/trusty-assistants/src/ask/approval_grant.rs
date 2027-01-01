@@ -9,12 +9,34 @@
 //! with: a typed `cli` yes, an owner chat yes ([`SessionGrant`]) or a Touch
 //! ID answer, which holds its [`ApprovalProof`], so no Touch ID grant exists
 //! without one. [`Grant::via`] names it for the audit line.
+//! #14811: [`needs_presence`] decides when a chat yes skips Touch ID: only
+//! on a turn the client marked typed.
 //! Test: `crate::ask::tests::chat_yes_tests` — the whole module.
 
 use serde::{Deserialize, Serialize};
 
 use super::AskOrigin;
+use super::presence;
+use crate::ask::spoken::TurnInput;
 use crate::handoff::proof::ApprovalProof;
+
+/// Whether an owner chat yes for a stored action of `kind` needs the Touch ID
+/// step: the one grant decision of [`super::permission`] (#14811).
+///
+/// Why: the server decides on the words alone, so a misheard spoken "yes"
+/// must never grant, and a client that does not say how the owner gave the
+/// turn must not be taken as typing. The decision fails closed.
+/// What: off the chat-owner channel (`chat_owner` false: a `cli` turn) no
+/// step is needed. On it, a turn marked [`TurnInput::Typed`] skips the step
+/// for a kind not [`presence::needed`] (#13321); a turn with no mark, or any
+/// other mark, needs the step for every kind. A spoken turn never reaches
+/// this: the daemon runs it as `chat`, which grants nothing.
+/// Test: `crate::ask::tests::chat_yes_tests::the_grant_decision_needs_a_typed_mark_for_every_kind`,
+/// `crate::ask::tests::chat_yes_tests::only_a_typed_chat_yes_grants_each_kind_with_no_prompt`.
+pub(crate) fn needs_presence(chat_owner: bool, input: Option<TurnInput>, kind: &str) -> bool {
+    // #14811: only an explicit typed mark skips Touch ID.
+    chat_owner && (input != Some(TurnInput::Typed) || presence::needed(kind))
+}
 
 /// What reached the daemon to show the owner's chat ask came from an
 /// unlocked app (#13321).
