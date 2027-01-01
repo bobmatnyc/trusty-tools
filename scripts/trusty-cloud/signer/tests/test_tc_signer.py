@@ -289,6 +289,129 @@ class ProcessTests(unittest.TestCase):
         self.assertNotIn(SECRET.encode(), proc.stderr + proc.stdout)
 
 
+class DriverTests(SignerCase):
+    """#14692: one connection of the driver, held for its life; its end, whatever the cause, ends the signer."""
+
+    def hold(self, port: int = 0) -> tuple[int, http.client.HTTPConnection]:
+        conn = http.client.HTTPConnection("127.0.0.1", port or self.signer.port, timeout=5)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/tc-run/driver")
+        reply = conn.getresponse()
+        reply.read()
+        return reply.status, conn
+
+    def run_to_the_end(self) -> threading.Thread:
+        """What `main` does: wait, then close for the reason that `wait` gives."""
+        done = threading.Thread(target=lambda: self.signer.close(self.signer.wait()), daemon=True)
+        done.start()
+        return done
+
+    def test_should_end_with_the_reason_driver_gone_when_the_connection_closes(self) -> None:
+        self.make()
+        done = self.run_to_the_end()
+        status, conn = self.hold()
+        self.assertEqual(status, 200)
+        self.assertEqual(self.post(f"{ERGO}/converse", body())[0], 200)
+        done.join(0.5)
+        self.assertTrue(done.is_alive(), "the driver lives, and the signer ended")
+        conn.sock.close()
+        done.join(5)
+        self.assertFalse(done.is_alive(), "nobody holds the signer, and it lives on")
+        self.assertEqual([(r["event"], r["reason"]) for r in self.records()[-2:]],
+                         [("ending", "driver_gone"), ("stop", "driver_gone")])
+
+    def test_should_admit_no_call_on_an_open_connection_once_the_driver_is_gone(self) -> None:
+        """The port is closed then; a connection from before still reaches its thread, and must reach no model."""
+        self.make()
+        done = self.run_to_the_end()
+        _, held = self.hold()
+        early = http.client.HTTPConnection("127.0.0.1", self.signer.port, timeout=5)
+        self.addCleanup(early.close)
+        early.request("POST", f"{ERGO}/converse", body())
+        self.assertEqual(early.getresponse().read() and len(self.upstream.requests), 1)
+        held.sock.close()
+        done.join(5)
+        early.request("POST", f"{ERGO}/converse", body())
+        reply = early.getresponse()
+        self.assertEqual((reply.status, b"TC-SIGNER-SIGNER-STOPPED" in reply.read(), len(self.upstream.requests)), (400, True, 1))
+
+    def test_should_refuse_a_second_holder_and_live_on_when_it_leaves(self) -> None:
+        self.make()
+        done = self.run_to_the_end()
+        self.assertEqual(self.hold()[0], 200)
+        status, second = self.hold()
+        self.assertEqual(status, 409)
+        second.close()
+        done.join(0.5)
+        self.assertTrue(done.is_alive(), "a stranger ended the signer")
+        self.assertEqual([r["refused"] for r in self.records() if r["event"] == "refused"], ["driver_held"])
+
+    def test_should_give_the_place_to_nobody_once_the_run_is_over(self) -> None:
+        self.make()
+        self.signer.budget.stop("driver_gone")
+        self.assertEqual(self.hold()[0], 400)
+
+    def test_should_end_when_the_place_was_given_and_the_reply_could_not_be_sent(self) -> None:
+        """An error arm: a holder that is gone before it gets its answer must not count as a living driver."""
+        self.make()
+        done = self.run_to_the_end()
+        real = tc_signer.Handler._reply
+        self.addCleanup(setattr, tc_signer.Handler, "_reply", real)
+
+        def broken(*_args: object) -> None:
+            raise BrokenPipeError
+        tc_signer.Handler._reply = broken
+        with self.assertRaises((OSError, http.client.HTTPException)):
+            self.hold()
+        done.join(5)
+        self.assertEqual((self.signer.driver, done.is_alive()), (True, False), "the place is taken, and the signer lives on")
+
+    def test_should_end_when_the_connection_is_reset_and_not_closed(self) -> None:
+        """An error arm: the read then raises, and does not say `end`."""
+        self.make()
+        done = self.run_to_the_end()
+        _, conn = self.hold()
+        conn.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        conn.sock.close()
+        done.join(5)
+        self.assertFalse(done.is_alive(), "the driver is gone, and the signer lives on")
+
+    def test_should_keep_the_first_of_two_reasons(self) -> None:
+        self.make()
+        self.signer.end("driver_gone")
+        self.signer.end("signal")
+        self.assertEqual(self.signer.wait(), "driver_gone")
+
+    def test_should_not_take_an_idle_driver_for_a_gone_one(self) -> None:
+        """No bytes for longer than the client timeout: a driver that is slow, stopped or on a sleeping Mac."""
+        self.make()
+        done = self.run_to_the_end()
+        real, tc_signer.Handler.timeout = tc_signer.Handler.timeout, 0.2
+        self.addCleanup(setattr, tc_signer.Handler, "timeout", real)
+        self.assertEqual(self.hold()[0], 200)
+        done.join(1)
+        self.assertTrue(done.is_alive())
+
+    def test_should_keep_the_first_reason_when_a_signal_comes_later(self) -> None:
+        log = os.path.join(tempfile.mkdtemp(), "signer.jsonl")
+        proc = subprocess.Popen([sys.executable, "-I", SIGNER, "--port", "0", "--log", log], stdin=subprocess.PIPE,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        proc.stdin.write(cred_json())
+        proc.stdin.close()
+        rows = lambda: [json.loads(x) for x in open(log, encoding="utf-8")] if os.path.exists(log) else []  # noqa: E731
+        end = time.monotonic() + 10
+        while not rows() and time.monotonic() < end:
+            time.sleep(0.02)
+        _, conn = self.hold(rows()[0]["port"])
+        conn.sock.close()
+        while proc.poll() is None and len(rows()) < 2 and time.monotonic() < end:
+            time.sleep(0.01)
+        proc.poll() is None and proc.send_signal(signal.SIGTERM)
+        self.assertEqual(proc.wait(timeout=8), 0)
+        self.assertEqual(rows()[-1]["reason"], "driver_gone")
+
+
 class TunnelTests(SignerCase):
     """client -> uds_forward.py (container loopback) -> unix socket (fake ssh -R) -> signer. Killing the fake
     tunnel is a tunnel drop."""
@@ -322,6 +445,23 @@ class TunnelTests(SignerCase):
             self.post(f"{ERGO}/converse", body(), port=port)
         self.assertLess(time.monotonic() - start, FAIL_FAST_BOUND_S)
         self.assertEqual(len(self.upstream.requests), 1, "nothing after the drop reaches upstream")
+
+    def test_should_leave_when_the_socket_file_is_gone_also_with_an_open_connection(self) -> None:
+        """An acceptance criterion of #14692: the tunnel's end removes the file. An open connection would keep the ssh alive, so it is cut too."""
+        self.make()
+        sock = os.path.join(tempfile.mkdtemp(), "signer.sock")
+        tunnel = self.spawn(FAKE_TUNNEL, sock, str(self.signer.port))
+        self.assertEqual(tunnel.stdout.readline().strip(), b"ready")
+        forward = self.spawn(UDS_FORWARD, "--socket", sock, "--port", "0")
+        port = json.loads(forward.stdout.readline())["port"]
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+            client.sendall(b"POST ")
+            time.sleep(0.5)
+            self.assertIsNone(forward.poll(), "the file is there")
+            os.unlink(sock)
+            self.assertEqual(forward.wait(timeout=2), 4)
+            self.assertEqual(client.recv(1), b"")
+        self.assertEqual(json.loads(forward.stdout.readline()), {"event": "tunnel_down", "error": "the socket file is gone"})
 
 
 

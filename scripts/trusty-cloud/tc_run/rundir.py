@@ -18,6 +18,7 @@ import datetime as _dt
 import json
 import os
 import secrets
+import shlex
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -91,6 +92,21 @@ def write_atomic(path: Path, data: bytes) -> None:
 def dump_json(value: Any) -> bytes:
     """Stable JSON bytes: sorted keys, two-space indent, trailing newline."""
     return (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
+
+
+def tunnel_text(folder: str, limit_s: int) -> str:
+    """#14692: what the node runs for the tunnel: it removes the run's folder when the Mac side of the tunnel is gone.
+
+    `cat` ends when the ssh or its stdin does, or after `limit_s` when the Mac fell silent and nothing closes. The `;` after it
+    matters: `timeout` then exits 124. Docker lets go of the folder a little after the forwarder's end: hence the tries. It
+    names the two files that tc-run made, and never a container: at a stop the work is still in one. The caller has checked
+    `folder` (`nodes.check_dir`), so it holds no quote and no `$`.
+    Test: `tests.test_crash_end.TunnelTextTest`.
+    """
+    return "sh -c " + shlex.quote(
+        f'{{ timeout {limit_s} cat; rm -f -- "{folder}/signer.sock"; '
+        f'for i in 1 2 3 4 5 6 7 8 9 10; do rm -f -- "{folder}/uds_forward.py"; rmdir -- "{folder}" && break; sleep 1; done; '
+        "} >/dev/null 2>&1")
 
 
 class RunDir:
