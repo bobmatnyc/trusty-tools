@@ -12,12 +12,16 @@
 //!
 //! # Fail direction
 //!
-//! Toward keeping. A store that did not load, or a live record whose `cwd` is
-//! not an absolute path, means no tree can be shown free of a live session, so
-//! every tree is kept and the reason says which of the two it was.
+//! Toward keeping. A record is live unless its state is terminal, the rule the
+//! guard's `live_roots::session_roots` applies: a record's state is not a
+//! liveness signal (#4288), so a running session whose record drifted to
+//! `stopped` still keeps its tree. A store that did not load, or a live record
+//! whose `cwd` is not an absolute path, means no tree can be shown free of a
+//! live session, so every tree is kept and the reason says which it was.
 //!
 //! Test: `a_live_cwd_covers_only_the_tree_it_stands_in_12224`,
 //! `a_live_record_with_no_absolute_cwd_keeps_every_tree_12224`,
+//! `a_terminal_records_cwd_keeps_nothing_12224`,
 //! `orphan_sweep_spares_a_live_records_cwd_12224`,
 //! `orphan_sweep_keeps_every_tree_when_the_store_is_unreadable_12224`.
 
@@ -26,7 +30,7 @@ use std::path::{Path, PathBuf};
 use tracing::warn;
 
 use super::manager::SessionManager;
-use super::record::{ManagedSessionState, SessionRecord};
+use super::record::SessionRecord;
 
 /// The claim label for a store that could not be read (#12224).
 pub(crate) const STORE_UNREADABLE: &str =
@@ -35,7 +39,7 @@ pub(crate) const STORE_UNREADABLE: &str =
 /// What one record says about the directory it stands in (#12224).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CwdRead {
-    /// Not a live record, so its `cwd` keeps nothing.
+    /// A terminal record, so its `cwd` keeps nothing.
     NotLive,
     /// A live record standing in this absolute directory.
     Live(PathBuf),
@@ -45,15 +49,15 @@ pub(crate) enum CwdRead {
 
 /// Read one record's `cwd` for the sweeps (#12224).
 ///
-/// What: `Active` and `Provisioning` are live, the test `fresh_in_use` uses
-/// (#12386). A live record's `cwd` that is empty or relative is
-/// [`CwdRead::Unreadable`].
-/// Test: `a_live_record_with_no_absolute_cwd_keeps_every_tree_12224`.
+/// What: every record whose state is not terminal
+/// ([`is_terminal`](super::record::ManagedSessionState::is_terminal), the
+/// rule `live_roots::session_roots` uses) is live. A live record's `cwd` that
+/// is empty or relative is [`CwdRead::Unreadable`].
+/// Test: `a_live_record_with_no_absolute_cwd_keeps_every_tree_12224`,
+/// `a_terminal_records_cwd_keeps_nothing_12224`.
 pub(crate) fn live_cwd_of(record: &SessionRecord) -> CwdRead {
-    if !matches!(
-        record.state,
-        ManagedSessionState::Active | ManagedSessionState::Provisioning
-    ) {
+    // #12224: state is not liveness (#4288); only a terminal record is out.
+    if record.state.is_terminal() {
         return CwdRead::NotLive;
     }
     if record.cwd.is_absolute() {
@@ -130,8 +134,8 @@ impl LiveCwds {
                     .find(|(_, cwd)| cwd_within(cwd, candidate))
                     .map(|(session, cwd)| {
                         format!(
-                            "live session {session} stands in {} (its cwd), inside this worktree \
-                         (#12224)",
+                            "session {session}, whose record is not terminal, stands in {} (its \
+                             cwd), inside this worktree (#12224)",
                             cwd.display()
                         )
                     })

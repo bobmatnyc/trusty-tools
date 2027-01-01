@@ -1118,7 +1118,8 @@ async fn auto_memory_row(
     })
 }
 
-/// Test: `live_workspace_paths_drops_only_claims_a_probe_found_gone`.
+/// Test: `live_workspace_paths_drops_only_claims_a_probe_found_gone`,
+/// `live_workspace_paths_keeps_only_workspace_claims_12224`.
 fn live_workspace_paths(active: &LiveClaims) -> Vec<PathBuf> {
     active
         .claims

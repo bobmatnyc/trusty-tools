@@ -1166,6 +1166,23 @@ fn live_workspace_paths_drops_only_claims_a_probe_found_gone() {
     assert_eq!(live_workspace_paths(&claims), vec![still_here]);
 }
 
+/// #12224: a cwd claim and a fail-closed claim name no provisioned workspace,
+/// so the doctor's workspace list keeps only `workspace_path` claims.
+#[test]
+fn live_workspace_paths_keeps_only_workspace_claims_12224() {
+    let workspace = PathBuf::from("/srv/projects/acme");
+    let claims = LiveClaims::foreign(vec![
+        WorkspaceClaim::with_liveness("tm-ws", &workspace, ClaimLiveness::Live),
+        WorkspaceClaim::cwd(
+            "tm-cwd",
+            "/srv/projects/acme/.worktrees/a",
+            ClaimLiveness::Live,
+        ),
+        WorkspaceClaim::unverifiable("<unverifiable>"),
+    ]);
+    assert_eq!(live_workspace_paths(&claims), vec![workspace]);
+}
+
 /// See #6868: the report carries the `rust_build_env` row, and the row is
 /// harmless in a project that is not Rust.
 ///

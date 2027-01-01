@@ -81,9 +81,13 @@ fn a_live_record_with_no_absolute_cwd_keeps_every_tree_12224() {
                 .is_some_and(|r| r.contains("not an absolute path")),
             "{cwd:?}: {kept:?}"
         );
-        // A stopped record's cwd keeps nothing, readable or not.
+        // #12224 critic: state is not liveness (#4288), so a `stopped`
+        // record's unplaceable cwd keeps every tree too.
         let stopped = adopted(&cwd, ManagedSessionState::Stopped);
-        assert_eq!(live_cwd_of(&stopped), CwdRead::NotLive);
+        assert!(
+            matches!(live_cwd_of(&stopped), CwdRead::Unreadable(_)),
+            "{cwd:?}"
+        );
     }
     let kept = LiveCwds::of(&[], Some("corrupt")).keeps(&anywhere);
     assert!(
@@ -93,4 +97,42 @@ fn a_live_record_with_no_absolute_cwd_keeps_every_tree_12224() {
     );
     let all = LiveClaims::foreign(vec![WorkspaceClaim::unverifiable("<u>")]);
     assert!(all.claim_state(&anywhere).refusal(false).is_some());
+}
+
+/// Why: the live rule is "not terminal" (#4288), the rule the guard's
+/// `live_roots::session_roots` uses. A `stopped` record standing in a tree
+/// keeps it; a `decommissioned` or `deleted` one keeps nothing, so the fix
+/// does not keep every tree a tombstone ever stood in.
+/// Test: this function.
+#[test]
+fn a_terminal_records_cwd_keeps_nothing_12224() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let tree = std::fs::canonicalize(tmp.path()).expect("canonicalize");
+    for state in [
+        ManagedSessionState::Stopped,
+        ManagedSessionState::Errored,
+        ManagedSessionState::Provisioning,
+        ManagedSessionState::Active,
+    ] {
+        let record = adopted(&tree, state.clone());
+        assert_eq!(
+            live_cwd_of(&record),
+            CwdRead::Live(tree.clone()),
+            "{state:?}"
+        );
+        let cwds = LiveCwds::of(&[record], None);
+        assert!(cwds.keeps(&tree).is_some(), "{state:?}: {cwds:?}");
+    }
+    for state in [
+        ManagedSessionState::Decommissioned,
+        ManagedSessionState::Deleted,
+    ] {
+        let record = adopted(&tree, state.clone());
+        assert_eq!(live_cwd_of(&record), CwdRead::NotLive, "{state:?}");
+        // A terminal record's unplaceable cwd keeps nothing either.
+        let relative = adopted(Path::new("relative/dir"), state.clone());
+        assert_eq!(live_cwd_of(&relative), CwdRead::NotLive, "{state:?}");
+        let cwds = LiveCwds::of(&[record, relative], None);
+        assert_eq!(cwds.keeps(&tree), None, "{state:?}: {cwds:?}");
+    }
 }
