@@ -236,10 +236,11 @@ struct MarinConversationsTests {
     }
 
     /// The gateway's midnight in New York is another hour, and in Tokyo another part of the day.
-    @Test(arguments: [("America/New_York", "00:00"), ("Europe/Berlin", "06:00"), ("Asia/Tokyo", "14:00"), ("America/Los_Angeles", "21:00")])
+    /// The system decides about a leading zero. The space and the full stop keep "0:00" from passing for "10:00".
+    @Test(arguments: [("America/New_York", "0:00"), ("Europe/Berlin", "6:00"), ("Asia/Tokyo", "14:00"), ("America/Los_Angeles", "21:00")])
     func theResetTimeIsInTheZoneOfTheUser(zone: String, time: String) throws {
         let text = limitReached.message(locale: Locale(identifier: "en_GB"), zone: try #require(TimeZone(identifier: zone)))
-        #expect(text.contains(time), "\(text)")
+        #expect(text.hasSuffix(" \(time).") || text.hasSuffix(" 0\(time)."), "\(text)")
         #expect(text.contains(zone == "America/Los_Angeles" ? "30 Dec 2026" : "31 Dec 2026"), "\(text)")
         #expect(text.contains("20.01"))
         #expect(text.contains("20.00"))
