@@ -259,8 +259,10 @@ fn hydration_never_exceeds_the_startup_open_limit() {
 /// What: an enforce `scope.toml` in a temp data dir, `daemon_state` given
 /// that dir, then two calls with no peer (an unbound caller) through the
 /// daemon's own router: `palace_list` (daemon-wide) and `memory_recall` of a
-/// palace. The engine must be mounted in Enforce mode and both calls refused
-/// with the scope code, audited `deny` under the given dir.
+/// palace. The engine must be mounted in Enforce mode and both calls refused,
+/// audited `deny` under the given dir: `palace_list` with
+/// `CODE_SCOPE_REFUSED`, `memory_recall` with `CODE_SCOPE_PALACE`. The
+/// second is also a missing palace's answer, so the audit proves the refusal.
 /// Catches: a `daemon_state` that mounts no gate, mounts it from another dir,
 /// or mounts it in report mode.
 /// Test: itself.
@@ -298,12 +300,19 @@ fn daemon_state_mounts_an_enforcing_scope_gate() {
     assert_eq!(engine.mode(), trusty_memory::scope::ScopeMode::Enforce);
 
     let router = trusty_memory::transport::uds::build_router(state);
-    for (id, method, params) in [
-        (1, "palace_list", serde_json::json!({})),
+    // See #14699: a refusal that names a palace answers as a missing palace.
+    for (id, method, params, code) in [
+        (
+            1,
+            "palace_list",
+            serde_json::json!({}),
+            trusty_memory::scope::CODE_SCOPE_REFUSED,
+        ),
         (
             2,
             "memory_recall",
             serde_json::json!({"palace": "someone-else", "query": "q"}),
+            trusty_memory::scope::CODE_SCOPE_PALACE,
         ),
     ] {
         let request = serde_json::json!({
@@ -314,12 +323,7 @@ fn daemon_state_mounts_an_enforcing_scope_gate() {
         let error = response
             .error
             .unwrap_or_else(|| panic!("{method}: an unbound caller must be refused"));
-        assert_eq!(
-            error.code,
-            trusty_memory::scope::CODE_SCOPE_REFUSED,
-            "{method}: {}",
-            error.message
-        );
+        assert_eq!(error.code, code, "{method}: {}", error.message);
     }
     rt.shutdown_timeout(Duration::ZERO);
 
