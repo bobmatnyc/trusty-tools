@@ -25,26 +25,51 @@ Cargo workspace so no local `[patch]` applies:
 
 ```sh
 cargo install trusty-browser --locked
-trusty-browser install-host
-trusty-browser install-service
-trusty-browser extension-path
+trusty-browser setup
 ```
+
+`setup` starts the broker at login, tells you what to click in Chrome, waits
+for **Connect**, asks whether agents may use the browser, and proves the
+connection. Run it again after an upgrade, or after a run that stopped: it
+passes over each step that is done. It exits 0 only when Chrome answered.
+
+These steps stay with you, because Chrome or your consent needs them:
+
+- Sign in to a Google account in the Chrome profile. A profile without one
+  cannot connect.
+- Open `chrome://extensions`, turn on Developer mode, click **Load unpacked**
+  and select the folder that `setup` names.
+- Click the puzzle icon, **Trusty Browser**, **Connect**, then **Allow**, in
+  each profile.
+- Say yes if agents may use the browser. The default is no, and an existing
+  entry is never changed. `setup` registers the MCP server with `tm`; for
+  Claude Code, or without a terminal, it prints the command.
+- After an upgrade, click **Reload** at `chrome://extensions` if the popup says
+  the extension is out of date.
+
+An upgrade restarts a broker of an old build at once. Attached agents lose
+their browser session and must connect again; your Chrome connections stay.
+
+**Without a signing certificate.** `setup` works on any Mac. It never signs: a
+program without the release signature is used as it is, and macOS can then ask
+for your Keychain password after an upgrade; choose **Always Allow**. If you
+have the certificate, run `trusty-browser install-service` before `setup`. See
+[Developer ID signing](#developer-id-signing).
+
+`trusty-browser check` proves the connection again at any time, for each
+connected profile or for one (`--profile ID`). It prints no page title, address
+or tab list, and exits 1 with the next step when something does not answer. It
+cannot see which version of the extension Chrome runs; the popup shows that.
+
+The single steps remain as verbs:
 
 - `install-host` writes Chrome's two native-messaging manifests and launchers.
 - `install-service` does the same, writes the `com.trusty.browser` launchd
-  job, and starts the broker in your login session. It runs `install-host`
-  steps itself, so the two verbs are safe to run in either order.
-- `extension-path` prints the unpacked extension directory. In each Chrome
-  profile, open `chrome://extensions`, enable Developer mode, choose
-  **Load unpacked** and select that directory. After an upgrade, run
-  `extension-path` again and click **Reload**.
-- To upgrade, install the new crate and run `trusty-browser install-service`
-  again. It restarts the loaded broker so it serves the new binary and
-  extension assets, and exits 1 if the restart fails.
+  job, and starts or restarts the broker; it exits 1 if the restart fails.
+- `extension-path` publishes and prints the extension folder.
 
-Both verbs sign the installed binaries with your Developer ID so the Keychain
-trusts them across upgrades; `--no-sign` skips that step. See
-[Developer ID signing](#developer-id-signing).
+`install-host` and `install-service` sign the installed binaries with your
+Developer ID and refuse without a certificate; `--no-sign` skips that step.
 
 On macOS, never `cp` the installed binary to another path. Always install with
 `cargo install`; a copied binary is killed at its next start for an invalid
@@ -54,7 +79,7 @@ signature.
 
 | Binary | Role |
 |---|---|
-| `trusty-browser` | The broker and operator CLI: `serve`, `install-host`, `install-service`, `uninstall-service`, `launchd-plist`, `extension-path`, `grants`, `revoke-grant`, `revoke-grants`, `pairings`, `unpair`, `revoke`, `native-host`, `migrate-keychain` |
+| `trusty-browser` | The broker and operator CLI: `setup`, `check`, `serve`, `install-host`, `install-service`, `uninstall-service`, `launchd-plist`, `extension-path`, `grants`, `revoke-grant`, `revoke-grants`, `pairings`, `unpair`, `revoke`, `native-host`, `migrate-keychain` |
 | `trusty-browser-mcp` | The stdio MCP server that agents run. It connects to the broker's `agent.sock` |
 
 `--state /absolute/path` before a verb selects another state directory. Keep
