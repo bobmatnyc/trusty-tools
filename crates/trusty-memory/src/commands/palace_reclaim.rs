@@ -145,7 +145,9 @@ pub fn scan(root: &Path, now_unix: i64) -> Result<ReclaimReport> {
 /// drawer table from a private copy to count drawers.
 /// A copy that cannot be read, or that holds a drawer row that does not decode
 /// (#14294), is an `unreadable` row, never an empty palace.
-/// Test: `a_palace_with_undecodable_rows_is_unreadable_and_never_moved`.
+/// An empty palace with other palaces in its folder is one too (#14581).
+/// Test: `a_palace_with_undecodable_rows_is_unreadable_and_never_moved`,
+/// `an_empty_palace_that_holds_palaces_is_never_listed`.
 fn scan_palace(report: &mut ReclaimReport, name: &str, dir: &Path, now: i64, scratch: &Path) {
     let palace = Some(name.to_string());
     let mut files: Vec<_> = std::fs::read_dir(dir)
@@ -187,6 +189,19 @@ fn scan_palace(report: &mut ReclaimReport, name: &str, dir: &Path, now: i64, scr
     }
     if !drawers.is_empty() {
         return;
+    }
+    // #14581: an empty palace whose folder holds other palaces is not empty.
+    match trusty_common::palace_reserved::palace_ids_in(dir) {
+        Ok(inside) if inside.is_empty() => {}
+        Ok(inside) => {
+            let why = format!("holds other palaces: {}", inside.join(", "));
+            report.unreadable.push((name.to_string(), why));
+            return;
+        }
+        Err(e) => {
+            report.unreadable.push((name.to_string(), e.to_string()));
+            return;
+        }
     }
     if let Some(reason) = idle_reason(dir, now) {
         report

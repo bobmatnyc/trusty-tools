@@ -52,7 +52,7 @@ pub enum RpcClientError {
     /// executable, etc.).
     #[error("failed to spawn `{0}`: {1}")]
     Spawn(String, #[source] std::io::Error),
-    /// The child's stdout closed (process exited) before a full response
+    /// The child's stdout closed (process exited) before a full line
     /// arrived.
     #[error("daemon connection closed unexpectedly")]
     ConnectionClosed,
@@ -78,6 +78,26 @@ pub enum RpcClientError {
     /// never truncated; the next read resumes after its terminating newline.
     #[error("daemon sent a line over the {0}-byte cap; line discarded")]
     LineTooLong(usize),
+}
+
+impl RpcClientError {
+    /// Whether this error means the child, or the pipe to it, is gone.
+    ///
+    /// Why: #14288 — a run whose serve child died was cut off, not failed.
+    /// What: true for `ConnectionClosed` and `Io` only. Every other variant
+    /// is a child that never started or one that still answers, so a new
+    /// variant must be classified here before it can count as a loss.
+    /// Test: `tests::only_a_closed_or_broken_pipe_is_a_connection_loss`.
+    pub fn is_connection_loss(&self) -> bool {
+        match self {
+            Self::ConnectionClosed | Self::Io(_) => true,
+            Self::Spawn(..)
+            | Self::MalformedResponse(_)
+            | Self::Rpc { .. }
+            | Self::Timeout
+            | Self::LineTooLong(_) => false,
+        }
+    }
 }
 
 /// The child-supplied `method` of `frame`, bounded for a log line.
@@ -298,7 +318,9 @@ impl StdioRpcClient {
     /// timeout and buffers a line of any size.
     /// What: delegates to trusty-common's [`read_capped_line`]; an oversize
     /// line is `Err(LineTooLong)` and its tail is skipped on the next call.
-    /// Test: `oversize_line_errors_with_line_too_long`,
+    /// A line cut short by EOF is `Err(ConnectionClosed)` (#14288).
+    /// Test: `a_line_cut_short_by_eof_is_a_closed_connection`,
+    /// `oversize_line_errors_with_line_too_long`,
     /// `oversize_line_errors_then_next_call_resyncs`.
     async fn read_raw_line(&mut self) -> Result<String, RpcClientError> {
         let read = read_capped_line(
@@ -310,6 +332,11 @@ impl StdioRpcClient {
         .await
         .map_err(RpcClientError::Io)?;
         match read {
+            // #14288: only EOF yields a line without its newline, so the child
+            // died while writing it.
+            CappedLine::Line(bytes) if !bytes.ends_with(b"\n") => {
+                Err(RpcClientError::ConnectionClosed)
+            }
             CappedLine::Line(bytes) => {
                 let line = String::from_utf8(bytes)
                     .map_err(|e| RpcClientError::MalformedResponse(e.to_string()))?;
@@ -447,6 +474,43 @@ sleep 5\n";
             "head -c {} /dev/zero | tr '\\000' x; printf '\\n'\n",
             MAX_LINE_BYTES + 1
         )
+    }
+
+    /// #14288: a child that dies in the middle of a frame is a closed
+    /// connection, not a malformed response.
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn a_line_cut_short_by_eof_is_a_closed_connection() {
+        let (_dir, mut client) = fake_child("read -r l\nprintf '{\"jsonrpc\":\"2.0\",\"id\"'\n");
+        let err = client
+            .call("session.list", json!({}))
+            .await
+            .expect_err("the child exited");
+        assert!(
+            matches!(err, RpcClientError::ConnectionClosed),
+            "got {err:?}"
+        );
+    }
+
+    /// #14288: only a dead child or a broken pipe is a connection loss.
+    #[test]
+    fn only_a_closed_or_broken_pipe_is_a_connection_loss() {
+        let io = || std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+        assert!(RpcClientError::ConnectionClosed.is_connection_loss());
+        assert!(RpcClientError::Io(io()).is_connection_loss());
+        for other in [
+            RpcClientError::Spawn("tcode".to_string(), io()),
+            RpcClientError::MalformedResponse("x".to_string()),
+            RpcClientError::Rpc {
+                code: -32000,
+                message: "refused".to_string(),
+                data: None,
+            },
+            RpcClientError::Timeout,
+            RpcClientError::LineTooLong(MAX_LINE_BYTES),
+        ] {
+            assert!(!other.is_connection_loss(), "{other:?}");
+        }
     }
 
     /// #10360: a line over the cap fails the call with `LineTooLong`.
