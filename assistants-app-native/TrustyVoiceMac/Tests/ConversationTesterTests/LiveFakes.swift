@@ -161,7 +161,7 @@ private struct SilentVoice: SpeechSource {
         assistants.append(assistant)
         return assistant
     }
-    let heldWords = HeldWords(problem: LinkProblem("Say a full sentence.", turn: .notSent, endsListening: false)) {
+    let heldWords = ConversationTester.HeldWords(problem: LinkProblem("Say a full sentence.", turn: .notSent, endsListening: false)) {
         ["yes", "no pa-3f9c0a12be"].contains($0.lowercased().trimmingCharacters(in: .punctuationCharacters))
     }
     var marin: any MarinService { service }
