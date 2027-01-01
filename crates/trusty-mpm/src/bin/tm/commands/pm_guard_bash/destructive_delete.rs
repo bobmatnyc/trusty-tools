@@ -632,7 +632,8 @@ fn segment_mentions_a_delete_verb(text: &str) -> bool {
 /// refuse, as does a segment found in no joined one.
 /// Test: `a_find_exec_that_runs_no_delete_is_not_refused`,
 /// `a_find_exec_that_runs_a_delete_is_still_refused`,
-/// `a_find_delete_past_an_exec_cut_is_refused`.
+/// `a_find_delete_past_an_exec_cut_is_refused`,
+/// `a_find_word_the_shell_rewrites_past_an_exec_cut_is_refused`.
 fn find_exec_runs_no_delete(segment: &str, command: &str) -> bool {
     let escaped = segment.bytes().rev().take_while(|b| *b == b'\\').count();
     if escaped.is_multiple_of(2) {
@@ -647,7 +648,10 @@ fn find_exec_runs_no_delete(segment: &str, command: &str) -> bool {
 }
 
 /// Whether `text` lexes as a `find` with no `-delete` and no word naming a
-/// [`DELETE_VERBS`] verb after its first.
+/// [`DELETE_VERBS`] verb after its first, and no word past its plain search
+/// paths that the shell may rewrite into one: a `$` or a brace list (a `{`
+/// left once each bare `{}` is removed). A path that starts with `$` or `{`
+/// is no plain path, since it may expand to `-delete`.
 fn find_runs_no_delete(text: &str) -> bool {
     let Some(argv) = shlex::split(text) else {
         return false;
@@ -655,10 +659,15 @@ fn find_runs_no_delete(text: &str) -> bool {
     let Some((first, rest)) = argv.split_first() else {
         return false;
     };
+    let rewrites = |word: &String| word.contains('$') || word.replace("{}", "").contains('{');
+    let mut later = find_operands(rest)
+        .iter()
+        .skip_while(|word| !word.starts_with(['-', '(', '!', '$', '{']));
     verb_name(first) == "find"
         && !rest
             .iter()
             .any(|word| word == "-delete" || segment_mentions_a_delete_verb(word))
+        && !later.any(rewrites)
 }
 
 /// The path argument(s) a resolved deletion verb's argv tail would act on.
@@ -1402,7 +1411,8 @@ mod tests {
     }
 
     /// A later `find` word the shell may rewrite into a delete (a `$…` or a
-    /// brace list) is refused; a bare `{}` and a `$` in the search path are not.
+    /// brace list) is refused; a bare `{}` and a `$` inside a plain search path
+    /// are not.
     #[test]
     fn a_find_word_the_shell_rewrites_past_an_exec_cut_is_refused() {
         for command in [
@@ -1412,7 +1422,7 @@ mod tests {
         ] {
             assert!(class_of(command).is_some(), "{command}");
         }
-        let searched = "find \"$HOME/notes\" -name x -exec grep -l y {} {}.txt \\;";
+        let searched = "find \"notes/$sub\" -name x -exec grep -l y {} {}.txt \\;";
         assert_eq!(class_of(searched), None, "{searched}");
     }
 
