@@ -268,6 +268,13 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
     // #9258: refuse a bad `[search]` config in the parent too, for the same
     // reason as above: the detached child's error would never be seen.
     crate::service::load_user_config()?;
+    // #14541: the save runs only in the detached child, whose stderr is
+    // /dev/null, so check here that it can read and write daemon.env. This
+    // writes nothing to the file; the child's save is the only write.
+    if !foreground {
+        crate::service::preflight_daemon_env()
+            .context("could not persist settings to daemon.env")?;
+    }
 
     // Background self-spawn path: when invoked without `--foreground`, fork a
     // detached copy of ourselves with `--foreground` and return immediately.

@@ -156,7 +156,7 @@ pub use daemon::{
     remove_daemon_files_if_unheld, run_daemon, running_daemon_pid, DaemonEnvPair, DaemonEnvReject,
     DaemonError, StaleLockRemoval, PERSISTED_ENV_VARS,
 };
-pub use daemon_env_save::{save_daemon_env, DaemonEnvSaveError};
+pub use daemon_env_save::{preflight_daemon_env, save_daemon_env, DaemonEnvSaveError};
 pub use indexed_files::IndexedFiles;
 pub use server::SearchAppState;
 pub use watch_loop::{spawn_watch_loop, WatcherTask};

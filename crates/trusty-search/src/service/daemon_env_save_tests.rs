@@ -7,7 +7,7 @@
 //! `save_daemon_env` in an isolated child with its own `TRUSTY_DATA_DIR`.
 //! Test: this module IS the tests.
 
-use super::{save_daemon_env_at, DaemonEnvSaveError};
+use super::{preflight_daemon_env_at, save_daemon_env_at, DaemonEnvSaveError};
 
 fn cap(value: &str) -> Vec<(&'static str, String)> {
     vec![("TRUSTY_BM25_CORPUS_CAP", value.to_owned())]
@@ -56,18 +56,18 @@ fn save_keeps_a_file_only_device_line_14541() {
     );
 }
 
-/// No values, or values the file already holds, write nothing: an absent file
-/// stays absent and a present one keeps its bytes.
+/// An existing file that would not change is not rewritten: no owned values,
+/// or values the file already holds.
 #[test]
 fn save_skips_the_write_when_nothing_changes_14541() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("daemon.env");
-
-    assert!(!save_daemon_env_at(&path, &[]).expect("empty save"));
-    assert!(!path.exists(), "an empty save created daemon.env");
-
     let seeded = "# note\nTRUSTY_BM25_CORPUS_CAP = 500000\n";
     std::fs::write(&path, seeded).expect("seed daemon.env");
+
+    assert!(!save_daemon_env_at(&path, &[]).expect("empty save"));
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), seeded);
+
     let wrote = save_daemon_env_at(&path, &cap("500000")).expect("save");
     // The value matches after trimming, but the line text differs, so the
     // rewrite normalises it; a second save is then a no-op.
@@ -76,6 +76,72 @@ fn save_skips_the_write_when_nothing_changes_14541() {
     assert_eq!(once, "# note\nTRUSTY_BM25_CORPUS_CAP=500000\n");
     assert!(!save_daemon_env_at(&path, &cap("500000")).expect("second save"));
     assert_eq!(std::fs::read_to_string(&path).expect("reread"), once);
+}
+
+/// A first start with no `daemon.env` creates it, with or without owned values.
+#[test]
+fn save_creates_a_missing_file_on_a_first_start_14541() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bare = dir.path().join("bare.env");
+    assert!(save_daemon_env_at(&bare, &[]).expect("empty save"));
+    assert_eq!(std::fs::read_to_string(&bare).expect("read"), "");
+
+    let capped = dir.path().join("daemon.env");
+    assert!(save_daemon_env_at(&capped, &cap("9")).expect("save"));
+    assert_eq!(
+        std::fs::read_to_string(&capped).expect("read"),
+        "TRUSTY_BM25_CORPUS_CAP=9\n"
+    );
+}
+
+/// #14541 review: with no owned variable set the save used to return before
+/// reading, so an unreadable file let the start continue with a warning.
+#[test]
+fn save_refuses_an_unreadable_file_with_no_owned_values_14541() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("daemon.env");
+    std::fs::create_dir(&path).expect("make unreadable daemon.env");
+
+    let err = save_daemon_env_at(&path, &[]).expect_err("must refuse");
+
+    assert!(matches!(err, DaemonEnvSaveError::Read { .. }), "{err:?}");
+    assert!(err.to_string().contains("daemon.env"), "{err}");
+}
+
+/// The parent-side check refuses what the child's save would refuse.
+#[test]
+fn preflight_refuses_an_unreadable_file_14541() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("daemon.env");
+    std::fs::create_dir(&path).expect("make unreadable daemon.env");
+
+    let err = preflight_daemon_env_at(&path).expect_err("must refuse");
+
+    assert!(matches!(err, DaemonEnvSaveError::Read { .. }), "{err:?}");
+    assert!(path.is_dir());
+}
+
+/// The parent-side check never writes `daemon.env`: an absent file stays
+/// absent, a present one keeps its bytes, and no probe file is left behind.
+#[test]
+fn preflight_leaves_daemon_env_untouched_14541() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("daemon.env");
+
+    preflight_daemon_env_at(&path).expect("preflight on a first start");
+    assert!(!path.exists(), "the preflight created daemon.env");
+
+    std::fs::write(&path, "# keep\nTRUSTY_NO_AUTO_DISCOVER=1\n").expect("seed");
+    preflight_daemon_env_at(&path).expect("preflight on an existing file");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        "# keep\nTRUSTY_NO_AUTO_DISCOVER=1\n"
+    );
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .expect("list dir")
+        .map(|e| e.expect("entry").file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("daemon.env")]);
 }
 
 /// A `daemon.env` that exists but cannot be read is refused, never replaced

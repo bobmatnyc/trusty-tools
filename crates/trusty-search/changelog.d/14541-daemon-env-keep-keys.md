@@ -6,5 +6,7 @@ Fixed
   `TRUSTY_DEVICE` line held only in the file. A start now updates just the
   keys it persists, keeps every other line as written, and replaces the file
   atomically. A `daemon.env` that exists but cannot be read, or cannot be
-  written, now stops the start with an error instead of being overwritten or
-  skipped with a warning (Refs #14541).
+  written, now stops every start with an error that names the file and the
+  cause, in the service log and in the `trusty-search start` output, instead
+  of being overwritten or skipped with a warning. A first start with no
+  `daemon.env` creates it (Refs #14541).
