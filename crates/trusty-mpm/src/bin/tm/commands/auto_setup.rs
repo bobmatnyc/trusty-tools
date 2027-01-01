@@ -53,8 +53,9 @@ pub(crate) struct Server {
 }
 
 /// #11909: how to get an unpublished server, named in the install and doctor lines.
+// #11795: install only; a project opts in with `tm mcp add --project`.
 pub(crate) const UNPUBLISHED_HOWTO: &str = "optional, not published to crates.io; build it from \
-     a trusty-tools source checkout, then run `tm install` to register it";
+     a trusty-tools source checkout, then opt a project in with `tm mcp add --project`";
 
 /// The servers G0b sets up.
 pub(crate) const SERVERS: [Server; 2] = [
@@ -344,12 +345,15 @@ fn entry(env: &Env, s: &Server) -> Value {
 /// What: an entry equal to [`entry`] (tm's exact shape: this host's
 /// `cargo_bin` path, no args, no env) is removed; any other entry is the
 /// operator's and is `KeptExisting`; no entry is `NotAdded`. Every error is
-/// `Failed`. Nothing is ever written under the server's name.
+/// `Failed`. Nothing is ever written under the server's name. The read is
+/// [`read_entry_readonly`], so a malformed config is `Failed` and untouched.
 /// Test: `a_tm_written_user_scope_entry_is_removed_and_others_kept_11795`,
-/// `an_unwritable_config_is_failed_not_removed`.
+/// `an_unwritable_config_is_failed_not_removed`,
+/// `a_malformed_config_is_left_untouched_and_failed_11795`.
 fn drop_tm_entry(env: &Env, s: &Server) -> Register {
-    match mcp_config::get_server(&env.config_dir, s.bin) {
-        Err(e) => Register::Failed(format!("{e:#}")),
+    // #11795: never `get_server`, which quarantines a malformed `.claude.json`.
+    match read_entry_readonly(&env.config_dir, s.bin) {
+        Err(e) => Register::Failed(e),
         Ok(None) => Register::NotAdded,
         Ok(Some(have)) if have != entry(env, s) => Register::KeptExisting(have.to_string()),
         Ok(Some(_)) => match mcp_config::remove_server(&env.config_dir, s.bin) {
@@ -569,10 +573,11 @@ fn run_tctl_sign(env: &Env, tctl: &Path) -> Result<(), NotSigned> {
 
 /// Read one `mcpServers` entry without ever writing or renaming the config.
 ///
-/// Why: the doctor must be read-only; `mcp_config::get_server` quarantines a
-/// malformed `.claude.json`. What: a missing file is `Ok(None)`; a read error,
+/// Why: the doctor and the #11795 cleanup must not rename the config;
+/// `mcp_config::get_server` quarantines a malformed `.claude.json`. What: a missing file is `Ok(None)`; a read error,
 /// a parse failure or a non-object root is `Err`.
-/// Test: `doctor_rows_leave_a_malformed_config_untouched`.
+/// Test: `doctor_rows_leave_a_malformed_config_untouched`,
+/// `a_malformed_config_is_left_untouched_and_failed_11795`.
 fn read_entry_readonly(config_dir: &Path, name: &str) -> Result<Option<Value>, String> {
     let path = config_dir.join(".claude.json");
     let text = match std::fs::read_to_string(&path) {

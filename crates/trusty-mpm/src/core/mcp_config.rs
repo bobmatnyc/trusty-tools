@@ -556,9 +556,12 @@ pub fn add_project_server(workspace: &Path, name: &str, entry: Value) -> Result<
 /// into managed sessions.
 /// What: reads the config, removes `mcpServers[name]`, and writes back only when
 /// the key existed. Returns `Ok(true)` when a server was removed, `Ok(false)`
-/// when `name` was absent (no write).
+/// when `name` was absent (no write). Holds
+/// [`crate::core::claude_json_guard::lock`] across read → write, like the
+/// seeders (#11795: `tm install` now removes entries too).
 /// Test: `remove_existing_returns_true`, `remove_absent_returns_false`.
 pub fn remove_server(config_dir: &Path, name: &str) -> Result<bool> {
+    let _guard = crate::core::claude_json_guard::lock();
     let (path, mut config) = read_config(config_dir)?;
     let servers = mcp_servers_mut(&mut config);
     if servers.remove(name).is_none() {

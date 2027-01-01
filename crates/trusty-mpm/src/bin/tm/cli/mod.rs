@@ -571,8 +571,9 @@ pub(crate) enum Command {
         #[arg(long)]
         reconcile_skills: bool,
         /// Build a missing trusty-browser MCP server with `cargo install`
-        /// (#13504). Without it `tm install` builds nothing and says so; it
-        /// still registers a server binary that is already installed.
+        /// (#13504). Without it `tm install` builds nothing and says so.
+        /// #11795: no server is registered; a project opts in with
+        /// `tm mcp add <name> --project`.
         #[arg(long)]
         install_mcp_servers: bool,
     },
