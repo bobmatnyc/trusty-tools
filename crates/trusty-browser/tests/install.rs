@@ -85,8 +85,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// of every root and same-origin frame from the text of each, also when repeated with other white space, gives
 /// no text that its element, slot or frame skips (content-visibility, a closed details), and
 /// pages.js starts each marker line with a random value that the reply names;
+/// #14899: header_masks.js compares plain characters without a list each, with the same answers;
 /// #14938: console_read.js looks at a reloaded page once more when its first look failed.
-const EMBEDDED_SIGNATURE: &str = "c9079fbff1874da725e436c5586fff63aeb6ad7620af2d8552ea121a764d9c90";
+const EMBEDDED_SIGNATURE: &str = "f847d511bd4d9ba0b1b0c4808949c733ac665782b993383a7187b757b69ee9e9";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
