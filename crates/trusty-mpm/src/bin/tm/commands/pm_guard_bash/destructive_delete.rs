@@ -1315,6 +1315,32 @@ mod tests {
         classify_destructive_delete_in(command, Path::new("/repo"), &env_with_home("/Users/agent"))
     }
 
+    /// A `find -exec` that runs no delete verb is a search. The splitter cuts
+    /// it at its `\;`, and the `\` left at the end is no delete.
+    #[test]
+    fn a_find_exec_that_runs_no_delete_is_not_refused() {
+        for command in [
+            "find notes -name '*.md' -exec grep -l \"can't\" {} \\;",
+            "find . -type f -exec wc -l {} \\; -print",
+        ] {
+            assert_eq!(class_of(command), None, "{command}");
+        }
+    }
+
+    /// A `find -exec` that runs a delete stays refused, however it is cut.
+    #[test]
+    fn a_find_exec_that_runs_a_delete_is_still_refused() {
+        for command in [
+            "find . -name x -exec rm {} \\;",
+            "find . -execdir /bin/rm -f {} \\;",
+            "find . -exec sh -c 'rm -rf \"$1\"' _ {} \\;",
+            "find . -exec cat {} \\; -exec rm {} \\;",
+            "find . -name x -exec find {} -delete \\;",
+        ] {
+            assert!(class_of(command).is_some(), "{command}");
+        }
+    }
+
     /// #8735: every row was allowed on main (bd712bcfa6).
     #[test]
     fn denies_a_delete_inside_a_substitution_body() {
