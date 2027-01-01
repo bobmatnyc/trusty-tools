@@ -43,13 +43,15 @@ fn ours() -> TmLaunchKeys {
     }
 }
 
-/// The project file as an earlier release left it, plus the user's keys.
+/// The project file as an earlier release left it, plus the user's keys. The one
+/// tip stands for an older release's list: tm's, not the current one (#13493).
 const SETTINGS: &str = r#"{
   "theme": "dark",
   "outputStyle": "trusty-mpm",
   "autoMemoryEnabled": false,
   "model": "opus",
   "skillOverrides": {"xlsx": "off", "pdf": "on", "my-skill": "off"},
+  "spinnerTipsOverride": {"tips": ["API → CLI → TUI: implement at the lowest layer first"]},
   "hooks": {"Stop": []}
 }"#;
 
@@ -74,18 +76,22 @@ fn matching_launch_keys_are_removed_and_others_kept_12127() {
     .map(str::to_owned)
     .collect();
     assert_eq!(removed, expected);
-    assert_eq!(kept, vec!["skillOverrides.pdf".to_owned()]);
+    assert_eq!(kept, ["skillOverrides.pdf", "spinnerTipsOverride"]);
     assert_eq!(
         read_json(&settings_path(&ws)),
         json!({
             "theme": "dark",
             "skillOverrides": {"pdf": "on", "my-skill": "off"},
+            "spinnerTipsOverride": {"tips": ["API → CLI → TUI: implement at the lowest layer first"]},
             "hooks": {"Stop": []}
         })
     );
     let marker = read_json(&marker_path(&ws));
     assert_eq!(marker["tier"], json!("launch-keys"));
-    assert_eq!(marker["kept"], json!(["skillOverrides.pdf"]));
+    assert_eq!(
+        marker["kept"],
+        json!(["skillOverrides.pdf", "spinnerTipsOverride"])
+    );
 
     // A different value at each scalar key stays and is reported.
     let (_tmp, ws) = fixture();
@@ -100,6 +106,23 @@ fn matching_launch_keys_are_removed_and_others_kept_12127() {
     kept.sort();
     assert!(removed.is_empty(), "{removed:?}");
     assert_eq!(kept, vec!["autoMemoryEnabled", "model", "outputStyle"]);
+}
+
+/// #13493: entries equal to tm's in a file that holds no tip of tm's are the
+/// user's: the file keeps every byte, with no tips and with the user's own.
+#[test]
+fn hand_set_skill_entries_stay_in_a_file_tm_never_wrote_13493() {
+    for text in [
+        r#"{"skillOverrides": {"xlsx": "off", "pdf": "off"}}"#,
+        r#"{"spinnerTipsOverride": {"tips": ["mine"]}, "skillOverrides": {"xlsx": "off"}}"#,
+        r#"{"spinnerTipsOverride": "mine", "skillOverrides": {"xlsx": "off"}}"#,
+    ] {
+        let (_tmp, ws) = fixture();
+        write_text(&settings_path(&ws), text);
+        clean_tm_launch_keys_once(&ws, &ours()).expect("cleanup");
+        assert_eq!(read_text(&settings_path(&ws)), text);
+        assert!(marker_path(&ws).exists());
+    }
 }
 
 /// #12127 (c): a file holding none of tm's values is never rewritten.
@@ -396,10 +419,12 @@ fn a_marker_from_before_the_statusline_step_still_removes_it_once_12077() {
 /// key order and the file's final-newline state.
 #[test]
 fn a_launch_key_rewrite_keeps_key_order_and_the_final_newline_12077() {
+    // #13493: tm's tips mark the file as one tm wrote.
+    let tips = crate::core::session_launch::tm_companion_keys()["spinnerTipsOverride"].to_string();
     for end in ["\n", ""] {
         let (_tmp, ws) = fixture();
         let text = format!(
-            "{{\"zeta\": 1, \"outputStyle\": \"trusty-mpm\", \"skillOverrides\": {{\"xlsx\": \"off\", \"mine\": \"off\"}}, \"alpha\": 2}}{end}"
+            "{{\"zeta\": 1, \"outputStyle\": \"trusty-mpm\", \"spinnerTipsOverride\": {tips}, \"skillOverrides\": {{\"xlsx\": \"off\", \"mine\": \"off\"}}, \"alpha\": 2}}{end}"
         );
         write_text(&settings_path(&ws), &text);
         clean_tm_launch_keys_once(&ws, &ours()).expect("cleanup");

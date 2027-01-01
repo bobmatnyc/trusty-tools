@@ -8,7 +8,8 @@
 //! the user set may go.
 //! What: [`clean_tm_launch_keys_once`] removes each of those keys, and each
 //! `skillOverrides` entry, whose value equals what tm wrote ([`TmLaunchKeys`];
-//! `spinnerTipsOverride` and `attribution` match only as a whole value),
+//! `spinnerTipsOverride` and `attribution` match only as a whole value; #13493:
+//! a `skillOverrides` entry also needs [`holds_tm_tips`]),
 //! reports every other value at those keys, and writes its own done marker
 //! `<ws>/.trusty-mpm/`[`LAUNCH_KEYS_CLEANUP_MARKER_FILE`]. The marker is
 //! distinct from the sandbox pass's (`sandbox-cleanup.json`), because that
@@ -45,7 +46,9 @@ pub const LAUNCH_KEYS_CLEANUP_MARKER_FILE: &str = "launch-keys-cleanup.json";
 /// `model` = `model` (the value tm's model record holds; `None` when there is
 /// no record, so no `model` is tm's), and one `"off"` entry per skill in
 /// `skills_off` (this launch's computed set; `None` when stack detection was
-/// partial, so no entry is tm's). #12077 part 4b: the spinner tips and the
+/// partial, so no entry is tm's). `"off"` is also what a user writes, so the
+/// entries count only in a file an earlier launch wrote (#13493,
+/// [`holds_tm_tips`]). #12077 part 4b: the spinner tips and the
 /// attribution footer are tm's constants ([`tm_companion_keys`]), so they need
 /// no field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,15 +62,23 @@ pub struct TmLaunchKeys {
 }
 
 impl TmLaunchKeys {
-    /// tm's values as one settings object, the shape `prune` removes.
-    fn as_value(&self) -> Value {
+    /// tm's values in `settings` as one object, the shape `prune` removes.
+    ///
+    /// Test: `matching_launch_keys_are_removed_and_others_kept_12127`,
+    /// `hand_set_skill_entries_stay_in_a_file_tm_never_wrote_13493`.
+    fn as_value(&self, settings: &Value) -> Value {
         let mut map = Map::new();
         map.insert("outputStyle".to_owned(), json!(self.output_style));
         map.insert("autoMemoryEnabled".to_owned(), json!(false));
         if let Some(model) = &self.model {
             map.insert("model".to_owned(), json!(model));
         }
-        if let Some(skills) = self.skills_off.as_ref().filter(|s| !s.is_empty()) {
+        // #13493: with no evidence that tm wrote the file, every entry is the user's.
+        if let Some(skills) = self
+            .skills_off
+            .as_ref()
+            .filter(|s| !s.is_empty() && holds_tm_tips(settings))
+        {
             let off = skills.iter().map(|s| (s.clone(), json!(OFF))).collect();
             map.insert(SKILL_OVERRIDES_KEY.to_owned(), Value::Object(off));
         }
@@ -75,6 +86,35 @@ impl TmLaunchKeys {
         map.extend(tm_companion_keys());
         Value::Object(map)
     }
+}
+
+/// Whether `settings` holds a spinner tip tm wrote: the evidence that an
+/// earlier launch wrote this file (#13493).
+///
+/// Why: a hand-set `"breeze-voice": "off"` equals the entry tm wrote, and no
+/// release recorded its entries. Every release that wrote `skillOverrides`
+/// wrote tm's `spinnerTipsOverride.tips` first, in the same launch, and no
+/// user types those sentences. An entry set by hand in a file tm also wrote
+/// cannot be told apart and still goes; the launch carries it as `"off"`.
+/// What: true when any tip equals one of tm's. One is enough, because the list
+/// changed between releases that wrote `skillOverrides` (#10520).
+/// Test: `hand_set_skill_entries_stay_in_a_file_tm_never_wrote_13493`,
+/// `matching_launch_keys_are_removed_and_others_kept_12127`.
+fn holds_tm_tips(settings: &Value) -> bool {
+    let ours = tm_companion_keys();
+    let written = tips(ours.get(COMPANION_KEYS[1]));
+    tips(settings.get(COMPANION_KEYS[1]))
+        .iter()
+        .any(|tip| written.contains(tip))
+}
+
+/// The `tips` list of a `spinnerTipsOverride` value; empty when it has none.
+fn tips(value: Option<&Value>) -> &[Value] {
+    value
+        .and_then(|v| v.get("tips"))
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
 }
 
 /// What one launch-key cleanup run did.
@@ -126,6 +166,7 @@ pub enum LaunchKeysCleanupOutcome {
 /// `a_symlinked_settings_file_keeps_its_launch_keys_12127`,
 /// `a_missing_settings_file_is_marked_absent_12127`,
 /// `a_partial_detection_removes_no_skill_entry_12127`,
+/// `hand_set_skill_entries_stay_in_a_file_tm_never_wrote_13493`,
 /// `tms_companion_values_are_removed_and_edits_kept_12077`,
 /// `a_companion_publish_failure_is_an_error_and_writes_no_marker_12077`,
 /// `an_unreadable_settings_file_fails_the_cleanup_and_keeps_no_marker_12077`,
@@ -152,10 +193,10 @@ pub fn clean_tm_launch_keys_once(
     // #12077: tm's `statusLine`, from both project files, before the keys.
     let (status_removed, status_kept) = clean_tm_project_statusline(workspace)?;
     let step = project_step(&status_removed, &status_kept);
-    let wanted = ours.as_value();
     let Some(settings) = read_object(&file)? else {
         return mark_absent(&marker, ours, step);
     };
+    let wanted = ours.as_value(&settings);
     let read = if split(&settings, &wanted).0.is_empty() {
         // #12127: nothing of tm's, so no rewrite at all.
         settings
