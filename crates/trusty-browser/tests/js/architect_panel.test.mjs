@@ -164,7 +164,8 @@ function fakeDom() {
       set textContent(v) { this.own = String(v); this.children = []; },
       set innerHTML(_) { throw new Error("innerHTML used"); },
       append(...c) { this.children.push(...c); }, replaceChildren(...c) { this.own = ""; this.children = c; },
-      addEventListener(type, fn) { this.on[type] = fn; }, scrollIntoView() {}};
+      addEventListener(type, fn) { this.on[type] = fn; }, scrollIntoView() {}, focus() {},
+      getBoundingClientRect:() => ({top:0, bottom:0})};
     created.push(el);
     return el;
   };
@@ -175,7 +176,8 @@ function fakeDom() {
 const pageSource = await readFile(new URL("../../extension/architect_panel.js", import.meta.url), "utf8");
 // `clock.now` is the page's Date.now(). `f` binds the page to a worker fixture: it reads that worker's storage,
 //   hears its writes and sends it every message but panel_status.
-async function panelPage({data, state = "online", clock = {now:0}, f} = {}) {
+// `onSend` answers panel_send and `onThread` panel_thread, or throws as a stopped worker does.
+async function panelPage({data, state = "online", clock = {now:0}, f, onSend, onThread} = {}) {
   const dom = fakeDom(), sent = [], intervals = [], ticks = [], heard = [];
   const {local:store} = f?.chrome.storage ?? {};
   const local = f ? {...store} : {get:async () => ({architect_panel:structuredClone(data)})};
@@ -191,6 +193,8 @@ async function panelPage({data, state = "online", clock = {now:0}, f} = {}) {
   }
   const chrome = {storage:{local, onChanged:{addListener(fn) { heard.push(fn); }}},
     runtime:{sendMessage:async msg => { sent.push(plain(msg));
+      if (onSend && msg.type === "panel_send") return onSend(plain(msg));
+      if (onThread && msg.type === "panel_thread") return onThread();
       return msg.type === "panel_status" ? {ok:true, state} : f ? ask(f, plain(msg)) : {ok:true}; }}};
   vm.runInNewContext(pageSource, {document:dom.document, chrome, Date:{now:() => clock.now}, ResizeObserver:class { observe() {} },
     setInterval:(fn, ms) => { intervals.push(ms); ticks.push(fn); return 0; }});
@@ -212,7 +216,7 @@ test("a reply with markup renders as text and each message shows its state and t
   const page = await panelPage({data:{threads:[{id:"t-1", title:"Thread 1", messages}], seen:["rep-1"]}});
   const items = page.el("messages").children;
   assert.deepEqual(items.map(li => li.children[0].textContent), ["You · sending…", "You · sent · task pn-T01@1211",
-    "You · answered · task pn-T01@1211", "You · failed: PanelNotConfigured", "Architect · task pn-T01@1211"]);
+    "You · answered · task pn-T01@1211", "You · not sent: PanelNotConfigured", "Architect · task pn-T01@1211"]);
   assert.equal(items[4].children[1].textContent, payload);
   assert.equal(page.created.some(el => el.tagName === "IMG"), false);
 });
@@ -287,7 +291,7 @@ test("a sent message shows how long it has waited", async () => {
     await page.tick();
     assert.equal(page.metas()[0], line(wait), String(ms));
   }
-  assert.deepEqual(page.metas().slice(1), ["You · answered · task pn-T01@2", "You · failed: Timeout"]);
+  assert.deepEqual(page.metas().slice(1), ["You · answered · task pn-T01@2", "You · not confirmed: Timeout"]);
   assert.equal(page.el("messages").children, rows, "an advancing wait does not rebuild the list");
   // The list is a live region: the wait must not be announced each time it advances.
   assert.equal(page.created.findLast(el => el.className === "wait").ariaLive, "off");
@@ -399,4 +403,199 @@ test("saving the selection and read marks never overwrites a reply stored at the
   assert.equal(stored(f).selected, "t-1", "the last click wins");
   assert.deepEqual(page.titles(), ["Thread 1", "Thread 2 · new reply"].map((t, i) => stored(f).threads[i].unread ? t : t.split(" · ")[0]));
   assert.equal(stored(f).threads[0].unread, undefined, "the open thread is read");
+});
+
+// #13300: the redesigned page. Its keyboard, focus and layout are tested in tests/extension/test_architect_panel.mjs.
+const oneThread = (messages = []) => ({threads:[{id:"t-1", title:"Thread 1", messages}], seen:[]});
+async function submit(page, text) {
+  page.el("text").value = text;
+  page.el("composer").on.submit({preventDefault() {}});
+  await settle();
+}
+const DENIES = /not sent|not delivered|did not reach|not reach/i;
+
+test("a refused send keeps the text and says it was not sent", async () => {
+  const f = await withOldState();
+  const page = await panelPage({f});
+  await submit(page, "bad \u0001 text");
+  assert.equal(page.el("text").value, "bad \u0001 text");
+  assert.match(page.el("notice").textContent, /^Not sent\. The text is too long or holds characters/);
+  assert.deepEqual(page.texts(), ["first", "old answer"], "nothing was stored");
+  assert.equal(page.el("send").disabled, false, "the owner can correct it and send again");
+  // Text typed while the send was open is kept too.
+  let refuse;
+  const typing = await panelPage({data:oneThread(), onSend:() => new Promise(done => { refuse = done; })});
+  await submit(typing, "one");
+  assert.equal(typing.el("send").disabled, true);
+  typing.el("text").value = "two";
+  refuse({ok:false, error:"UnknownThread"});
+  await settle();
+  assert.equal(typing.el("text").value, "one\n\ntwo");
+});
+
+test("a lost answer never says the message was not sent", async () => {
+  // A worker that stopped, no answer, and a write that failed after the request: each can follow a delivery.
+  const lost = {stopped:() => { throw new Error("The message port closed before a response was received."); },
+    silent:() => undefined, late:() => ({ok:false, error:"Failed"})};
+  for (const [name, onSend] of Object.entries(lost)) {
+    const page = await panelPage({data:oneThread(), onSend});
+    await submit(page, "hello");
+    assert.equal(page.el("text").value, "hello", name);
+    assert.match(page.el("notice").textContent, /may have reached the Architect/, name);
+    assert.doesNotMatch(page.el("notice").textContent, DENIES, name);
+  }
+});
+
+test("a stored failure explains its error and claims non-delivery only for a refusal", async () => {
+  const refused = ["PanelNotConfigured", "PanelStateUnavailable", "PanelInboxUnavailable", "PanelTaskIdsExhausted", "InvalidRequest"];
+  const open = ["Timeout", "NotConnected", "SendFailed", "constructor"];
+  const messages = [...refused, ...open].map((error, i) => ({key:"m" + i, role:"owner", text:"x", state:"failed", error, at:1}));
+  const page = await panelPage({data:oneThread(messages)});
+  const notes = page.el("messages").children.map(li => li.children[2]?.textContent ?? "");
+  for (const [i, error] of refused.entries()) assert.match(notes[i], /^Not sent\. ./, error);
+  assert.deepEqual(page.metas(), [...refused.map(e => "You · not sent: " + e), ...open.map(e => "You · not confirmed: " + e)]);
+  for (const [i, error] of open.entries()) {
+    assert.match(notes[refused.length + i], /may have reached the Architect/, error);
+    assert.doesNotMatch(notes[refused.length + i], DENIES, error);
+  }
+});
+
+test("markup in a title, a message and an error renders as text", async () => {
+  const payload = "<img src=x onerror=alert(1)>";
+  const data = {seen:[], threads:[{id:"t-1", title:payload, messages:[{key:"m", role:"owner", text:payload, state:"failed", error:payload}]}]};
+  const page = await panelPage({data});
+  assert.deepEqual([page.titles(), page.texts(), page.metas()], [[payload], [payload], ["You · not confirmed: " + payload]]);
+  assert.equal(page.created.some(el => el.tagName === "IMG"), false);
+});
+
+test("a poll that finds the same state does not announce it again", async () => {
+  const page = await panelPage({data:oneThread(), state:"architect_down"});
+  const label = page.el("status").children[0];
+  await page.tick();
+  assert.equal(page.el("status").children[0], label);
+});
+
+// Fix round: whose text the composer holds. `gate` keeps one answer back until the test lets it go.
+function gate() {
+  let open;
+  const until = new Promise(done => { open = done; });
+  return {until, open:async () => { open(); await settle(); }};
+}
+const sends = page => page.sent.filter(m => m.type === "panel_send").map(m => [m.thread, m.text]);
+
+test("text typed while the first chat is made is kept", async () => {
+  const f = await codeFixture(), made = gate();
+  const page = await panelPage({f, onSend:() => ({ok:true, key:"m-1", task_id:"pn-T01@1"}),
+    onThread:async () => { const reply = await ask(f, {type:"panel_thread"}); await made.until; return reply; }});
+  await submit(page, "first");
+  page.el("text").value = "typed meanwhile";
+  await made.open();
+  assert.deepEqual(sends(page), [[stored(f).threads[0].id, "first"]]);
+  assert.deepEqual([page.el("text").value, page.selected()], ["typed meanwhile", ["Thread 1"]]);
+});
+
+test("text put back after a lost answer stays with its chat", async () => {
+  const f = await withOldState(), lost = gate();
+  let answer = async () => { await lost.until; throw new Error("The message port closed"); };
+  const page = await panelPage({f, onSend:() => answer()});
+  await submit(page, "for one");
+  page.open("Thread 2");
+  page.el("text").value = "for two";
+  await lost.open();
+  assert.equal(page.el("text").value, "for two");
+  assert.match(page.el("notice").textContent, /^Thread 1: .*may have reached the Architect.* The text is kept in that chat\.$/);
+  answer = () => ({ok:true, key:"m-2", task_id:"pn-T02@1"});
+  await submit(page, page.el("text").value);
+  assert.deepEqual(sends(page), [["t-1", "for one"], ["t-2", "for two"]]);
+  page.open("Thread 1");
+  assert.equal(page.el("text").value, "for one");
+  assert.match(page.el("notice").textContent, /^No confirmation came back/);
+  page.open("Thread 2");
+  assert.deepEqual([page.el("text").value, page.el("notice").textContent], ["", ""]);
+});
+
+test("a switch while the first chat is made keeps each text with its chat", async () => {
+  const f = await codeFixture(), made = gate();
+  const page = await panelPage({f, onSend:() => { throw new Error("The message port closed"); },
+    onThread:async () => { const reply = await ask(f, {type:"panel_thread"}); await made.until; return reply; }});
+  await submit(page, "for the new chat");
+  page.el("text").value = "more for it";
+  // A chat made by a reply arrives, and the owner opens it before the first one's answer.
+  await push(f, {thread:"t-other", task_id:"pn-T09@1", reply_id:"rep-o", text:"other"});
+  page.open("t-other");
+  page.el("text").value = "for the other";
+  await made.open();
+  const id = stored(f).threads[0].id;
+  assert.notEqual(id, "t-other");
+  assert.deepEqual(sends(page), [[id, "for the new chat"]]);
+  assert.deepEqual([page.selected(), page.el("text").value], [["t-other"], "for the other"], "the owner's chat stays open");
+  page.open("Thread 1");
+  assert.equal(page.el("text").value, "for the new chat\n\nmore for it");
+});
+
+test("a first chat that cannot be made keeps the text and says so", async () => {
+  const failing = () => ({ok:false, error:"Failed"});
+  const page = await panelPage({data:{threads:[], seen:[]}, onThread:failing});
+  await submit(page, "hello");
+  assert.deepEqual(sends(page), []);
+  assert.equal(page.el("text").value, "hello");
+  assert.equal(page.el("notice").textContent, "Not sent. Could not start a new chat: Failed");
+  assert.equal(page.el("send").disabled, false);
+  // With another chat open by then, the text waits for the next new chat.
+  const f = await codeFixture(), made = gate();
+  let make = async () => { await made.until; return failing(); };
+  const other = await panelPage({f, onThread:() => make()});
+  await submit(other, "hello");
+  await push(f, {thread:"t-other", task_id:"pn-T09@1", reply_id:"rep-o", text:"other"});
+  other.open("t-other");
+  await made.open();
+  assert.equal(other.el("text").value, "");
+  assert.match(other.el("notice").textContent, /^Not sent\. .* The text is kept for your next new chat\.$/);
+  make = () => ask(f, {type:"panel_thread"});
+  other.el("new-thread").on.click();
+  await settle();
+  assert.deepEqual([other.selected(), other.el("text").value], [["Thread 2"], "hello"]);
+});
+
+test("text held for a new chat joins the composer when that chat is already open", async () => {
+  const f = await codeFixture(), made = gate();
+  const page = await panelPage({f, onSend:() => ({ok:true, key:"m-1", task_id:"pn-T01@1"}),
+    onThread:async () => { const reply = await ask(f, {type:"panel_thread"}); await made.until; return reply; }});
+  await submit(page, "first");
+  page.el("text").value = "typed before";
+  // The worker's write shows the chat in the history before its answer comes.
+  page.open("Thread 1");
+  page.el("text").value = "typed after";
+  await made.open();
+  assert.equal(page.el("text").value, "typed before\n\ntyped after");
+  await push(f, {thread:"t-other", task_id:"pn-T09@1", reply_id:"rep-o", text:"other"});
+  page.open("t-other");
+  page.open("Thread 1");
+  assert.equal(page.el("text").value, "typed before\n\ntyped after", "a switch and back keeps it");
+});
+
+test("text for a chat that is no longer stored waits for the next new chat", async () => {
+  const f = await withOldState(), answered = gate();
+  const page = await panelPage({f, onSend:async () => { await answered.until; return {ok:false, error:"UnknownThread"}; }});
+  await submit(page, "homeless");
+  page.open("Thread 2");
+  await settle();
+  await f.chrome.storage.local.set({architect_panel:{seen:[], threads:oldState().threads.slice(1)}});
+  await answered.open();
+  assert.equal(page.el("text").value, "");
+  assert.equal(page.el("notice").textContent, "Not sent. This chat is no longer stored. The text is kept for your next new chat.");
+  page.el("new-thread").on.click();
+  await settle();
+  assert.equal(page.el("text").value, "homeless");
+});
+
+test("a state in which messages queue says so and the others name the step to take", async () => {
+  const says = {disconnected:/^Open .* and select Connect\.$/, unconfigured:/^Check the Architect panel setup on this machine\.$/, architect_down:/messages queue/, architect_unknown:/messages queue/};
+  for (const [state, detail] of Object.entries(says)) {
+    const page = await panelPage({data:oneThread(), state});
+    assert.match(page.el("status").children[1].textContent, detail, state);
+    // The service answers this for a missing configuration and for unreadable panel state alike.
+    if (state === "unconfigured") assert.doesNotMatch(page.el("status").textContent, /not configured/i);
+    assert.equal(/queue/.test(page.el("status").children[1].textContent), !page.el("send").disabled, state);
+  }
 });

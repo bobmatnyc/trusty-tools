@@ -86,8 +86,10 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// no text that its element, slot or frame skips (content-visibility, a closed details), and
 /// pages.js starts each marker line with a random value that the reply names;
 /// #14899: header_masks.js compares plain characters without a list each, with the same answers;
-/// #14938: console_read.js looks at a reloaded page once more when its first look failed.
-const EMBEDDED_SIGNATURE: &str = "1c25f3927c68d0ce71251f6c869f2d2dbf1dfd8c2a0fcf1eb1bbbb1d031087c9";
+/// #14938: console_read.js looks at a reloaded page once more when its first look failed;
+/// #13300: the Architect panel's page is redesigned: a compact header, a history in place of the thread tabs, and a
+/// lost answer no longer reads as a message that was not sent.
+const EMBEDDED_SIGNATURE: &str = "436bcd085ac772bdfa8b882f3b5d52c9545994683cc0e24b0fc9a6f9b17e88aa";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
