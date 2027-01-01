@@ -1138,6 +1138,23 @@ async fn widen_after_a_timeout_or_an_error_is_refused() {
     );
     assert_eq!(enforce.audit.take().pop().expect("audited").verdict, "deny");
 
+    // #14954: an older recall still in flight when a newer one times out. Its
+    // miss lands after the timeout and must not reopen the widen.
+    let (older_tx, older_rx) = tokio::sync::oneshot::channel::<Value>();
+    let mut older = Box::pin(sequenced(&sequence, "sess-a", true, async move {
+        older_rx.await.map_err(anyhow::Error::from)
+    }));
+    assert!(futures::poll!(&mut older).is_pending(), "the older recall started");
+    let hung = sequenced(&sequence, "sess-a", true, std::future::pending());
+    let timed_out = tokio::time::timeout(Duration::from_millis(20), hung).await;
+    assert!(timed_out.is_err(), "the newer recall timed out");
+    older_tx.send(json!({ "results": [] })).expect("the older recall waits");
+    assert_eq!(older.await.expect("the older recall")["results"], json!([]));
+    assert!(
+        !sequence.may_widen("sess-a"),
+        "a miss older than the timed-out recall is not a miss"
+    );
+
     // The same miss, finished, opens the widen: the refusal above was the
     // failure's doing.
     let missed = sequenced(&sequence, "sess-a", true, async {
@@ -1146,6 +1163,92 @@ async fn widen_after_a_timeout_or_an_error_is_refused() {
     .await;
     assert!(missed.is_ok());
     assert!(sequence.may_widen("sess-a"));
+}
+
+/// A recall that resolves only when `rx` is sent: the test decides when it
+/// completes, so the order of starts and completions is fixed, not timed.
+fn held_recall(
+    sequence: &RecallSequence,
+    rx: tokio::sync::oneshot::Receiver<Value>,
+) -> impl std::future::Future<Output = anyhow::Result<Value>> + '_ {
+    sequenced(sequence, "s", true, async move {
+        rx.await.map_err(anyhow::Error::from)
+    })
+}
+
+/// Why (#14954): a slow recall that started before a newer one and finishes
+/// after the newer one's hit must not open the widen.
+/// Catches: `RecallSequence` keeping the last COMPLETED outcome, so a late
+/// miss overwrites the newer hit.
+/// Test: itself.
+#[tokio::test]
+async fn a_late_miss_after_a_newer_hit_does_not_open_the_widen() {
+    let sequence = RecallSequence::default();
+    let (slow_tx, slow_rx) = tokio::sync::oneshot::channel();
+    let mut slow = Box::pin(held_recall(&sequence, slow_rx));
+    assert!(futures::poll!(&mut slow).is_pending(), "the slow recall started");
+    let newer = sequenced(&sequence, "s", true, async {
+        Ok::<_, anyhow::Error>(json!({ "results": [{ "drawer_id": "d" }] }))
+    })
+    .await;
+    assert!(newer.is_ok());
+    assert!(!sequence.may_widen("s"), "the newer recall hit");
+    slow_tx.send(json!({ "results": [] })).expect("the slow recall waits");
+    assert_eq!(slow.await.expect("the slow recall")["results"], json!([]));
+    assert!(!sequence.may_widen("s"), "a late miss opened the widen");
+}
+
+/// Why (#14954): a recall whose caller is gone never opens the widen. The
+/// caller's newest recall was abandoned (its future dropped), so an older
+/// recall's miss that completes afterwards must not count either.
+/// Catches: an older completion overwriting the newest-started recall's state.
+/// Test: itself.
+#[tokio::test]
+async fn an_abandoned_recall_does_not_let_an_older_miss_open_the_widen() {
+    let sequence = RecallSequence::default();
+    // No newer call: the caller abandons its only recall.
+    let (_gone_tx, gone_rx) = tokio::sync::oneshot::channel();
+    let mut gone = Box::pin(held_recall(&sequence, gone_rx));
+    assert!(futures::poll!(&mut gone).is_pending(), "the recall started");
+    drop(gone);
+    assert!(!sequence.may_widen("s"), "an abandoned recall is not a miss");
+
+    // An older recall still runs when the newest is abandoned.
+    let (older_tx, older_rx) = tokio::sync::oneshot::channel();
+    let mut older = Box::pin(held_recall(&sequence, older_rx));
+    assert!(futures::poll!(&mut older).is_pending(), "the older recall started");
+    let (_newest_tx, newest_rx) = tokio::sync::oneshot::channel();
+    let mut newest = Box::pin(held_recall(&sequence, newest_rx));
+    assert!(futures::poll!(&mut newest).is_pending(), "the newest recall started");
+    drop(newest);
+    older_tx.send(json!({ "results": [] })).expect("the older recall waits");
+    assert!(older.await.is_ok());
+    assert!(
+        !sequence.may_widen("s"),
+        "a miss older than the abandoned recall opened the widen"
+    );
+}
+
+/// Why (#14954): the control. A genuine miss by the caller's newest recall
+/// still opens the widen, even when an older recall hits after it started.
+/// Catches: a fix that refuses every widen once recalls overlap.
+/// Test: itself.
+#[tokio::test]
+async fn a_miss_by_the_newest_recall_opens_the_widen() {
+    let sequence = RecallSequence::default();
+    let (older_tx, older_rx) = tokio::sync::oneshot::channel();
+    let mut older = Box::pin(held_recall(&sequence, older_rx));
+    assert!(futures::poll!(&mut older).is_pending(), "the older recall started");
+    let (newest_tx, newest_rx) = tokio::sync::oneshot::channel();
+    let mut newest = Box::pin(held_recall(&sequence, newest_rx));
+    assert!(futures::poll!(&mut newest).is_pending(), "the newest recall started");
+    older_tx
+        .send(json!({ "results": [{ "drawer_id": "d" }] }))
+        .expect("the older recall waits");
+    assert!(older.await.is_ok());
+    newest_tx.send(json!({ "results": [] })).expect("the newest recall waits");
+    assert!(newest.await.is_ok());
+    assert!(sequence.may_widen("s"), "the newest recall missed");
 }
 
 /// Why: only a real, completed search with every lane up is a miss.
