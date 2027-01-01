@@ -390,7 +390,17 @@ pub struct ResumeBreakerStore {
     opened_at: std::time::Instant,
     /// #14317: why the last read of the file failed; `None` after a good read.
     unreadable: Option<String>,
+    /// #14317: a test parks the next write here, after its reload.
+    #[cfg(test)]
+    pub(crate) pause_before_persist: Option<PersistPause>,
 }
+
+/// A test's pause before a write: signal the first, then wait for the second.
+#[cfg(test)]
+pub(crate) type PersistPause = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
 
 impl ResumeBreakerStore {
     /// File name of the sidecar inside the session-manager data directory.
@@ -412,6 +422,8 @@ impl ResumeBreakerStore {
             states: HashMap::new(),
             opened_at: std::time::Instant::now(),
             unreadable: None,
+            #[cfg(test)]
+            pause_before_persist: None,
         };
         store.reload().await;
         store
@@ -659,7 +671,12 @@ impl ResumeBreakerStore {
     /// re-reads unconditionally. A failure is `Err(<operator alert>)`.
     /// Test: `a_corrupt_counter_file_refuses_auto_resume`,
     /// `store_survives_a_corrupt_file`.
-    async fn persist(&self) -> Result<(), String> {
+    async fn persist(&mut self) -> Result<(), String> {
+        #[cfg(test)]
+        if let Some((reached, go)) = self.pause_before_persist.take() {
+            let _ = reached.send(());
+            let _ = go.await;
+        }
         if let Some(alert) = self.unreadable_alert() {
             return Err(alert);
         }

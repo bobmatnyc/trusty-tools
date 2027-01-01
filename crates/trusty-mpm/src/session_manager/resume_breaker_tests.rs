@@ -1215,3 +1215,60 @@ async fn a_finished_run_resets_the_total() {
         "a finished run must clear the session's counter"
     );
 }
+
+/// #14317: the run-finished writer must not erase the daemon's counted resume.
+///
+/// Why: `tm __run-finished` and the daemon are two processes that both
+/// reload, change and rewrite `resume-breaker.json`. A writer that rewrites a
+/// map it read before the other's write erases that write, and a lost counted
+/// resume lets a sixth automatic resume run inside 24 hours.
+/// What: writer A (the run-finished reset, `note_operator_resume`) reloads and
+/// then pauses before its write. Writer B (the daemon, `note_auto_resume`)
+/// runs a whole counted resume of another session. Then A writes. A writer
+/// that reports success must find its change on disk. With the counter lock,
+/// A holds the lock through its pause, so B cannot take it and refuses.
+/// Test: this is the test. RED without the lock: B reports success and A's
+/// write erases B's counted resume.
+#[tokio::test]
+async fn two_counter_writers_do_not_lose_a_counted_resume_14317() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let (finished, resumed) = (ManagedSessionId::new(), ManagedSessionId::new());
+    let now = Utc::now();
+    let mut seed = ResumeBreakerStore::load(tmp.path()).await;
+    seed.note_auto_resume(&finished, now)
+        .await
+        .expect("seed row");
+
+    let mut run_finished = ResumeBreakerStore::load(tmp.path()).await;
+    let mut daemon = ResumeBreakerStore::load(tmp.path()).await;
+    let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
+    let (go_tx, go_rx) = tokio::sync::oneshot::channel();
+    run_finished.pause_before_persist = Some((reached_tx, go_rx));
+    let writer_a = tokio::spawn(async move {
+        run_finished.note_operator_resume(&finished).await;
+    });
+    reached_rx.await.expect("writer A reached its write");
+
+    // Writer A has reloaded and not yet written.
+    let b = daemon.note_auto_resume(&resumed, now).await;
+    go_tx.send(()).expect("writer A still waits");
+    writer_a.await.expect("writer A finished");
+
+    let mut disk = ResumeBreakerStore::load(tmp.path()).await;
+    assert_eq!(
+        disk.state_of(&finished).await,
+        FlapState::default(),
+        "writer A's reset must be on disk"
+    );
+    match b {
+        Ok(()) => assert_eq!(
+            counted_resumes(&disk.state_of(&resumed).await, now),
+            1,
+            "writer B reported its counted resume written, and writer A's older map erased it"
+        ),
+        Err(alert) => assert!(
+            alert.contains("lock"),
+            "writer B may only refuse because writer A held the lock: {alert}"
+        ),
+    }
+}
