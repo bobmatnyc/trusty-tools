@@ -714,3 +714,31 @@ async fn an_incremental_reindex_with_a_locked_symlinked_include_path_is_refused(
     let (include, locked) = (index.root.join("pkg"), index.root.join("vendor"));
     assert_locked_include_refused(id, &index, &include, &locked).await;
 }
+
+/// Why: a locked folder with nothing in the index lost nothing, so neither
+/// run said it existed, and its files stayed out of the index unreported.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_reindex_reports_a_locked_folder_with_no_stored_files() {
+    if is_root() {
+        return;
+    }
+    let index = Index::seeded("ts-13873-unstored").await;
+    let nested = index.root.join("nested");
+    write(&index.root, "nested/unseen.rs", "unseengamma");
+    mode(&nested, 0o000);
+    let mut runs = Vec::new();
+    for force in [false, true] {
+        let status = index.reindex(force).await;
+        runs.push((force, status, report(&index).await));
+    }
+    mode(&nested, 0o755);
+    for (force, status, reason) in runs {
+        assert_eq!(status, ReindexStatus::Complete, "force={force}: {reason}");
+        let named = reason.contains(&nested.display().to_string());
+        assert!(named, "#13873: force={force} did not report it: {reason}");
+    }
+    assert_eq!(files(&index).await, vec!["alphazero.rs", "betazulu.rs"]);
+}
