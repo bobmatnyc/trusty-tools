@@ -113,7 +113,9 @@ impl VectorStore for UsearchStore {
             // with max(expansion_search, count)); hits are truncated below.
             let live = index.size();
             let count = super::hnsw_tuning::search_count(top_k, live);
-            let matches = if super::exact_search::is_exact(live) {
+            let matches = if super::exact_search::is_exact(live)
+                && tombstoned <= super::exact_search::EXACT_SEARCH_MAX_TOMBSTONES
+            {
                 // #14345: a small index is scanned, so a node the graph no
                 // longer reaches is still found.
                 super::exact_search::exact_matches(&index, query, top_k, tombstoned)?

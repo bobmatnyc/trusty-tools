@@ -34,6 +34,11 @@ use super::types::VectorHit;
 /// Test: `super::exact_small_14345_tests::exact_search_stops_above_the_limit`.
 pub(super) const EXACT_SEARCH_MAX_KEYS: usize = super::hnsw_tuning::LARGE_INDEX_KEYS;
 
+/// #14345 critic round: the most tombstones the unfiltered exact scan gives
+/// spare slots to; its sorted result buffer costs more per slot. One tenth of
+/// the limit, the compaction threshold there. Above it the graph path serves.
+pub(super) const EXACT_SEARCH_MAX_TOMBSTONES: usize = EXACT_SEARCH_MAX_KEYS / 10;
+
 /// True when an index of `live_keys` keys is searched by exact comparison.
 /// Test: `super::exact_small_14345_tests::exact_search_stops_above_the_limit`.
 pub(super) fn is_exact(live_keys: usize) -> bool {

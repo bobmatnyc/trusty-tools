@@ -6,9 +6,9 @@
 //! `UsearchStore` and ask both vector searches for it. The graph is the #9450
 //! churn model (`damaged_index`): a seeded single-threaded build, then removals
 //! and replacements, which strand nodes deterministically. The stranded key is
-//! found with the exact graph call the pre-fix `search` makes (`top_k` 10, the
-//! library beam, no floor below 50K keys), so on the pre-fix code both searches
-//! fail by assertion. The parity tests pin the score scale.
+//! found with the exact graph calls the pre-fix searches make: `search` at
+//! `top_k` 10 (library beam, no floor below 50K keys) and a `filtered_search`
+//! admitting that key alone, so on the pre-fix code both tests fail by assertion. The parity tests pin the score scale.
 //! Test: this module. Run with `cargo test -p trusty-search --lib exact_small_14345`.
 
 use std::sync::atomic::Ordering;
@@ -47,10 +47,16 @@ async fn stranded_store() -> (UsearchStore, Vec<Vec<f32>>, u64) {
         .iter()
         .copied()
         .find(|&key| {
-            let hits = index.search(&vectors[key as usize], 10).expect("search");
-            !hits.keys.contains(&key)
+            let v = &vectors[key as usize];
+            let hits = index.search(v, 10).expect("search");
+            // #14345 critic round: no graph walk reaches it, so the filtered
+            // walk that admits it alone (the pre-fix `search_filtered`) misses it too.
+            let alone = index
+                .filtered_search(v, 10, |k: u64| k == key)
+                .expect("filtered search");
+            !hits.keys.contains(&key) && !alone.keys.contains(&key)
         })
-        .expect("precondition: the churn strands a key its own vector cannot reach");
+        .expect("precondition: the churn strands a key no graph walk can reach");
     let store = UsearchStore::new(BLOBS.dim).expect("store init");
     {
         let mut id_to_key = store.id_to_key.write().await;
