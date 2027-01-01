@@ -11,7 +11,7 @@
 //! hook text: the wake-failure line, every unreplied MCP message first, then
 //! PM messages up to 10 lines in all (`+N more` counts the PM lines left
 //! out), the PUSH DUE line, and the replies owed to Codex threads (#14516,
-//! `mcp::owed`) and the missed scheduled runs (`mcp::missed`), which show with nothing unread too. [`DbCommandSync`] is the script's
+//! `mcp::owed`), the replies the hook of Codex refused (`mcp::refused`) and the missed scheduled runs (`mcp::missed`), which show with nothing unread too. [`DbCommandSync`] is the script's
 //! `_dashboard_sync` over a dashboard-db command line.
 //! Test: `inbox_cursor_matches_python_goldens` (the `escalate-*` and
 //! `inject-*` cases), `summary_doc_matches_python_goldens`,
@@ -21,6 +21,7 @@ use super::cursor::{Inbox, Message, line, load_dict, save};
 use crate::classify::alerts::iso;
 use crate::mcp::missed::missed_lines;
 use crate::mcp::owed::owed_lines;
+use crate::mcp::refused::refused_lines;
 use crate::poller::wake_render::render_session;
 use crate::profiles::odict::{dict, get, pairs, text};
 use crate::profiles::{RunReply, Runner};
@@ -207,7 +208,7 @@ impl EscalationState {
 
 /// Why: `inject_block()`; the prompt hook shows unread wake messages on every call (no dedupe).
 /// What: as the module doc says; `None` when no wake message is unread, no
-/// reply is owed and no missed run is open.
+/// reply is owed or refused and no missed run is open.
 /// Test: the `inject-*` golden cases, `an_outcome_is_owed_until_a_later_reply_also_after_the_ack`.
 ///
 /// # Errors
@@ -239,6 +240,8 @@ pub fn inject_block_at(
     let esc = escalate(&wake, now, sync, state)?;
     let mut lines = unread_lines(inbox, &wake, &esc);
     lines.extend(owed);
+    // #14516: a reply refused at the delivery is a request without an answer.
+    lines.extend(refused_lines(inbox, now));
     lines.extend(missed_lines(inbox));
     Ok((!lines.is_empty()).then(|| lines.join("\n")))
 }

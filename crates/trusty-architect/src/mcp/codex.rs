@@ -10,20 +10,25 @@
 //! is one line on the server's stderr, and for a thread also in the answer to
 //! the send. [`append_row`] gives each row a line of its own.
 //! [`record_event_ack`] appends `{id, event}` there for a thread that already
-//! has the text; that call has nothing else to deliver, so it does fail.
+//! has the text, once per event; that call has nothing else to deliver, so it does fail.
 //! Test: `mcp/codex_tests.rs`.
 
 use std::fs::File;
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::time::Duration;
 
-use crate::inbox::cursor::Inbox;
+use crate::inbox::cursor::{Inbox, text_lines};
 use crate::inbox::receipt::{append_read_back, py_os_error};
-use crate::profiles::odict::{dict, text};
-use crate::pyjson_load::{PyInt, PyValue};
+use crate::ledger::store::lock;
+use crate::profiles::odict::{as_str, dict, text};
+use crate::pyjson_load::{PyInt, PyValue, loads};
 use crate::pystr::strip;
 use crate::pyval::{dumps, get, truthy};
+
+/// How long an ack waits for another ack of the same record.
+const ACK_WAIT: Duration = Duration::from_secs(5);
 
 /// Replies a get-reply call returned, to be recorded once the client has them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,11 +144,29 @@ pub fn record_ack(inbox: &Inbox, ack: &Ack, err: &mut dyn Write) {
     }
 }
 
-/// Why: a thread that got a reply in full can confirm it without fetching it again.
-/// What: appends `{id, event}` to `codex-acks.jsonl`; `Err` is the `OSError` text.
+/// Why: a thread that got a reply in full can confirm it without fetching it
+/// again, and one event has one ack, however often a client retries (#14516).
+/// What: under an exclusive `flock` on `codex-acks.jsonl`, appends `{id, event}`
+/// unless a row of `id` and `event` is there already. `Ok(true)` when it wrote
+/// the row, `Ok(false)` when the event was acknowledged before; `Err` is the
+/// `OSError` text, or a lock not taken in time.
 /// Test: `an_ack_is_recorded_and_answered_without_the_body`,
-/// `an_ack_that_cannot_be_written_is_reported`.
-pub fn record_event_ack(inbox: &Inbox, id: &str, event: &str) -> Result<(), String> {
+/// `an_ack_that_cannot_be_written_is_reported`,
+/// `a_second_ack_of_one_event_writes_nothing`.
+pub fn record_event_ack(inbox: &Inbox, id: &str, event: &str) -> Result<bool, String> {
+    let path = inbox.path("codex-acks.jsonl");
+    // #14516: the record, not the client, keeps one ack per event.
+    let _held = lock(&path, Some(ACK_WAIT)).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(&path).map_err(|e| py_os_error(&e, Some(&path)))?;
+    let seen = text_lines(&bytes)
+        .iter()
+        .filter_map(|l| loads(l).ok())
+        .any(|row| {
+            as_str(get(&row, "id")) == Some(id) && as_str(get(&row, "event")) == Some(event)
+        });
+    if seen {
+        return Ok(false);
+    }
     let row = dict(vec![("id", text(id)), ("event", text(event))]);
-    append_row(&inbox.path("codex-acks.jsonl"), &row)
+    append_row(&path, &row).map(|()| true)
 }
