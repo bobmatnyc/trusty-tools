@@ -1194,8 +1194,9 @@ async fn reply_feedback_is_scoped_and_separate_from_the_question() {
 
 // ─── #14811: spoken turns ────────────────────────────────────────────────────
 
-/// #14811: `spoken: true` goes to the daemon as `"spoken": true` at protocol
-/// 9, the highest floor of the ask, with files too.
+/// #14811: `spoken: true` goes to the daemon as `"spoken": true` and
+/// `"input": "spoken"` at protocol 9, the highest floor of the ask, with
+/// files too.
 #[tokio::test]
 async fn ask_forwards_spoken_at_protocol_9() {
     let fx = Fixture::new(&["izzie"]);
@@ -1209,7 +1210,8 @@ async fn ask_forwards_spoken_at_protocol_9() {
     assert_eq!(got["answer"], "heard", "{got}");
     assert_eq!(
         daemon.await.expect("daemon task").request,
-        json!({ "protocol": 9, "question": "yes", "origin": "chat", "spoken": true })
+        json!({ "protocol": 9, "question": "yes", "origin": "chat", "spoken": true,
+                "input": "spoken" })
     );
 
     let fx = Fixture::new(&["izzie"]);
@@ -1227,8 +1229,12 @@ async fn ask_forwards_spoken_at_protocol_9() {
     assert_eq!(status, StatusCode::OK, "{got}");
     let seen = daemon.await.expect("daemon task").request;
     assert_eq!(
-        (seen["protocol"].clone(), seen["spoken"].clone()),
-        (json!(9), json!(true))
+        (
+            seen["protocol"].clone(),
+            seen["spoken"].clone(),
+            seen["input"].clone()
+        ),
+        (json!(9), json!(true), json!("spoken"))
     );
 }
 
