@@ -74,7 +74,15 @@ The state directory is always `~/.local/state/ta-mac-autobuild`, where the app r
 Render the template once: replace each `__NAME__` placeholder named in its
 header comment, save it as
 `~/Library/LaunchAgents/com.trusty.ta-mac-autobuild.plist`, and make the state
-directory. Then:
+directory. The build worktree is clean, so it has no `Config/Local.xcconfig`
+and builds the neutral `io.trusty.assistants` bundle id; the installer then
+refuses it on a Mac whose app was built with local prefixes. When yours was,
+set `__LOCAL_XCCONFIG__` (key `TA_AUTOBUILD_LOCAL_XCCONFIG`) to the absolute
+path of the `Config/Local.xcconfig` your manual build uses. When that file sets
+`TA_PASSKEY_DOMAIN`, also set `__PROVISIONING_PROFILE__` (key
+`TRUSTY_MAC_PROVISIONING_PROFILE`) to the app's `.provisionprofile`, as for
+`build-app.sh`. Replace either placeholder with an empty string when unused.
+Then:
 
 ```bash
 launchctl bootout gui/$(id -u)/com.trusty.ta-mac-autobuild                                     # off

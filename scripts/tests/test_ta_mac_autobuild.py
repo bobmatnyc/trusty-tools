@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import fcntl
 import os
+import plistlib
+import re
 import shutil
 import signal
 import subprocess
@@ -404,6 +406,31 @@ class AutobuildTest(unittest.TestCase):
             result = self.run_script()
         self.assertEqual((result.returncode, result.stdout), (0, ""))
         self.assertEqual(self.lines("builds"), [])
+
+
+class LaunchAgentTemplate(unittest.TestCase):
+    """The LaunchAgent template passes the local signing settings (#14911).
+
+    Why: the build worktree is clean, so without Config/Local.xcconfig it builds
+    the neutral bundle id and the installer refuses it on a Mac with local
+    prefixes.
+    """
+
+    ROOT = SCRIPT.parents[1]
+    PLIST = ROOT / "scripts/launchd/com.trusty.ta-mac-autobuild.plist"
+    README = ROOT / "assistants-app-native/README.md"
+    SIGNING = ("TA_AUTOBUILD_LOCAL_XCCONFIG", "TRUSTY_MAC_PROVISIONING_PROFILE")
+
+    def test_the_template_passes_the_local_signing_settings(self) -> None:
+        text = self.PLIST.read_text()
+        env = plistlib.loads(text.encode())["EnvironmentVariables"]
+        header = text.split("-->", 1)[0]
+        readme = self.README.read_text()
+        for name in self.SIGNING:
+            self.assertIn(name, env, f"the template does not set {name}")
+            self.assertIn(name, readme, f"the README does not name {name}")
+        for placeholder in set(re.findall(r"__[A-Z_]+__", text.split("-->", 1)[1])):
+            self.assertIn(placeholder, header, f"{placeholder} is not explained")
 
 
 if __name__ == "__main__":

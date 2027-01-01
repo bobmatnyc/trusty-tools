@@ -11,6 +11,13 @@
     __INBOX_BIN__      absolute path of trusty-architect-inbox
     __INBOX_DIR__      the Architect inbox directory for failure notices
     __TM_BIN__         absolute path of tm, for the build lease census
+    __LOCAL_XCCONFIG__ absolute path of the Config/Local.xcconfig the manual
+                       build uses (its TA_APP_ID_PREFIX, TA_SERVICE_ID_PREFIX
+                       and TA_PASSKEY_DOMAIN); the script copies it into each
+                       build worktree. Empty when the app uses no local prefixes.
+    __PROVISIONING_PROFILE__  absolute path of the app's .provisionprofile;
+                       needed only when Local.xcconfig sets TA_PASSKEY_DOMAIN,
+                       else empty
   No value here is a secret; the rendered file is machine-local and never
   committed.
 
@@ -59,6 +66,10 @@
 		<string>__INBOX_DIR__</string>
 		<key>TM_BIN</key>
 		<string>__TM_BIN__</string>
+		<key>TA_AUTOBUILD_LOCAL_XCCONFIG</key>
+		<string>__LOCAL_XCCONFIG__</string>
+		<key>TRUSTY_MAC_PROVISIONING_PROFILE</key>
+		<string>__PROVISIONING_PROFILE__</string>
 	</dict>
 	<key>StandardOutPath</key>
 	<string>__HOME__/.local/state/ta-mac-autobuild/autobuild.log</string>
