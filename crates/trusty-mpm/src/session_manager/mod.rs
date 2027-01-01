@@ -78,6 +78,8 @@ pub mod residency_state;
 pub mod restart_ops;
 /// #6568: the auto-resume circuit breaker's policy and its persisted counters.
 pub mod resume_breaker;
+/// #14317: the cross-process lock around every counter-file write.
+pub(crate) mod resume_breaker_lock;
 /// #8233 item 4: the per-session in-flight resume guard.
 pub(crate) mod resume_in_flight;
 pub(crate) mod resume_server;

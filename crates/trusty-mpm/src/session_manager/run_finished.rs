@@ -93,7 +93,8 @@ pub async fn record_run_finished(
     }
     record.stop_cause = Some(cause);
     store.upsert(record).await?;
-    // #14317: a finished run sets the automatic-resume total back.
+    // #14317: a finished run sets the automatic-resume total back, under the
+    // counter lock the daemon also takes.
     super::resume_breaker::ResumeBreakerStore::load(data_dir)
         .await
         .note_operator_resume(&id)

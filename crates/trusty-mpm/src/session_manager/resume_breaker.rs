@@ -58,6 +58,7 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use super::record::ManagedSessionId;
+use super::resume_breaker_lock::CounterLock;
 
 /// Counted automatic resumes one session may get in 24 hours (#14317).
 ///
@@ -366,10 +367,18 @@ pub fn evaluate(
 /// risk. `SessionStore`'s own use of the fingerprint is unaffected — its
 /// records change length on almost every transition.
 ///
-/// Not a lock: two processes read-modify-writing concurrently can still lose an
-/// update. That is tolerable here — since #10356 only the daemon resumes
-/// automatically, and the PARK itself lives on the session record, so no lost
-/// write can un-park anything.
+/// Why the lock (#14317): the file carries the 24-hour total of counted
+/// automatic resumes, and two processes rewrite it — the daemon, and
+/// `tm __run-finished` (`run_finished::record_run_finished`), which clears a
+/// finished session's row. A writer that writes back a map it read before the
+/// other's write erases that write, and a lost counted resume lets a sixth
+/// automatic resume run inside 24 hours. So every reload → change → write
+/// ([`Self::note_auto_resume_with`], [`Self::note_operator_resume`],
+/// [`Self::record_death`]) runs under one exclusive `flock` on the
+/// `resume-breaker.json.lock` sidecar (`resume_breaker_lock::CounterLock`),
+/// whichever process runs it. A lock that cannot be taken is handled as an
+/// unwritable counter: no automatic resume, nothing written.
+/// Test: `two_counter_writers_do_not_lose_a_counted_resume_14317`.
 ///
 /// #14317: the file FAILS CLOSED. A file that is absent is zero history; one
 /// that cannot be read or parsed marks the store unreadable, which refuses
@@ -475,6 +484,24 @@ impl ResumeBreakerStore {
         self.unreadable = failure;
     }
 
+    /// Take the counter lock; a failure is the operator alert (#14317).
+    async fn lock(&self) -> Result<CounterLock, String> {
+        CounterLock::acquire(&self.path).await.map_err(|e| {
+            counter_alert(
+                &self.path,
+                &format!("cannot be written (its lock cannot be taken: {e})"),
+            )
+        })
+    }
+
+    /// Write under `lock`; a lock that was not taken is a failed write.
+    async fn persist_locked(&mut self, lock: &Result<CounterLock, String>) -> Result<(), String> {
+        match lock {
+            Ok(_) => self.persist().await,
+            Err(alert) => Err(alert.clone()),
+        }
+    }
+
     /// The alert for an unreadable counter, or `None` after a good read.
     fn unreadable_alert(&self) -> Option<String> {
         self.unreadable
@@ -530,16 +557,20 @@ impl ResumeBreakerStore {
     /// What: reloads, stamps `last_auto_resume_at = now` (keeping
     /// `consecutive`), drops resumes older than 24 hours, appends `now` to the
     /// total when `counted` (#14317: false inside the boot grace), persists.
-    /// An unreadable file or a failed write is `Err(<operator alert>)`: the
-    /// caller must not launch a resume it could not count.
+    /// An unreadable file, a lock not taken or a failed write is
+    /// `Err(<operator alert>)`: the caller must not launch a resume it could
+    /// not count. Runs under the counter lock (#14317).
     /// Test: `resumes_in_boot_grace_do_not_count`,
-    /// `an_unwritable_counter_file_refuses_auto_resume`.
+    /// `an_unwritable_counter_file_refuses_auto_resume`,
+    /// `two_counter_writers_do_not_lose_a_counted_resume_14317`.
     pub async fn note_auto_resume_with(
         &mut self,
         id: &ManagedSessionId,
         now: DateTime<Utc>,
         counted: bool,
     ) -> Result<(), String> {
+        // #14317: both counter writers reload and write under one lock.
+        let _lock = self.lock().await?;
         self.reload().await;
         if let Some(alert) = self.unreadable_alert() {
             return Err(alert);
@@ -589,19 +620,22 @@ impl ResumeBreakerStore {
     /// (`run_finished::record_run_finished`).
     /// What: reloads, drops the entry — an absent entry IS the zero state, so
     /// this also keeps the sidecar from accumulating rows for healthy sessions —
-    /// and persists. An unreadable file is left as it is (#14317); the resume
-    /// itself still goes ahead.
+    /// and persists, under the counter lock. An unreadable file is left as it
+    /// is, and a lock not taken skips the write with a warning (#14317); the
+    /// resume itself still goes ahead.
     /// Test: `an_operator_resume_forgives_the_streak`,
     /// `an_in_place_reactivate_forgives_the_streak`,
     /// `a_hand_resume_resets_the_total`, `a_finished_run_resets_the_total`,
     /// `a_corrupt_counter_file_refuses_auto_resume`.
     pub async fn note_operator_resume(&mut self, id: &ManagedSessionId) {
+        // #14317: `tm __run-finished` writes here too; same lock as the daemon.
+        let lock = self.lock().await;
         self.reload().await;
         if self.unreadable.is_some() {
             return;
         }
         if self.states.remove(&id.to_string()).is_some()
-            && let Err(alert) = self.persist().await
+            && let Err(alert) = self.persist_locked(&lock).await
         {
             warn!(target: PARK_TARGET, id = %id, "{alert}");
         }
@@ -628,6 +662,8 @@ impl ResumeBreakerStore {
         cfg: &ResumeBreakerConfig,
         now: DateTime<Utc>,
     ) -> BreakerVerdict {
+        // #14317: evaluated even without the lock; only the write is skipped.
+        let lock = self.lock().await;
         let state = self.state_of(id).await;
         if self.unreadable.is_some() {
             return BreakerVerdict::Reset;
@@ -653,7 +689,7 @@ impl ResumeBreakerStore {
         } else {
             self.states.insert(id.to_string(), kept);
         }
-        if let Err(alert) = self.persist().await {
+        if let Err(alert) = self.persist_locked(&lock).await {
             warn!(target: PARK_TARGET, id = %id, "{alert}");
         }
         verdict
