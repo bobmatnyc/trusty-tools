@@ -113,6 +113,34 @@ test("a send carries exactly the page shown, and only its row id is stored on di
   assert.doesNotMatch(JSON.stringify([f.localStore, f.logs]), /SYNTHETIC/);
 });
 
+test("the words shown beside the page go with it, and an older broker still gets the message", async () => {
+  const told = "The words on the screen.", base = thread => ({op:"owner_panel_send", thread, text:"look", page:ALPHA});
+  const go = (f, thread, more = {}) => ask(f, {type:"panel_send", thread, text:"look", page:ALPHA, window:1, told, ...more});
+  {
+    const {f, thread, messages} = await panel(), reply = go(f, thread);
+    const first = await answer(f, "owner_panel_send", {ok:false, error:"InvalidRequest"});
+    assert.deepEqual(first, {id:first.id, ...base(thread), told});
+    const second = await answer(f, "owner_panel_send", {ok:true, task_id:"pn-T01@1", row_id:"row-1"});
+    assert.deepEqual(second, {id:second.id, ...base(thread)}, "the frame an older broker knows");
+    assert.equal((await reply).ok, true);
+    assert.deepEqual([sends(f).length, messages().length, messages()[0].state, messages()[0].page], [2, 1, "sent", "row-1"]);
+  }
+  // Any other failure can come after the message was written, so it is not sent again.
+  for (const error of ["PanelInboxUnavailable", "Timeout"]) {
+    const {f, thread} = await panel(), reply = go(f, thread);
+    await answer(f, "owner_panel_send", {ok:false, error});
+    assert.equal((await reply).error, error);
+    assert.equal(sends(f).length, 1, error);
+  }
+  // Without a page, or from a panel that gives no words, the frame has no such field.
+  for (const more of [{page:undefined}, {told:undefined}, {told:""}, {told:7}]) {
+    const {f, thread} = await panel(), reply = go(f, thread, more);
+    const frame = await answer(f, "owner_panel_send", {ok:true, task_id:"pn-T01@1", row_id:"row-1"});
+    assert.equal("told" in frame, false, JSON.stringify(more));
+    await reply;
+  }
+});
+
 test("a message without a page has the frame of an older extension", async () => {
   const {f, thread, messages} = await panel();
   const reply = ask(f, {type:"panel_send", thread, text:"plain"});
@@ -246,6 +274,20 @@ test("the panel hears what became of each page", async () => {
   assert.equal((await row(listed({row_id:"row-1", state:"ended", error:"UserCancelled"}))).error, "UserCancelled");
   assert.deepEqual(await row(listed()), {state:"ended", error:"UserCancelled", now:null, title:"Alpha", origin:"https://a.test"});
   assert.equal("url" in f.sessionStore.architect_pages["row-1"], false, "an ended link keeps no address");
+});
+
+// #14815
+test("the panel hears which session a page was handed to", async () => {
+  const {f, thread} = await panel();
+  await send(f, thread, ALPHA);
+  const row = async fields => (await states(f, fields)).states["row-1"];
+  const handed = {row_id:"row-1", state:"handed", error:null, session:"helper-1"};
+  assert.deepEqual(await row(listed(handed)),
+    {state:"handed", error:null, now:null, title:"Alpha", origin:"https://a.test", session:"helper-1"});
+  const over = {state:"ended", error:"HandoffEnded", now:null, title:"Alpha", origin:"https://a.test", session:"helper-1"};
+  assert.deepEqual(await row(listed({...handed, state:"ended", error:"HandoffEnded"})), over);
+  // The name stays with the reason when the broker forgets the row.
+  assert.deepEqual(await row(listed()), over);
 });
 
 test("a page the broker does not know has lost its link, and a page sent meanwhile has not", async () => {

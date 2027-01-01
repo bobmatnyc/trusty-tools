@@ -84,6 +84,19 @@ pub const CONNECT: &[Tool] = &[
         crate::panel_open::OP,
         &["row_id"],
     ),
+    // #14815: that lease, once, to one named session.
+    tool(
+        "browser_handoff",
+        &[LEASE, field("to", K::Str, D::Required)],
+        crate::handoffs::OFFER,
+        &["lease", "to"],
+    ),
+    tool(
+        "browser_accept_handoff",
+        &[field("code", K::Str, D::Required)],
+        crate::handoffs::ACCEPT,
+        &["code"],
+    ),
     tool("browser_switch", &[LEASE], "switch", &["lease"]),
     tool(
         "page_read",

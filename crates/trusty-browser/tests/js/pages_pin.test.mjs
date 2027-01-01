@@ -63,7 +63,8 @@ test("every op without a pin rule refuses a pin", async () => {
   const {f, plain} = await pinned();
   const cases = {page_navigate:{url:"https://a.test/x"}, page_back:{}, page_forward:{}, page_reload:{}, page_switch:{},
     page_downloads:{}, page_close_tab:{}, page_emulate:{javascript:true, color_scheme:null, width:0, height:0},
-    page_headers:{origin:null, headers:[], ttl_s:60}, tab_mark:{client:null, project:null, on:true}, page_console_stop:{}};
+    page_headers:{origin:null, headers:[], ttl_s:60}, tab_mark:{client:null, project:null, on:true}, page_console_stop:{},
+    page_dom_stop:{}};
   for (const [op, fields] of Object.entries(cases)) {
     const got = await plain(op, {...fields, pin:PIN});
     assert.equal(got.ok, false, op);

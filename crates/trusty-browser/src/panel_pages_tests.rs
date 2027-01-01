@@ -20,8 +20,11 @@ fn entry(row_id: &str, sent: f64) -> Entry {
         incarnation: "i1".into(),
         owner: true,
         sent,
+        told: true,
         page: Page::parse(&page_json()).ok(),
         opened_by: None,
+        handed: None,
+        used: sent,
         ended: None,
         refused: None,
     }
@@ -35,6 +38,7 @@ fn fixed() -> Pages {
         row_id: "r1".into(),
         document: "D1".into(),
         url: "https://a.example.test/p?q=1#/route".into(),
+        handed: false,
     };
     pages.fix("page.x", pin, &[]);
     pages
@@ -97,6 +101,7 @@ fn every_op_is_classified_for_an_attached_page() {
         "tabs",
         "select",
         "panel_page",
+        "accept_handoff",
         "open_tab",
         "close_tab",
         "close_orphans",

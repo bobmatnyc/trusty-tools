@@ -9,7 +9,7 @@
 // Test: tests/extension/test_panel_page.mjs.
 const AttachedPage = (() => {
   const el = id => document.getElementById(id);
-  const RULE = "This gives the Architect access to this page only, hidden content, field values such as passwords and the frames Trusty Browser can read included, for 30 minutes at most and not after it changes. Its other browser access stays as it is.";
+  const RULE = "This gives the Architect, and one session it names, access to this page only, hidden content, field values such as passwords and the frames Trusty Browser can read included, for 30 minutes at most and not after it changes. Their other browser access stays as it is.";
   // `card`: why the page on screen cannot go along; `pages`: why no page can (panel_page.js).
   const BLOCKED = {
     no_tab:"This window shows no tab to attach.",
@@ -35,6 +35,9 @@ const AttachedPage = (() => {
     PageLinkLost:"Trusty Browser restarted, so the Architect cannot open this page any more." + AGAIN,
     BrowserRestarted:"Chrome restarted, so the Architect cannot open this page any more." + AGAIN,
     UserCancelled:"You cancelled the work on this page." + AGAIN,
+    HandoffReleased:"The Architect is done with this page." + AGAIN,
+    HandoffIdle:"The Architect did not use this page for 5 minutes, or the clock of this Mac was changed, so it cannot use it any more." + AGAIN,
+    HandoffEnded:"The Architect no longer has this page." + AGAIN,
   };
   const NOW = {
     DocumentChanged:"The tab shows another page now, so the Architect cannot use this one.",
@@ -110,17 +113,22 @@ const AttachedPage = (() => {
   }
   // Why: a title can read like the panel's own words. What: {title, site, state}: the page's name, its site and what
   //   became of it; `state` alone is the panel's. null for a message without a page, no `title` when the page is not known.
+  //   #14815: once the page was handed over, every state speaks of the session that has it, not of the Architect.
   //   A row that no answer covers yet is null too: only a question asked after the send can find that a link has ended.
   // Test: `the panel says what became of a message's page`, `a title cannot pass for the panel's own words`,
-  //   `a page link is called ended only by an answer to a question asked after the send`.
+  //   `a page link is called ended only by an answer to a question asked after the send`,
+  //   `the panel names the session a page was handed to`.
   function line(message) {
     if (typeof message.page !== "string") return null;
     const row = states[message.page];
     if (!row) return told.has(message.page) ? {state:"The link to the attached page has ended."} : null;
-    const said = state => ({title:words(row.title ?? ""), site:host(row.origin), state});
+    const by = row.session ? "session " + row.session : "";
+    const said = state => ({title:words(row.title ?? ""), site:host(row.origin),
+      state:by ? state.replace(/\b([Tt]he) Architect\b/, (_, the) => the + " " + by) : state});
     if (row.state === "ended") return said(ENDED[row.error] ?? "Its link has ended (" + row.error + ").");
     if (row.now) return said(NOW[row.now]);
     if (row.state === "opened") return said("The Architect opened it.");
+    if (row.state === "handed") return {...said(""), state:"The Architect handed it to the " + by + ", which holds it now."};
     if (row.state === "waiting") return said(WAITING[row.error] ?? "The Architect has not opened it yet.");
     return said("Its state is unknown while the browser is not connected.");
   }
@@ -142,7 +150,9 @@ const AttachedPage = (() => {
     chrome.tabs.onDetached.addListener(rewindowed);
     void refresh();
   });
-  // What goes to the worker beside the page: the panel's window and the number of closed frames on screen.
-  const beside = () => ({window:window_, denied:card?.denied});
+  // What goes to the worker beside the page: the panel's window, the number of closed frames on screen and, as `told`,
+  //   the words the owner sees beside the page now. #14815: read from the screen, never from RULE: the broker lets the
+  //   page go to a second session only when they are the sentence that names one.
+  const beside = () => ({window:window_, denied:card?.denied, told:el("page").hidden ? "" : el("page-note").textContent});
   return {attached, beside, line, poll:polled, show};
 })();

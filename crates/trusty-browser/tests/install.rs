@@ -91,8 +91,10 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// lost answer no longer reads as a message that was not sent;
 /// #14813: pages_pin.js holds the checks of a lease on an attached page, which pages.js wires in;
 /// #14814: pages_dom.js holds page_dom, the full DOM of an attached page in pages, which pages.js wires in and cancel.js
-/// drops.
-const EMBEDDED_SIGNATURE: &str = "44475d6222fc6faf6cfb29e349442759195ae112ea9aeba0a48ce30516b57bbb";
+/// drops;
+/// #14815: the panel names the session a page was handed to and sends the words it shows, and pages.js drops the giver's
+/// held DOM.
+const EMBEDDED_SIGNATURE: &str = "452ca071bb8f10bd80f9cf3f7c5252de48caf7dfbd9ffd1de933518c888f44c4";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

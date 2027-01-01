@@ -65,6 +65,9 @@ impl HostCheck for Open {
     }
 }
 
+/// What the panel shows beside a page (`extension/architect_page.js` `RULE`).
+pub const TOLD: &str = "This gives the Architect, and one session it names, access to this page only, hidden content, field values such as passwords and the frames Trusty Browser can read included, for 30 minutes at most and not after it changes. Their other browser access stays as it is.";
+
 /// A wall clock the test moves.
 #[derive(Clone)]
 struct Wall(Arc<Mutex<f64>>);
@@ -212,11 +215,48 @@ impl Rig {
         got["row_id"].as_str().expect("row_id").to_owned()
     }
 
-    /// The owner sends `text` with the synthetic page; returns the row id.
+    /// The owner sends `text` with the synthetic page and the sentence beside it; returns the row
+    /// id. A broker that refuses the sentence gets the frame without it, as from the extension.
     pub async fn attach_page(&mut self, text: &str) -> String {
-        self.sent(json!({"id": "s1", "op": "owner_panel_send", "thread": "t1",
-                         "text": text, "page": page_frame()}))
-            .await
+        let mut frame = json!({"id": "s1", "op": "owner_panel_send", "thread": "t1",
+                               "text": text, "page": page_frame(), "told": TOLD});
+        let got = call(&mut self.port, &frame).await;
+        if got["error"] == json!("InvalidRequest") {
+            frame.as_object_mut().expect("fields").remove("told");
+            return self.sent(frame).await;
+        }
+        assert_eq!(got["ok"], json!(true), "{got}");
+        got["row_id"].as_str().expect("row_id").to_owned()
+    }
+
+    /// The same from a panel that showed `told`, or from an older one without the field.
+    pub async fn attach_told(&mut self, text: &str, told: Option<&str>) -> String {
+        let mut frame = json!({"id": "s1", "op": "owner_panel_send", "thread": "t1",
+                               "text": text, "page": page_frame()});
+        if let Some(told) = told {
+            frame["told"] = json!(told);
+        }
+        self.sent(frame).await
+    }
+
+    /// The reply `agent` waits for. Answers a `page_dom_stop` that comes before it, and says
+    /// whether one did.
+    pub async fn settled(&mut self, agent: &mut UnixStream) -> (Value, bool) {
+        let mut stopped = false;
+        loop {
+            let head = tokio::select! {
+                head = first(agent) => return (rest(agent, head).await, stopped),
+                head = first(&self.port) => head,
+                () = tokio::time::sleep(WAIT) => panic!("no reply in time"),
+            };
+            let cmd = rest(&mut self.port, head).await;
+            assert_eq!(cmd["op"], json!("page_dom_stop"), "{cmd}");
+            assert_eq!(cmd["tab"], json!(TAB), "{cmd}");
+            let reply = json!({"id": cmd["id"], "ok": true, "email": cmd["email"],
+                               "result": true, "tab": cmd["tab"]});
+            send(&mut self.port, &reply).await;
+            stopped = true;
+        }
     }
 
     pub async fn send_plain(&mut self, text: &str) -> String {
@@ -369,60 +409,113 @@ pub async fn recv(s: &mut UnixStream) -> Value {
     serde_json::from_slice(&reply).expect("json")
 }
 
+/// The first byte of the next frame. Nothing is lost when this is given up before it ends.
+async fn first(s: &UnixStream) -> u8 {
+    let mut head = [0u8; 1];
+    loop {
+        s.readable().await.expect("readable");
+        match s.try_read(&mut head) {
+            Ok(1) => return head[0],
+            Ok(_) => panic!("closed"),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
+/// The frame that starts with the byte `head`.
+async fn rest(s: &mut UnixStream, head: u8) -> Value {
+    let mut size = [head, 0, 0, 0];
+    s.read_exact(&mut size[1..]).await.expect("size");
+    let mut body = vec![0u8; u32::from_ne_bytes(size) as usize];
+    s.read_exact(&mut body).await.expect("body");
+    serde_json::from_slice(&body).expect("json")
+}
+
 pub async fn call(s: &mut UnixStream, body: &Value) -> Value {
     send(s, body).await;
     recv(s).await
 }
 
-/// `browser_panel_page` through the real MCP server, started by a process whose
-/// arguments read `claude ... --name <session>`; the text of the tool's result.
-/// `probe`: the worker is asked for the page, and answers.
-pub async fn mcp_opens(rig: &mut Rig, session: &str, row: &str, probe: bool) -> String {
-    use std::process::Stdio;
-    use tokio::io::{AsyncBufReadExt, BufReader};
-    let script = r#""$SERVER" --state "$STATE"; exit $?"#;
-    let mut command = std::process::Command::new("/bin/bash");
-    std::os::unix::process::CommandExt::arg0(&mut command, "claude");
-    command
-        .args(["-c", script, "--name", session])
-        .env("SERVER", env!("CARGO_BIN_EXE_trusty-browser-mcp"))
-        .env("STATE", rig.state.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped());
-    let mut child = tokio::process::Command::from(command)
-        .kill_on_drop(true)
-        .spawn()
-        .expect("spawn");
-    let mut input = child.stdin.take().expect("stdin");
-    let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
-    let tool = |id: i64, name: &str, args: Value| {
-        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
-               "params": {"name": name, "arguments": args}})
-    };
-    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-        "protocolVersion": "2025-06-18", "capabilities": {},
-        "clientInfo": {"name": "synthetic", "version": "1"}}});
-    let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
-    let connect = tool(2, "browser_connect", json!({}));
-    let open = tool(3, "browser_panel_page", json!({"row_id": row}));
-    let mut last = String::new();
-    for (frame, answered) in [(hello, true), (ready, false), (connect, true), (open, true)] {
-        let line = format!("{frame}\n");
-        input.write_all(line.as_bytes()).await.expect("write");
-        if frame["id"] == json!(3) && probe {
-            loop {
-                let cmd = rig.answer(&probed()).await;
-                if cmd["op"] == json!("page_tab") {
-                    break;
-                }
-            }
-        }
-        if answered {
-            let read = tokio::time::timeout(WAIT, lines.next_line()).await;
-            last = read.expect("in time").expect("read").expect("a line");
-        }
+/// The real MCP server, started by a process whose arguments read
+/// `claude ... --name <session>`, connected to the broker.
+pub struct Mcp {
+    child: tokio::process::Child,
+    input: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+}
+
+impl Mcp {
+    pub async fn start(rig: &mut Rig, session: &str) -> Mcp {
+        use std::process::Stdio;
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let script = r#""$SERVER" --state "$STATE"; exit $?"#;
+        let mut command = std::process::Command::new("/bin/bash");
+        std::os::unix::process::CommandExt::arg0(&mut command, "claude");
+        command
+            .args(["-c", script, "--name", session])
+            .env("SERVER", env!("CARGO_BIN_EXE_trusty-browser-mcp"))
+            .env("STATE", rig.state.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        let mut child = tokio::process::Command::from(command)
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn");
+        let input = child.stdin.take().expect("stdin");
+        let lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
+        let mut mcp = Mcp {
+            child,
+            input,
+            lines,
+        };
+        let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "synthetic", "version": "1"}}});
+        mcp.write(&hello).await;
+        mcp.line().await;
+        mcp.write(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .await;
+        mcp.call(rig, "browser_connect", json!({}), false).await;
+        mcp
     }
-    drop(input);
-    let _ = tokio::time::timeout(WAIT, child.wait()).await;
+
+    async fn write(&mut self, frame: &Value) {
+        let line = format!("{frame}\n");
+        self.input.write_all(line.as_bytes()).await.expect("write");
+    }
+
+    async fn line(&mut self) -> String {
+        let read = tokio::time::timeout(WAIT, self.lines.next_line()).await;
+        read.expect("in time").expect("read").expect("a line")
+    }
+
+    /// One tool call; the line of its result. `probe`: the worker is asked for the page, and answers.
+    pub async fn call(&mut self, rig: &mut Rig, name: &str, args: Value, probe: bool) -> String {
+        let frame = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                           "params": {"name": name, "arguments": args}});
+        self.write(&frame).await;
+        if probe {
+            while rig.answer(&probed()).await["op"] != json!("page_tab") {}
+        }
+        // #14815: an accept also ends the giver's held page_dom read.
+        if name == "browser_accept_handoff" && probe {
+            assert_eq!(rig.answer(&json!(true)).await["op"], json!("page_dom_stop"));
+        }
+        self.line().await
+    }
+
+    pub async fn end(mut self) {
+        drop(self.input);
+        let _ = tokio::time::timeout(WAIT, self.child.wait()).await;
+    }
+}
+
+/// `browser_panel_page` through the [`Mcp`] server of `session`; the text of the tool's result.
+pub async fn mcp_opens(rig: &mut Rig, session: &str, row: &str, probe: bool) -> String {
+    let mut mcp = Mcp::start(rig, session).await;
+    let args = json!({"row_id": row});
+    let last = mcp.call(rig, "browser_panel_page", args, probe).await;
+    mcp.end().await;
     last
 }

@@ -177,6 +177,11 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
             })
             .collect::<Vec<_>>()
     };
+    // #14815: a receiver that left is noted now, not later as idle. Without its browser the reason
+    // is not known yet: the next browser connection tells.
+    if held.iter().any(|(peer, _)| peer.is_some()) {
+        crate::handoffs::settle(&core);
+    }
     let described = core.marks.forget(session.id);
     for (peer, claim) in held {
         clear(&core, peer.as_deref(), &claim).await;

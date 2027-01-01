@@ -242,6 +242,32 @@ test("a Cancel, the end of the grant, a lost link, a closed tab and time each dr
   }
 });
 
+test("a handoff drops the giver's held read, and one that is still being made", async () => {
+  const w = await worker(), stop = () => w.f.command("page_dom_stop", {grant:w.grant, tab:7});
+  const cursor = (await w.ask()).result.next_cursor;
+  // Another document in the tab keeps nothing alive either.
+  w.t.doc = "doc-8";
+  assert.deepEqual(plain(await stop()).result, true);
+  w.t.doc = "doc-7";
+  assert.deepEqual(refusal(await w.ask({cursor})), ENDED);
+  // Under way: the broker gave up on it, and the lease moved.
+  let release;
+  w.t.byFunc.pageDom = () => new Promise(done => { release = () => done(ok("zz-late")); });
+  const inject = w.f.chrome.scripting.executeScript;
+  w.f.chrome.scripting.executeScript = async how => {
+    const hits = await inject(how);
+    return Promise.all(hits.map(async hit => ({...hit, result:await hit.result})));
+  };
+  void w.ask().catch(() => {});
+  await settle();
+  void stop();
+  await settle();
+  release();
+  await settle();
+  assert.equal(JSON.stringify(w.f.sent).includes("zz-late"), false);
+  assert.equal(w.f.sent.at(-1).error, "DomReadEnded");
+});
+
 test("a Cancel while the page is read keeps nothing of it", async () => {
   const w = await worker();
   let release;

@@ -214,6 +214,37 @@ async function panelPage({data, state = "online", clock = {now:0}, f, onSend, on
     texts:() => dom.el("messages").children.map(li => li.children[1].textContent)};
 }
 
+// #14815
+test("the panel names the session a page was handed to", async () => {
+  const states = {}, row = {title:"Alpha", origin:"https://a.test", now:null, error:null};
+  const chrome = {windows:{getCurrent:async () => ({id:1})},
+    runtime:{sendMessage:async msg => msg.type === "panel_pages" ? {ok:true, pages:"ready", states} : null}};
+  const context = vm.createContext({document:fakeDom().document, chrome, URL, resized:fn => fn(), renderMessages() {}, current:() => null, data:{threads:[]}});
+  vm.runInContext(attachedSource, context);
+  const says = async next => {
+    states["row-1"] = {...row, ...next};
+    await vm.runInContext("AttachedPage.poll()", context);
+    return plain(vm.runInContext("AttachedPage.line({page:'row-1'})", context));
+  };
+  assert.equal((await says({state:"opened"})).state, "The Architect opened it.");
+  const session = "helper-1";
+  assert.deepEqual(await says({state:"handed", session}),
+    {title:"Alpha", site:"a.test", state:"The Architect handed it to the session helper-1, which holds it now."});
+  assert.equal((await says({state:"handed", session, now:"DocumentChanged"})).state,
+    "The tab shows another page now, so the session helper-1 cannot use this one.");
+  const again = " To share it again, attach it to a new message.";
+  for (const [error, words] of Object.entries({
+    HandoffReleased:"The session helper-1 is done with this page.",
+    HandoffIdle:"The session helper-1 did not use this page for 5 minutes, or the clock of this Mac was changed, so it cannot use it any more.",
+    HandoffEnded:"The session helper-1 no longer has this page.",
+    BrowserRestarted:"Chrome restarted, so the session helper-1 cannot open this page any more.",
+  })) assert.equal((await says({state:"ended", session, error})).state, words + again, error);
+  assert.match((await says({state:"ended", session, error:"DocumentChanged"})).state, /^The page changed, so the session helper-1 cannot use it/);
+  for (const error of ["TabNotFound", "PageExpired", "PageLinkLost", "BrowserRestarted", "UserCancelled"]) {
+    assert.doesNotMatch((await says({state:"ended", session, error})).state, /Architect/, error);
+  }
+});
+
 test("a reply with markup renders as text and each message shows its state and task id", async () => {
   const payload = "<img src=x onerror=\"globalThis.pwned=1\">";
   const messages = [{key:"m1", role:"owner", text:"a", state:"sending"}, {key:"m2", role:"owner", text:"b", state:"sent", task_id:"pn-T01@1211"},
@@ -419,9 +450,9 @@ async function submit(page, text) {
   await settle();
 }
 
-test("the composer says that hidden content, passwords and readable frames go along, and still says so as the message leaves", async () => {
-  const rule = "This gives the Architect access to this page only, hidden content, field values such as passwords and the frames "
-    + "Trusty Browser can read included, for 30 minutes at most and not after it changes. Its other browser access stays as it is.";
+test("the composer says that hidden content, passwords and readable frames go along, and to whom, and still says so as the message leaves", async () => {
+  const rule = "This gives the Architect, and one session it names, access to this page only, hidden content, field values such as passwords "
+    + "and the frames Trusty Browser can read included, for 30 minutes at most and not after it changes. Their other browser access stays as it is.";
   const card = {page:{tab:7, document:"d", url:"https://a.test/", origin:"https://a.test", title:"Synthetic"}, denied:0};
   const atSend = [];
   const page = await panelPage({data:oneThread(), onPage:() => ({ok:true, card, pages:"ready", states:{}}), onSend:msg => {
@@ -431,6 +462,21 @@ test("the composer says that hidden content, passwords and readable frames go al
   assert.equal(page.el("page-note").textContent, rule);
   await submit(page, "look at this");
   assert.deepEqual(atSend, [[7, false, rule]]);
+});
+
+test("what goes with the page is the text on the screen at the send, not what the panel meant to show", async () => {
+  const card = {page:{tab:7, document:"d", url:"https://a.test/", origin:"https://a.test", title:"Synthetic"}, denied:0};
+  const told = [];
+  const page = await panelPage({data:oneThread(), onPage:() => ({ok:true, card, pages:"ready", states:{}}), onSend:msg => { told.push(msg.told); return {ok:true}; }});
+  const note = page.el("page-note"), shown = note.textContent;
+  await submit(page, "one");
+  note.textContent = "other words";
+  await submit(page, "two");
+  note.textContent = shown;
+  page.el("page").hidden = true;
+  await submit(page, "three");
+  assert.match(shown, /one session it names/);
+  assert.deepEqual(told, [shown, "other words", ""]);
 });
 const DENIES = /not sent|not delivered|did not reach|not reach/i;
 

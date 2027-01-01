@@ -1,8 +1,9 @@
-//! The arguments a page action sends the worker.
+//! The arguments a page op sends the worker, and what the optional ones default to.
 //!
 //! Why: split from `pages_ops.rs` to keep it under the 500-SLOC cap (#14053).
-//! What: [`action`] turns a validated action request into the worker
-//! command's fields after `id`, `op`, `email` and `grant`, in contract order.
+//! What: [`defaults`] names the optional controls of an op, which `pages::controls`
+//! fills and checks (moved here for the same cap, #14815). [`action`] turns a
+//! validated action request into the worker command's fields after `id`, `op`, `email` and `grant`, in contract order.
 //! Test: `page_ops_replay_byte_identically`,
 //! `page_replace_text_relays_its_result_and_its_damage_report` in
 //! `tests/parity_pages.rs`.
@@ -10,6 +11,35 @@
 use crate::pages::{self, HISTORY};
 use crate::pyjson::Json;
 use crate::refusal::Refusal;
+
+/// The optional controls of `op` with their defaults, in contract order.
+pub(crate) fn defaults(op: &str) -> Vec<(&'static str, Json)> {
+    match op {
+        "page_read" => vec![
+            ("scope_ref", Json::Null),
+            ("max_chars", Json::Int(50000)),
+            ("viewport_only", Json::Bool(false)),
+            ("include_text", Json::Bool(false)),
+            ("attributes", Json::Bool(false)),
+        ],
+        "page_find" => vec![
+            ("role", Json::Null),
+            ("name", Json::Null),
+            ("text", Json::Null),
+            ("within_ref", Json::Null),
+            ("limit", Json::Int(10)),
+            ("attributes", Json::Bool(false)), // #12777
+        ],
+        "page_click" => vec![("dialog", Json::from("dismiss"))],
+        "page_replace_text" => vec![("occurrence", Json::Null)], // #14053
+        "close_orphans" => vec![("tabs", Json::Null)],
+        "page_timing" => crate::pages_timing::defaults(), // #13486
+        "page_capture_network" => crate::pages_netcap::defaults(), // #13580
+        crate::pages_console::OP => crate::pages_console::defaults(), // #11213
+        crate::pages_dom::OP => crate::pages_dom::defaults(), // #14814
+        _ => Vec::new(),
+    }
+}
 
 /// The worker fields of action `op` on `tab`, whose lease holds `document`.
 ///

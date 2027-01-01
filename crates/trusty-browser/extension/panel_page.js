@@ -113,10 +113,10 @@ globalThis.TrustyPanelPage = ({request, deniedFrames}) => {
   }
   // Why: the owner must see what happened to a message's page, also when the Architect never opened it.
   // What: {pages: whether a page can go with a message ("ready", "no_session", "old", "unknown"), states: row id ->
-  //   {state, error, now, title, origin}}. `state` and `error` are the broker's; a row it does not know has lost its
-  //   link. `now` says how the tab differs at this moment, for a link that still stands. The address goes once a link
+  //   {state, error, now, title, origin}}. `state` and `error` are the broker's, and so is `session`, the one the page was
+  //   handed to (#14815), which a page keeps once its link has ended. A row the broker does not know has lost its link. `now` says how the tab differs at this moment, for a link that still stands. The address goes once a link
   //   has ended.
-  // Test: `the panel hears what became of each page`.
+  // Test: `the panel hears what became of each page`, `the panel hears which session a page was handed to`.
   async function states() {
     // Read before the broker is asked: a page sent meanwhile is not in its answer and has not lost its link.
     const rows = await kept(() => undefined), out = {}, over = [];
@@ -129,12 +129,13 @@ globalThis.TrustyPanelPage = ({request, deniedFrames}) => {
       let {state = null, error = null} = known ?? {};
       if (page.ended) [state, error] = ["ended", page.ended];
       else if (listed && !known) [state, error] = ["ended", Date.now() - page.at >= LIFE_MS ? "PageExpired" : "PageLinkLost"];
-      if (state === "ended" && !page.ended) over.push([row, error]);
-      out[row] = {state, error, now:state === "ended" ? null : await drift(page), title:page.title, origin:page.origin};
+      const to = known?.session ?? page.session, handed = typeof to === "string" ? {session:to} : {};
+      if (state === "ended" && !page.ended) over.push([row, {ended:error, ...handed}]);
+      out[row] = {state, error, now:state === "ended" ? null : await drift(page), title:page.title, origin:page.origin, ...handed};
     }
     if (over.length) {
       await kept(now => {
-        for (const [row, error] of over) if (now[row]) now[row] = {title:now[row].title, origin:now[row].origin, ended:error};
+        for (const [row, how] of over) if (now[row]) now[row] = {title:now[row].title, origin:now[row].origin, ...how};
         return now;
       });
     }

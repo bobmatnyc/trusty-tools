@@ -45,7 +45,7 @@ const FRONT = "async tab => { await chrome.tabs.update(tab, {active:true}); }";
 const ROUTE = `async ({tab, to}) => { await chrome.scripting.executeScript({target:{tabId:tab}, world:"MAIN", args:[to],
   func:to => { history.pushState({}, "", to); }}); }`;
 const FRAMES = "op => fake.asked.filter(f => f.op === op)";
-const RULE = "This gives the Architect access to this page only, hidden content, field values such as passwords and the frames Trusty Browser can read included, for 30 minutes at most and not after it changes. Its other browser access stays as it is."; // #14814
+const RULE = "This gives the Architect, and one session it names, access to this page only, hidden content, field values such as passwords and the frames Trusty Browser can read included, for 30 minutes at most and not after it changes. Their other browser access stays as it is."; // #14814, #14815
 const VIEW = `() => {
   const $ = id => document.getElementById(id), box = $("page"), button = $("page-toggle");
   return {shown:!box.hidden, title:$("page-title").textContent, site:$("page-site").textContent, note:$("page-note").textContent, frames:$("page-frames")?.textContent,
@@ -102,7 +102,8 @@ chromium("the composer follows the tab in front of its own window, and what it s
   assert.deepEqual([after.named, after.states], [[["Attached page", "Synthetic two", host]], ["The Architect has not opened it yet."]]);
   const [frame] = await frames("owner_panel_send");
   assert.deepEqual([frame.page.tab, frame.page.url, frame.page.title, frame.page.origin], [tabs[1], url + "two", "Synthetic two", new URL(url).origin]);
-  assert.deepEqual(Object.keys(frame).sort(), ["id", "op", "page", "text", "thread"]);
+  assert.deepEqual(Object.keys(frame).sort(), ["id", "op", "page", "text", "thread", "told"]);
+  assert.equal(frame.told, RULE, "the broker hears what was on the screen"); // #14815
 });
 
 chromium("a page that changed before the send sends nothing", async env => {
@@ -179,6 +180,13 @@ chromium("the panel says what became of a message's page", async env => {
   await says("claimed", "Another session is working in this tab");
   await row("opened");
   await says("opened", "The Architect opened it.");
+  // #14815: handed to another session, and its work there over.
+  const handed = (state, error) => run("row => { Object.assign(fake.rows[0], row); }", {state, error, session:"helper-1"});
+  await handed("handed", null);
+  await says("handed over", "The Architect handed it to the session helper-1, which holds it now.");
+  await run("() => { delete fake.rows[0].session; }");
+  await row("opened");
+  await says("opened again", "The Architect opened it.");
   // No poll: the panel hears of the route change itself.
   await run(ROUTE, {tab:tabs[0], to:"/one/route"});
   await until(page, "a route change was not told", v => v.states[0].includes("The tab shows another page now"));
@@ -293,7 +301,7 @@ chromium("a send whose frames line is not true any more is refused with the new 
   await until(page, "the second send did not go", v => v.states.length === 1);
   const [frame] = await frames("owner_panel_send");
   assert.deepEqual([Object.keys(frame).sort(), Object.keys(frame.page).sort()],
-    [["id", "op", "page", "text", "thread"], ["document", "origin", "tab", "title", "url"]]);
+    [["id", "op", "page", "text", "thread", "told"], ["document", "origin", "tab", "title", "url"]]);
 });
 
 chromium("the attached page fits a narrow panel, in words a screen reader gets", async env => {
