@@ -531,6 +531,7 @@ globalThis.TrustyConsoleRead = (() => {
     //   from the reload to the check. Chrome looks at a page only once it is parsed, so the look runs beside the window.
     //   #14938: Chrome can name the document before a look finds it, so a look that failed or found the old one is made
     //   once more after the window; both share START_WAIT, and none goes out after that, a move, a stop or a detach.
+    //   Neither look sees a move that Chrome has not reported yet.
     // Test: tests/js/console_reload.test.mjs.
     async function reloaded() {
       at("reload");
