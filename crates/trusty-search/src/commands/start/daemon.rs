@@ -430,7 +430,9 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
 
     // Persist any memory-limit env vars set in the current shell so that
     // launchd restarts pick them up via `daemon.env`.
-    crate::service::save_daemon_env();
+    // #14541: only the owned keys change, and a failed save refuses the start
+    // instead of running with settings the next restart would not see.
+    crate::service::save_daemon_env().context("could not persist settings to daemon.env")?;
 
     // Source daemon.env into the current environment (env var > file > default).
     crate::service::load_daemon_env();

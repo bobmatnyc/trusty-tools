@@ -13,6 +13,8 @@ pub mod corpus_reopen;
 mod corpus_reopen_tests;
 pub mod daemon;
 pub mod daemon_client;
+// #14541: the start-time `daemon.env` save keeps keys it does not own.
+pub mod daemon_env_save;
 pub(crate) mod data_dir;
 pub mod early_stop;
 pub mod embed_pool;
@@ -151,9 +153,10 @@ pub use config::{load_user_config, LoadedUserConfig, SearchConfigError, UserConf
 pub use daemon::{
     bootstrap_process_env, daemon_env_path, daemon_lock_path, daemon_port_path, is_already_running,
     load_daemon_env, load_daemon_env_early, load_daemon_env_early_for, parse_daemon_env,
-    remove_daemon_files_if_unheld, run_daemon, running_daemon_pid, save_daemon_env, DaemonEnvPair,
-    DaemonEnvReject, DaemonError, StaleLockRemoval, PERSISTED_ENV_VARS,
+    remove_daemon_files_if_unheld, run_daemon, running_daemon_pid, DaemonEnvPair, DaemonEnvReject,
+    DaemonError, StaleLockRemoval, PERSISTED_ENV_VARS,
 };
+pub use daemon_env_save::{save_daemon_env, DaemonEnvSaveError};
 pub use indexed_files::IndexedFiles;
 pub use server::SearchAppState;
 pub use watch_loop::{spawn_watch_loop, WatcherTask};
