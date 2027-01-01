@@ -570,9 +570,10 @@ pub(crate) enum Command {
         /// a skill whose name matches nothing bundled.
         #[arg(long)]
         reconcile_skills: bool,
-        /// Build a missing trusty-browser MCP server with `cargo install`
-        /// (#13504). Without it `tm install` builds nothing and says so; it
-        /// still registers a server binary that is already installed.
+        /// Connect the trusty-browser MCP server: register it, and build it
+        /// with `cargo install` when it is missing (#13504, #14847). Without
+        /// the flag `tm install` does neither and says so. An existing entry
+        /// is never changed.
         #[arg(long)]
         install_mcp_servers: bool,
     },

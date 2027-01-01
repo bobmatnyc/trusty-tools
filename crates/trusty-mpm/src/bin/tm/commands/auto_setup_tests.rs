@@ -19,6 +19,8 @@ fn env_in(tmp: &Path, cargo: Option<PathBuf>) -> Env {
         install_cwd,
         tctl: None,
         cargo_install: CargoInstall::Allowed,
+        // #14847: these tests opt in; the 14847 tests turn it off.
+        register_opt_in: true,
     }
 }
 
@@ -103,13 +105,15 @@ fn fleet_init_runs_cargo_install_only_when_it_launches_13504() {
         "{lines:?}"
     );
 
-    // A launching init: cargo runs and the browser is installed and registered.
+    // A launching init: cargo runs and the browser is installed.
     let tmp = tempfile::tempdir().unwrap();
     let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
     env.cargo_install = CargoInstall::for_fleet_init(true);
+    // #14847: `tm fleet init` has no opt-in, so it never registers the browser.
+    env.register_opt_in = false;
     let out = ensure(&env);
     assert_eq!(out[0].install, Install::Installed);
-    assert_eq!(out[0].register, Register::Added);
+    assert_eq!(out[0].register, Register::NotConnected);
     let log = std::fs::read_to_string(tmp.path().join("cargo.log")).unwrap();
     assert!(log.contains("install trusty-browser --locked"), "{log}");
 }
@@ -233,6 +237,111 @@ fn a_user_edited_entry_is_kept_and_reported() {
     let got = mcp_config::get_server(&env.config_dir, "trusty-browser-mcp").unwrap();
     assert_eq!(got, Some(mine));
     assert!(report_lines(&out)[0].contains("NOT changed"));
+}
+
+/// #14847: a present browser is registered only on the opt-in, and without it
+/// nothing is written; trusty-computer registers either way.
+#[test]
+fn the_browser_is_registered_only_on_opt_in_14847() {
+    for opt_in in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = env_in(tmp.path(), None);
+        env.register_opt_in = opt_in;
+        place_bins(&env);
+        let out = ensure(&env);
+        let want = if opt_in {
+            Register::Added
+        } else {
+            Register::NotConnected
+        };
+        assert_eq!(out[0].register, want);
+        assert_eq!(out[1].register, Register::Added);
+        let got = mcp_config::get_server(&env.config_dir, "trusty-browser-mcp").unwrap();
+        assert_eq!(got.is_some(), opt_in);
+        // A later run without the opt-in keeps what is there.
+        env.register_opt_in = false;
+        let again = ensure(&env);
+        let kept = if opt_in {
+            Register::Unchanged
+        } else {
+            Register::NotConnected
+        };
+        assert_eq!(again[0].register, kept);
+    }
+}
+
+/// #14847 Fail-Open Check: a config that cannot be read or parsed is `Failed`,
+/// with or without the opt-in, and is not moved or rewritten.
+#[test]
+fn an_unreadable_config_is_failed_never_not_connected_14847() {
+    for (text, mode) in [("{ not json", 0o644), ("[]", 0o644), ("{}", 0o000)] {
+        for opt_in in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut env = env_in(tmp.path(), None);
+            env.register_opt_in = opt_in;
+            std::fs::create_dir_all(&env.config_dir).unwrap();
+            let file = env.config_dir.join(".claude.json");
+            std::fs::write(&file, text).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            let got = register(&env, &SERVERS[0]);
+            assert!(
+                matches!(got, Register::Failed(_)),
+                "{text} {mode:o}: {got:?}"
+            );
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+    }
+}
+
+/// #14847 Fail-Open Check: a malformed config is `Failed` with the browser
+/// binary present or absent, with or without the opt-in, and stays
+/// byte-identical. Valid configs with no binary stay `Skipped`.
+#[test]
+fn a_malformed_config_is_failed_with_or_without_the_binary_14847() {
+    let run = |text: &str, present: bool, opt_in: bool| {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = env_in(tmp.path(), None);
+        env.register_opt_in = opt_in;
+        env.cargo_install = CargoInstall::for_install(opt_in);
+        if present {
+            std::fs::write(env.cargo_bin.join("trusty-browser-mcp"), "#!/bin/sh\n").unwrap();
+        }
+        std::fs::create_dir_all(&env.config_dir).unwrap();
+        let file = env.config_dir.join(".claude.json");
+        std::fs::write(&file, text).unwrap();
+        let out = ensure(&env);
+        assert_eq!(std::fs::read(&file).unwrap(), text.as_bytes(), "{text}");
+        let line = report_lines(&out)[0].clone();
+        (out[0].register.clone(), line)
+    };
+    let bad = [
+        "{ not json",
+        r#"{"mcpServers":"x"}"#,
+        r#"{"mcpServers":[]}"#,
+        r#"{"mcpServers":1}"#,
+        r#"{"mcpServers":null}"#,
+    ];
+    let mut wrong = Vec::new();
+    for text in bad {
+        for (present, opt_in) in [(false, false), (false, true), (true, false), (true, true)] {
+            // `catch_unwind`: list every wrong case, a changed file included.
+            let got = std::panic::catch_unwind(|| run(text, present, opt_in));
+            let ok =
+                matches!(&got, Ok((Register::Failed(_), l)) if l.contains("registration FAILED"));
+            if !ok {
+                wrong.push(format!("{text} present={present} opt_in={opt_in}: {got:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    for text in ["{}", r#"{"mcpServers":{}}"#] {
+        for opt_in in [false, true] {
+            let (register, line) = run(text, false, opt_in);
+            assert_eq!(register, Register::Skipped);
+            assert!(line.ends_with("not registered (binary missing)"), "{line}");
+        }
+    }
 }
 
 #[test]
@@ -600,6 +709,19 @@ fn tctl_matches_the_browser_failure_text() {
     }]);
     assert!(rows[0].starts_with("trusty-browser-mcp: "), "{rows:?}");
     assert!(rows[0].contains("registration FAILED"), "{rows:?}");
+    // #14847: an unconnected browser reads as neither skipped nor failed.
+    let rows = report_lines(&[Outcome {
+        bin: "trusty-browser-mcp",
+        install: Install::Present,
+        register: Register::NotConnected,
+    }]);
+    assert_eq!(
+        rows,
+        [
+            "trusty-browser-mcp: installed; browser tools are not connected; to connect them, \
+          run `tm install --install-mcp-servers`"
+        ]
+    );
     let rows = report_lines(&browser_installed());
     assert!(rows[0].starts_with("trusty-browser-mcp: "), "{rows:?}");
     assert!(!rows[0].contains("skipped: "), "{rows:?}");

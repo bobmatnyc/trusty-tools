@@ -496,7 +496,7 @@ These limits are choices, not measurements. The basis for time: a recall on the 
 | Idle settling and memory samples | 30 min | 60 s for each run, plus margin |
 | **Total without the build** | **about 1.5 hours** | sum |
 
-Memory need: under 4 GB for one arm at a time. This is an estimate. The live process, with several palaces open, uses 1.5 GB.
+Memory need: under 4 GB for one arm at a time. This is an estimate. The live process, with several palaces open, uses less than that.
 
 ### Work order
 

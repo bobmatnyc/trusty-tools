@@ -130,6 +130,8 @@ def branch_turns(source: dict[str, Any], from_turn: str, part: str) -> list[dict
         last = turns[-1]
         turns[-1] = {"turn_id": last["turn_id"], "text": last.get("text", ""), "attachments": last.get("attachments", []),
                      "at": last.get("at"), "reply": "", "viz": None, "state": "unanswered"}
+        if last.get("spoken"):  # #14811
+            turns[-1]["spoken"] = True
     return turns
 
 
@@ -289,7 +291,7 @@ class ThreadStore:
             return sorted({t["project"] for t in self._items.values()})
 
     def add_turn(self, tid: Any, turn_id: str, text: str, atts: list[dict[str, Any]],
-                 answers: Optional[tuple] = None) -> dict[str, Any]:
+                 answers: Optional[tuple] = None, spoken: bool = False) -> dict[str, Any]:
         """Record the owner's message; the first one names the thread and a root file suggests its project.
 
         #12453 Part F: ``answers`` is ``(request turn id, request id, values[, token])``,
@@ -310,6 +312,8 @@ class ThreadStore:
                 thread_links.suggest(item, project, "root")
             item["turns"].append({"turn_id": turn_id, "text": text, "attachments": atts, "at": time.time(),
                                   "reply": "", "viz": None, "state": "open"})
+            if spoken:  # #14811: a typed turn's record is unchanged
+                item["turns"][-1]["spoken"] = True
             self._save(item)
             return self._summary(item)
 

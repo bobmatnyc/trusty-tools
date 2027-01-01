@@ -213,6 +213,12 @@ impl JsonRpcResponse {
         {
             // #9544: the same refusal the service layer maps to `Conflict`.
             error_codes::REFUSED
+        } else if e
+            .downcast_ref::<trusty_common::palace_reserved::ReservedPalaceIdError>()
+            .is_some()
+        {
+            // #14581: no retry can clear a reserved id.
+            error_codes::REFUSED
         } else if crate::engine::PalaceRegistry::open_error_is_absent(&e) {
             error_codes::NOT_FOUND
         } else if crate::engine::store::palace_format::is_format_refusal(&e) {

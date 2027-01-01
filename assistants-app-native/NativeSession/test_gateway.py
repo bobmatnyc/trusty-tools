@@ -168,6 +168,19 @@ class SessionRequests(unittest.TestCase):
         self.assertEqual(self.request("GET", path, headers), 409)
         self.upstream.return_value.request.assert_called_once()
 
+    def test_a_spoken_turn_body_and_the_features_list_pass_unchanged(self):
+        # #14811: the gateway forwards both directions byte for byte.
+        path = "/api/assistants/assistant/chat/turn"
+        body = b'{"text": "yes",  "spoken": true}'
+        self.assertEqual(self.request("POST", path, self.headers("POST", path, body), body), 200)
+        self.assertEqual(self.upstream.return_value.request.call_args.kwargs["body"], body)
+        listed = b'{"assistants":[{"id":"izzie","features":["spoken_turn_v1","later"]}]}'
+        self.upstream.return_value.getresponse.return_value.read1.side_effect = [listed, b""]
+        conn = Client(*self.server.server_address, timeout=3)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/api/assistants", headers=self.headers("GET", "/api/assistants"))
+        self.assertEqual(conn.getresponse().read(), listed)
+
     def test_config_methods_reach_only_the_verified_local_console(self):
         self.server.owner_admin = True
         with patch("gateway.local_console_port", return_value=12345):

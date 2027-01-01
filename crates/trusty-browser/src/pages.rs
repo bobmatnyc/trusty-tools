@@ -28,6 +28,11 @@ use crate::refusal::{MAX_STRING, Refusal, need_request_id, request_string};
 pub const OPS: &[(&str, &[&str])] = &[
     ("tabs", &["op"]),
     ("select", &["op", "tab"]),
+    // #14813: open the page the owner attached to a panel message.
+    (crate::panel_open::OP, &["op", "row_id"]),
+    // #14815: pass the lease on that page to one named session.
+    (crate::handoffs::OFFER, &["op", "lease", "to"]),
+    (crate::handoffs::ACCEPT, &["op", "code"]),
     ("page_read", &["op", "lease"]),
     ("page_click", &["op", "lease", "request_id", "ref"]),
     ("page_hover", &["op", "lease", "request_id", "ref"]),
@@ -70,6 +75,7 @@ pub const OPS: &[(&str, &[&str])] = &[
     // #14102: `headers::frame_plan` checks `origin` and `headers`.
     (crate::headers::OP, &["op", "lease", "origin", "headers"]),
     ("page_find", &["op", "lease"]),
+    (crate::pages_dom::OP, &["op", "lease"]), // #14814
     ("page_back", &["op", "lease", "request_id"]),
     ("page_forward", &["op", "lease", "request_id"]),
     ("page_reload", &["op", "lease", "request_id"]),
@@ -125,33 +131,6 @@ pub fn op_entry(op: &str) -> Option<(&'static str, &'static [&'static str])> {
     OPS.iter().find(|(name, _)| *name == op).copied()
 }
 
-fn defaults(op: &str) -> Vec<(&'static str, Json)> {
-    match op {
-        "page_read" => vec![
-            ("scope_ref", Json::Null),
-            ("max_chars", Json::Int(50000)),
-            ("viewport_only", Json::Bool(false)),
-            ("include_text", Json::Bool(false)),
-            ("attributes", Json::Bool(false)),
-        ],
-        "page_find" => vec![
-            ("role", Json::Null),
-            ("name", Json::Null),
-            ("text", Json::Null),
-            ("within_ref", Json::Null),
-            ("limit", Json::Int(10)),
-            ("attributes", Json::Bool(false)), // #12777
-        ],
-        "page_click" => vec![("dialog", Json::from("dismiss"))],
-        "page_replace_text" => vec![("occurrence", Json::Null)], // #14053
-        "close_orphans" => vec![("tabs", Json::Null)],
-        "page_timing" => crate::pages_timing::defaults(), // #13486
-        "page_capture_network" => crate::pages_netcap::defaults(), // #13580
-        crate::pages_console::OP => crate::pages_console::defaults(), // #11213
-        _ => Vec::new(),
-    }
-}
-
 fn str_within(v: &Json, max: usize) -> bool {
     v.as_str().is_some_and(|s| {
         let n = s.chars().count();
@@ -172,7 +151,7 @@ fn get<'a>(fields: &'a [(&str, Json)], name: &str) -> Option<&'a Json> {
 /// `page_find_takes_role_or_name_alone_and_names_a_bad_argument`, `attributes_must_be_a_bool`.
 pub fn controls(request: &Json) -> Result<Vec<(&'static str, Json)>, Refusal> {
     let op = request.get("op").and_then(Json::as_str).unwrap_or("");
-    let mut fields = defaults(op);
+    let mut fields = crate::pages_args::defaults(op);
     for (k, v) in &mut fields {
         if let Some(given) = request.get(k) {
             *v = given.clone();
@@ -385,7 +364,7 @@ pub fn validate(request: &Json) -> Result<&'static str, Refusal> {
         return Err(invalid());
     };
     need_request_id(request, required)?;
-    let optional = defaults(op);
+    let optional = crate::pages_args::defaults(op);
     let Json::Object(pairs) = request else {
         return Err(invalid());
     };
@@ -417,6 +396,7 @@ pub fn validate(request: &Json) -> Result<&'static str, Refusal> {
     crate::pages_timing::validate(op, request)?; // #13486: settings as data only.
     crate::pages_netcap::validate(op, request)?; // #13580
     crate::pages_console::validate(op, request)?; // #11213
+    crate::pages_dom::validate(op, request)?; // #14814
     if let Some(tab) = request.get("tab")
         && !matches!(tab, Json::Int(t) if *t >= 0)
     {

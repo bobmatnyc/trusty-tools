@@ -132,7 +132,8 @@ fn report_lines_name_what_each_command_wrote() {
     let install = &out.lines[0].line;
     assert!(install.starts_with(LINE_PREFIX), "{install}");
     assert!(install.contains("hooks"), "{install}");
-    assert!(install.contains("MCP server entries"), "{install}");
+    // #14847: `tm install` registers no MCP server of its own accord.
+    assert!(!install.contains("MCP"), "{install}");
     let init = &out.lines[1].line;
     assert!(init.contains(PROJECT), "{init}");
     assert!(init.contains("not launched"), "{init}");
@@ -385,8 +386,8 @@ fn ordered_log(
     (out, lines)
 }
 
-/// #12443 ruling 03:43Z: each command is announced before it starts, and the
-/// `tm install` notice says it may build trusty-browser for several minutes.
+/// #12443 ruling 03:43Z: each command is announced before it starts. #14847:
+/// the `tm install` notice promises no browser build, since #13504 ended it.
 #[test]
 fn each_command_is_announced_before_it_runs() {
     let (_, log) = ordered_log(installed, || ok(&fresh_init()));
@@ -396,8 +397,7 @@ fn each_command_is_announced_before_it_runs() {
         "{log:#?}"
     );
     assert!(log[0].contains("tm install`"), "{log:#?}");
-    assert!(log[0].contains("trusty-browser"), "{log:#?}");
-    assert!(log[0].contains("several minutes"), "{log:#?}");
+    assert!(!log[0].contains("trusty-browser"), "{log:#?}");
     assert_eq!(log[1], "RUN install");
     assert!(log[2].contains("set up (or confirmed)"), "{log:#?}");
     assert!(
@@ -624,6 +624,48 @@ fn a_real_browser_failure_beside_a_no_cargo_row_still_fails_the_step_12894() {
 
 /// The opt-in flag tm names in its skip row (#13504).
 const OPT_IN: &str = "tm install --install-mcp-servers";
+
+/// #14847: tm's row for a present browser that nobody opted in to connect
+/// (`auto_setup::report_lines`). Pinned by trusty-mpm's
+/// `tctl_matches_the_browser_failure_text`.
+const NOT_CONNECTED_ROW: &str = "  trusty-browser-mcp: installed; browser tools are not \
+     connected; to connect them, run `tm install --install-mcp-servers`\n";
+
+/// Why (#14847): tctl places trusty-browser and tm leaves it unregistered; that
+/// is the default, so neither command may read as a failed browser part.
+/// What: both commands print the row; the step is `ok` with no retry and no
+/// browser line. An unreadable config from either command still fails it.
+/// Test: This is the test.
+#[test]
+fn an_unconnected_browser_keeps_the_step_ok_14847() {
+    let init = || ok(&format!("{}{NOT_CONNECTED_ROW}", fresh_init_steps()));
+    let (out, log) = ordered_log(|| ok(NOT_CONNECTED_ROW), init);
+    assert!(out.ok, "{out:?}");
+    assert_eq!(out.retry, None, "{out:?}");
+    assert_eq!(out.lines.len(), 2, "{out:?}");
+    assert!(!log.iter().any(|l| l.starts_with("Error ")), "{log:#?}");
+
+    let failed = || ok("  trusty-browser-mcp: installed; registration FAILED: not valid JSON\n");
+    let (out, _) = ordered_log(failed, init);
+    assert!(!out.ok, "{out:?}");
+}
+
+/// Why (#14847): tm reports a malformed config beside a skipped build; the skip
+/// markers must not hide that failure.
+/// What: a `registration FAILED` row with each skip marker fails the step.
+/// Test: This is the test.
+#[test]
+fn a_failed_registration_is_never_read_as_a_skipped_build_14847() {
+    for why in ["cargo install not run (it is opt-in)", "no `cargo` on PATH"] {
+        let row =
+            format!("  trusty-browser-mcp: skipped: {why}; registration FAILED: bad config\n");
+        let out = ok(&row).expect("ran");
+        assert_eq!(
+            browser_part(&out),
+            Browser::Failed(row.trim().to_owned(), RETRY_BROWSER_BUILD)
+        );
+    }
+}
 
 /// `tm install` with no flag: tm's opt-in skip row (`auto_setup::ensure_binary`).
 fn install_opt_in_skip() -> std::io::Result<RunOutput> {

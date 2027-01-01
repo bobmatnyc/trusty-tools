@@ -403,6 +403,19 @@ async fn forbidden_creation_never_creates_a_palace() {
     );
 }
 
+/// (#14581) An id the memory service keeps for itself is never sent as a
+/// create, in a direct call and without retrying it.
+/// Test: itself.
+#[tokio::test]
+async fn a_reserved_palace_id_is_never_sent_as_a_create() {
+    let (daemon, captured) = spawn_capturing_mock(PalaceState::MissingUntilCreated).await;
+    let made = ensure_palace(daemon.socket(), "palaces", PalaceCreation::Allowed).await;
+    assert!(!made);
+    let calls = captured.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let names: Vec<&str> = calls.iter().map(|(_, p)| tool_name(p)).collect();
+    assert_eq!(names, ["palace_info"]);
+}
+
 /// (#4638) Withholding CREATE must not withhold RECORDING: a Forbidden sink
 /// whose palace already exists must dual-write exactly like an Allowed one.
 ///

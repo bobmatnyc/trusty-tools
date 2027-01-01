@@ -106,7 +106,8 @@ impl HealthQuery {
 #[derive(serde::Serialize)]
 pub struct HealthResponse {
     /// `"ok"` when the round-trip smoke test succeeds (or no palace exists
-    /// yet), `"degraded"` when store/recall is broken (issue #71). Owned
+    /// yet), `"degraded"` when store/recall is broken (issue #71) or when
+    /// palaces on disk are not served from the root in use (#14581). Owned
     /// `String` so the handler can report different statuses without
     /// requiring static lifetimes.
     pub status: String,
@@ -403,7 +404,8 @@ pub struct StalledLockHealth {
 /// What: Returns HTTP 200 with `{status, version, rss_mb, disk_bytes,
 /// cpu_pct, uptime_secs, open_fds?, fd_soft_limit?, detail?,
 /// unopenable_palaces?, drawer_degraded_palaces?, embedder, text_index}`. Without
-/// `?probe=true`, `status` is always `"ok"` (daemon is alive). With
+/// `?probe=true`, `status` is `"ok"` (daemon is alive) unless a wedge, a stopped
+/// stall detector or palaces that are not served (#14581) say otherwise. With
 /// `?probe=true`, `status` is `"ok"` or `"degraded"` based on the
 /// remember/recall/forget cycle. The handler never returns non-200 so
 /// monitors keyed on HTTP status still see the daemon as up.
@@ -417,7 +419,9 @@ pub struct StalledLockHealth {
 /// `health_probe_cleans_up_on_success`,
 /// `health_probe_cleans_up_on_recall_miss`,
 /// `health_reports_drawer_degraded_palace`,
-/// `health_drawer_degraded_check_opens_no_palace`.
+/// `health_drawer_degraded_check_opens_no_palace`,
+/// `health_is_degraded_while_palaces_are_not_served`,
+/// `a_degraded_health_keeps_its_detail_and_names_palaces_not_served`.
 pub async fn health(state: &AppState, query: HealthQuery) -> Result<serde_json::Value, ApiError> {
     let (rss_mb, cpu_pct) = {
         let mut metrics = state.sys_metrics.lock().await;
@@ -645,6 +649,16 @@ pub async fn health(state: &AppState, query: HealthQuery) -> Result<serde_json::
         )
     } else {
         (status, detail)
+    };
+
+    // #14581: palaces the root in use leaves out are not an `ok` install. A
+    // `degraded` or `wedged` status keeps its own detail and gains this text.
+    let layout_problem = trusty_common::palace_reserved::palace_layout_problem(&state.data_root);
+    let (status, detail) = match (layout_problem, detail) {
+        (Some(problem), _) if status == "ok" => ("degraded".to_string(), Some(problem)),
+        (Some(problem), Some(detail)) => (status, Some(format!("{detail}; {problem}"))),
+        (Some(problem), None) => (status, Some(problem)),
+        (None, detail) => (status, detail),
     };
 
     to_value(HealthResponse {

@@ -88,6 +88,15 @@ fn the_browser_opt_in_line_says_tctl_places_the_binary_13675() {
     );
 }
 
+/// #14847: an earlier opt-in may have registered the browser, so the line says
+/// what this run did, not that the browser is absent.
+#[test]
+fn the_browser_opt_in_line_claims_nothing_about_an_existing_entry_14847() {
+    let line = browser_opt_in_line(std::path::Path::new("bin/tm"));
+    assert!(line.starts_with("browser MCP: not changed"), "{line}");
+    assert!(!line.contains("not set up"), "{line}");
+}
+
 /// The default `run_env` refuses rather than dropping the environment.
 #[test]
 fn a_runner_without_env_support_refuses_to_run_with_env_12488() {

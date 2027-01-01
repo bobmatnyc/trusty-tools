@@ -78,6 +78,8 @@ pub mod residency_state;
 pub mod restart_ops;
 /// #6568: the auto-resume circuit breaker's policy and its persisted counters.
 pub mod resume_breaker;
+/// #14317: the cross-process lock around every counter-file write.
+pub(crate) mod resume_breaker_lock;
 /// #8233 item 4: the per-session in-flight resume guard.
 pub(crate) mod resume_in_flight;
 pub(crate) mod resume_server;
@@ -163,6 +165,8 @@ pub mod worktree_maker;
 // #8511: the marker's git-admin-dir location, its migration, and the fleet pass.
 pub mod worktree_marker_migration;
 pub(crate) mod worktree_ownership_location;
+// #12224: a live session's cwd keeps the worktree it stands in.
+pub(crate) mod worktree_live_cwd;
 // #2919: merged-PR reclamation + the disk accounting `tm doctor` reports.
 pub(crate) mod worktree_reclaim;
 // #6561: the `gh` runner `worktree_reclaim` calls, which reports WHY a lookup

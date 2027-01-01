@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.trusty.ta-mac-autobuild - TEMPLATE (#14911). Render it once into
+  ~/Library/LaunchAgents/; the command is in assistants-app-native/README.md
+  "Automatic rebuild on this Mac". Placeholders:
+    __REPO__           absolute path of the main checkout
+    __HOME__           your home directory; the state directory is fixed at
+                       __HOME__/.local/state/ta-mac-autobuild and set by no variable
+    __SIGN_IDENTITY__  the codesign identity build-app.sh signs with
+    __INBOX_BIN__      absolute path of trusty-architect-inbox
+    __INBOX_DIR__      the Architect inbox directory for failure notices
+    __TM_BIN__         absolute path of tm, for the build lease census
+    __LOCAL_XCCONFIG__ absolute path of the Config/Local.xcconfig the manual
+                       build uses (its TA_APP_ID_PREFIX, TA_SERVICE_ID_PREFIX
+                       and TA_PASSKEY_DOMAIN); the script copies it into each
+                       build worktree. Empty when the app uses no local prefixes.
+    __PROVISIONING_PROFILE__  absolute path of the app's .provisionprofile;
+                       needed only when Local.xcconfig sets TA_PASSKEY_DOMAIN,
+                       else empty
+  No value here is a secret; the rendered file is machine-local and never
+  committed.
+
+  Runs scripts/ta-mac-autobuild.sh every 600 s. The script builds a new
+  origin/main revision of assistants-app-native/ once, when load15 is below 16
+  and a build lease is free, and installs it only through
+  scripts/install-ta-mac-app.sh. launchd starts no second instance of a
+  running job, and the script holds its own lock as well.
+  PATH: /opt/homebrew/bin (python3, gh), /usr/local/bin, /usr/bin (git, swift,
+  codesign, ditto, plutil), /usr/sbin (sysctl), /bin. tm and the inbox
+  command are named by absolute path instead of adding their directories.
+  launchd does not create the state directory; make it before the first load.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.trusty.ta-mac-autobuild</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>__REPO__/scripts/ta-mac-autobuild.sh</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__REPO__</string>
+	<key>StartInterval</key>
+	<integer>600</integer>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>Nice</key>
+	<integer>10</integer>
+	<key>LowPriorityIO</key>
+	<true/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>TA_AUTOBUILD_REPO</key>
+		<string>__REPO__</string>
+		<key>TRUSTY_MAC_SIGN_IDENTITY</key>
+		<string>__SIGN_IDENTITY__</string>
+		<key>ARCHITECT_INBOX_BIN</key>
+		<string>__INBOX_BIN__</string>
+		<key>ARCHITECT_INBOX_DIR</key>
+		<string>__INBOX_DIR__</string>
+		<key>TM_BIN</key>
+		<string>__TM_BIN__</string>
+		<key>TA_AUTOBUILD_LOCAL_XCCONFIG</key>
+		<string>__LOCAL_XCCONFIG__</string>
+		<key>TRUSTY_MAC_PROVISIONING_PROFILE</key>
+		<string>__PROVISIONING_PROFILE__</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>__HOME__/.local/state/ta-mac-autobuild/autobuild.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/.local/state/ta-mac-autobuild/autobuild.log</string>
+</dict>
+</plist>

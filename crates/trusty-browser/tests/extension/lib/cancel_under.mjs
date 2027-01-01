@@ -51,6 +51,7 @@ export async function underButton({run, tab, document, zoom = 1}) {
   const base = {tab, document}, spots = {}, rounds = [];
   const ask = async (op, fields) => {
     const {id, ...reply} = await run(ASK, {op, ...base, ...fields});
+    delete reply.result?.text_marker; // #14812: a new random value for each read.
     return reply;
   };
   const find = {role:"button", name:"Under Cancel", text:null, within_ref:null, limit:5};

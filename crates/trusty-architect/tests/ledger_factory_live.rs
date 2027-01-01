@@ -515,6 +515,7 @@ fn factory_autosend_travels_from_the_plist_to_the_poll_step() -> TestResult {
             home: root.to_owned(),
             cwd: root.to_owned(),
             scratch: root.join("scratch"),
+            core_activity: None,
         };
         let argv = ["plist", "--root", &root.to_string_lossy()].map(str::to_owned);
         let daemon_env = plist_env(&execute(&argv, &deps)?.stdout)?;

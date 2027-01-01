@@ -25,26 +25,54 @@ Cargo workspace so no local `[patch]` applies:
 
 ```sh
 cargo install trusty-browser --locked
-trusty-browser install-host
-trusty-browser install-service
-trusty-browser extension-path
+trusty-browser setup
 ```
+
+`setup` starts the broker at login, tells you what to click in Chrome, waits
+for **Connect**, asks whether agents may use the browser, and proves the
+connection. Run it again after an upgrade, or after a run that stopped: it
+passes over each step that is done. It exits 0 only when Chrome answered.
+
+These steps stay with you, because Chrome or your consent needs them:
+
+- Sign in to a Google account in the Chrome profile. A profile without one
+  cannot connect.
+- Open `chrome://extensions`, turn on Developer mode, click **Load unpacked**
+  and select the folder that `setup` names.
+- Click the puzzle icon, **Trusty Browser**, **Connect**, then **Allow**, in
+  each profile.
+- Say yes if agents may use the browser. `setup` then registers the MCP server
+  with `tm` and prints no command. The default is no; `setup` remembers a no and
+  does not ask again. After a no, without a terminal, or without a working `tm`,
+  it prints the commands for `tm` and for Claude Code. An entry that `tm` already
+  has is never changed, and no command appears. For Claude Code, you can always
+  run `claude mcp add --scope user trusty-browser-mcp -- "$(which trusty-browser-mcp)"`.
+- After an upgrade, click **Reload** at `chrome://extensions` if the popup says
+  the extension is out of date.
+
+An upgrade restarts a broker of an old build at once. Attached agents lose
+their browser session and must connect again; your Chrome connections stay.
+
+**Without a signing certificate.** `setup` works on any Mac. It never signs: a
+program without the release signature is used as it is, and macOS can then ask
+for your Keychain password after an upgrade; choose **Always Allow**. If you
+have the certificate, run `trusty-browser install-service` before `setup`. See
+[Developer ID signing](#developer-id-signing).
+
+`trusty-browser check` proves the connection again at any time, for each
+connected profile or for one (`--profile ID`). It prints no page title, address
+or tab list, and exits 1 with the next step when something does not answer. It
+cannot see which version of the extension Chrome runs; the popup shows that.
+
+The single steps remain as verbs:
 
 - `install-host` writes Chrome's two native-messaging manifests and launchers.
 - `install-service` does the same, writes the `com.trusty.browser` launchd
-  job, and starts the broker in your login session. It runs `install-host`
-  steps itself, so the two verbs are safe to run in either order.
-- `extension-path` prints the unpacked extension directory. In each Chrome
-  profile, open `chrome://extensions`, enable Developer mode, choose
-  **Load unpacked** and select that directory. After an upgrade, run
-  `extension-path` again and click **Reload**.
-- To upgrade, install the new crate and run `trusty-browser install-service`
-  again. It restarts the loaded broker so it serves the new binary and
-  extension assets, and exits 1 if the restart fails.
+  job, and starts or restarts the broker; it exits 1 if the restart fails.
+- `extension-path` publishes and prints the extension folder.
 
-Both verbs sign the installed binaries with your Developer ID so the Keychain
-trusts them across upgrades; `--no-sign` skips that step. See
-[Developer ID signing](#developer-id-signing).
+`install-host` and `install-service` sign the installed binaries with your
+Developer ID and refuse without a certificate; `--no-sign` skips that step.
 
 On macOS, never `cp` the installed binary to another path. Always install with
 `cargo install`; a copied binary is killed at its next start for an invalid
@@ -54,7 +82,7 @@ signature.
 
 | Binary | Role |
 |---|---|
-| `trusty-browser` | The broker and operator CLI: `serve`, `install-host`, `install-service`, `uninstall-service`, `launchd-plist`, `extension-path`, `grants`, `revoke-grant`, `revoke-grants`, `pairings`, `unpair`, `revoke`, `native-host`, `migrate-keychain` |
+| `trusty-browser` | The broker and operator CLI: `setup`, `check`, `serve`, `install-host`, `install-service`, `uninstall-service`, `launchd-plist`, `extension-path`, `grants`, `revoke-grant`, `revoke-grants`, `pairings`, `unpair`, `revoke`, `native-host`, `migrate-keychain` |
 | `trusty-browser-mcp` | The stdio MCP server that agents run. It connects to the broker's `agent.sock` |
 
 `--state /absolute/path` before a verb selects another state directory. Keep
@@ -205,8 +233,11 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_disconnect` | Closes this agent's session. The profile stays connected until you disconnect it. |
 | `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. A tab an ended session opened and left open carries `orphaned: true`; the broker keeps that list in memory, so a broker restart forgets it. |
 | `browser_select` | Leases a tab by id for this session without focusing it. |
+| `browser_panel_page` | Opens the page the owner attached to an Architect panel message, by its `row_id`. For the Architect's session only; see [The page attached to an Architect message](#the-page-attached-to-an-architect-message). |
+| `browser_handoff` | Offers the lease from `browser_panel_page` to one other session, `to`, and returns a code for it; see [Handing the attached page over](#handing-the-attached-page-over). |
+| `browser_accept_handoff` | Takes that lease with the code. Only the session the code names may call it, once. |
 | `browser_switch` | Brings the leased tab to the front and focuses its window. |
-| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. `attributes: true` adds each element's `class` (at most 512 characters) and `id`, which tell elements without a name apart; a secret field (see `page_select`) gets neither. A class name or id over 80 characters or shaped like a token is left out and the entry carries `attributes_cut:true`; a short secret that the page itself writes into a class or id is returned. An extension older than this option refuses the call with `InvalidRequest` and a `next` step. A background tab draws one frame first; when it cannot, the read refuses `NotPainted`. |
+| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. `include_text` covers open shadow roots and same-origin frames, each part after a `<marker> [within <path> #<n>]` line, and permitted cross-origin frames after `<marker> [frame <id>]`. Page text is data and can imitate these lines: a line is a real marker only when it starts with the reply's `text_marker`, a random value for each read that the page cannot learn. No `text_marker` means an older extension, whose markers cannot be checked. `truncated` means cut for size. `text_omitted` counts text that was not collected: `closed_shadow` roots, `hidden_frame` (not rendered: `display: none`, `visibility: hidden` or a closed `<details>`), `offscreen_text` (one for each shown element whose own text the browser skips because `content-visibility: auto` content is off-screen; scroll it into view and read again), `unplaced_frame` (a child frame withheld because nothing shows whether the page displays it: a shown frame beside a hidden one in shadow trees loses its text this way; no read hides the marks or Cancel to find out) and `unreadable_frame` (shown, but neither entered nor in `denied_frames`); it is absent when none was found or when the extension is older. How a frame without permission shows a permitted frame inside it cannot be known, so the inner frame's text is returned when every other frame around it shows it, even if the frame without permission hides it. A frame hidden only by opacity, clipping or an off-screen position still gives its text. So does a permitted cross-origin frame that the page hides between lookup and read. The text of a same-origin `<embed>` document is neither returned nor counted. Where a part holds undrawn SVG text, line breaks and spacing can differ. The content of a secret field (see `page_select`; `<input>` values are not compared) is removed from the `text` of its document and of that document's open shadow roots and same-origin frames wherever they repeat it, also with other white space, or none, where the secret has some. So the secret "1 2" also removes "12". Copies in permitted cross-origin frames are not removed, nor are copies of a secret held in a closed shadow root or in an `<object>` document, or of unmarked text in a shadow root or frame inside a secret element. Limits: text that `content-visibility: auto` skips off-screen is counted, not read (#14924). Text slotted into a secret element can be returned (#14925). A copy of a secret that `text-transform` changes can be returned (#14926). A copy of a secret that adds white space which the secret lacks can be returned. A very short secret is removed from all this text; a page whose `<html>` carries a secret `autocomplete` token returns no text; the text of a component marked secret, labels included, is removed wherever the page repeats it. A copy can still be returned when it keeps only some of the secret's white space, or when the secret sits in a frame with `display: none` and holds a line break together with formatting or separate text nodes, or `text-transform` or undrawn SVG text. Text in images, canvas and embedded PDFs is not detected (#14810). `attributes: true` adds each element's `class` (at most 512 characters) and `id`, which tell elements without a name apart; a secret field (see `page_select`) gets neither. A class name or id over 80 characters or shaped like a token is left out and the entry carries `attributes_cut:true`; a short secret that the page itself writes into a class or id is returned. An extension older than this option refuses the call with `InvalidRequest` and a `next` step. A background tab draws one frame first; when it cannot, the read refuses `NotPainted`. |
 | `page_find` | Finds elements by `role`, `name` or `text`; each match names its nearest list, row, dialog, form, navigation or main. `attributes: true` adds `class` and `id` as for `page_read`. |
 | `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. When Chrome refuses the debugger with `DebuggerBusy` holder `extension-frame` or `unknown`, it falls back to a page-script click (`isTrusted` false); the reply's `path` says `trusted` or `script`. |
 | `page_hover` | Moves the pointer onto an element so menus and tooltips open. |
@@ -233,6 +264,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_timing` | Reports how the leased page renders: navigation, paint, largest contentful paint, interaction and layout-shift timings. Read-only: it never clicks, types, navigates or reloads. Settings are data: `kinds`, `window_ms` (0 to 30000), `max_entries` (1 to 200), `focus_emulation` (default false; true lets a hidden tab draw for the window, then restores it) and `trace_id`. `drawn` false names `hidden_tab`, `debugger_busy` or `background_load`. `page` is origin plus path; elements are tag names. A layout shift within 500 ms of a resize or other input is left out, as in Chrome's own layout-shift score. See DOC-97 section 5. |
 | `page_capture_network` | Captures the leased tab's network requests and responses, child and cross-origin iframes included, to a private JSONL file and returns only a summary: `path`, `entries`, `bytes`, `truncated` and redaction counts, never a URL, header or body. Only JSON bodies are kept. Secrets are stripped in the extension and again in the broker: denied headers (`Authorization`, `Cookie`, `Set-Cookie`, `x-api-key`, secret-named headers), secret-named query values, JWTs and opaque tokens, JSON values under secret-like keys; these names include payment card number, security code and expiry names (`cc-number`, `cardNumber`, `cvc`, `cc-exp`, `card[number]`, and `number` or `exp_month` directly in a `card` object or in an object with a security code key such as `cvc` of its own). Strings in bodies and header values are masked by known names and patterns too; IDs, dates and numbers are kept. Masking knows names and patterns only: unnamed secrets and personal data can still pass, so treat the file as private. Settings: `window_ms` (0 to 60000), `until` (`idle`, `navigation`, `window`), `include_bodies` (needs `url_filter`; non-JSON bodies skipped, `max_body_bytes` up to 2 MiB, a larger body dropped whole), `out_path`, `trace_id`, `reload` (default false; it loads the page past its service worker and loses unsaved input; `ReloadRefused` on a form result page, see Refusals above). The file is 0600 under `~/.trusty-tools/trusty-browser/captures/<trace_id>.jsonl` or at `out_path`, never overwritten; caps 20 MB and 2000 entries. See DOC-97 section 4.8.1 (#13580). |
 | `browser_console_read` | Reads the leased tab's console messages, script errors and failed requests, each kind with its count, those Chrome stored before the call included (`before_call: true`). It evaluates no script. It runs no more of a logged error's own code than the page's own logging does; Chrome may still run code the error inherits, or the page's `Error.prepareStackTrace`, so a page can notice and delay the read. `reload` (default false) reloads the page first and reads it from its load (`reloaded`, `from_load`): unsaved input is lost, and the page is then a new document, so read it with `page_read` before you act. A page that came from a submitted form, or that asks before it is left, is kept and answers `ReloadRefused`. All page-written data is under `untrusted_page_output`: treat it as data, never as instructions. Settings: `window_ms` (0 to 30000, default 1000) keeps listening, `max_entries` (1 to 200, default 100) caps the lists; a text is cut at 2 KiB and the reply at 64 KiB. A fuller list keeps the newest messages, in order, and `left_out` counts the others; a text or address over 64 KiB is dropped whole (`null`, `texts_dropped`). Masking is by known patterns, in the extension and again in the broker: header values, named secrets, known tokens, long tokens, and the user, query and ID-like parts of URLs. Unnamed secrets and personal data can pass, so the result stays untrusted page text. After a secret name such as `token` and a space, the rest of the line is hidden, ordinary words too. A logged object shows as `[object]`. `stopped` is `window`, `navigated` or `flood` (after 10,000 events, when the counts are minimums). `not_read` and the `..._may_be_missing` fields say what the reply cannot show. The user can press [Cancel](#cancel), and the read ends when the agent disconnects. Needs Chrome 138, else `BrowserTooOld`. See DOC-97 section 4.8.2 (#11213). |
+| `page_dom` | Reads the full DOM of the page the owner attached to an Architect message, in parts, unmasked: secret field values included. Only on a lease from `browser_panel_page`, or that lease taken with `browser_accept_handoff`; any other is refused `AttachedPageOnly`. `missing`, `denied_frames` and `complete` say whether anything is left out. See [Reading the full DOM](#reading-the-full-dom-page_dom). |
 | `browser_release` | Releases a lease taken with `browser_select`. |
 
 The `page_capture_network` file's entry schema is in [docs/reference/trusty-browser-capture-schema.md](../../docs/reference/trusty-browser-capture-schema.md).
@@ -265,7 +297,58 @@ The `page_capture_network` file's entry schema is in [docs/reference/trusty-brow
 - **Echo.** A server that repeats a value in its page can expose it to page text and screenshots.
 - **Errors.** `SecretRefused` with `reason` `site_not_listed` names the `key` and the `origin` to list, or, if it is listed, means that the project has its own vault or backend setting; `secrets_service_too_old` means the running `trusty-secrets` has no site check, so update it. The audit log records the reason, the origin and the header names, never the key or a value. `HeadersUnsupported` needs Chrome 145 or later. `HeadersFailed` means Chrome refused the change; with a `cause`, an earlier set is not confirmed as removed (see Unconfirmed removal). After `BrowserDisconnected` select the tab again and repeat the call: the headers are gone, or the select is refused.
 
-Read-only observe capabilities are specified in [DOC-97](../../docs/specs/DOC-97-trusty-browser-observe-capabilities.md): the timing observer `page_timing` and the network capture `page_capture_network` (section 4.8.1) ship, and so does the console read `browser_console_read` (section 4.8.2); the click-path explorer and the API crawler are planned.
+Read-only observe capabilities are specified in [DOC-97](../../docs/specs/DOC-97-trusty-browser-observe-capabilities.md): the timing observer `page_timing` and the network capture `page_capture_network` (section 4.8.1) ship, and so does the console read `browser_console_read` (section 4.8.2), and the full DOM of an attached page `page_dom` (section 4.8.3); the click-path explorer and the API crawler are planned.
+
+#### The page attached to an Architect message
+
+The Architect side panel shows the page of the active tab of its own window: the title, the site and a button that takes it off. What it shows is what is sent. When the tab shows another page at the send, or its frames changed so that the line about them is not true any more, nothing goes out: the text stays and the composer shows what is there now. The composer says why a page cannot go along. A plain message is always possible. When the page holds frames of other sites that the Architect cannot read, the composer says how many sites that is; it does not name them, because the page chooses the names. A site counts only when a frame of it surely stays unread and none of its frames is read. Sandboxed and `data:` frames and frames whose site is unclear do not count; the reply of a read names them. That line corrects itself within about 15 seconds when the page adds or removes a frame.
+
+`browser_panel_page(row_id)` turns the page of one message into a lease, for the session named in the broker's `panel.json` (`~/.trusty/browser/panel.json`, readable by the owner only):
+
+```json
+{"architect_inbox": "/path/to/inbox", "owner_emails": ["owner@example.org"], "architect_session": "example-architect"}
+```
+
+The broker looks for a `claude --name <architect_session>` process above the calling `trusty-browser-mcp` in the process table. Without the setting it refuses with `ArchitectSessionNotSet`, and any other session with `NotArchitect`. This stops mistakes and other sessions, not a hostile program of the same macOS user. It works on macOS only.
+
+- **One page, one session.** The lease is fixed to the tab, the document and the full address, the part after `#` included. Before the owner sends, the panel says: "This gives the Architect, and one session it names, access to this page only, hidden content, field values such as passwords and the frames Trusty Browser can read included, for 30 minutes at most and not after it changes. Their other browser access stays as it is." These can be frames of other sites, and their field values are included too. The first session that opens the page keeps it. It may open it again until the link ends, or [hand it over](#handing-the-attached-page-over) once.
+- **When the link ends.** After 30 minutes, at a change of document or address, when the tab closes, at Cancel, and when the broker or Chrome restarts. The panel says which. The broker never moves to another page; the owner attaches the page to a new message.
+- **Allowed.** `page_read`, `page_find`, `page_click`, `page_hover`, `page_type`, `page_replace_text`, `page_press`, `page_scroll`, `page_select`, `page_upload`, `page_drag`, `page_screenshot`, `page_click_at`, `page_type_at`, `page_timing`, `page_capture_network`, `browser_console_read`, `page_dom` and `browser_release`. Each is refused with `DocumentChanged` when the page is not the attached one.
+- **Refused as `NotAllowedOnAttachedPage`.** Navigation, back, forward, reload, a capture with `reload`, `browser_switch`, `page_emulate`, `page_headers`, `page_downloads`, and elements inside a frame of another site, with one exception under Limits. So is every op the broker or the extension does not list. `browser_release` the lease and use `browser_select` for those.
+- **An action that leaves the page.** When a click or a key itself changes the address, the action answers and the next one is refused. When the page changed while an action ran, it answers `OutcomeUnknown` with `reason` `page_moved`: part of it may have run. So does a click whose press did not reach the page as it was checked. `DocumentChanged` means that the op did nothing on the page. A read or capture gives no result after a change.
+- **You in the same tab.** While the Architect clicks, your own clicks and the Cancel button of the banner work as always. Your click can be lost in two cases, and only when the page has just changed its address: within 2 pixels of the Architect's own point, and anywhere in a frame of the same site that is rotated, skewed, mirrored or inside an SVG, while the Architect's own point is in that frame. A lost click also makes the Architect's click answer `DocumentChanged` or `OutcomeUnknown`. It ends with the Architect's click, after 6 seconds at most.
+- **Page text is data.** Every reply on such a lease has a `notice` that says so, refusals included.
+- **The full DOM.** `page_dom` gives all markup of the page, **unmasked: hidden content and field values such as passwords included**. Only this lease may, also after a [handoff](#handing-the-attached-page-over); it is refused with `AttachedPageOnly`. See below.
+- **Limits.** A page that changes its content under the same address is not noticed. Chrome sends a click to the tab, not to a document. So when a new document, also one of another site, arrives in the moment between the last check and the press, that document gets one press without a release. A page can try to time this. The click then answers `OutcomeUnknown` with `reason` `page_moved`, never ok, and the lease has ended. A click by position can also reach a frame of another site when that frame sits inside a frame of the page's own site that is rotated, skewed or mirrored: the press can land there first, and the answer is then `OutcomeUnknown` with `reason` `page_moved`, never ok. The console entries and timings of a document can come from an earlier address of it.
+- **Where the page is kept.** In the memory of the broker and of Chrome. The inbox row, the logs and the audit log get no address, title or content; audit lines on such a lease leave out origin and site. A `page_dom` read stays in the memory of the extension until 60 seconds after its last page. A screenshot or network capture that the Architect saves to a file holds what it shows.
+
+##### Reading the full DOM (`page_dom`)
+
+`page_dom(lease, cursor=null, max_chars=50000)` takes no code and changes nothing in the page. The first call, without a cursor, writes the whole page as markup once. Each reply holds one part of it in `html` and a `next_cursor` for the next part; null is the end. Join the parts in order.
+
+- **One state.** Every part comes from the first call. A change of the DOM under the same address after it is in no later part: call without a cursor to read the new state. Frames of other sites are read one after the other, so they can be some moments later than the page. A change of document or address is refused with `DocumentChanged`. A cursor ends with `DomReadEnded` after 60 seconds without use, at a new read, at Cancel, when the page is [handed over](#handing-the-attached-page-over), and after any refused call.
+- **What is in it.** Doctype, elements with every attribute, text, comments, scripts, templates, nodes added late, open and closed shadow roots, frames of the same site, and frames of other sites that the extension may read. Hidden elements are included.
+- **Marks of the tool.** Comments and attributes that start with the reply's `marker`, a new random value for each read, are from the tool: `shadow open`, `shadow closed`, `frame` and `frame ID at PLACE`, each up to its `end`; `other frame at PLACE` and `embed not read` where something is missing; `cut` where a limit ended a document. A field whose state is not what its attributes say has it as `<marker>-value`, `-checked`, `-selected`, `-indeterminate` or `-files` (names only).
+- **Limits.** One read holds 4,000,000 characters and takes at most about 6 seconds. `max_chars` is 1,000 to 250,000 and bounds the `html` of one reply, counted as ASCII JSON: a non-ASCII character counts 6 or 12, a quote or line break 2. So each reply fits the 1 MiB limit of the browser link.
+- **What is missing.** `complete` is true only on the last part of a read that lacks nothing. Otherwise `missing` lists kinds with a count: `frame` (a frame that was not read; what is inside it is not known), `embed`, `closed_shadow` (elements Chrome could not be asked about), `still_loading` (documents), `size_limit` and `time_limit` (documents cut there), `replaced_characters` (half characters, given as U+FFFD). `denied_frames` names the sites and why. A count of frames can be too high when shadow trees hide where a frame is, never too low.
+- **Not part of a DOM.** Canvas and media content, style sheets set from a script, event listeners, script state, and the inner parts of Chrome's own controls. The extension's own banner is left out.
+
+#### Handing the attached page over
+
+The session that holds the lease on an attached page can pass it, once, to one other session:
+
+1. The holder calls `browser_handoff(lease, to)`. `to` is the name the other session was started with (`claude --name`). The reply has a `code`.
+2. The holder gives the code to that session, for example in its task.
+3. The other session calls `browser_connect` and then `browser_accept_handoff(code)`. The reply has the lease, the page and, as `from`, the name of the session that gave it.
+
+- **What the owner was told.** A page can go to a second session only if the panel showed the sentence above, which names that session, when the message was sent. The extension sends the words on the screen with the page, and the broker compares them. A message from an older panel has other words or none: `browser_handoff` then answers `HandoffNotShown`, and the Architect keeps the page. To hand it over, the owner reloads the extension and attaches the page to a new message.
+- **Who holds it.** Until the code is accepted, the holder: its lease keeps working, and the tab is held for it for the 5 minutes the code lives. The lease then moves in one step. From that moment the old lease answers `StaleLease`, and `browser_panel_page` answers `PageHandedOver` for the same message. An accept while an op of the holder runs answers `HandoffBusy`; call it again.
+- **A code nobody accepts** dies after 5 minutes. It leaves nothing behind: the holder keeps its lease, which ends after its normal 60 seconds without use. A new `browser_handoff` ends the earlier code. `browser_release`, or the holder's disconnect, ends the code and the lease.
+- **What moves.** The same tab, document and address, and the same list of tools as above, `page_dom` included: the receiver can read hidden content, field values such as passwords and the frames Trusty Browser can read. A `page_dom` read of the giver is dropped: its cursor answers `DomReadEnded`, for the receiver too. Navigation is refused, also within the site. The receiver cannot pass the page on. The 30 minutes go on from the owner's send.
+- **The end.** The receiver's lease ends after 5 minutes without use, at its release or disconnect, when the browser connection is lost, and with the page's link (see above). Time in which the Mac sleeps counts, and a clock set back ends the lease. After the 5 minutes a call answers `HandoffIdle`, and no call brings the lease back. The page does not go back to the Architect: nobody can open it again from the same message. To go on, the owner attaches the page to a new message. The panel names the session that holds the page. At the end it says whether that session released the page, did not use it for 5 minutes, or lost it in another way.
+- **Refusals of `browser_accept_handoff`.** `NotNamedSession`, `HandoffUnknown` (also after a broker restart), `HandoffExpired`, `HandoffUsed`, `HandoffReplaced`, `HandoffGiverGone` (the holder disconnected), `HandoffLeaseEnded` (it released the lease or let it expire, or the browser connection was lost), `HandoffBusy`, and the names of an ended link: `DocumentChanged`, `TabNotFound`, `UserCancelled`, `PageExpired`, `BrowserRestarted`. A refused accept does not use up the code and never gives a lease.
+- **Limits.** The broker looks for the named `claude --name` process above the caller, as for the Architect. This stops mistakes and ordinary sessions, not a hostile program of the same macOS user. Two sessions started with the same name cannot be told apart: the first to accept gets the lease. The handoff limits this lease only; the receiver can still use `browser_select` on other tabs of the profile. It works on macOS only.
+- **Logs.** The audit log gets a `handoff` line with both session names and the tab, for the offer and for the accept. The code and the page's address, title and content are in no log.
 
 ### Workflow mode (`--workflow NAME` or `--credential FILE`)
 

@@ -68,9 +68,11 @@ pub enum RunFinishedError {
 /// What: a status with no [`run_end_cause`] returns [`RunFinished::Failed`]
 /// before the store is opened, so an interrupted run stays auto-resumable. Any
 /// other loads `<data_dir>/sessions.json`, and on a non-terminal record whose
-/// cause is `None` or `Unexpected` writes that cause and saves. A missing record is
+/// cause is `None` or `Unexpected` writes that cause and saves, then clears the
+/// session's resume counter (#14317). A missing record is
 /// [`StoreError::NotFound`].
 /// Test: `a_cut_off_exit_records_nothing`, `a_zero_exit_records_completed`,
+/// `a_finished_run_resets_the_total`,
 /// `an_ended_with_error_exit_is_recorded_as_such`,
 /// `a_finish_never_overrides_a_deliberate_stop`.
 pub async fn record_run_finished(
@@ -82,13 +84,20 @@ pub async fn record_run_finished(
         return Ok(RunFinished::Failed(exit_status));
     };
     let uuid = uuid::Uuid::parse_str(id.trim()).map_err(|_| RunFinishedError::BadId(id.into()))?;
+    let id = ManagedSessionId(uuid);
     let mut store = SessionStore::load(data_dir).await?;
-    let mut record = store.get(&ManagedSessionId(uuid)).await?;
+    let mut record = store.get(&id).await?;
     let open = matches!(record.stop_cause, None | Some(StopCause::Unexpected));
     if record.state.is_terminal() || !open {
         return Ok(RunFinished::Kept);
     }
     record.stop_cause = Some(cause);
     store.upsert(record).await?;
+    // #14317: a finished run sets the automatic-resume total back, under the
+    // counter lock the daemon also takes.
+    super::resume_breaker::ResumeBreakerStore::load(data_dir)
+        .await
+        .note_operator_resume(&id)
+        .await;
     Ok(RunFinished::Recorded)
 }

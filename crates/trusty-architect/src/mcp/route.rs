@@ -153,7 +153,7 @@ fn redirects(inbox: &Inbox) -> Result<Vec<Redirect>, String> {
 }
 
 /// What an error says when a reply goes to nobody.
-fn held(why: String) -> String {
+pub(super) fn held(why: String) -> String {
     format!("held, {why}")
 }
 

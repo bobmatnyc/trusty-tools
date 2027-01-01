@@ -311,6 +311,7 @@ impl MemoryService {
         };
         super::palace_create::create_palace(&self.state, req, source).map_err(|e| match e {
             PalaceCreateError::Invalid(msg) => ServiceError::bad_request(msg),
+            PalaceCreateError::Reserved(e) => ServiceError::bad_request(e.to_string()),
             PalaceCreateError::Forbidden(e) => ServiceError::forbidden(e.to_string()),
             PalaceCreateError::Store(e) => ServiceError::internal(format!("create palace: {e:#}")),
         })
@@ -335,6 +336,7 @@ impl MemoryService {
     /// `delete_palace_refuses_when_drawers_present`,
     /// `delete_palace_refuses_while_legacy_kg_holds_unimported_drawers`,
     /// `delete_palace_refuses_when_open_fails_or_load_is_degraded`,
+    /// `delete_palace_refuses_while_other_palaces_lie_inside`,
     /// `delete_palace_force_removes_populated_palace`,
     /// `delete_palace_returns_not_found_for_missing_id` in `web::tests`,
     /// `absent_palace_is_named_with_existing_palaces_and_no_path_at_every_service_site`.
@@ -345,6 +347,17 @@ impl MemoryService {
             // #9751: name the palaces that do exist.
             let absent = PalaceNotFound::from_ids(palace_id, palaces.into_iter().map(|p| p.id.0));
             return Err(ServiceError::not_found(absent.to_string()));
+        }
+        // #14581: the removal below is recursive, so `force` does not skip this.
+        let inside =
+            trusty_common::palace_reserved::palace_ids_in(&self.state.data_root.join(palace_id))
+                .map_err(|e| ServiceError::internal(format!("list palace {palace_id}: {e}")))?;
+        if !inside.is_empty() {
+            return Err(ServiceError::conflict(format!(
+                "Other palaces lie inside the folder of palace {palace_id}: {}; refusing to \
+                 delete. Move them out first",
+                inside.join(", ")
+            )));
         }
         if !force {
             // Open the palace just long enough to count its drawers; we don't

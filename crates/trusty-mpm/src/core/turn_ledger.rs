@@ -6,7 +6,7 @@
 //! a turn's task and tokens side by side.
 //! What: [`TurnRecord`] lines go to a bounded day-file ledger,
 //! `<root>/usage/turns/<YYYY-MM-DD>.jsonl`, appended through the opportunity
-//! ledger's [`append_day_line`] with this ledger's own [`TURNS_DAY_CAP_BYTES`]
+//! ledger's [`append_day_lines`] with this ledger's own [`TURNS_DAY_CAP_BYTES`]
 //! and [`TURNS_KEEP_DAYS`]. A PM turn starts at `UserPromptSubmit`
 //! ([`begin_turn`] stores the turn number, the transcript byte offset and the
 //! task stamp in one [`TurnState`]) and is recorded at `Stop`
@@ -15,6 +15,12 @@
 //! continued after a stop stops again, so each row folds only what followed the
 //! agent's previous row, and its rows sum to the transcript's total. Tokens are
 //! summed once per assistant `message.id`, never per line.
+//!
+//! #14808: a turn is written as one row per model request (the transcript's
+//! `requestId`), not one summed row; the rows of one turn share `ts`,
+//! `session_id`, `turn`, `kind`, `agent_id` and `task`, and sum to the turn
+//! total. Claude Code exposes no attempt ids, so every row this module writes
+//! carries the gap [`GAP_ATTEMPT_IDS_NOT_EXPOSED`].
 //!
 //! Scope: only sessions whose `tm hook --turn-task` ran — PM-profile sessions.
 //! An Architect-profile session and a separately spawned `claude` process have
@@ -25,26 +31,37 @@
 //! reported as [`Stored::Failed`] or [`Stored::DayFull`], never as written.
 //! Test: the suite in `turn_ledger_tests.rs`.
 
-use std::collections::HashSet;
-use std::io::{BufRead as _, Seek as _};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::core::savings_opportunity::{
-    OPPORTUNITY_DAY_CAP_BYTES, OPPORTUNITY_KEEP_DAYS, OpportunityAppend, append_day_line,
+    OPPORTUNITY_KEEP_DAYS, OpportunityAppend, append_day_lines,
 };
 use crate::core::session_record::{
     contained_transcript_path, read_session_record, session_record_path_in,
 };
 use crate::core::transcript_usage::MessageUsage;
+// #14808: the fold moved to its own file (SLOC cap); its names stay here.
+#[cfg(test)]
+use crate::core::turn_ledger_fold::fold_turn_capped;
+pub use crate::core::turn_ledger_fold::{RequestFold, TurnFold, fold_turn};
 
 /// Largest a day's turns file may grow before further rows are dropped.
 ///
-/// Why: PM decision for #12897 — the same bound as the sibling opportunity
-/// ledger, under its own name so the two can diverge later.
-/// Test: `a_full_day_is_not_written_and_reads_as_undercounted`.
-pub const TURNS_DAY_CAP_BYTES: u64 = OPPORTUNITY_DAY_CAP_BYTES;
+/// Why: #14808 — one row per model request multiplies the rows a day holds,
+/// so the 8 MiB bound #12897 shared with the opportunity ledger would drop
+/// most turns of a busy day.
+/// What: 160 MiB, sized from a measured busy day: 9,351 one-per-turn rows at
+/// about 295 B each (6,072 PM, 3,279 agent). Per request, assume 5 requests per
+/// PM turn and 30 per agent stop: 30,360 + 98,370 = about 128,700 rows. A
+/// request row is about 485 B (295 B plus about 190 B of request keys); with a
+/// 600 B budget per row the day is about 77 MB, so 160 MiB (167.8 MB) holds
+/// it twice over. At the 14-day retention the ledger stays under 2.2 GiB.
+/// Test: `a_busy_day_of_request_rows_fits_twice_under_the_day_cap`,
+/// `a_full_day_is_not_written_and_reads_as_undercounted`.
+// #14808: no longer the opportunity ledger's cap.
+pub const TURNS_DAY_CAP_BYTES: u64 = 160 * 1024 * 1024;
 
 /// How many day files the turns ledger keeps; older ones are deleted.
 pub const TURNS_KEEP_DAYS: usize = OPPORTUNITY_KEEP_DAYS;
@@ -73,6 +90,12 @@ pub const ERROR_TRANSCRIPT_REFUSED: &str = "transcript_refused";
 pub const ERROR_TRANSCRIPT_UNREADABLE: &str = "transcript_unreadable";
 /// `error` when the turn's state was not stored at `UserPromptSubmit`.
 pub const ERROR_NO_TURN_STATE: &str = "no_turn_state";
+
+/// `gap` on every row this module writes: Claude Code records only the
+/// response it kept, so no attempt id exists to write (#14808).
+pub const GAP_ATTEMPT_IDS_NOT_EXPOSED: &str = "attempt_ids_not_exposed";
+/// `gap` on a row whose transcript line carried no `requestId` (#14808).
+pub const GAP_REQUEST_ID_MISSING: &str = "request_id_missing";
 
 /// Whether a row records a PM turn or an agent dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,7 +126,7 @@ pub struct TurnTokens {
 
 impl TurnTokens {
     /// Add one deduplicated assistant message's usage.
-    fn add(&mut self, usage: &MessageUsage) {
+    pub(crate) fn add(&mut self, usage: &MessageUsage) {
         self.input_tokens += usage.input_tokens;
         self.cache_creation_input_tokens += usage.cache_creation_input_tokens;
         self.cache_read_input_tokens += usage.cache_read_input_tokens;
@@ -122,7 +145,15 @@ impl TurnTokens {
 /// task was stamped or bound. `truncated` marks a fold that did not start at
 /// the turn's first byte; `incomplete` a fold whose last assistant message did
 /// not end the turn (`stop_reason` other than `end_turn`), or that found none.
-/// Test: `a_record_round_trips_through_the_reader_with_a_null_task`.
+///
+/// #14808: a hook row is one model request. `request_id`, `request_ts`, `model`
+/// and `message_id` come from the request's first counted transcript line;
+/// `gap` names each id the row cannot carry. These keys are left out of the
+/// line when empty, so a row written before them reads and re-serializes
+/// unchanged.
+/// Test: `a_record_round_trips_through_the_reader_with_a_null_task`,
+/// `an_old_row_without_request_fields_parses_and_reserializes_unchanged`,
+/// `pm_and_agent_rows_carry_the_requested_and_the_credited_task`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnRecord {
     /// RFC 3339 UTC timestamp; its date names the day file.
@@ -136,7 +167,9 @@ pub struct TurnRecord {
     /// The subagent's id; `null` on a PM row.
     #[serde(default)]
     pub agent_id: Option<String>,
-    /// The task id (`<id>@MMDD` or `<id>`), or `null`.
+    /// The CREDITED task: the task id (`<id>@MMDD` or `<id>`) this row's
+    /// tokens count toward, or `null`. #14808: on hook rows it is the PM
+    /// turn's stamp or the agent's binding, as before; see `requested_task`.
     #[serde(default)]
     pub task: Option<String>,
     /// Token sums over distinct assistant messages.
@@ -151,6 +184,26 @@ pub struct TurnRecord {
     /// Why the tokens are missing or partial, if they are.
     #[serde(default)]
     pub error: Option<String>,
+    /// #14808: the transcript `requestId` this row counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    /// #14808: the transcript `timestamp` of the request's first counted line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_ts: Option<String>,
+    /// #14808: the request's `message.model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// #14808: the request's first counted `message.id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    /// #14808: ids the row cannot carry, e.g. [`GAP_ATTEMPT_IDS_NOT_EXPOSED`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gap: Vec<String>,
+    /// #14808: the REQUESTED task, as the stamp (PM) or binding (agent) named
+    /// it. Hook rows credit that same task today, so it equals `task`; the
+    /// two keys let a later credit rule differ without a schema change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_task: Option<String>,
 }
 
 impl TurnRecord {
@@ -167,6 +220,12 @@ impl TurnRecord {
             truncated: false,
             incomplete: false,
             error: None,
+            request_id: None,
+            request_ts: None,
+            model: None,
+            message_id: None,
+            gap: Vec::new(),
+            requested_task: None,
         }
     }
 }
@@ -205,11 +264,19 @@ pub enum Stored {
 }
 
 /// One recorded turn and where it went.
+///
+/// What: #14808 — `records` are the rows written, one per model request;
+/// `record` is the turn as one summed row (what this ledger wrote before
+/// #14808), kept for callers that need the turn total. `stored` covers all
+/// of `records`: they are appended together or not at all.
+/// Test: `a_two_request_turn_writes_one_row_per_request`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnOutcome {
-    /// The row as built.
+    /// The turn's summed row; not itself written.
     pub record: TurnRecord,
-    /// Whether it was stored.
+    /// The rows written, one per request; their tokens sum to `record`'s.
+    pub records: Vec<TurnRecord>,
+    /// Whether they were stored.
     pub stored: Stored,
 }
 
@@ -378,8 +445,10 @@ pub fn prompt_offset(config_dir: Option<&Path>, transcript_path: Option<&str>) -
 /// already consumed gives turn `0` with [`ERROR_NO_TURN_STATE`], folding only
 /// what followed the previous fold. The state is then marked stopped at the
 /// fold's end; when that write fails the state is retired, so a second `Stop`
-/// writes no row.
-/// Test: `a_pm_turn_with_three_tool_calls_writes_one_row_summed_per_message`,
+/// writes no row. #14808: the turn is written as one row per request
+/// (`request_rows`), every row with the turn's number and task.
+/// Test: `a_pm_turn_with_three_tool_calls_writes_one_row_per_message_summing_to_the_turn`,
+/// `a_two_request_turn_writes_one_row_per_request`,
 /// `a_failed_state_write_never_reuses_the_previous_number`,
 /// `a_failed_stop_mark_never_records_the_turn_twice`.
 pub fn record_pm_stop(
@@ -411,8 +480,10 @@ fn record_pm_stop_with(
     if !state.stopped {
         record.turn = state.turn;
         record.task = state.task.clone();
+        // #14808: the stamp is both the requested and the credited task.
+        record.requested_task = state.task.clone();
     }
-    let end = apply_fold(&mut record, config_dir, transcript_path, state.offset, true);
+    let (end, requests) = apply_fold(&mut record, config_dir, transcript_path, state.offset, true);
     if record.error.is_none() {
         record.error = state_error.map(str::to_string);
     }
@@ -426,7 +497,8 @@ fn record_pm_stop_with(
         // #12897: a state still readable as unstopped would repeat this turn.
         retire_turn_state(root, session_id);
     }
-    Some(store(root, record))
+    // #14808: one row per request, appended together.
+    Some(store(root, record, requests))
 }
 
 /// Record one unblocked `SubagentStop` of an agent.
@@ -441,9 +513,11 @@ fn record_pm_stop_with(
 /// agent's previous written row ended ([`KIND_AGENT_FOLD`]), else at 0; an
 /// offset past EOF folds from 0 and marks `truncated`, as the PM fold does. The
 /// end is stored only once the row is written, so a row that was not stored is
-/// counted by the next one. The caller skips a blocked stop.
+/// counted by the next one. The caller skips a blocked stop. #14808: the stop
+/// is written as one row per request, all stored or none.
 /// Test: `an_agent_that_stops_twice_gets_one_incremental_row_per_stop`,
-/// `a_blocked_subagent_stop_writes_no_row_and_the_next_writes_one` (bin),
+/// `an_agent_row_keeps_the_bound_task_when_the_handback_names_another`,
+/// `a_blocked_subagent_stop_writes_no_row_and_the_next_writes_its_rows` (bin),
 /// `an_agent_transcript_outside_the_config_dir_is_never_read`.
 pub fn record_agent_stop(
     root: &Path,
@@ -459,6 +533,8 @@ pub fn record_agent_stop(
     let mut record = TurnRecord::new(session_id, state.turn, TurnKind::Agent);
     record.agent_id = agent_id.map(str::to_string);
     record.task = task.map(str::to_string);
+    // #14808: the binding is both the requested and the credited task.
+    record.requested_task = task.map(str::to_string);
     // #12897: fold only what followed this agent's previous row.
     let key = agent_id.map(|agent| format!("{session_id}-{agent}"));
     let offset = key
@@ -466,14 +542,15 @@ pub fn record_agent_stop(
         .and_then(|key| read_session_record(root, KIND_AGENT_FOLD, key))
         .and_then(|text| text.parse::<u64>().ok())
         .unwrap_or(0);
-    let end = apply_fold(
+    let (end, requests) = apply_fold(
         &mut record,
         config_dir,
         agent_transcript_path,
         offset,
         false,
     );
-    let outcome = store(root, record);
+    // #14808: the offset moves only when every request row of this stop is stored.
+    let outcome = store(root, record, requests);
     if outcome.written()
         && let (Some(end), Some(key)) = (end, key.as_deref())
         && let Err(e) = write_record(root, KIND_AGENT_FOLD, key, &end.to_string())
@@ -483,14 +560,18 @@ pub fn record_agent_stop(
     Some(outcome)
 }
 
-/// Fold the screened transcript into `record`; the fold's end offset on success.
+/// Fold the screened transcript into `record`.
+///
+/// What: sets the turn's summed tokens and flags on `record`, or its `error`;
+/// returns the fold's end offset on success and its per-request folds
+/// (#14808), empty on error.
 fn apply_fold(
     record: &mut TurnRecord,
     config_dir: Option<&Path>,
     transcript_path: Option<&str>,
     offset: u64,
     skip_sidechain: bool,
-) -> Option<u64> {
+) -> (Option<u64>, Vec<RequestFold>) {
     let fold = transcript_path
         .filter(|raw| !raw.trim().is_empty())
         .ok_or(ERROR_NO_TRANSCRIPT)
@@ -507,30 +588,74 @@ fn apply_fold(
             record.tokens = fold.tokens;
             record.truncated = fold.truncated;
             record.incomplete = fold.incomplete;
-            Some(fold.end_offset)
+            (Some(fold.end_offset), fold.requests)
         }
         Err(error) => {
             record.error = Some(error.to_string());
-            None
+            (None, Vec::new())
         }
     }
 }
 
-/// Append `record` to today's day file under `root`.
-fn store(root: &Path, record: TurnRecord) -> TurnOutcome {
-    let stored = append_turn_bounded(
+/// The rows to write for one turn: one per request, cloned from `turn`.
+///
+/// Why: #14808 — the ledger writes one row per model request.
+/// What: each row copies `turn`'s ts, session, turn number, kind, agent id,
+/// task and error, takes its request's tokens and ids, and carries
+/// [`GAP_ATTEMPT_IDS_NOT_EXPOSED`], plus [`GAP_REQUEST_ID_MISSING`] when its
+/// line had no `requestId`. `truncated` goes on the first row and
+/// `incomplete` on the last, so a count of flagged rows still counts turns.
+/// With no request (an error, or no assistant message) it is `turn` alone,
+/// with the attempt gap. The rows' tokens sum to `turn.tokens`.
+/// Test: `a_two_request_turn_writes_one_row_per_request`,
+/// `a_line_without_a_request_id_gets_its_own_row_marked_missing`,
+/// `every_hook_row_carries_the_attempt_gap`.
+fn request_rows(turn: &TurnRecord, requests: Vec<RequestFold>) -> Vec<TurnRecord> {
+    let mut template = turn.clone();
+    template.gap = vec![GAP_ATTEMPT_IDS_NOT_EXPOSED.to_string()];
+    if requests.is_empty() {
+        return vec![template];
+    }
+    let last = requests.len() - 1;
+    requests
+        .into_iter()
+        .enumerate()
+        .map(|(i, request)| {
+            let mut row = template.clone();
+            row.truncated = turn.truncated && i == 0;
+            row.incomplete = turn.incomplete && i == last;
+            row.tokens = request.tokens;
+            if request.request_id.is_none() {
+                row.gap.push(GAP_REQUEST_ID_MISSING.to_string());
+            }
+            row.request_id = request.request_id;
+            row.request_ts = request.request_ts;
+            row.model = request.model;
+            row.message_id = request.message_id;
+            row
+        })
+        .collect()
+}
+
+/// Append the turn's per-request rows to today's day file under `root`.
+fn store(root: &Path, record: TurnRecord, requests: Vec<RequestFold>) -> TurnOutcome {
+    let records = request_rows(&record, requests);
+    let stored = append_turns_bounded(
         &turns_dir_in(root),
-        &record,
+        &records,
         TURNS_DAY_CAP_BYTES,
         TURNS_KEEP_DAYS,
     );
-    TurnOutcome { record, stored }
+    TurnOutcome {
+        record,
+        records,
+        stored,
+    }
 }
 
 /// Append `record` to `<dir>/<day>.jsonl` within the given bounds.
 ///
-/// What: [`append_day_line`]; both day-full results map to [`Stored::DayFull`],
-/// an error to [`Stored::Failed`].
+/// What: [`append_turns_bounded`] with one row.
 /// Test: `a_full_day_is_not_written_and_reads_as_undercounted`.
 pub fn append_turn_bounded(
     dir: &Path,
@@ -538,131 +663,31 @@ pub fn append_turn_bounded(
     day_cap: u64,
     keep_days: usize,
 ) -> Stored {
-    match append_day_line(dir, &record.ts, record, day_cap, keep_days) {
+    append_turns_bounded(dir, std::slice::from_ref(record), day_cap, keep_days)
+}
+
+/// Append all of `records` to the day file of the first row's `ts`, in one write.
+///
+/// Why: #14808 — a turn is several rows; a day cap reached between them would
+/// store part of a turn, and an agent's next stop would write that part again.
+/// What: [`append_day_lines`]; both day-full results map to [`Stored::DayFull`]
+/// (no row written), an error to [`Stored::Failed`]. An empty slice writes
+/// nothing and is [`Stored::Written`].
+/// Test: `a_full_day_drops_every_row_of_a_turn`.
+pub fn append_turns_bounded(
+    dir: &Path,
+    records: &[TurnRecord],
+    day_cap: u64,
+    keep_days: usize,
+) -> Stored {
+    let Some(first) = records.first() else {
+        return Stored::Written;
+    };
+    match append_day_lines(dir, &first.ts, records, day_cap, keep_days) {
         Ok(OpportunityAppend::Written) => Stored::Written,
         Ok(OpportunityAppend::DayFull | OpportunityAppend::DayFullMarked) => Stored::DayFull,
         Err(e) => Stored::Failed(e.to_string()),
     }
-}
-
-/// One transcript fold over a byte range.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct TurnFold {
-    /// Sums over distinct assistant `message.id`s.
-    pub tokens: TurnTokens,
-    /// Distinct assistant messages counted.
-    pub messages: usize,
-    /// Byte offset after the last whole line read.
-    pub end_offset: u64,
-    /// The fold did not start at `offset`.
-    pub truncated: bool,
-    /// The last assistant line's `stop_reason` was not `end_turn`, or none was seen.
-    pub incomplete: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct FoldLine {
-    #[serde(default, rename = "isSidechain")]
-    is_sidechain: Option<bool>,
-    #[serde(default)]
-    message: Option<FoldMessage>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FoldMessage {
-    #[serde(default)]
-    id: Option<String>,
-    #[serde(default)]
-    stop_reason: Option<String>,
-    #[serde(default)]
-    usage: Option<MessageUsage>,
-}
-
-/// Fold `transcript` from `offset` to EOF, within [`TURN_FOLD_CAP_BYTES`].
-///
-/// Test: `a_pm_turn_with_three_tool_calls_writes_one_row_summed_per_message`.
-pub fn fold_turn(
-    transcript: &Path,
-    offset: u64,
-    skip_sidechain: bool,
-) -> std::io::Result<TurnFold> {
-    fold_turn_capped(transcript, offset, TURN_FOLD_CAP_BYTES, skip_sidechain)
-}
-
-/// [`fold_turn`] with the cap as a parameter.
-///
-/// What: an `offset` past EOF (the file was rewritten) folds from 0 and marks
-/// `truncated`; a range over `cap` starts `cap` bytes before EOF, drops the
-/// partial line there and marks `truncated`. A last line with no newline is
-/// still being written: it is neither parsed nor counted in `end_offset`. Lines
-/// that do not parse, and `isSidechain` lines when `skip_sidechain`, are
-/// skipped. Only an open, stat, seek or read error is an `Err`.
-/// Test: `a_turn_larger_than_the_cap_is_marked_truncated`,
-/// `tool_result_meta_and_shell_lines_do_not_split_a_turn`.
-pub(crate) fn fold_turn_capped(
-    transcript: &Path,
-    offset: u64,
-    cap: u64,
-    skip_sidechain: bool,
-) -> std::io::Result<TurnFold> {
-    let file = std::fs::File::open(transcript)?;
-    let len = file.metadata()?.len();
-    let mut fold = TurnFold::default();
-    let mut start = offset;
-    if start > len {
-        fold.truncated = true;
-        start = 0;
-    }
-    let mut reader = std::io::BufReader::new(file);
-    let mut pos = start;
-    let mut buf = Vec::new();
-    if len - start > cap {
-        fold.truncated = true;
-        pos = len - cap;
-        reader.seek(std::io::SeekFrom::Start(pos))?;
-        pos += reader.read_until(b'\n', &mut buf)? as u64;
-    } else {
-        reader.seek(std::io::SeekFrom::Start(pos))?;
-    }
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut finished = false;
-    loop {
-        buf.clear();
-        let n = reader.read_until(b'\n', &mut buf)?;
-        if n == 0 || buf.last() != Some(&b'\n') {
-            break;
-        }
-        pos += n as u64;
-        let Ok(text) = std::str::from_utf8(&buf) else {
-            continue;
-        };
-        if !text.contains("\"usage\"") {
-            continue;
-        }
-        let Ok(line) = serde_json::from_str::<FoldLine>(text.trim_end()) else {
-            continue;
-        };
-        if skip_sidechain && line.is_sidechain == Some(true) {
-            continue;
-        }
-        let Some(message) = line.message else {
-            continue;
-        };
-        let Some(usage) = message.usage else {
-            continue;
-        };
-        finished = message.stop_reason.as_deref() == Some("end_turn");
-        if let Some(id) = message.id
-            && !seen.insert(id)
-        {
-            continue;
-        }
-        fold.tokens.add(&usage);
-        fold.messages += 1;
-    }
-    fold.end_offset = pos;
-    fold.incomplete = fold.messages == 0 || !finished;
-    Ok(fold)
 }
 
 #[cfg(test)]

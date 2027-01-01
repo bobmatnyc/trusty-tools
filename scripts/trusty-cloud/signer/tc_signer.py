@@ -9,6 +9,9 @@ It signs and forwards only POST converse and converse-stream of us.amazon.ergo-1
 logged). Before a call is sent its worst case is reserved against the budget; a call that could pass it is
 refused and nothing goes upstream. The real cost replaces the reservation afterwards; a call whose usage cannot
 be read keeps its worst case. At the deadline every call is refused and the process exits (code 3).
+#14692: the run's driver holds one connection (`GET /tc-run/driver`) for its whole life. The kernel closes it when the
+driver ends, also by SIGKILL; the signer then admits no call and ends itself. A driver that is slow, stopped or on a
+sleeping Mac keeps it open. Without a holder only the deadline and a signal end the signer.
 Credentials: one JSON on STDIN at start: `aws configure export-credentials --profile <profile> --format process`
 (Expiration optional; the signer's own 30-minute deadline is the limit), or `aws sts` output. Never env, argv or a
 file; held in memory only; never logged. The profile may allow more, so this process is the limit: only Bedrock
@@ -54,6 +57,7 @@ MAX_STDIN = 64 * 1024
 UPSTREAM_TIMEOUT = CLIENT_TIMEOUT = 300
 STOP_GRACE = 5.0                 # seconds the deadline stop waits for calls in flight
 EXIT_DEADLINE = 3
+DRIVER_PATH = "/tc-run/driver"   # #14692
 # Only these caller headers go upstream: no caller credential, no x-amz-*, no accept-encoding (a compressed reply
 # would hide the usage).
 KEEP_HEADERS = {"content-type", "accept", "user-agent"}
@@ -136,6 +140,11 @@ class Budget:
             self.reserved += worst
             return None
 
+    def stop(self, reason: str) -> None:
+        """No call is admitted after this, also on a connection that is open already; the first reason stays."""
+        with self.lock:
+            self.stopped = self.stopped or reason
+
     def settle(self, worst: Decimal, cost: Decimal | None) -> Decimal:
         """Replace one reservation by the real cost (None: by the worst case). A cost above the reservation voids
         the ceiling, so it stops all further calls."""
@@ -204,9 +213,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return "too_large", f"the body is larger than {MAX_BODY} bytes", 400
         return None
 
+    def _driver(self) -> None:
+        """#14692: keep the connection until its other side is gone; that ends the signer, whatever happened here."""
+        sig = self.server.signer
+        if sig.past_deadline() or sig.budget.stopped:
+            return self._refuse("driver", "signer_stopped", "the signer is ending", 400)
+        if not sig.take_driver():
+            return self._refuse("driver", "driver_held", "another connection holds this signer", 409)
+        try:
+            self._reply(200, [], b"")
+            self.connection.settimeout(None)                           # it may be silent for the whole run
+            while self.rfile.read(1):
+                pass
+        except OSError:                                                # a reset: gone too
+            pass
+        finally:
+            self.close_connection = True
+            sig.end("driver_gone")
+
     def _handle(self) -> None:
         sig = self.server.signer
         parts = self.requestline.split(" ")    # raw: the base class folds a doubled leading slash in self.path
+        if parts[:2] == ["GET", DRIVER_PATH]:
+            return self._driver()
         op = OPS.get(parts[1]) if len(parts) == 3 and parts[0] == "POST" else None
         shown = masked(parts[1][:200], ()) if len(parts) == 3 else "-"
         bad = self._check(op)
@@ -378,7 +407,7 @@ class Signer:
         life = deadline_s if credentials.expiration is None else \
             (credentials.expiration - datetime.datetime.now(datetime.timezone.utc)).total_seconds()
         self.deadline = time.monotonic() + min(deadline_s, life)
-        self.stop = threading.Event()
+        self.stop, self.reason, self.driver = threading.Event(), "", False
         self.server = SignerServer((BIND, port), Handler)
         self.server.signer = self
         self.port = self.server.server_address[1]
@@ -410,15 +439,29 @@ class Signer:
                  upstream=f"{scheme}://{name}" + (f":{port}" if port else ""), upstream_fake=self.upstream_fake)
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
 
+    def take_driver(self) -> bool:
+        """#14692: whether the caller is the run's driver: the first who asks, and nobody after it."""
+        with self.lock:
+            free, self.driver = not self.driver, True
+            return free
+
+    def end(self, reason: str) -> None:
+        """End the wait. The first reason stays. A signal handler calls this too, so it takes no lock."""
+        self.reason = self.reason or reason
+        self.stop.set()
+
     def wait(self) -> str:
-        """Block until the deadline or stop(); returns "deadline" or "signal"."""
+        """Block until the deadline or `end`; returns "deadline", "signal" or "driver_gone"."""
         while not self.stop.wait(min(1.0, max(0.0, self.deadline - time.monotonic()))):
             if self.past_deadline():
                 return "deadline"
-        return "signal"
+        return self.reason or "signal"
 
     def close(self, reason: str) -> None:
-        """Close the port, wait up to STOP_GRACE for calls in flight, log the final state."""
+        """Admit no call, close the port, wait up to STOP_GRACE for calls in flight, log the final state."""
+        self.budget.stop(reason)
+        if reason == "driver_gone":
+            self.log(event="ending", reason=reason)                    # a verb of tc-run then waits, and sends no signal
         self.server.shutdown()
         self.server.server_close()
         end = time.monotonic() + STOP_GRACE
@@ -472,7 +515,7 @@ def main(argv: list[str], stdin: Any = None) -> int:
     signer = Signer(creds, port=a.port, budget=budget, deadline_s=a.deadline_min * 60,
                     region=a.region, upstream=upstream, out=out)
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):          # SIGHUP: the ssh session ended
-        signal.signal(s, lambda *_: signer.stop.set())
+        signal.signal(s, lambda *_: signer.end("signal"))
     signer.start()
     reason = signer.wait()
     signer.close(reason)

@@ -1,6 +1,6 @@
 //! `architect-mcp.py`'s command line: `serve`, `reply`, `show`, `list`, `ack` (#12300 W4c),
 //! and the port's own `owner`, `handoff`, `import`, `run-check`, `run-clear`,
-//! `redirect` (#14516).
+//! `redirect` and `forward` (#14516).
 //!
 //! Why: the stub execs this entry with the script's argv, so a bad command
 //! line must fail with argparse's text and exit 2, and each verb must exit
@@ -14,6 +14,7 @@
 
 use std::io::{BufRead, Write};
 
+use super::forward::forward_verb;
 use super::missed::{check_run, clear_run};
 use super::owners::{handoff_verb, import_verb, owner_verb};
 use super::route::redirect_verb;
@@ -50,9 +51,9 @@ const fn one(name: &'static str) -> Pos {
     }
 }
 
-const TOP_USAGE: &str = "usage: architect-mcp.py [-h]\n                        {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear,redirect}\n                        ...\n";
+const TOP_USAGE: &str = "usage: architect-mcp.py [-h]\n                        {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear,redirect,forward}\n                        ...\n";
 
-const SUBS: [Sub; 11] = [
+const SUBS: [Sub; 12] = [
     Sub {
         name: "serve",
         opts: &[HELP],
@@ -62,17 +63,18 @@ const SUBS: [Sub; 11] = [
     },
     Sub {
         name: "reply",
-        // #14516: `--done`, `--task` and `--pointer` are the port's own; the script has none.
+        // #14516: `--done`, `--task`, `--pointer` and `--send-held` are the port's own; the script has none.
         opts: &[
             HELP,
             flag("--force"),
             value("--done"),
             value("--task"),
             flag("--pointer"),
+            flag("--send-held"),
         ],
         pos: &[one("id"), one("text")],
-        usage: "usage: architect-mcp.py reply [-h] [--force] [--done DONE] [--task TASK]\n                              [--pointer]\n                              id text\n",
-        help: "usage: architect-mcp.py reply [-h] [--force] [--done DONE] [--task TASK]\n                              [--pointer]\n                              id text\n\npositional arguments:\n  id\n  text\n\noptions:\n  -h, --help   show this help message and exit\n  --force      allow a short reply or a second reply to the same id\n  --done DONE  the completed task id (zz-T0x@0101 or T93), shown as done to\n               the asking Codex thread\n  --task TASK  the task id (zz-T0x@0101 or T93), shown to the asking Codex\n               thread\n  --pointer    send the asking Codex thread a pointer line, not the text\n",
+        usage: "usage: architect-mcp.py reply [-h] [--force] [--done DONE] [--task TASK]\n                              [--pointer] [--send-held]\n                              id text\n",
+        help: "usage: architect-mcp.py reply [-h] [--force] [--done DONE] [--task TASK]\n                              [--pointer] [--send-held]\n                              id text\n\npositional arguments:\n  id\n  text\n\noptions:\n  -h, --help   show this help message and exit\n  --force      allow a short reply or a second reply to the same id\n  --done DONE  the completed task id (zz-T0x@0101 or T93), shown to the asking\n               Codex thread\n  --task TASK  the task id (zz-T0x@0101 or T93), shown to the asking Codex\n               thread\n  --pointer    send the asking Codex thread a pointer line, not the text\n  --send-held  send this reply although it was held before, if Codex now says\n               that the thread is pinned\n",
     },
     Sub {
         name: "show",
@@ -147,20 +149,28 @@ const SUBS: [Sub; 11] = [
         usage: "usage: architect-mcp.py redirect [-h] --reference REFERENCE id thread\n",
         help: "usage: architect-mcp.py redirect [-h] --reference REFERENCE id thread\n\npositional arguments:\n  id                    the message id\n  thread                the Codex thread that gets its replies from now on\n\noptions:\n  -h, --help            show this help message and exit\n  --reference REFERENCE\n                        where the owner's explicit redirect is on record\n",
     },
+    // #14516: the second entry point over the one formatter; it replaces the Python forward helper.
+    Sub {
+        name: "forward",
+        opts: &[HELP, value("--task")],
+        pos: &[one("id"), one("message")],
+        usage: "usage: architect-mcp.py forward [-h] --task TASK id message\n",
+        help: "usage: architect-mcp.py forward [-h] --task TASK id message\n\npositional arguments:\n  id           the Codex message id\n  message      the id of the PM message whose text is the reply\n\noptions:\n  -h, --help   show this help message and exit\n  --task TASK  the task id (zz-T0x@0101 or T93) the text is a body of\n",
+    },
 ];
 
 const CLI: Cli = Cli {
     prog: "architect-mcp.py",
     usage: TOP_USAGE,
     help: "usage: architect-mcp.py [-h]
-                        {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear,redirect}
+                        {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear,redirect,forward}
                         ...
 
 architect-mcp.py: a local stdio MCP server so an outside agent can talk to the
 Architect.
 
 positional arguments:
-  {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear,redirect}
+  {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear,redirect,forward}
     serve               run the MCP server on stdio
     reply               Architect side: answer a message id
     show                Architect side: print the full body of a message id
@@ -176,6 +186,8 @@ positional arguments:
     run-clear           Architect side: a missed run is dealt with
     redirect            Architect side: the owner's explicit redirect of one
                         message's replies to another Codex thread
+    forward             Architect side: send the text of a PM message as the
+                        reply to a Codex message
 
 options:
   -h, --help            show this help message and exit
@@ -194,6 +206,7 @@ options:
         "run-check",
         "run-clear",
         "redirect",
+        "forward",
     ],
     required: true,
     subs: &SUBS,
@@ -210,10 +223,10 @@ fn check(cmd: usize, opt: usize, v: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The `required=True` options of `ack`, `handoff`, `import`, `run-check` and `redirect`.
+/// The `required=True` options of `ack`, `handoff`, `import`, `run-check`, `redirect` and `forward`.
 fn required(cmd: usize) -> &'static [usize] {
     match cmd {
-        4 | 6 | 7 | 10 => &[1],
+        4 | 6 | 7 | 10 | 11 => &[1],
         8 => &[1, 2],
         _ => &[],
     }
@@ -282,6 +295,7 @@ pub fn run(
                 done: a.values[2].as_deref(),
                 task: a.values[3].as_deref(),
                 pointer: a.flags[4],
+                send_held: a.flags[5],
             };
             reply_and_send(&first(0), &first(1), opts, d, &inbox)
         }
@@ -298,7 +312,8 @@ pub fn run(
         7 => import_verb(&first(0), &first(1), given(1), &inbox),
         8 => check_run(&first(0), given(1), given(2), d, &inbox),
         9 => clear_run(&first(0), d, &inbox),
-        _ => redirect_verb(&first(0), &first(1), given(1), d, &inbox),
+        10 => redirect_verb(&first(0), &first(1), given(1), d, &inbox),
+        _ => forward_verb(&first(0), &first(1), given(1), d, &inbox),
     };
     emit(&o, out, err)
 }

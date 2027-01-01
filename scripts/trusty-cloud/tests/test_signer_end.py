@@ -8,16 +8,18 @@ Test: this file.
 """
 # #14626: the signer's end.
 
+import http.client
 import json
 import os
 import shutil
 import signal
+import socket
 import threading
 import unittest
 
 from tc_run.rundir import parse_iso
 from tests.test_completion import LIMIT_S, CompletionCase, setUpModule  # noqa: F401 - the known_hosts
-from tests.test_signer_state import RealSigner
+from tests.test_signer_state import ERGO, RealSigner, body
 from tests.test_stop_paths import RealAgentCase, wait_until
 
 RUNNING = {"FAKE_TCODE_SLICES": 100000}
@@ -48,7 +50,9 @@ class OwnSigner(RealSigner):
         self.assertEqual((end["result"], end["by"], end["why"], state["signer"]), ("ended", by, None, "ended"), end)
         self.assertEqual((end["pid"], end["started"]), (self.signer.pid, known["started"]))
         self.assertIn(str(self.signer.pid), end["proof"])
-        if by != "not tc-run":
+        if by.startswith("the signer itself"):          # #14692
+            self.assertEqual((end["signals"], end["log_stop"]["reason"]), ([], "driver_gone"))
+        elif by != "not tc-run":
             (sent,), last = end["signals"], self.rows()[-1]
             self.assertEqual((sent["signal"], sent["by"], last["event"], last["reason"]), ("SIGTERM", by, "stop", "signal"))
             self.assertEqual(end["log_stop"]["time"], last["time"])
@@ -120,7 +124,9 @@ class FiveExitsTest(OwnSigner, CompletionCase):
 
 
 class CrashTest(OwnSigner, RealAgentCase):
-    """The driver is killed; the next verb that ends the run ends the signer too."""
+    """The driver is killed: the signer ends itself (#14692); the next verb waits for that and proves it."""
+
+    BY = "the signer itself: driver gone"
 
     def crash(self, **fake):
         shutil.rmtree(self.runs, True)
@@ -129,7 +135,6 @@ class CrashTest(OwnSigner, RealAgentCase):
         self.start()
         os.kill(self.state["agent_pid"], signal.SIGKILL)
         self.gone(self.state["agent_pid"])
-        self.assertIsNone(self.signer.poll(), "nobody could end it")
 
     def test_each_verb_after_a_kill_of_the_driver(self):
         for verb in ("cleanup", "stop", "teardown", "finalize"):
@@ -137,7 +142,7 @@ class CrashTest(OwnSigner, RealAgentCase):
                 self.crash()
                 _, out, err = self.verb(verb, self.state["run_id"])
                 self.assert_signer_gone()
-                self.assert_ended_by(f"tc-run {verb}")
+                self.assert_ended_by(self.BY)
                 self.assertIn("signer=ended\n", out, err)
                 if verb == "finalize":                  # it keeps the node's containers, as before
                     self.verb("cleanup", self.state["run_id"])
@@ -147,13 +152,61 @@ class CrashTest(OwnSigner, RealAgentCase):
         self.crash()
         self.verb("cleanup", "--all")
         self.assert_signer_gone()
-        self.assert_ended_by("tc-run cleanup")
+        self.assert_ended_by(self.BY)
+
+    def crash_with_a_call_in_flight(self):
+        """An upstream that never answers, so the signer takes its 5 s to end; it has logged `ending` when this returns."""
+        silent = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(silent.close)
+        self.new_signer("--upstream", f"http://127.0.0.1:{silent.getsockname()[1]}")
+        self.start()
+        conn = http.client.HTTPConnection("127.0.0.1", self.state["signer_port"], timeout=LIMIT_S)
+        self.addCleanup(conn.close)
+        conn.request("POST", f"{ERGO}/converse", body())
+        self.addCleanup(silent.accept()[0].close)       # the call is admitted and on its way
+        os.kill(self.state["agent_pid"], signal.SIGKILL)
+        self.gone(self.state["agent_pid"])
+        self.assertTrue(wait_until(lambda: self.rows()[-1]["event"] == "ending", LIMIT_S))
+        self.assertIsNone(self.signer.poll())
+
+    def test_a_verb_sends_no_signal_while_the_signer_waits_for_a_call(self):
+        self.crash_with_a_call_in_flight()
+        self.verb("cleanup", self.state["run_id"])
+        self.assert_ended_by(self.BY)
+        self.assertEqual(self.rows()[-1]["calls_in_flight"], 1)
+
+    def test_a_signer_that_hangs_in_its_own_end_is_ended_by_the_verb_which_says_so(self):
+        """An error arm: `ending` in the log is no proof of the end, and no reason to name the signer itself."""
+        self.crash_with_a_call_in_flight()
+        os.kill(self.signer.pid, signal.SIGSTOP)
+        self.verb("cleanup", self.state["run_id"])
+        self.assert_signer_gone()
+        end = self.rd.load()["signer_end"]
+        self.assertEqual((end["result"], end["by"], [s["signal"] for s in end["signals"]]),
+                         ("ended", "tc-run cleanup", ["SIGTERM", "SIGKILL"]))
 
     def test_a_verb_that_only_reads_ends_nothing(self):
         self.crash()
         for verb in ("status", "watch"):
             self.assertEqual(self.verb(verb, self.state["run_id"])[0], 0)
-        self.assertIsNone(self.signer.poll())
+        self.assertTrue(wait_until(lambda: self.signer.poll() is not None, LIMIT_S))
+        self.assertEqual(self.rows()[-1]["reason"], "driver_gone")
+        self.assertNotIn("signer_end", self.rd.load())
+
+    def test_a_signer_that_hangs_does_not_see_the_drivers_end_and_is_ended_by_the_verb(self):
+        """#14692: a stated limit: a stopped signer notices nothing until somebody acts."""
+        shutil.rmtree(self.runs, True)
+        self.new_signer()
+        self.new_node()
+        self.start()
+        os.kill(self.signer.pid, signal.SIGSTOP)
+        os.kill(self.state["agent_pid"], signal.SIGKILL)
+        self.gone(self.state["agent_pid"])
+        self.verb("cleanup", self.state["run_id"])
+        self.assert_signer_gone()
+        end = self.rd.load()["signer_end"]
+        self.assertEqual((end["result"], end["by"], [s["signal"] for s in end["signals"]]),
+                         ("ended", "tc-run cleanup", ["SIGTERM", "SIGKILL"]))
 
 
 class CrashInTheTestStepTest(OwnSigner, RealAgentCase):

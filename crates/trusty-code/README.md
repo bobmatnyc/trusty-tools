@@ -118,6 +118,18 @@ workstream, and TUI flows. `run-workflow` remains the incomplete surface.
 | `tcode paths show\|import` | Report which config root wins; import a `.claude/` catalog |
 | `tcode run-workflow <name>` | Reserved workflow runner; not yet implemented |
 
+### `run-task` exit statuses
+
+| Status | Meaning |
+|--------|---------|
+| `0` | The run finished |
+| `2` | A usage or configuration error; the run did not start |
+| `3` | The run errored or was cancelled, was refused before it started, or its client failed in another way |
+| `4` | The run finished and changed nothing (`--legacy-in-process` only) |
+| `5` | The deadline ended the run |
+| `6` | The turn cap ended the run; its work is kept |
+| `7` | The run lost its own `tcode serve --stdio` child and was cut off; a supervisor may resume it |
+
 ## Credential storage
 
 `tcode` stores inference-provider API keys through `trusty-common`'s shared

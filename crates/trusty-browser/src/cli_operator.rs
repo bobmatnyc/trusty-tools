@@ -69,7 +69,8 @@ pub fn operator_frame(verb: &str, arg: Option<&str>) -> Result<Json, String> {
     }
 }
 
-fn exchange(path: &Path, frame: &Json) -> io::Result<Json> {
+/// One frame on the socket at `path`, one reply; the error kind tells an absent broker from a silent one.
+pub(crate) fn exchange(path: &Path, frame: &Json) -> io::Result<Json> {
     exchange_on(UnixStream::connect(path)?, frame)
 }
 

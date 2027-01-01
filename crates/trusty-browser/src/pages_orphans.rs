@@ -381,6 +381,7 @@ mod tests {
             journal: Default::default(),
             captures: Vec::new(),
             opened: Vec::new(),
+            pid: None,
         };
         let request = Json::object([
             ("op", Json::from("close_orphans")),

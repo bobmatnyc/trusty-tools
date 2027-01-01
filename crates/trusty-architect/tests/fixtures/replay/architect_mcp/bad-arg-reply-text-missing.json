@@ -11,7 +11,7 @@
   "files": {},
   "reads": [],
   "stdout": "",
-  "stderr": "usage: architect-mcp.py reply [-h] [--force] [--done DONE] [--task TASK]\n                              [--pointer]\n                              id text\narchitect-mcp.py reply: error: the following arguments are required: text\n",
+  "stderr": "usage: architect-mcp.py reply [-h] [--force] [--done DONE] [--task TASK]\n                              [--pointer] [--send-held]\n                              id text\narchitect-mcp.py reply: error: the following arguments are required: text\n",
   "exit": 2,
   "writes": {},
   "clock": 1795784400
