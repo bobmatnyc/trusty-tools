@@ -1,13 +1,15 @@
-//! Install and register the trusty-browser and trusty-computer MCP servers.
+//! Install the trusty-browser and trusty-computer MCP servers.
 //!
 //! Why: G0b — `tm install` and `tm fleet init` set both servers up, so an
-//! operator never runs `cargo install` and `tm mcp add` by hand.
+//! operator never runs `cargo install` by hand. #11795: a tm session runs at
+//! most 3 MCP servers by default, so neither is registered at user scope; a
+//! project opts in with `tm mcp add --project <bin> <path>`.
 //! What: [`ensure`] installs a missing binary with `cargo install <crate>
 //! --locked` (run from a directory outside any workspace, ADR-0043), then
-//! registers it at user scope through the core calls `tm mcp add` uses
-//! (`mcp_config::build_stdio_entry` + `add_server`). An existing entry is never
-//! replaced. #13504: the `cargo install` runs only under [`CargoInstall::Allowed`]:
-//! `tm install --install-mcp-servers` or a launching `tm fleet init`.
+//! removes a user-scope entry only when it equals the one tm used to write
+//! (`mcp_config::build_stdio_entry` of the binary path). #13504: the `cargo
+//! install` runs only under [`CargoInstall::Allowed`]: `tm install
+//! --install-mcp-servers` or a launching `tm fleet init`.
 //! [`doctor_rows`] reports each server. Nothing here probes a macOS
 //! permission. #11587: on macOS [`sign_browser`] then runs `tctl sign
 //! trusty-browser`, which reads the signing identity from the Keychain.
@@ -171,17 +173,15 @@ pub(crate) enum Install {
     Missing(String),
 }
 
-/// How the registration step ended.
+/// How the user-scope step ended. #11795: tm never writes the entry now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Register {
-    /// A new entry was written.
-    Added,
-    /// The same entry was already there.
-    Unchanged,
-    /// A different entry was there and was kept; holds its JSON.
+    /// No user-scope entry; nothing written.
+    NotAdded,
+    /// The entry tm wrote before #11795 was removed.
+    Removed,
+    /// An entry tm did not write was there and was kept; holds its JSON.
     KeptExisting(String),
-    /// Not registered because the binary is missing.
-    Skipped,
     /// The config read or write failed.
     Failed(String),
 }
@@ -197,21 +197,21 @@ pub(crate) struct Outcome {
     pub register: Register,
 }
 
-/// Install and register every server in [`SERVERS`].
+/// Install every server in [`SERVERS`] and clear tm's old user-scope entries.
 ///
 /// Why: G0b — one call from `tm install` and `tm fleet init`.
-/// What: per server, [`ensure_binary`] then [`register`]; a failure on one
-/// server never stops the other, and nothing here returns an error.
-/// Test: `a_second_run_changes_nothing`, `missing_cargo_is_reported_and_registration_skipped`.
+/// What: per server, [`ensure_binary`] then [`drop_tm_entry`], which runs
+/// whether or not the binary is present; a failure on one server never
+/// stops the other, and nothing here returns an error.
+/// Test: `install_and_fleet_init_write_no_user_scope_browser_or_computer_entry_11795`,
+/// `missing_cargo_is_reported_and_nothing_registered`.
 pub(crate) fn ensure(env: &Env) -> Vec<Outcome> {
     SERVERS
         .iter()
         .map(|s| {
             let install = ensure_binary(env, s);
-            let register = match install {
-                Install::Missing(_) => Register::Skipped,
-                _ => register(env, s),
-            };
+            // #11795: never register at user scope; only remove tm's own entry.
+            let register = drop_tm_entry(env, s);
             Outcome {
                 bin: s.bin,
                 install,
@@ -229,7 +229,7 @@ pub(crate) fn ensure(env: &Env) -> Vec<Outcome> {
 /// exit, or an exit 0 that left no binary is `Missing`. #11909: an absent
 /// unpublished server is `Missing` without spawning cargo. #13504: so is
 /// any server under [`CargoInstall::Skipped`].
-/// Test: `cargo_install_failure_is_reported`, `fake_cargo_install_then_register`,
+/// Test: `cargo_install_failure_is_reported`, `fake_cargo_install_places_the_binary`,
 /// `a_hung_cargo_install_is_killed_at_the_deadline`,
 /// `install_never_runs_cargo_for_an_unpublished_server`,
 /// `fleet_init_runs_cargo_install_only_when_it_launches_13504`.
@@ -330,34 +330,40 @@ fn kill_group_and_reap(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-/// The entry `tm mcp add <bin> <abs path>` writes.
+/// The entry `tm mcp add <bin> <abs path>` writes; before #11795 tm wrote
+/// exactly this at user scope.
 fn entry(env: &Env, s: &Server) -> Value {
     let cmd = env.cargo_bin.join(s.bin);
     mcp_config::build_stdio_entry(&cmd.to_string_lossy(), &[], &Map::new())
 }
 
-/// Register one server unless an entry already exists under its name.
+/// Remove the user-scope entry tm wrote for one server; touch nothing else.
 ///
-/// What: an equal entry is `Unchanged`, a different one `KeptExisting`;
-/// otherwise `mcp_config::add_server` writes it. Every error is `Failed`.
-/// Test: `a_user_edited_entry_is_kept_and_reported`,
-/// `an_unwritable_config_is_failed_not_added`.
-fn register(env: &Env, s: &Server) -> Register {
-    let want = entry(env, s);
+/// Why: #11795 — tm no longer registers the browser and computer servers at
+/// user scope, and configs written before still hold tm's entry.
+/// What: an entry equal to [`entry`] (tm's exact shape: this host's
+/// `cargo_bin` path, no args, no env) is removed; any other entry is the
+/// operator's and is `KeptExisting`; no entry is `NotAdded`. Every error is
+/// `Failed`. Nothing is ever written under the server's name.
+/// Test: `a_tm_written_user_scope_entry_is_removed_and_others_kept_11795`,
+/// `an_unwritable_config_is_failed_not_removed`.
+fn drop_tm_entry(env: &Env, s: &Server) -> Register {
     match mcp_config::get_server(&env.config_dir, s.bin) {
-        Err(e) => return Register::Failed(format!("{e:#}")),
-        Ok(Some(have)) if have == want => return Register::Unchanged,
-        Ok(Some(have)) => return Register::KeptExisting(have.to_string()),
-        Ok(None) => {}
-    }
-    match mcp_config::add_server(&env.config_dir, s.bin, want) {
-        Ok(_) => Register::Added,
         Err(e) => Register::Failed(format!("{e:#}")),
+        Ok(None) => Register::NotAdded,
+        Ok(Some(have)) if have != entry(env, s) => Register::KeptExisting(have.to_string()),
+        Ok(Some(_)) => match mcp_config::remove_server(&env.config_dir, s.bin) {
+            Ok(_) => Register::Removed,
+            Err(e) => Register::Failed(format!("{e:#}")),
+        },
     }
 }
 
-/// One report line per outcome, plus the grant line for a registered server.
+/// One report line per outcome, plus the grant line for an installed server.
 ///
+/// What: #11795: each line names the per-project opt-in instead of a
+/// registration; a cleanup failure never reads "registration FAILED", which
+/// tctl's fleet-init step treats as a failed browser part.
 /// Test: `report_lines_never_call_a_failure_registered`.
 pub(crate) fn report_lines(outcomes: &[Outcome]) -> Vec<String> {
     let mut lines = Vec::new();
@@ -367,17 +373,21 @@ pub(crate) fn report_lines(outcomes: &[Outcome]) -> Vec<String> {
             Install::Installed => "installed now".to_string(),
             Install::Missing(why) => format!("skipped: {why}"),
         };
+        let opt_in = format!(
+            "not registered at user scope (#11795); a project opts in with \
+             `tm mcp add --project {bin} $(command -v {bin})`",
+            bin = o.bin
+        );
         let register = match &o.register {
-            Register::Added => "registered".to_string(),
-            Register::Unchanged => "already registered".to_string(),
+            Register::NotAdded => opt_in,
+            Register::Removed => format!("removed the user-scope entry tm wrote; {opt_in}"),
             Register::KeptExisting(have) => {
-                format!("NOT changed: an existing entry differs and was kept: {have}")
+                format!("NOT changed: a user-scope entry tm did not write was kept: {have}")
             }
-            Register::Skipped => "not registered (binary missing)".to_string(),
-            Register::Failed(e) => format!("registration FAILED: {e}"),
+            Register::Failed(e) => format!("user-scope cleanup FAILED: {e}"),
         };
         lines.push(format!("{}: {install}; {register}", o.bin));
-        if matches!(o.register, Register::Added | Register::Unchanged) {
+        if !matches!(o.install, Install::Missing(_)) {
             lines.push(format!("{}: needs the {} grant", o.bin, s.grant));
         }
     }
@@ -578,12 +588,13 @@ fn read_entry_readonly(config_dir: &Path, name: &str) -> Result<Option<Value>, S
     Ok(root.get("mcpServers").and_then(|m| m.get(name)).cloned())
 }
 
-/// The doctor rows: per server, installed, registered, command path exists.
+/// The doctor rows: per server, installed, user-scope entry, command path exists.
 ///
-/// Why: G0b item 3. What: `Ok` when all three hold; `Warn` naming what is
-/// missing; `Unknown` when the config cannot be read. #11909: an unpublished
-/// server with no binary and no entry is an info line (`Ok`, message starting
-/// `info:`) naming how to get it. Read-only.
+/// Why: G0b item 3. What: `Ok` when the binary is installed and any
+/// user-scope entry's command exists (#11795: no entry is expected); `Warn`
+/// naming what is missing; `Unknown` when the config cannot be read. #11909:
+/// an unpublished server with no binary and no entry is an info line (`Ok`,
+/// message starting `info:`) naming how to get it. Read-only.
 /// Test: `doctor_rows_report_each_fact`,
 /// `doctor_lists_an_absent_unpublished_server_as_optional`.
 pub(crate) fn doctor_rows(env: &Env) -> Vec<DoctorCheck> {
@@ -609,11 +620,12 @@ pub(crate) fn doctor_rows(env: &Env) -> Vec<DoctorCheck> {
                 return DoctorCheck::new(CHECK, CheckStatus::Ok, msg);
             }
             let msg = format!(
-                "{}: installed={installed} registered={} command-path-exists={cmd_exists}",
+                "{}: installed={installed} user-scope-entry={} command-path-exists={cmd_exists}",
                 s.bin,
                 entry.is_some()
             );
-            let ok = installed && entry.is_some() && cmd_exists;
+            // #11795: a missing user-scope entry is the default, not a fault.
+            let ok = installed && (entry.is_none() || cmd_exists);
             let status = if ok {
                 CheckStatus::Ok
             } else {

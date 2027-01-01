@@ -1,0 +1,2 @@
+Changed
+- `tm install` and `tm fleet init` no longer register `trusty-browser-mcp` and `trusty-computer-mcp` at user scope, so a tm session starts only tm's default servers. They still install the binaries. Each run removes a user-scope entry only when it is exactly the one tm wrote before, and keeps any other entry. A project that needs either server opts in with `tm mcp add --project <bin> <path>` ([#11795](https://github.com/bobmatnyc/trusty-tools/issues/11795))
