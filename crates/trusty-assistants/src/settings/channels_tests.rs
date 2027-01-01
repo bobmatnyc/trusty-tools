@@ -300,3 +300,35 @@ async fn an_unparsable_global_config_fails_the_channels_read() {
     assert!(matches!(err, SettingsError::Failed(_)), "{err}");
     assert!(err.to_string().contains("config"), "{err}");
 }
+
+/// #14066 review MEDIUM: the read error names the config path and the
+/// parser's first line only, never the broken source line, which can hold a
+/// token and reaches ta's stderr and the console log.
+#[tokio::test]
+async fn an_unparsable_global_config_error_does_not_quote_the_line() {
+    let _guard = crate::test_env::lock_home();
+    let home = tempfile::tempdir().expect("tempdir");
+    let app = crate::assistants::app_dir(home.path());
+    std::fs::create_dir_all(app.join("agents")).expect("mkdir agents");
+    std::fs::write(app.join("agents/solo.toml"), "[agent]\nname = 'solo'\n").expect("agent");
+    let config = app.join("config.toml");
+    std::fs::write(&config, "token = \"SECRET-MARKER-123\" oops\n").expect("config");
+    let root = home.path().join("assistants");
+    std::fs::create_dir_all(root.join("solo")).expect("mkdir home");
+    let before = std::env::var_os("HOME");
+    // SAFETY: `lock_home` serializes every test that changes HOME.
+    unsafe { std::env::set_var("HOME", home.path()) };
+    let words = vec!["--assistant".to_owned(), "solo".to_owned()];
+    let mut flags = parse_flags(&words).expect("flags");
+    let answer = run(&root, "get", &mut flags).await;
+    // SAFETY: as above.
+    unsafe {
+        match before {
+            Some(h) => std::env::set_var("HOME", h),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+    let text = answer.expect_err("a broken config.toml is an error").to_string();
+    assert!(!text.contains("SECRET-MARKER-123"), "{text}");
+    assert!(text.contains(&config.display().to_string()), "{text}");
+}

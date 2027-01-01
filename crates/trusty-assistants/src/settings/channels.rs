@@ -53,7 +53,10 @@ pub(crate) async fn run(
     let globals = crate::mcp::config::GlobalConfig::load_checked()
         .await
         .map_err(|e| {
-            SettingsError::Failed(format!("the harness config could not be read ({e:#})"))
+            // #14066: the parser's later lines quote config.toml's source line; keep the first.
+            let full = format!("{e:#}");
+            let first = full.lines().next().unwrap_or("invalid TOML");
+            SettingsError::Failed(format!("the harness config could not be read ({first})"))
         })?
         .channels;
     let dirs = crate::agents::agents_dir_candidates();
