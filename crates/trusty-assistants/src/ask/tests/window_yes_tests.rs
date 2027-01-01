@@ -17,10 +17,10 @@ use super::live_state_tests::as_window_sends;
 use crate::ask::AskOrigin;
 use crate::ask::approval::{ApprovalCtx, Approved, Refused, permission, propose};
 use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
-use crate::ask::spoken::TurnInput;
 use crate::ask::owner_turns::{
     WINDOW_FORMAT_NOTE, WINDOW_NAME_REQUEST, WINDOW_SHORTCUT_NOTE, owner_part, plain_thread_id,
 };
+use crate::ask::spoken::TurnInput;
 use crate::assistants::AssistantHome;
 
 const MAIL: &str = "send_mail";

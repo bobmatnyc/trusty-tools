@@ -35,8 +35,8 @@ use crate::ask::memory_change::CHANGE_KIND;
 use crate::ask::owner_event::KIND_OWNER_EVENT_RESCHEDULE;
 use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::engine_turn;
-use crate::ask::spoken::TurnInput;
 use crate::ask::save_markdown::gated::{KIND_PROJECT_SAVE, KIND_RESTORE};
+use crate::ask::spoken::TurnInput;
 use crate::ask::threads::thread_id;
 use crate::ask::tools::approved_write::{ActionStep, approve_action_step};
 use crate::ask::workspace_edit::{KIND_DOC_APPEND, KIND_DOC_REPLACE, KIND_SHEET_WRITE};
@@ -228,7 +228,11 @@ fn only_a_typed_chat_yes_grants_each_kind_with_no_prompt() {
         let prompts = fake.asked().len();
         let granted = permission(&chat(&home, "yes"), kind, &id, &payload);
         assert_eq!(granted.map(|ok| ok.id), Ok(id.clone()), "{kind}");
-        assert_eq!(fake.asked().len(), prompts, "{kind}: the typed yes prompted");
+        assert_eq!(
+            fake.asked().len(),
+            prompts,
+            "{kind}: the typed yes prompted"
+        );
         assert_eq!(consumed(&home).len(), 1, "{kind}");
     }
 }
