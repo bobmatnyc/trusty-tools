@@ -67,10 +67,10 @@ fn a_pm_stop_without_a_prompt_writes_no_row() {
 }
 
 /// Criterion 3: the blocked first stop writes nothing; the next stop writes
-/// one row over the whole agent transcript, with the bound task.
+/// the whole agent transcript's rows, one per request, with the bound task.
 // #12897: gap — `on_stop` derives `blocked` from process-global state; passed literally here.
 #[test]
-fn a_blocked_subagent_stop_writes_no_row_and_the_next_writes_one() {
+fn a_blocked_subagent_stop_writes_no_row_and_the_next_writes_its_rows() {
     let root = tempfile::tempdir().expect("root");
     let (cfg, transcript) = agent_transcript();
     let prompt = json!({"session_id": "s1"});
@@ -102,12 +102,17 @@ fn a_blocked_subagent_stop_writes_no_row_and_the_next_writes_one() {
     )
     .expect("a row");
     assert!(outcome.written(), "{outcome:?}");
+    // #14808: one row per request; these lines carry no requestId, so one per message.
     let rows = list_turns(root.path(), None, 0).rows;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].kind, TurnKind::Agent);
-    assert_eq!(rows[0].turn, 1, "the PM turn current at the stop");
-    assert_eq!(rows[0].agent_id.as_deref(), Some("a1"));
-    assert_eq!(rows[0].task.as_deref(), task);
-    assert_eq!(rows[0].tokens.output_tokens, 7, "3 once, plus 4");
-    assert!(rows[0].error.is_none() && !rows[0].incomplete);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in &rows {
+        assert_eq!(row.kind, TurnKind::Agent);
+        assert_eq!(row.turn, 1, "the PM turn current at the stop");
+        assert_eq!(row.agent_id.as_deref(), Some("a1"));
+        assert_eq!(row.task.as_deref(), task);
+        assert!(row.error.is_none() && !row.incomplete);
+    }
+    let output: u64 = rows.iter().map(|r| r.tokens.output_tokens).sum();
+    assert_eq!(output, 7, "3 once, plus 4");
+    assert_eq!(output, outcome.record.tokens.output_tokens);
 }

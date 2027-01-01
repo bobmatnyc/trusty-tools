@@ -144,7 +144,7 @@ fn until(mut attempt: impl FnMut() -> bool, what: &str) {
 }
 
 /// Criterion 7: with `TRUSTY_MPM_ROOT` set, the hooks write under it and
-/// `tm turns` reads the same file; one PM turn is one row.
+/// `tm turns` reads the same file; one PM turn is one row per request.
 #[test]
 fn the_hooks_write_under_trusty_mpm_root_and_tm_turns_reads_it() {
     let f = fixture();
@@ -171,15 +171,23 @@ fn the_hooks_write_under_trusty_mpm_root_and_tm_turns_reads_it() {
         },
         "a PM row",
     );
+    // #14808: one row per request; no requestId here, so one per message.
     let rows = turns(&f);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0]["turn"], 1);
-    assert_eq!(rows[0]["kind"], "pm");
-    assert_eq!(rows[0]["task"], serde_json::Value::Null);
-    assert_eq!(
-        rows[0]["output_tokens"], 12,
-        "5 once, plus 7; not the earlier turn"
-    );
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in &rows {
+        assert_eq!(row["turn"], 1);
+        assert_eq!(row["kind"], "pm");
+        assert_eq!(row["task"], serde_json::Value::Null);
+        assert_eq!(
+            row["gap"],
+            serde_json::json!(["attempt_ids_not_exposed", "request_id_missing"])
+        );
+    }
+    let output: u64 = rows
+        .iter()
+        .filter_map(|row| row["output_tokens"].as_u64())
+        .sum();
+    assert_eq!(output, 12, "5 once, plus 7; not the earlier turn");
     let day = rows[0]["ts"].as_str().expect("ts")[..10].to_string();
     assert!(
         f.root
