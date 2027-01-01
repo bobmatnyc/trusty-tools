@@ -2745,3 +2745,79 @@ fn reclaim_spares_a_merged_clean_worktree_a_live_tmux_pane_stands_in_12224() {
         "the refusal names the pane's session: {out:?}"
     );
 }
+
+/// The tmux name the #12224 adopted-pane test registers on its fake driver.
+const ADOPTED_12224: &str = "tm-adopted-cwd-12224";
+
+/// Why: #12224 residual gap. `adopt_existing` stores an `Active` record whose
+/// `cwd` is the pane's project root and whose `workspace_path` is `None`, and
+/// `workspace_claims` drops every record with no `workspace_path`, so neither
+/// gate 2 nor the last-moment guard sees the session.
+/// What: adopts a pane whose `cwd` is a merged, clean worktree, builds the
+/// claim set through the real `SessionManager::workspace_claims`, and runs a
+/// Remove-mode reclaim with no process and no pane inside the tree. The tree
+/// must survive, and the outcome must name the adopted session.
+/// Test: this function IS the test; red-first, expected to fail on main.
+#[test]
+fn reclaim_spares_a_live_records_cwd_12224() {
+    // #12224: the record shape `adopt_existing` builds (adopt.rs:308/313).
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build a test runtime");
+    let fx = GitWorktreeFixture::new();
+    let path = fx.add_worktree("live-cwd-12224");
+    land(&path);
+    let store_dir = tempfile::TempDir::new().expect("store tempdir");
+    let (record, claims) = rt.block_on(async {
+        let (mgr, fake) = crate::session_manager::tests::make_manager(&store_dir).await;
+        // The pane is live: the probe lists it, so its record reads Live.
+        fake.seeded_names.lock().unwrap().push(ADOPTED_12224.into());
+        let record = mgr
+            .adopt_existing(
+                ADOPTED_12224,
+                path.clone(),
+                "adopted pane whose root is a worktree".into(),
+                crate::runtime::RuntimeKind::default(),
+                false,
+            )
+            .await
+            .expect("adopt the live pane");
+        (record, mgr.workspace_claims(None).await)
+    });
+    assert_eq!(
+        record.state,
+        crate::session_manager::record::ManagedSessionState::Active
+    );
+    assert_eq!(record.cwd, path, "the adopted record's cwd is the tree");
+    assert!(
+        record.workspace_path.is_none(),
+        "the adopt shape carries no workspace_path: {record:?}"
+    );
+
+    let out = reclaim_scoped(
+        &fx.repos_root,
+        &FreshProbes {
+            prove: &crate::session_manager::worktree_reclaim_landed::reclaim_landed_proof,
+            launched_from: &[],
+            cwd_holder: &|_| None,
+            keep_list: &no_keeps,
+            agent_state: &no_agents,
+            in_use_now: &|| Some(claims.clone()),
+            index_for: &|_: &Path| merged_index("session/live-cwd-12224", 12224),
+        },
+        ReclaimMode::Remove,
+        &[],
+        &crate::session_manager::worktree_scope::WorktreeScope::all(),
+    );
+    assert!(
+        path.exists(),
+        "the sweep deleted a live adopted session's cwd (#12224): {out:?}"
+    );
+    assert!(out.removed.is_empty(), "outcome: {out:?}");
+    assert!(
+        format!("{out:?}").contains(&record.id.to_string()),
+        "the refusal names the adopted session {}: {out:?}",
+        record.id
+    );
+}

@@ -1824,3 +1824,67 @@ async fn orphan_removal_keeps_a_worktree_when_the_pr_lookup_fails_12339() {
         "an unreadable PR state must not permit removal"
     );
 }
+
+/// Why: #12224 residual gap, orphan side. `reap_orphaned_worktrees` and the
+/// action-time `fresh_in_use` set read only `workspace_path`
+/// (prune_orphan_remove.rs:199), so an adopted record whose `cwd` is the tree
+/// and whose `workspace_path` is `None` protects nothing.
+/// What: a clean worktree the ownership gate would reclaim (aged sentinel, an
+/// owner no record names), then a live pane adopted through the real
+/// `adopt_existing` with that tree as its `cwd`, then the unattended
+/// `reap_orphaned_worktrees` pass. The tree must survive.
+/// Test: this function IS the test; red-first, expected to fail on main.
+#[tokio::test]
+// #12224: the sweep evicts the shared #3715 streak map the #12386 tests read.
+#[serial_test::serial]
+async fn orphan_sweep_spares_a_live_records_cwd_12224() {
+    const ADOPTED: &str = "tm-adopted-orphan-12224";
+    let store_dir = tempfile::tempdir().unwrap();
+    let fake = crate::session_manager::tests::FakeTmuxDriver::new();
+    // The pane is live: the fake tmux lists it, so `adopt_existing` accepts it.
+    fake.seeded_names.lock().unwrap().push(ADOPTED.into());
+    let mgr = SessionManager::new(store_dir.path(), fake)
+        .await
+        .expect("manager");
+    assert!(mgr.install_pr_state_probe(no_open_pr));
+    let fx = GitWorktreeFixture::new();
+    let wt = fx.add_worktree("live-cwd-orphan-12224");
+    GitWorktreeFixture::stamp_reclaimable_sentinel(&wt);
+    // #12224: the record shape `adopt_existing` builds (adopt.rs:308/313).
+    let record = mgr
+        .adopt_existing(
+            ADOPTED,
+            wt.clone(),
+            "adopted pane whose root is a worktree".into(),
+            crate::runtime::RuntimeKind::default(),
+            false,
+        )
+        .await
+        .expect("adopt the live pane");
+    assert_eq!(
+        record.state,
+        crate::session_manager::record::ManagedSessionState::Active
+    );
+    assert_eq!(record.cwd, wt, "the adopted record's cwd is the tree");
+    assert!(
+        record.workspace_path.is_none(),
+        "the adopt shape carries no workspace_path: {record:?}"
+    );
+
+    let outcome = mgr
+        .reap_orphaned_worktrees(&fx.repos_root, &[])
+        .await
+        .expect("the reap must not error");
+
+    assert!(
+        wt.exists(),
+        "the orphan sweep deleted live session {}'s cwd (#12224): {:?}",
+        record.id,
+        outcome.removed
+    );
+    assert!(
+        !outcome.removed.iter().any(|p| p == &wt),
+        "the adopted session's cwd must not be reported removed: {:?}",
+        outcome.removed
+    );
+}
