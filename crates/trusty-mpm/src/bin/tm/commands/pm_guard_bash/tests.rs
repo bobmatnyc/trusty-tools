@@ -636,6 +636,28 @@ fn split_shell_segments_ignores_quoted_operators() {
     );
 }
 
+/// A `"…"` pair inside `"$( … )"` is the substitution's own quoting: it does
+/// not close the outer string, so an apostrophe in it opens no `'…'` span and
+/// an operator later in a quoted program is not cut.
+#[test]
+fn split_shell_segments_read_quotes_inside_a_quoted_substitution() {
+    for (command, expected) in [
+        (
+            "n=\"$(grep -c \"can't\" notes.txt)\"; awk -F'|' '{ print $1 \"; \" $2 }' notes.txt",
+            vec![
+                "n=\"$(grep -c \"can't\" notes.txt)\"",
+                " awk -F'|' '{ print $1 \"; \" $2 }' notes.txt",
+            ],
+        ),
+        (
+            "echo \"$(grep -c \"a|b\" notes.txt)\" | wc -c",
+            vec!["echo \"$(grep -c \"a|b\" notes.txt)\" ", " wc -c"],
+        ),
+    ] {
+        assert_eq!(split_shell_segments_raw(command), expected, "{command:?}");
+    }
+}
+
 /// #6946: a here-document body is one segment with its operator line, so the
 /// ADR-0049 composed-commit guard no longer sees a commit that never runs.
 #[test]
