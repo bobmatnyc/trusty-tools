@@ -19,6 +19,7 @@ const ALLOWED = {
   page_tab:{}, page_read:READ, page_find:FIND, page_screenshot:{},
   page_timing:{kinds:["paint"], window_ms:0, max_entries:5, focus_emulation:false},
   page_capture_network:CAPTURE, page_capture_fetch:{capture:"0".repeat(32), from:0, offset:0}, page_console_read:CONSOLE,
+  page_dom:{cursor:null, max_chars:50000},
   page_click:{ref:"1.0"}, page_hover:{ref:"1.0"}, page_type:{ref:"1.0", text:"hi"},
   page_replace_text:{ref:"1.0", find:"a", replace:"b", occurrence:null}, page_press:{ref:null, key:"Enter", modifiers:[]},
   page_scroll:{to:"down", ref:null, wait_ms:0}, page_select:{ref:"1.0", value:"x"},
@@ -39,7 +40,8 @@ async function pinned(url = URL_A, options = {}) {
   f.chrome.tabs.getZoom = async () => 1;
   // The fixture answers a read itself; `t.read` stands in for it.
   Object.defineProperty(t, "readResult", {get:() => t.read?.()});
-  t.byFunc = {pageView:{ok:true, metrics:VIEW}, pageFocus:{ok:true}, pageSelect:{ok:true, changed:true, value:"x"}};
+  t.byFunc = {pageView:{ok:true, metrics:VIEW}, pageFocus:{ok:true}, pageSelect:{ok:true, changed:true, value:"x"},
+    pageDom:{origin:"https://a.test", place:"", html:"<p></p>", seen:{}, frames:[]}};
   return {f, t, go:(op, extra = {}) => f.command(op, {grant, ...fieldsOf(op, extra)}),
     plain:(op, fields) => f.command(op, {grant, tab:7, ...fields})};
 }

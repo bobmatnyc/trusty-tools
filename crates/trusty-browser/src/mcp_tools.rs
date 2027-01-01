@@ -358,6 +358,17 @@ pub const CONNECT: &[Tool] = &[
         crate::pages_console::OP,
         &["lease", "window_ms", "max_entries", "reload"],
     ),
+    // #14814: the full DOM of the page the owner attached, in pages.
+    tool(
+        crate::pages_dom::OP,
+        &[
+            LEASE,
+            field("cursor", K::OptStr, D::Null),
+            field("max_chars", K::Int, D::Int(50_000)),
+        ],
+        crate::pages_dom::OP,
+        &["lease", "cursor", "max_chars"],
+    ),
     tool("browser_release", &[LEASE], "release", &["lease"]),
 ];
 
@@ -426,10 +437,10 @@ impl Server {
         };
         // #13486: page_timing's settings are data only; an argument it does not list is refused, not dropped.
         // #13580: so are page_capture_network's.
-        // #11213: and browser_console_read's.
+        // #11213, #14814: and browser_console_read's and page_dom's.
         if matches!(
             tool.name,
-            "page_timing" | "page_capture_network" | "browser_console_read"
+            "page_timing" | "page_capture_network" | "browser_console_read" | "page_dom"
         ) && let Json::Object(items) = args
             && let Some((key, _)) = items
                 .iter()

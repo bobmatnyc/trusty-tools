@@ -165,7 +165,7 @@ pub fn with_url_policy(refusal: Refusal) -> Refusal {
 pub const RELOAD_NEXT: &str = "The loaded Trusty Browser extension is older than this operation and changed nothing. Reload the extension in chrome://extensions, then browser_select the tab and try again";
 
 /// Add `next` = [`RELOAD_NEXT`] to an `InvalidOperation` answer to
-/// `page_replace_text` or `page_headers`, which an older extension lacks.
+/// `page_replace_text`, `page_headers`, `page_console_read` or `page_dom`, which an older extension lacks.
 ///
 /// Why: an extension without the op answers a bare `InvalidOperation`, which names no remedy (#14053).
 /// Test: `page_replace_text_on_an_older_extension_names_the_reload`,
@@ -173,7 +173,7 @@ pub const RELOAD_NEXT: &str = "The loaded Trusty Browser extension is older than
 pub fn with_reload_next(op: &str, refusal: Refusal) -> Refusal {
     let newer = matches!(
         op,
-        "page_replace_text" | crate::headers::OP | crate::pages_console::OP
+        "page_replace_text" | crate::headers::OP | crate::pages_console::OP | crate::pages_dom::OP
     );
     if newer && refusal.code == "InvalidOperation" {
         refusal.with("next", RELOAD_NEXT)
@@ -455,6 +455,8 @@ pub const PAGE_ERRORS: &[&str] = &[
     crate::pages_frames::NOT_PAINTED,
     // #14813: an argument that leaves the page the owner attached; `cause` names it.
     crate::panel_pages::NOT_ALLOWED,
+    // #14814: the page_dom read a cursor names is over.
+    crate::pages_dom::READ_ENDED,
 ];
 
 /// Broker refusal: a tab's emulation reset failed and is being retried; `select`

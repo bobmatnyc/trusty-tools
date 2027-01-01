@@ -64,6 +64,8 @@ mod pages_args;
 pub mod pages_capture;
 // #11213: the console read page_console_read.
 mod pages_console;
+// #14814: page_dom, the full DOM of an attached page.
+mod pages_dom;
 mod pages_frames;
 // #13580: page_capture_network, its redaction pass and its capture file.
 mod pages_netcap;

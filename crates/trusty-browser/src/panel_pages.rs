@@ -111,6 +111,7 @@ pub(crate) const PINNED_OPS: &[&str] = &[
     "page_timing",
     "page_capture_network",
     "page_console_read",
+    "page_dom",
 ];
 
 /// The page of one message, as the extension read it.

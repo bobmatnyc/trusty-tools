@@ -72,6 +72,7 @@ pub const OPS: &[(&str, &[&str])] = &[
     // #14102: `headers::frame_plan` checks `origin` and `headers`.
     (crate::headers::OP, &["op", "lease", "origin", "headers"]),
     ("page_find", &["op", "lease"]),
+    (crate::pages_dom::OP, &["op", "lease"]), // #14814
     ("page_back", &["op", "lease", "request_id"]),
     ("page_forward", &["op", "lease", "request_id"]),
     ("page_reload", &["op", "lease", "request_id"]),
@@ -150,6 +151,7 @@ fn defaults(op: &str) -> Vec<(&'static str, Json)> {
         "page_timing" => crate::pages_timing::defaults(), // #13486
         "page_capture_network" => crate::pages_netcap::defaults(), // #13580
         crate::pages_console::OP => crate::pages_console::defaults(), // #11213
+        crate::pages_dom::OP => crate::pages_dom::defaults(), // #14814
         _ => Vec::new(),
     }
 }
@@ -419,6 +421,7 @@ pub fn validate(request: &Json) -> Result<&'static str, Refusal> {
     crate::pages_timing::validate(op, request)?; // #13486: settings as data only.
     crate::pages_netcap::validate(op, request)?; // #13580
     crate::pages_console::validate(op, request)?; // #11213
+    crate::pages_dom::validate(op, request)?; // #14814
     if let Some(tab) = request.get("tab")
         && !matches!(tab, Json::Int(t) if *t >= 0)
     {

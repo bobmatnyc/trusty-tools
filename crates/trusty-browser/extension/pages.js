@@ -26,6 +26,8 @@ if (!globalThis.TrustyPageText && typeof importScripts === "function") importScr
 if (!globalThis.TrustyCancel && typeof importScripts === "function") importScripts("cancel.js");
 // #14813: commands fixed to the page the owner attached, under its own guard.
 if (!globalThis.TrustyPin && typeof importScripts === "function") importScripts("pages_pin.js");
+// #14814: the full DOM of an attached page (page_dom), under its own guard.
+if (!globalThis.TrustyPageDom && typeof importScripts === "function") importScripts("pages_dom.js");
 globalThis.TrustyPages = (() => {
   // #14813: a last argument `pin` is the address the owner attached; each function compares it in the task that acts.
   // Returns [origin, title, url, visibilityState] and changes nothing; the InjectionResult supplies the documentId.
@@ -888,6 +890,7 @@ TrustyPages.commands = deps => {
   // #13580: the capture ops exist where netcapture.js is loaded (the worker always loads it).
   const netcap = globalThis.TrustyNetCapture;
   const consoles = globalThis.TrustyConsoleRead; // #11213: absent in some unit tests.
+  const doms = globalThis.TrustyPageDom; // #14814: absent in some unit tests.
   const cancels = globalThis.TrustyCancel;
   // #12983: the Cancel watch (cancel.js `start`) of each command under way.
   const stops = new WeakMap();
@@ -950,6 +953,7 @@ TrustyPages.commands = deps => {
     // #11213: settings as data only; the stop is the broker's, when the reading agent has gone.
     ...(consoles ? {page_console_read:{tab, document:doc, ...consoles.spec}, page_console_stop:{tab}} : {}),
     ...(headers ? {page_headers:{tab, ...headers.spec}} : {}), // #14102
+    ...(doms ? {page_dom:{tab, document:doc, ...doms.spec}} : {}), // #14814
   };
   const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
   // #12255: an OutcomeUnknown names a distinct `reason` and the `site` that raised it.
@@ -996,50 +1000,68 @@ TrustyPages.commands = deps => {
   }
   // Why: a child frame's content may reach the agent only under host permission for that child's own origin
   //   (#11301); the worker holds no webNavigation permission, so it finds frames by injecting.
-  // What: injects pageFrames into every frame. Each root child frame (its parent is cross-origin) is checked on
+  // What: injects pageFrames into every frame. Each root child frame (its parent may not enter it) is checked on
   //   its own origin: an opaque origin, a missing permission or more than CHILD_FRAMES granted frames deny it.
-  //   Declared cross-origin children Chrome did not inject into are denied when their origin is not granted.
-  //   Answers null when the top frame did not answer, else {top, frames, denied, unread}; it reads no child content.
+  //   #14814: a `src` only says where a frame began. Its site is denied while a frame with that `src` may have given no
+  //   answer: as "no_permission" when it is not granted, else as "navigated". A read with `text` counts the latter in
+  //   `unread` instead. `closed` holds the sites of which a frame surely stays unread: no answer came from its place,
+  //   or its own document is refused. An opaque document is no site.
+  //   Answers null when the top frame did not answer, else {top, frames, denied, closed, unread}; it reads no child content.
   //   #14812: with `text`, each frame has a `state` (TrustyFrameActs.textGaps). #14810: `unread` counts the shown
   //   frames that are neither in `frames` nor denied, such as one that failed to load.
   // Test: tests/extension/test_frames.mjs `a granted child frame is read with attribution`,
-  //   `a child frame without host permission is denied with no content`, `grants are not inherited by grandchildren`.
+  //   `a child frame without host permission is denied with no content`, `grants are not inherited by grandchildren`;
+  //   tests/js/frame_kinds.test.mjs `page_dom names exactly what it does not send`.
   async function framesOf(tabId, text = false) {
     let hits;
     try { hits = await chrome.scripting.executeScript({target:{tabId, allFrames:true}, func:pageFrames}); } catch { return null; }
     const top = Array.isArray(hits) ? hits.find(h => h?.frameId === 0) : null;
     if (typeof top?.documentId !== "string" || typeof top.result?.origin !== "string") return null;
-    const frames = [], denied = new Map(), seen = new Set();
+    const frames = [], denied = new Map(), closed = new Set();
     const deny = (origin, reason) => { if (denied.size < DENIED_FRAMES && !denied.has(origin)) denied.set(origin, reason); };
     const listed = h => Array.isArray(h.result.children) ? h.result.children.filter(o => typeof o === "string") : [];
-    const declared = listed(top);
+    const read = [top];
     const roots = hits.filter(h => Number.isInteger(h?.frameId) && h.frameId !== 0 && h.result?.root === true &&
       typeof h.documentId === "string" && typeof h.result.origin === "string").sort((a, b) => a.frameId - b.frameId);
     for (const h of roots) {
       const origin = h.result.origin;
-      seen.add(origin);
-      if (!/^https?:\/\//.test(origin)) deny(origin, "opaque");
-      else if (!await granted(origin)) deny(origin, "no_permission");
-      else if (frames.length === CHILD_FRAMES) deny(origin, "frame_limit");
-      else {
-        frames.push({id:h.frameId, origin, url:String(h.result.url ?? "").slice(0, 2048), document:h.documentId});
-        declared.push(...listed(h));
-      }
+      if (!/^https?:\/\//.test(origin)) { deny(origin, "opaque"); continue; }
+      const reason = !await granted(origin) ? "no_permission" : frames.length === CHILD_FRAMES ? "frame_limit" : null;
+      if (reason) { deny(origin, reason); closed.add(origin); continue; }
+      frames.push({id:h.frameId, origin, url:String(h.result.url ?? "").slice(0, 2048), document:h.documentId});
+      read.push(h);
     }
-    for (const origin of declared) {
-      if (seen.has(origin)) continue;
-      seen.add(origin);
-      if (!await granted(origin)) deny(origin, "no_permission");
+    // #14814: the answers and the frame elements at each place. Frames in the shadow trees of one document share "?".
+    const landed = new Map(), held = new Map(), count = (map, place) => map.set(place, (map.get(place) ?? 0) + 1);
+    for (const h of hits) {
+      if (typeof h?.result?.place === "string") count(landed, h.result.place);
+      for (const f of h?.result?.frames ?? []) count(held, f.place);
     }
-    const gaps = TrustyFrameActs.textGaps(hits, [top, ...frames.map(f => roots.find(h => h.frameId === f.id))], denied);
+    const above = place => place.split("/").slice(0, -1).join("/");
+    // Below "?" an answer can come from a frame of another document.
+    const answered = ({place}) => !above(place).includes("?") && (landed.get(place) ?? 0) >= held.get(place);
+    // False when a frame that runs scripts gave no place, or stands where its page had none: the places moved meanwhile.
+    const settled = hits.every(h => h === top || (typeof h?.result?.place === "string" &&
+      (h.result.place.includes("?") || held.has(h.result.place) || !landed.has(above(h.result.place)))));
+    const strayed = new Set();
+    for (const origin of new Set(read.flatMap(listed))) {
+      const named = read.flatMap(h => h.result.frames ?? []).filter(f => f.unread && f.origin === origin);
+      if (named.length && named.every(answered)) continue;
+      if (await granted(origin)) { if (named.length) strayed.add(origin); continue; }
+      deny(origin, "no_permission");
+      if (settled && named.some(f => !landed.has(f.place))) closed.add(origin);
+    }
+    const gaps = TrustyFrameActs.textGaps(hits, read, denied);
     for (const frame of text ? frames : []) frame.state = gaps.state(frame.id);
-    return {top, frames, unread:gaps.unread,
+    for (const origin of text ? [] : strayed) deny(origin, "navigated");
+    return {top, frames, closed, unread:gaps.unread,
       denied:[...denied].map(([origin, reason]) => ({origin, reason}))};
   }
   const frameKey = (tab, id) => tab + ":" + id;
   // #14813: the checks of a command fixed to an attached page; `pinArg` is the last argument of the injected functions.
   const pins = TrustyPin.worker({refuse, unknown, granted, accessNext:ACCESS_NEXT, stop:req => {
     if (req.op === "page_timing") return TrustyTiming.cancel(req.tab);
+    if (req.op === "page_dom") return doms.cancelTab(req.tab); // #14814
     if (req.op === "page_console_read") return consoles.cancelRead(req.grant, req.tab);
     return req.op.startsWith("page_capture_") ? netcap.cancelTab(req.tab) : null;
   }});
@@ -1843,6 +1865,7 @@ TrustyPages.commands = deps => {
     }
   }
 
+  const domRead = doms?.worker({refuse, framesOf, landed}); // #14814
   const run = {
     async page_tabs(req, row) {
       let tabs;
@@ -2020,6 +2043,7 @@ TrustyPages.commands = deps => {
         headers:TrustyEmulation.headers, bypass:TrustyEmulation.bypass}); // #13580, #14102
     },
     page_capture_fetch:req => netcap.fetch(req), // #13580
+    page_dom:req => domRead(req), // #14814
     page_console_read:req => consoles.read(req, {probe, granted, claim:TrustyEmulation.claim,
       stopped:() => stopOf(req).stopped, headers:TrustyEmulation.headers, bypass:TrustyEmulation.bypass}), // #11213
     // #11293: focus changes browser-wide state, so a tab grant may not switch even to its own tab.
@@ -2092,6 +2116,7 @@ TrustyPages.commands = deps => {
       // #13580, #12983: its capture and any buffer it left end too, before any wait below, which would hold the tab.
       const captured = netcap?.cancelGrant(req.grant);
       consoles?.cancelGrant(req.grant); // #11213
+      doms?.cancelGrant(req.grant); // #14814
       // grant_end refuses only a malformed frame or another account; an unknown grant is already ended.
       try { await deps.ended(req.grant, req.last); } catch { /* The next acknowledgement prunes the row. */ }
       // #11371, #13486: the grant's emulation is reset and its observation, if any, ends.
@@ -2176,7 +2201,12 @@ TrustyPages.commands = deps => {
   }
   // #14813: how many other sites have a frame in the tab that no read may enter, by the rules of a read; null when the
   //   page did not answer. The origins stay here: a page chooses them, so they are no text for the panel.
-  const deniedFrames = async tabId => (await framesOf(tabId))?.denied.length ?? null;
+  //   #14814: the line says "cannot read", so a site counts only when a frame of it surely stays unread and none is read.
+  //   The reply names the unclear ones.
+  const deniedFrames = async tabId => {
+    const found = await framesOf(tabId);
+    return found && Math.min(DENIED_FRAMES, [...found.closed].filter(origin => !found.frames.some(f => f.origin === origin)).length);
+  };
   return {command:inTime, failure, probe, deniedFrames, handles:op => Object.hasOwn(SPECS, op)};
 };
 

@@ -34,6 +34,8 @@ const textSource = await readFile(new URL("../../extension/pages_text.js",import
 const cancelSource = await readFile(new URL("../../extension/cancel.js",import.meta.url),"utf8");
 // #14813: the checks of a lease on an attached page, which pages.js loads.
 const pinSource = await readFile(new URL("../../extension/pages_pin.js",import.meta.url),"utf8");
+// #14814: the full DOM of an attached page, which pages.js loads.
+const domSource = await readFile(new URL("../../extension/pages_dom.js",import.meta.url),"utf8");
 // #14813: the page the panel attaches to a message.
 const panelPageSource = await readFile(new URL("../../extension/panel_page.js",import.meta.url),"utf8");
 // #13300: the Architect side panel's link to the broker.
@@ -47,7 +49,7 @@ const scripts = {"pages.js":pagesSource, "pages_read.js":readSource, "emulation.
   "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource, "secret_text.js":secretTextSource,
   "cancel.js":cancelSource, "header_masks.js":masksSource, "headers.js":headersSource, "pages_text.js":textSource,
   "console_text.js":consoleTextSource, "console_read.js":consoleReadSource, "reload_gate.js":gateSource,
-  "pages_pin.js":pinSource, "panel_page.js":panelPageSource};
+  "pages_pin.js":pinSource, "panel_page.js":panelPageSource, "pages_dom.js":domSource};
 const loader = (ctx, patch) => (...files) => { for (const file of files) vm.runInContext(patch(file, scripts[file]), ctx); };
 const id = "jabfhcolknbbdajilgpficniedhcfahc";
 // #11356: every page_read frame carries its read controls.
@@ -247,8 +249,9 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       // #14813: `t.url` is the address the pin checks compare; the in-page guard answers `t.guard`.
       const result = func.name === "pagePin" ? {ok:t.url === args[0]}
         : func.name === "pageGuard" ? {ok:true, ...(args[0] === null ? {passed:t.passed ?? 3, stopped:0} : {}), ...t.guard?.(args[0])}
-        // #14813: `t.children` are the origins of the page's cross-origin frames.
-        : func.name === "pageFrames" ? {origin:t.origin, url:t.url ?? t.origin + "/", root:true, children:t.children ?? []}
+        // #14813: `t.children` are the origins of the page's cross-origin frames, none of which answers.
+        : func.name === "pageFrames" ? {origin:t.origin, url:t.url ?? t.origin + "/", root:true, children:t.children ?? [], place:"",
+          frames:(t.children ?? []).map((origin, i) => ({place:String(i), boxed:true, shown:true, origin, unread:true}))}
         : func.name === "pageCard" ? [t.url ?? t.origin + "/", t.origin, t.title]
         : func.name === "pageProbe" ? [t.origin, t.title, undefined, t.visibility]
         : func.name === "pageInspect" ? t.readResult ?? {origin:t.origin, url:t.origin + "/secret-path?q=1", title:t.title,

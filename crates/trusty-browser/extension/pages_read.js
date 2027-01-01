@@ -722,8 +722,8 @@ globalThis.TrustyPageRead = (() => {
     return result;
   }
   // Why: the worker learns a tab's cross-origin child frames without the webNavigation permission (#11301).
-  // What: injected into every frame (allFrames). `root` is true for the top frame and for a frame whose parent
-  //   is cross-origin; only a root's read is reported, since a root's walk already covers its same-origin
+  // What: injected into every frame (allFrames). `root` is true for the top frame and for a frame that its parent
+  //   may not enter; only a root's read is reported, since a root's walk already covers its same-origin
   //   descendants. A root also lists `children`: the declared origins (from `src`) of the shown cross-origin
   //   http(s) frames its walk reaches, at most 50, for the denied list. Reads no page content.
   //   #14812: `place` says where this document sits: from the top down, each window's index in its parent, or "?" for
@@ -731,14 +731,14 @@ globalThis.TrustyPageRead = (() => {
   //   same-origin documents below it, closed shadow roots included: their `place`, `shown`, `boxed` (false under
   //   display:none), and `unread` for a shown one the read's walk reaches but cannot enter. `objects` counts the
   //   shown same-origin <object> documents, which no read enters. `drawn` is false when this document has no box.
-  // Test: tests/extension/test_frames.mjs `a granted child frame is read with attribution`;
+  // Test: tests/js/frame_kinds.test.mjs; tests/extension/test_frames.mjs `a granted child frame is read with attribution`;
   //   tests/extension/test_read_text_frames.py `test_a_hidden_permitted_frame_gives_no_text`,
   //   `test_only_shown_frames_in_shadow_trees_give_text`.
   function pageFrames() {
-    let root = window === window.top;
-    if (!root) {
-      try { root = window.parent.location.origin !== location.origin; } catch { root = true; }
-    }
+    // #14814: null exactly when the document above may not enter this one, as its `contentDocument` is then. An address
+    //   cannot tell: a srcdoc or about:blank document has the origin of its page and an address without one.
+    let root = true;
+    try { root = window.frameElement === null; } catch { /* No walk enters it. */ }
     const children = new Set(), frames = [];
     let objects = 0;
     const segment = (parent, view) => {
