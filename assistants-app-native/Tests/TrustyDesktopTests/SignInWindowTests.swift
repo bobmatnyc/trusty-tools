@@ -263,7 +263,8 @@ final class SignInRecordTests: XCTestCase {
     private let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
     private let thread = ThreadKey(assistant: "sample", thread: "t")
     private let secret = SymmetricKey(size: .bits256)
-    private var record: SignInRecord { SignInRecord(clock: time.clock, root: root) }
+    private let keychain = FakeKeychain()
+    private var record: SignInRecord { SignInRecord(clock: time.clock, root: root, discardSaved: keychain.discardSaved) }
     private var cache: ConversationCache { ConversationCache(identity: "sample", root: root, key: secret, draftRoot: root) }
 
     override func tearDown() { try? FileManager.default.removeItem(at: root) }
@@ -286,6 +287,7 @@ final class SignInRecordTests: XCTestCase {
             record.discardIfStale()
             let rows = await saved()
             XCTAssertEqual(rows != nil, item.kept, item.name)
+            XCTAssertEqual(keychain.take(), item.kept ? [] : [FakeKeychain.transcripts(of: "sample")], item.name)
         }
     }
 
@@ -298,6 +300,7 @@ final class SignInRecordTests: XCTestCase {
         record.discardIfStale()
         var rows = await saved()
         XCTAssertNil(rows)
+        XCTAssertEqual(keychain.take(), [FakeKeychain.transcripts(of: "sample")], "the drafts key stays")
         let unsent = try await cache.readUnsent()
         XCTAssertEqual(unsent, words)
         let draft = try await cache.readWorkspaceDraft("sample")
@@ -308,6 +311,7 @@ final class SignInRecordTests: XCTestCase {
         record.discardIfStale()
         rows = await saved()
         XCTAssertEqual(rows, ["Held"], "the next start keeps them")
+        XCTAssertEqual(keychain.take(), [])
     }
 
     func testASignInDoesNotHideTheAgeOfOldConversations() async {
@@ -317,10 +321,25 @@ final class SignInRecordTests: XCTestCase {
         record.signedIn()
         let rows = await saved()
         XCTAssertNil(rows)
+        XCTAssertEqual(keychain.take(), [FakeKeychain.transcripts(of: "sample")])
+    }
+
+    func testEveryIdentityLosesItsKeyAndFilesAlsoWhenTheKeychainRefuses() async {
+        let refusing = FakeKeychain(refuses: true)
+        let other = ConversationCache(identity: "other", root: root, key: secret, draftRoot: root)
+        await save()
+        await other.save(["Held"], thread: thread, version: 1)
+        SignInRecord(clock: time.clock, root: root, discardSaved: refusing.discardSaved).discard()
+        XCTAssertEqual(refusing.take().sorted(), ["sample", "other"].map { FakeKeychain.transcripts(of: $0) }.sorted())
+        let rows = await saved(), others = await other.read([String].self, thread: thread)
+        XCTAssertNil(rows)
+        XCTAssertNil(others)
     }
 }
 
 @MainActor final class MacSessionCapTests: XCTestCase {
+    private let keychain = FakeKeychain()
+
     private func session(_ time: FakeSignInClock) -> NativeSession {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [HandleStub.self]
@@ -328,9 +347,13 @@ final class SignInRecordTests: XCTestCase {
                              configuration: config, authority: SignInAuthority(clock: time.clock))
     }
 
-    /// A gate that keeps its hands off this Mac's own saved conversations.
+    private func record(_ time: FakeSignInClock, in root: URL) -> SignInRecord {
+        SignInRecord(clock: time.clock, root: root, discardSaved: keychain.discardSaved)
+    }
+
+    /// A gate that keeps its hands off this Mac's own saved conversations and Keychain.
     private func macGate(_ time: FakeSignInClock, in root: URL) -> SessionGate {
-        SessionGate(clock: time.clock, record: SignInRecord(clock: time.clock, root: root),
+        SessionGate(clock: time.clock, record: record(time, in: root),
                     cache: { _ in preconditionFailure("no owner here") })
     }
 
@@ -342,17 +365,19 @@ final class SignInRecordTests: XCTestCase {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("Held".utf8).write(to: file)
         }
-        SignInRecord(clock: time.clock, root: root).signedIn()
+        record(time, in: root).signedIn()
         try save()
         time.advance(3600)
         macGate(time, in: root).checkExpiry()
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(keychain.take(), [])
         time.advance(SignInWindow.cap)
         macGate(time, in: root).checkExpiry()
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(keychain.take(), ["sample/transcripts"], "the key of the folder that was found")
 
         // An open window whose clock is set back deletes at once.
-        SignInRecord(clock: time.clock, root: root).signedIn()
+        record(time, in: root).signedIn()
         try save()
         let open = macGate(time, in: root)
         open.start(session(time), owner: nil)
@@ -361,6 +386,7 @@ final class SignInRecordTests: XCTestCase {
         open.checkExpiry()
         XCTAssertNil(open.store)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(keychain.take(), ["sample/transcripts"], "the key of the folder that was found")
     }
 
     func testMacSessionGateLocksAtCap() async throws {

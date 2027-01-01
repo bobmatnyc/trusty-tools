@@ -26,6 +26,7 @@ actor ConversationCache {
 
     typealias KeychainRead = @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
     private let readKeychain: KeychainRead
+    typealias KeychainDelete = @Sendable (CFDictionary) -> OSStatus
 
     init(identity: String, root: URL = .cachesDirectory, key: SymmetricKey? = nil, draftRoot: URL = .applicationSupportDirectory,
          readKeychain: @escaping KeychainRead = { SecItemCopyMatching($0, $1) }) {
@@ -53,12 +54,14 @@ actor ConversationCache {
     /// What: deletes the files of every identity under `root` and each one's transcript key, so a cache made later
     /// cannot open them. Each step runs also when the other fails. Files of the build before #13125, which open with
     /// the drafts key, are in the same folders. Drafts and the unsent message (#14459) are the owner's own words and stay.
-    /// Test: `testCapDeletesTranscriptKeyAndKeepsTheOwnersWords`, `testConversationsOfTheOlderBuildAreDeletedOnce`.
-    static func discardTranscripts(root: URL = .cachesDirectory) {
+    /// Only a test gives `deleteKey`.
+    /// Test: `testCapDeletesTranscriptKeyAndKeepsTheOwnersWords`, `testConversationsOfTheOlderBuildAreDeletedOnce`,
+    /// `testEveryIdentityLosesItsKeyAndFilesAlsoWhenTheKeychainRefuses`.
+    static func discardTranscripts(root: URL = .cachesDirectory, deleteKey: KeychainDelete = { SecItemDelete($0) }) {
         // No folder means that nothing is saved.
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder("", in: root).path)) ?? []
         for name in names {
-            let status = SecItemDelete(keyItem(transcripts(name)) as CFDictionary)
+            let status = deleteKey(keyItem(transcripts(name)) as CFDictionary)
             if status != errSecSuccess, status != errSecItemNotFound {
                 log.error("transcript key not deleted: \(status, privacy: .public)")
             }

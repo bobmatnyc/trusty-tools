@@ -102,8 +102,13 @@ struct SignInRecord: Sendable {
     private let wall: @Sendable () -> Date
     private var file: URL { root.appending(path: "TrustyConversationCache/signed-in") }
 
-    init(clock: SignInClock = .live, root: URL = .cachesDirectory) {
+    /// Deletes the saved conversations under a root. Only a test gives another one, which leaves the Keychain alone.
+    private let discardSaved: @Sendable (URL) -> Void
+
+    init(clock: SignInClock = .live, root: URL = .cachesDirectory,
+         discardSaved: @escaping @Sendable (URL) -> Void = { ConversationCache.discardTranscripts(root: $0) }) {
         self.root = root
+        self.discardSaved = discardSaved
         wall = clock.wall
     }
 
@@ -125,7 +130,7 @@ struct SignInRecord: Sendable {
         discard()
     }
 
-    func discard() { ConversationCache.discardTranscripts(root: root) }
+    func discard() { discardSaved(root) }
 }
 
 /// Why: the check must run inside the signing path so no caller can skip it (#13125 B-3.1).
