@@ -29,7 +29,7 @@ fn pinned_ops() -> Vec<String> {
 fn request(op: &str, capture: &Value) -> Value {
     let point = json!({"capture_id": capture, "x": 1, "y": 1});
     let mut ask = match op {
-        "release" | "page_read" | "page_timing" | "page_screenshot" => json!({}),
+        "release" | "page_read" | "page_timing" | "page_screenshot" | "page_dom" => json!({}),
         "page_find" => json!({"role": "button"}),
         "page_capture_network" | "page_console_read" => json!({"window_ms": 0}),
         "page_click" | "page_hover" => json!({"ref": "1.0"}),
@@ -58,6 +58,7 @@ fn request(op: &str, capture: &Value) -> Value {
         "page_capture_network",
         "page_console_read",
         "page_screenshot",
+        "page_dom",
     ];
     if !reads.contains(&op) {
         ask["request_id"] = json!(format!("marked-{op}"));
@@ -82,6 +83,12 @@ fn page_words(op: &str) -> Option<Value> {
             json!({"url": URL, "title": MARKER, "text": MARKER, "elements": []}),
         )),
         "page_find" => Some(with(&page, json!({"matches": [{"name": MARKER}]}))),
+        "page_dom" => Some(
+            json!({"document": DOCUMENT, "origin": ORIGIN, "html": MARKER, "marker": "0123456789",
+            "offset": 0, "total": MARKER.len(), "next_cursor": null, "missing": [],
+            "frames": [{"id": 0, "origin": ORIGIN, "url": URL, "document": DOCUMENT}],
+            "denied_frames": []}),
+        ),
         "page_click" => Some(json!({"document": DOCUMENT, "path": "trusted",
             "dialog": {"type": "alert", "message": MARKER, "accepted": true}})),
         "page_type" => Some(json!({"document": DOCUMENT, "value": MARKER})),

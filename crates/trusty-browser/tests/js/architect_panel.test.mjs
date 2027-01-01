@@ -418,6 +418,20 @@ async function submit(page, text) {
   page.el("composer").on.submit({preventDefault() {}});
   await settle();
 }
+
+test("the composer says that hidden content, passwords and readable frames go along, and still says so as the message leaves", async () => {
+  const rule = "This gives the Architect access to this page only, hidden content, field values such as passwords and the frames "
+    + "Trusty Browser can read included, for 30 minutes at most and not after it changes. Its other browser access stays as it is.";
+  const card = {page:{tab:7, document:"d", url:"https://a.test/", origin:"https://a.test", title:"Synthetic"}, denied:0};
+  const atSend = [];
+  const page = await panelPage({data:oneThread(), onPage:() => ({ok:true, card, pages:"ready", states:{}}), onSend:msg => {
+    atSend.push([msg.page?.tab, page.el("page").hidden, page.el("page-note").textContent]);
+    return {ok:true};
+  }});
+  assert.equal(page.el("page-note").textContent, rule);
+  await submit(page, "look at this");
+  assert.deepEqual(atSend, [[7, false, rule]]);
+});
 const DENIES = /not sent|not delivered|did not reach|not reach/i;
 
 test("a refused send keeps the text and says it was not sent", async () => {

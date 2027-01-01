@@ -51,7 +51,7 @@ const everyOp = (ref, metrics) => ({
   page_find:{role:"button", name:null, text:null, within_ref:null, limit:5}, page_screenshot:{},
   page_timing:{kinds:["paint"], window_ms:0, max_entries:5, focus_emulation:false},
   page_capture_network:{window_ms:0, until:"window", include_bodies:false, url_filter:null, max_body_bytes:1000, reload:false},
-  page_console_read:{window_ms:0, max_entries:10, reload:false},
+  page_console_read:{window_ms:0, max_entries:10, reload:false}, page_dom:{cursor:null, max_chars:50000},
   page_click:{ref:ref("save"), dialog:"dismiss"}, page_hover:{ref:ref("save")}, page_type:{ref:ref("field"), text:"typed"},
   page_replace_text:{ref:ref("editor"), find:"old", replace:"new", occurrence:null},
   page_press:{ref:ref("save"), key:"Enter", modifiers:[]}, page_scroll:{to:"down", ref:null, wait_ms:0},

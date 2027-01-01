@@ -143,7 +143,7 @@ globalThis.TrustyPin = (() => {
 
   // The ops a pinned command may be. READS change nothing, so their result can be thrown away afterwards.
   const READS = ["page_tab","page_read","page_find","page_screenshot","page_timing","page_capture_network",
-    "page_capture_fetch","page_console_read"];
+    "page_capture_fetch","page_console_read","page_dom"];
   const ACTS = ["page_click","page_hover","page_type","page_replace_text","page_press","page_scroll","page_select",
     "page_upload","page_drag","page_click_at","page_type_at"];
   // Refusals of an action after which nothing ran; a changed page explains them better.
@@ -204,7 +204,8 @@ globalThis.TrustyPin = (() => {
       };
       chrome.tabs.onUpdated.addListener(listener);
       try {
-        await held(req);
+        // #14814: a DOM read on hold for its next page ends with the page it was read from.
+        try { await held(req); } catch (error) { if (req.op === "page_dom") drop(); throw error; }
         if (!read) {
           try { return await work(); } catch (error) {
             if (NOTHING_RAN.includes(error?.message)) await held(req);

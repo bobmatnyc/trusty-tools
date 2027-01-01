@@ -45,6 +45,7 @@ const FRONT = "async tab => { await chrome.tabs.update(tab, {active:true}); }";
 const ROUTE = `async ({tab, to}) => { await chrome.scripting.executeScript({target:{tabId:tab}, world:"MAIN", args:[to],
   func:to => { history.pushState({}, "", to); }}); }`;
 const FRAMES = "op => fake.asked.filter(f => f.op === op)";
+const RULE = "This gives the Architect access to this page only, hidden content, field values such as passwords and the frames Trusty Browser can read included, for 30 minutes at most and not after it changes. Its other browser access stays as it is."; // #14814
 const VIEW = `() => {
   const $ = id => document.getElementById(id), box = $("page"), button = $("page-toggle");
   return {shown:!box.hidden, title:$("page-title").textContent, site:$("page-site").textContent, note:$("page-note").textContent, frames:$("page-frames")?.textContent,
@@ -87,7 +88,7 @@ chromium("the composer follows the tab in front of its own window, and what it s
   const {page, tabs, other, host, frames, url, run} = await opened(env, ["one", "two"], ["three", "four"]);
   const first = await titled(page, "Synthetic one");
   assert.deepEqual([first.site, first.button, first.canSend], [host, "Remove page", true]);
-  assert.equal(first.note, "This gives the Architect access to this page only, for 30 minutes at most and not after it changes. Its other browser access stays as it is.");
+  assert.equal(first.note, RULE);
   // A tab of another window does not change this composer.
   await run(FRONT, other.tabs[1]);
   await sleep(400);
@@ -95,6 +96,7 @@ chromium("the composer follows the tab in front of its own window, and what it s
   await run(FRONT, tabs[1]);
   await titled(page, "Synthetic two");
   await type(page, "look at this");
+  assert.equal((await page.run(VIEW)).note, RULE, "the rule is there when the owner sends");
   await submit(page);
   const after = await until(page, "the message shows no page", v => v.states.length === 1 && v.states[0].includes("not opened"));
   assert.deepEqual([after.named, after.states], [[["Attached page", "Synthetic two", host]], ["The Architect has not opened it yet."]]);
@@ -228,7 +230,7 @@ chromium("the composer says how many sites have frames that stay closed", async 
   await run(FRONT, tabs[1]);
   const seen = await titled(page, "Synthetic frames");
   assert.equal(seen.frames, "The Architect cannot read the frames of 1 other site in this page.");
-  assert.match(seen.note, /access to this page only/);
+  assert.equal(seen.note, RULE);
   await shoot(page, "composer-closed-frames");
   // The page is sent without the count: the frame has the five fields the broker takes.
   await type(page, "look");
@@ -280,7 +282,7 @@ chromium("a send whose frames line is not true any more is refused with the new 
     await type(page, "frame " + what);
     await submit(page);
     const view = await until(page, what + " was not refused", v => v.text !== "" && /frames changed/.test(v.notice));
-    assert.deepEqual([view.frames, view.title, view.text, view.sent], [line, "Synthetic one", "frame " + what, 0], what);
+    assert.deepEqual([view.frames, view.title, view.note, view.text, view.sent], [line, "Synthetic one", RULE, "frame " + what, 0], what); // #14960: `note` names the reason.
     assert.equal((await frames("owner_panel_send")).length, 0, what);
   }
   await run(FRAME, {tab:tabs[0], src:far});
@@ -301,8 +303,8 @@ chromium("the attached page fits a narrow panel, in words a screen reader gets",
   const fits = what => page.run(`() => {
     const bad = [document.documentElement, document.body, ...document.querySelectorAll("#composer, #composer *")].filter(e => !e.closest("svg"))
       .filter(e => e.getBoundingClientRect().right > innerWidth + 1 || (getComputedStyle(e).textOverflow !== "ellipsis" && e.clientWidth && e.scrollWidth > e.clientWidth + 1));
-    const rect = id => document.getElementById(id).getBoundingClientRect(), text = rect("text"), box = rect("page"), send = rect("send");
-    return {bad:bad.map(e => e.tagName + "#" + e.id), above:box.bottom <= text.top + 1, inView:send.bottom <= innerHeight, button:rect("page-toggle").height};
+    const rect = id => document.getElementById(id).getBoundingClientRect(), text = rect("text"), box = rect("page"), send = rect("send"), note = rect("page-note");
+    return {bad:bad.map(e => e.tagName + "#" + e.id), above:box.bottom <= text.top + 1, inView:note.top >= 0 && send.bottom <= innerHeight, button:rect("page-toggle").height};
   }`).then(seen => assert.deepEqual([seen.bad, seen.above, seen.inView], [[], true, true], what));
   for (const width of [320, 375]) {
     await page.cdp("Emulation.setDeviceMetricsOverride", {width, height:700, deviceScaleFactor:2, mobile:false});

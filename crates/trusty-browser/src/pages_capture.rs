@@ -189,6 +189,8 @@ pub async fn route(
         "page_capture_network" => crate::pages_netcap::run(core, session, grant, request).await,
         // #11213: the console read; routed here for the same reason.
         crate::pages_console::OP => crate::pages_console::run(core, session, grant, request).await,
+        // #14814: the full DOM of an attached page; routed here for the same reason.
+        crate::pages_dom::OP => crate::pages_dom::run(core, session, grant, request).await,
         _ => return None,
     })
 }

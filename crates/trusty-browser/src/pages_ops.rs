@@ -90,6 +90,8 @@ const KEEP_LEASE: &[&str] = &[
     crate::pages_frames::NOT_PAINTED,
     // #12983: the tab the user cancelled stays leased, so each op names that until a new select.
     crate::refusal::TAB_CANCELLED,
+    // #14814: refused before anything ran; the page is still the attached one.
+    crate::pages_dom::READ_ENDED,
     // #14813: nothing ran.
     crate::panel_pages::NOT_ALLOWED,
     // #14546: a refused reload keeps the page.

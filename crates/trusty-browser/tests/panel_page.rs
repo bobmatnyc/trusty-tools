@@ -5,6 +5,8 @@
 //! server under a process of its own.
 
 mod common;
+#[path = "panel_page/dom.rs"]
+mod dom;
 #[path = "panel_page/env.rs"]
 mod env;
 #[path = "panel_page/replies.rs"]
@@ -337,6 +339,7 @@ fn allowed(lease: &Value) -> Vec<Value> {
         json!({"op": "page_capture_network", "window_ms": 0}),
         json!({"op": "page_console_read", "window_ms": 0}),
         json!({"op": "page_screenshot"}),
+        json!({"op": "page_dom"}),
         json!({"op": "page_click", "ref": "1.0"}),
         json!({"op": "page_hover", "ref": "1.0"}),
         json!({"op": "page_type", "ref": "1.0", "text": "x"}),
@@ -350,7 +353,7 @@ fn allowed(lease: &Value) -> Vec<Value> {
     ];
     for (i, op) in ops.iter_mut().enumerate() {
         op["lease"] = lease.clone();
-        if i > 5 {
+        if i > 6 {
             op["request_id"] = json!(format!("r{i}"));
         }
     }
