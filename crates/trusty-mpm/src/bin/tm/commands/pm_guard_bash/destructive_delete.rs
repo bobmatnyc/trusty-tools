@@ -474,7 +474,7 @@ fn classify_at_depth(
             // CLOSED (item 2) only when the raw text plausibly names one of
             // the delete verbs as a whole word; an unparseable segment with
             // nothing suspicious in it is simply not this rule's business.
-            if segment_mentions_a_delete_verb(trimmed) {
+            if segment_mentions_a_delete_verb(trimmed) && !find_exec_runs_no_delete(trimmed) {
                 return Some(DeleteTarget::Unresolved);
             }
             continue;
@@ -611,6 +611,35 @@ pub(super) fn verb_name(word: &str) -> &str {
 fn segment_mentions_a_delete_verb(text: &str) -> bool {
     text.split(|c: char| !c.is_alphanumeric() && c != '_')
         .any(|word| DELETE_VERBS.contains(&word))
+}
+
+/// Whether `segment`, which [`shlex::split`] could not tokenize, is a plain
+/// `find` cut at the `\;` that ends an `-exec` action, and runs no delete.
+///
+/// Why: the segment splitter cuts `find … -exec grep x {} \;` at its `\;`,
+/// and the `\` left at the end does not lex, so a read-only search was
+/// refused as an unresolved delete.
+/// What: `true` when the segment ends in an odd run of `\`, lexes without the
+/// last one, its first word is `find`, and no later word is `-delete` or
+/// names a [`DELETE_VERBS`] verb, so `-exec rm`, `-exec sh -c 'rm …'` and a
+/// nested `find` still refuse.
+/// Test: `a_find_exec_that_runs_no_delete_is_not_refused`,
+/// `a_find_exec_that_runs_a_delete_is_still_refused`.
+fn find_exec_runs_no_delete(segment: &str) -> bool {
+    let Some(head) = segment.strip_suffix('\\') else {
+        return false;
+    };
+    let escaped = head.bytes().rev().take_while(|b| *b == b'\\').count();
+    let Some(argv) = shlex::split(head).filter(|_| escaped.is_multiple_of(2)) else {
+        return false;
+    };
+    let Some((first, rest)) = argv.split_first() else {
+        return false;
+    };
+    verb_name(first) == "find"
+        && !rest
+            .iter()
+            .any(|word| word == "-delete" || segment_mentions_a_delete_verb(word))
 }
 
 /// The path argument(s) a resolved deletion verb's argv tail would act on.
