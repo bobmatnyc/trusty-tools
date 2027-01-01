@@ -1,0 +1,3 @@
+Security
+
+- An owner chat "yes" grants a pending action with no Touch ID only when its turn is marked `"input": "typed"` (Refs #14811). This covers a mail send, an invite copy, a calendar event move, a file save or restore, a Workspace edit and a memory change. A turn with no mark, as an older app sends it, now goes to the Touch ID step for every kind. A turn marked `"input": "spoken"` or `"spoken": true` runs as `chat` and never grants. The typed mark counts only at protocol 9. Any other `input` value, `null` included, is a `bad_request`. The daemon status reply now names `features: ["spoken_turn_v1", "turn_input_v1"]`.

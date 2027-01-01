@@ -65,7 +65,7 @@ use crate::service::indexed_files::IndexedFiles;
 #[cfg(test)]
 use crate::service::reindex::detach_hook;
 pub(crate) use crate::service::rescan_retry::RescanGate;
-use crate::service::walker::walk_source_files;
+use crate::service::walker::{skip_minified_content, walk_source_files};
 // #7434: the reconcile keys and resolves through the index's root table.
 use crate::service::watch_roots::WatchedRoot;
 use crate::service::watcher::WatchEvent;
@@ -481,7 +481,10 @@ async fn reconcile_listed<P>(
             }
             // #12159: a dropped-event rescan is the watcher too; a file new
             // to the index passes the same budget gate a live save does.
-            if !crate::service::watch_budget::admit(index_id, roots, indexer, abs, &rel).await {
+            // #14864: minified content is skipped, as the full reindex skips it.
+            if skip_minified_content("rescan reconcile", abs, &content)
+                || !crate::service::watch_budget::admit(index_id, roots, indexer, abs, &rel).await
+            {
                 live.insert(key);
                 continue;
             }

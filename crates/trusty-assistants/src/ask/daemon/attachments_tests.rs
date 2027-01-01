@@ -98,3 +98,23 @@ fn a_request_without_files_keeps_its_bytes() {
     assert!(request.attachments.is_empty());
     assert_eq!(serde_json::to_string(&request).unwrap(), line);
 }
+
+/// #14811: the console sends a spoken ask with files at 9, the highest floor,
+/// so files are carried there; at 8 they are still refused.
+#[tokio::test]
+async fn spoken_files_are_accepted_at_protocol_9_and_still_refused_at_8() {
+    let spoken = json!({
+        "protocol": 9, "question": "Read it", "files_session": SESSION,
+        "thread_key": SESSION, "origin": "chat", "owner_channel": true,
+        "spoken": true, "attachments": [FILE],
+    });
+    let mut at_8 = spoken.clone();
+    at_8["protocol"] = json!(8);
+    let (replies, sent) = asked(&[spoken, at_8]).await;
+    assert_eq!(replies[0]["protocol"], 9, "{}", replies[0]);
+    assert_eq!(replies[0]["answer"], "Read.", "{}", replies[0]);
+    assert_eq!(replies[1]["kind"], "bad_request", "{}", replies[1]);
+    assert_eq!(sent.len(), 1, "only the protocol 9 ask reached the model");
+    let last = sent[0].messages.last().and_then(|m| m.content.clone());
+    assert!(last.is_some_and(|c| c.contains("CODE-9")));
+}

@@ -36,8 +36,12 @@ use super::state::SearchAppState;
 /// outside the root answers 400; `path` in the reply echoes the request. A
 /// copy stored under the verbatim absolute key before #9510 is purged first,
 /// and on an excluded-path 403 too. #10738: a success reply adds
-/// `content_sha256` (the indexed bytes) and the index `identity`.
+/// `content_sha256` (the indexed bytes) and the index `identity`. #14864:
+/// content [`crate::service::walker::should_skip_content`] reads as minified
+/// is not indexed; the 200 body answers `indexed: false`, `chunks: 0`,
+/// `reason: "minified"`, and chunks an earlier write left stay.
 /// Test: `index_file_by_an_absolute_in_root_path_replaces_its_chunks_9510`,
+/// `an_index_file_push_of_minified_content_indexes_nothing_and_says_so`,
 /// `put_reply_carries_the_sha256_of_the_content_and_the_identity`,
 /// `concurrent_puts_to_one_path_store_the_hash_of_the_committed_chunks`,
 /// `index_file_by_an_absolute_path_purges_a_pre_fix_verbatim_key_9510`,
@@ -107,27 +111,53 @@ pub(crate) async fn index_file_report(
     super::remove_path::purge_verbatim_key(&indexer, &index_id, &req.path, &key)
         .await
         .map_err(failed)?;
-    // #10738: the write core forgets and records the path's content hash under
-    // the path's write lock, for this put and for the watcher and reconcile.
-    let outcome = indexer
-        .index_file_outcome(&key, &req.content)
-        .await
-        .map_err(failed)?;
-    // #8922: sops content is refused like an excluded path, not a quiet 200.
-    if outcome == crate::core::indexer::IndexFileOutcome::SopsEncrypted {
-        use crate::service::write_admission::{refusal, Refusal};
-        return Err(refusal(&index_id.0, &req.path, Refusal::SopsEncrypted, 0));
-    }
+    // #14864: minified content is skipped, as the full reindex and the watcher
+    // skip it. Nothing is written; the 200 body names it with a `reason`.
+    let minified = crate::service::walker::skip_minified_content(
+        "index-file",
+        std::path::Path::new(&key),
+        &req.content,
+    );
+    let fields = if minified {
+        minified_skip_fields()
+    } else {
+        // #10738: the write core forgets and records the path's content hash
+        // under the path's write lock, for this put and the watcher and reconcile.
+        let outcome = indexer
+            .index_file_outcome(&key, &req.content)
+            .await
+            .map_err(failed)?;
+        // #8922: sops content is refused like an excluded path, not a quiet 200.
+        if outcome == crate::core::indexer::IndexFileOutcome::SopsEncrypted {
+            use crate::service::write_admission::{refusal, Refusal};
+            return Err(refusal(&index_id.0, &req.path, Refusal::SopsEncrypted, 0));
+        }
+        outcome.report_fields()
+    };
     // #10738: the reply carries the indexed bytes' hash and the identity.
     let content_sha256 = crate::service::reindex::hash::hash_content(&req.content);
     // #8976: `indexed` follows the outcome; `chunks`/`reason` are additive.
     let mut body = serde_json::Map::new();
     body.insert("index_id".into(), index_id.0.clone().into());
     body.insert("path".into(), req.path.into());
-    body.extend(outcome.report_fields());
+    body.extend(fields);
     body.insert("content_sha256".into(), content_sha256.into());
     crate::service::index_identity::insert_into(&index_id.0, &mut body);
     Ok(serde_json::Value::Object(body))
+}
+
+/// The outcome fields of a push skipped as minified content (#14864).
+///
+/// Why: a skip is the zero-chunk shape every other not-indexed write answers
+/// (#8976), so a caller reads it with no new error class.
+/// What: `indexed: false`, `chunks: 0`, `reason: "minified"`.
+/// Test: `an_index_file_push_of_minified_content_indexes_nothing_and_says_so`.
+fn minified_skip_fields() -> serde_json::Map<String, serde_json::Value> {
+    let mut fields = serde_json::Map::new();
+    fields.insert("indexed".into(), false.into());
+    fields.insert("chunks".into(), 0.into());
+    fields.insert("reason".into(), "minified".into());
+    fields
 }
 
 /// The body `POST /indexes/{id}/remove-file` serves, without the transport

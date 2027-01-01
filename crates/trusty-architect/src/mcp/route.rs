@@ -14,11 +14,14 @@
 //! stays stored and goes to nobody.
 //! Test: `tests/codex_owner.rs`, `tests/codex_wake.rs`.
 
+use std::ops::ControlFlow;
+
 use super::codex::is_thread_id;
 use super::owners::{check_recorded, check_thread_id, is_stamp, locked, verb};
 use super::{Deps, id_ok};
 use crate::classify::alerts::iso;
-use crate::inbox::cursor::{Inbox, text_lines};
+use crate::inbox::cursor::Inbox;
+use crate::inbox::lines::scan_text_lines;
 use crate::ledger::store::write_atomic;
 use crate::profiles::odict::{as_str, dict, text};
 use crate::pyjson_load::{PyValue, loads};
@@ -59,19 +62,36 @@ impl Redirect {
     }
 }
 
-/// The values of a JSONL record; empty only when the file does not exist. One
-/// line that is no JSON is an error, for it could be about any message.
-fn rows(inbox: &Inbox, name: &str) -> Result<Vec<PyValue>, String> {
-    let bytes = match std::fs::read(inbox.path(name)) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("{name} cannot be read: {e}")),
-    };
-    text_lines(&bytes)
-        .iter()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| loads(l).map_err(|_| format!("{name} has a row that cannot be read; repair it")))
-        .collect()
+/// Why: one line that is no JSON is an error, for it could be about any message;
+/// the record only grows, so it is read one line at a time (#14795).
+/// What: hands each row of a JSONL record that is not blank to `f`; no row when
+/// the file does not exist. Once `f` fails it is not called again, but the rest
+/// is still read: a read error, then a row that is no JSON, then the first
+/// error of `f` is the answer, as when every row was read before any was used.
+/// Test: `a_row_that_is_no_json_beats_an_earlier_refused_row`,
+/// `an_unreadable_thread_record_holds_every_reply`.
+fn scan_rows(
+    inbox: &Inbox,
+    name: &str,
+    mut f: impl FnMut(&PyValue) -> Result<(), String>,
+) -> Result<(), String> {
+    let (mut bad_row, mut refused) = (false, None);
+    let read = scan_text_lines(&inbox.path(name), |l| {
+        if !bad_row && !l.trim().is_empty() {
+            match loads(l) {
+                Err(_) => bad_row = true,
+                Ok(row) if refused.is_none() => refused = f(&row).err(),
+                Ok(_) => {}
+            }
+        }
+        ControlFlow::<()>::Continue(())
+    });
+    match read {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{name} cannot be read: {e}")),
+        Ok(_) if bad_row => Err(format!("{name} has a row that cannot be read; repair it")),
+        Ok(_) => refused.map_or(Ok(()), Err),
+    }
 }
 
 /// Why: a text must reach the thread that asked and no other.
@@ -83,21 +103,21 @@ fn rows(inbox: &Inbox, name: &str) -> Result<Vec<PyValue>, String> {
 /// `an_unreadable_thread_record_holds_every_reply`.
 pub(super) fn origin(inbox: &Inbox, mid: &str) -> Result<Option<String>, String> {
     let mut found: Option<(String, bool)> = None;
-    for row in rows(inbox, THREADS)? {
-        let Some(id) = as_str(get(&row, "id")) else {
+    scan_rows(inbox, THREADS, |row| {
+        let Some(id) = as_str(get(row, "id")) else {
             return Err(format!(
                 "{THREADS} has a row that names no message; repair it"
             ));
         };
         if id != mid {
-            continue;
+            return Ok(());
         }
-        let Some(thread) = as_str(get(&row, "thread")).filter(|t| is_thread_id(t)) else {
+        let Some(thread) = as_str(get(row, "thread")).filter(|t| is_thread_id(t)) else {
             return Err(format!(
                 "the thread recorded for {mid} is not a thread uuid"
             ));
         };
-        let by_server = get(&row, "ts").is_none();
+        let by_server = get(row, "ts").is_none();
         match &mut found {
             Some((t, _)) if t.as_str() != thread => {
                 return Err(format!("two Codex threads are recorded for {mid}"));
@@ -105,7 +125,8 @@ pub(super) fn origin(inbox: &Inbox, mid: &str) -> Result<Option<String>, String>
             Some((_, seen)) => *seen |= by_server,
             None => found = Some((thread.to_owned(), by_server)),
         }
-    }
+        Ok(())
+    })?;
     match found {
         Some((_, false)) => Err(format!(
             "the thread of {mid} was linked by hand, so the server did not see who asked"
@@ -114,16 +135,21 @@ pub(super) fn origin(inbox: &Inbox, mid: &str) -> Result<Option<String>, String>
     }
 }
 
-/// Every redirect on record, oldest first. One bad or cut row is an error for all messages.
+/// Each redirect on record to `f`, oldest first. One bad or cut row is an error for all messages.
+fn each_redirect(inbox: &Inbox, mut f: impl FnMut(Redirect)) -> Result<(), String> {
+    scan_rows(inbox, REDIRECTS, |v| {
+        let r = Redirect::parse(v)
+            .ok_or_else(|| format!("{REDIRECTS} has a row that cannot be understood; repair it"))?;
+        f(r);
+        Ok(())
+    })
+}
+
+/// Every redirect on record, oldest first; see [`each_redirect`].
 fn redirects(inbox: &Inbox) -> Result<Vec<Redirect>, String> {
-    rows(inbox, REDIRECTS)?
-        .iter()
-        .map(|v| {
-            Redirect::parse(v).ok_or_else(|| {
-                format!("{REDIRECTS} has a row that cannot be understood; repair it")
-            })
-        })
-        .collect()
+    let mut all = Vec::new();
+    each_redirect(inbox, |r| all.push(r))?;
+    Ok(all)
 }
 
 /// What an error says when a reply goes to nobody.
@@ -140,10 +166,14 @@ pub(super) fn route(inbox: &Inbox, mid: &str) -> Result<Route, String> {
     let origin = origin(inbox, mid)
         .map_err(held)?
         .ok_or_else(|| held(format!("no Codex thread is recorded for {mid}")))?;
-    let newest = redirects(inbox)
-        .map_err(held)?
-        .into_iter()
-        .rfind(|r| r.id == mid);
+    // #14795: keep the newest redirect of `mid` only, not every row.
+    let mut newest = None;
+    each_redirect(inbox, |r| {
+        if r.id == mid {
+            newest = Some(r);
+        }
+    })
+    .map_err(held)?;
     let to = newest.map_or_else(|| origin.clone(), |r| r.thread);
     Ok(Route { origin, to })
 }

@@ -64,6 +64,7 @@ default-members = [
     "crates/trusty-embedderd",
     "crates/trusty-embedderd-py",
     "crates/trusty-events",
+    "crates/trusty-filer",
     "crates/trusty-gworkspace",
     "crates/trusty-installer",
     "crates/trusty-markdown",

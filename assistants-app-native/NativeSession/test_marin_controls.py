@@ -110,7 +110,12 @@ class Controls(unittest.TestCase):
                 patch("marin_speech.render", return_value=[]) as render:
             ours.sendall(request)
             marin_speech.worker(theirs.detach())
-        render.assert_called_once_with(connect.return_value.__enter__.return_value, TEXT, controls)
+        # #14837: render reads the provider socket through the usage tally, which passes every event on.
+        render.assert_called_once()
+        tally, text, passed = render.call_args.args
+        self.assertIsInstance(tally, marin_speech.UsageTally)
+        self.assertIs(tally.ws, connect.return_value.__enter__.return_value)
+        self.assertEqual((text, passed), (TEXT, controls))
 
     def refused(self, body):
         handler = MagicMock(wfile=io.BytesIO())

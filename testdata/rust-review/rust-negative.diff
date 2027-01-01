@@ -1,0 +1,31 @@
+diff --git a/crates/demo/src/cache.rs b/crates/demo/src/cache.rs
+--- a/crates/demo/src/cache.rs
++++ b/crates/demo/src/cache.rs
+@@ -1,6 +1,25 @@
+ use std::collections::HashMap;
+-use std::sync::Mutex;
+
++#[derive(Debug, thiserror::Error)]
++pub enum CacheError {
++    #[error("reading {path}: {source}")]
++    Read { path: String, source: std::io::Error },
++}
++
+ pub struct Cache {
+-    inner: Mutex<HashMap<String, String>>,
++    inner: HashMap<String, String>,
+ }
++
++impl Cache {
++    pub fn load(path: &str) -> Result<Cache, CacheError> {
++        let text = std::fs::read_to_string(path)
++            .map_err(|source| CacheError::Read { path: path.to_owned(), source })?;
++        let inner = text.lines().map(|l| (l.to_owned(), l.to_owned())).collect();
++        Ok(Cache { inner })
++    }
++
++    pub async fn refresh(&mut self, key: &str) {
++        let value = fetch(key).await;
++        self.inner.insert(key.to_owned(), value);
++    }
++}

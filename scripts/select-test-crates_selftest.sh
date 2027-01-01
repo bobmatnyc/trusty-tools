@@ -1334,7 +1334,7 @@ assert_eq "live: paths no crate reads -> nothing" "" "$(live_run LICENSE install
   .generation-artifact-allowlist.tsv .line-cap-allowlist.tsv .test-pointer-allowlist.tsv \
   .claude-mpm/INSTRUCTIONS.md assistants-app/server.py deploy/systemd/trusty-search.service \
   docker/sled/launch.sh python/trusty-browser/pyproject.toml testdata/drift/mem-search/baseline.json \
-  tests/test-install-path.sh vmtest-harness/vmtest workers/okf-extract/src/main.rs)"
+  testdata/rust-review/README.md tests/test-install-path.sh vmtest-harness/vmtest workers/okf-extract/src/main.rs)"
 assert_eq "live: Makefile names a launchd label -> trusty-common" "trusty-common" "$(live_run Makefile)"
 while read -r p want; do
   assert_eq "live: ${p} -> its readers" "${want}" "$(live_run "${p}" | paste -s -d ' ' -)"

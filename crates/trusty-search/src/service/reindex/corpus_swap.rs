@@ -707,6 +707,7 @@ async fn rename_staging_over_live(
 /// What: takes the staging store out of the indexer, drops its `Arc`, clears
 /// the in-process file hashes (#13888), deletes `index.redb.tmp`, then re-opens and re-installs the live `index.redb` store
 /// so the indexer's durable corpus points back at the untouched original.
+/// The in-memory corpus caches are replaced in the same step (#13894).
 /// When the live path is unresolvable or the re-open fails, no corpus is
 /// attached, so the index is quarantined (#7920).
 /// Test: `incremental_reindex_carryover_failure_aborts`,
@@ -791,11 +792,12 @@ pub(super) async fn abort_staged_corpus_swap(
     };
     match restored {
         Ok(Some(store)) => {
-            handle
-                .indexer
-                .write()
-                .await
-                .set_corpus_store(std::sync::Arc::new(store));
+            let mut indexer = handle.indexer.write().await;
+            // #13894: the caches hold the discarded run's chunks; replaced
+            // under this guard, and freed after it.
+            let retired = indexer.reattach_after_rollback(std::sync::Arc::new(store));
+            drop(indexer);
+            drop(retired);
             tracing::warn!(
                 "force reindex: aborted — discarded staging corpus and restored the \
                  original durable corpus for '{}'",

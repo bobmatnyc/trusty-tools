@@ -283,8 +283,16 @@ fn loose_block(line: &str) -> Option<(Verdict, Option<String>)> {
 /// `pr_10724_an_untrusted_block_is_ignored_and_an_unknown_one_holds`.
 fn admits(verdict: Verdict, association: &str) -> bool {
     let role = association.trim();
+    is_trusted(role) || (verdict == Verdict::Block && role.is_empty())
+}
+
+/// Whether `association` is one of the [`TRUSTED`] roles.
+///
+/// #14782: a batch record counts only from these roles, as a clearing verdict does.
+/// Test: `pr_14782_a_record_by_an_untrusted_author_does_not_count`.
+pub(crate) fn is_trusted(association: &str) -> bool {
+    let role = association.trim();
     TRUSTED.iter().any(|t| role.eq_ignore_ascii_case(t))
-        || (verdict == Verdict::Block && role.is_empty())
 }
 
 /// The sha after `pinned to ` in `tail`, lowercased, when it is 7-40 hex.

@@ -12011,6 +12011,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "trusty-filer"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "globset",
+ "rustix 1.1.4",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "trusty-common",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "trusty-gworkspace"
 version = "0.3.2"
 dependencies = [

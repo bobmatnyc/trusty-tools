@@ -92,6 +92,7 @@ fn roll(root: &Path, clock: &dyn Clock, ops: &Starts) -> Result<String, SchedErr
         home: root.to_owned(),
         cwd: root.to_owned(),
         scratch: root.join("scratch"),
+        core_activity: None,
     };
     let argv = ["rollback", "--root", &root.display().to_string()].map(str::to_owned);
     execute(&argv, &deps).map(|o| o.stdout)

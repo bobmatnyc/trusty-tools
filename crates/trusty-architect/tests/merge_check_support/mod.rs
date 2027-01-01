@@ -156,6 +156,7 @@ impl World {
             home: self.tmp.path().to_owned(),
             cwd: PathBuf::from("/nonexistent-cwd"),
             scratch: self.tmp.path().join("scratch"),
+            core_activity: None,
         };
         execute(&argv, &deps).map(|o| (o.stdout, o.code))
     }

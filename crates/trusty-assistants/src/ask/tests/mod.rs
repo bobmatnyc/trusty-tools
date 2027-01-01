@@ -39,6 +39,12 @@ mod decline_reply_tests;
 mod engine_tests;
 // #13526: the printed answer is the final message; notices only when due.
 mod final_message_tests;
+// #14169: call markup the model wrote as text never reaches the answer.
+mod tool_markup_tests;
+// #14169: the sandbox-only fixed clock behind the date line.
+mod prompt_clock_tests;
+// #14169: the sandbox-only fixture tool layer.
+mod fixture_tools_tests;
 // #12453 M24: event and unknown-origin turns get a read-only registry.
 mod event_turn_tools_tests;
 // #13317: Google writes behind the approved-write wrapper, per-call classes.
@@ -120,6 +126,8 @@ mod approval_prompt_tests;
 mod approval_item_tests;
 // #12975: an owner chat turn and the write-approval gate (2b slice A).
 pub(crate) mod chat_owner_presence_tests;
+// #13321: a chat yes after unlock grants the PR-1 kinds with no prompt.
+mod chat_yes_tests;
 // #12795: `save_markdown` with `replace` revises a saved file in place.
 mod revise_saved_tests;
 // #12795: approval-gated category saves and revision restores.

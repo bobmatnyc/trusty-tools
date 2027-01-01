@@ -193,9 +193,10 @@ fn the_fixture_stream_replays_through_the_app() {
         text: "What is on this week?".into(),
     });
     assert!(matches!(effects.as_slice(), [Effect::Stream { .. }]));
+    // #14797: a root file only suggests a project, so the new thread starts Unsorted.
     assert!(
         app.project_line()
-            .starts_with("project: notes (from a document folder)")
+            .starts_with("project: Unsorted (no folder or default)")
     );
     let mut last = Vec::new();
     for ev in stream("stream_a") {

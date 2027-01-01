@@ -1718,7 +1718,6 @@ scripts/check_bundle_pr_current.sh	RULING_DATED	1
 scripts/check_changelog_attribution_selftest.sh	EMAIL	1
 scripts/check_changelog_attribution_selftest.sh	RULING_DATED	2
 scripts/check_changelog_base_selftest.sh	EMAIL	1
-scripts/check_changelog_fragment.sh	RULING_DATED	1
 scripts/check_changelog_release_window_selftest.sh	EMAIL	1
 scripts/check_changelog_staged_selftest.sh	EMAIL	1
 scripts/check_changelog_staged_selftest.sh	RULING_DATED	1

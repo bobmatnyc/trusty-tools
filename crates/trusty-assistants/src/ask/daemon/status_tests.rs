@@ -127,3 +127,55 @@ async fn an_absent_socket_has_no_status() {
     let socket = dir.path().join("trusty-agents-none.sock");
     assert_eq!(query_status(&socket).await.expect("no error"), None);
 }
+
+/// #14811: the status reply names `spoken_turn_v1`, the feature a client
+/// reads before it sends a spoken turn.
+#[tokio::test]
+async fn status_reply_names_the_spoken_turn_feature() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let reply = raw_ask(&socket, "{\"protocol\":6,\"op\":\"status\"}\n").await;
+    assert_eq!(
+        reply["features"],
+        serde_json::json!(["spoken_turn_v1", "turn_input_v1"]),
+        "{reply}"
+    );
+    let Some(DaemonStatus::Current(status)) = query_status(&socket).await.expect("status") else {
+        panic!("a current daemon reports its build");
+    };
+    let names = [
+        crate::ask::daemon::SPOKEN_TURN_FEATURE,
+        crate::ask::daemon::TURN_INPUT_FEATURE,
+    ];
+    assert_eq!(status.features, names);
+    // #14811: the names the apps read.
+    assert_eq!(
+        crate::ask::daemon::FEATURES,
+        ["spoken_turn_v1", "turn_input_v1"]
+    );
+    running.finish().await;
+}
+
+/// #14811: a daemon from #13064 up to #14811 sends no `features`; its reply
+/// still parses, as a current daemon with no feature.
+#[test]
+fn a_status_reply_without_features_parses_as_none() {
+    let line = "{\"instance\":\"izzie\",\"version\":\"0.9.0\",\"commit\":\"abc1234\",\
+\"commit_full\":\"abc1234abc1234abc1234abc1234abc1234abcde\",\
+\"commit_date\":\"2026-12-22T06:00:00-05:00\",\"dirty\":false,\"pid\":77}\n";
+    let DaemonStatus::Current(status) = status::parse_status(line, None).expect("current") else {
+        panic!("a reply without features is still a current daemon's");
+    };
+    assert!(status.features.is_empty(), "{status:?}");
+    assert_eq!(status.pid, 77);
+}

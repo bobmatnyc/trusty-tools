@@ -1,0 +1,2 @@
+Added
+- `TA_ASK_NOW` fixes the instant an ask's date line names, and `TA_ASK_TOOL_FIXTURE` answers every offered tool from a verified recording (a write answers "pending approval"). Both are read only under `TRUSTY_SANDBOX=1`; outside a sandbox they are ignored with a warning. In a sandbox both fail closed: a `TA_ASK_NOW` that does not parse refuses the ask, an empty or unusable fixture makes every tool refuse, and the fixture's `okg_search` reports a missing, unreadable or over-bound OKG copy as an error, never as "no match" (#14169).

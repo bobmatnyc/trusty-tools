@@ -23,6 +23,8 @@ What: reads a JSON manifest (scripts/ta-release-manifest.example.json). Modes:
        with restart "bootstrap": bootout, wait until unloaded, bootstrap its plist
        (release-workflow.md, launchd restart sequence). Then a health check:
        state = running per label, and each artifact's optional `health` command.
+     --no-restart installs with no --label and runs no launchctl at all: copy, checks,
+       swap and the `health` commands only. It is refused together with --label.
   A failure from the swap on restores every artifact, restarts the labels again and
   exits 1 naming the failed step. rollback swaps previous/ and the install the same
   way, and swaps back on a failed health check. A restore not confirmed by the probe
@@ -64,6 +66,7 @@ class Release:
 
     def __init__(self, args, manifest, runner, log_path, stamp, sleep=time.sleep, out=print):
         self.host, self.labels = args.host, args.label
+        self.no_restart = args.no_restart
         self.arts, self.role = manifest["artifacts"], manifest["role"]
         self.label_opts = manifest.get("labels", {})
         self.runner, self.log_path, self.sleep, self.out = runner, log_path, sleep, out
@@ -189,6 +192,10 @@ class Release:
         self.remote("bootstrap", ["launchctl", "bootstrap", "gui/%s" % self.uid, opts["plist"]])
 
     def restart_and_check(self):
+        """Restart and check every label, then each artifact's `health` argv.
+
+        Test: `test_no_restart_installs_with_zero_labels_and_no_launchctl`.
+        """
         for label in self.labels:
             self.restart(label)
         for label in self.labels:
@@ -378,7 +385,7 @@ class Release:
     def after_restore(self, exc):
         try:
             self.restart_and_check()
-            state = "restored and restarted"
+            state = "restored" if self.no_restart else "restored and restarted"
         except StepFailed as again:
             state = "restored, but the restart check failed too (%s)" % again
         self.cleanup()
@@ -426,6 +433,8 @@ def plan_lines(args, manifest, stamp):
         else:
             how = "kickstart -k gui/<uid>/%s" % label
         lines.append("host: launchctl %s, then state = running" % how)
+    if args.no_restart:
+        lines.append("host: --no-restart, no launchctl call")
     for art in manifest["artifacts"]:
         if art.get("health"):
             lines.append("host: health %s" % " ".join(art["health"]))
@@ -439,6 +448,8 @@ def parse_args(argv):
     ap.add_argument("--host", required=True, help="ssh alias of the production host")
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--label", action="append", default=[], help="launchd label to restart; repeat")
+    ap.add_argument("--no-restart", action="store_true",
+                    help="install and run the health commands only; no launchctl, no --label")
     ap.add_argument("--yes", action="store_true", help="required for release and rollback")
     ap.add_argument("--log", help="JSON-lines log path (release/rollback default: ./ta-release-<stamp>.jsonl)")
     ap.add_argument("--plan-of", choices=("release", "rollback"), default="release",
@@ -455,8 +466,10 @@ def main(argv=None, runner=None, stamp=None, sleep=time.sleep, out=print):
     try:
         if not NAME_RE.match(args.host):
             raise Refused("--host must be an ssh alias: %s" % args.host)
-        if not args.label:
-            raise Refused("at least one --label is required")
+        if args.no_restart and args.label:
+            raise Refused("--no-restart takes no --label")
+        if not args.label and not args.no_restart:
+            raise Refused("at least one --label is required, or --no-restart")
         for label in args.label:
             if not NAME_RE.match(label):
                 raise Refused("invalid launchd label: %s" % label)

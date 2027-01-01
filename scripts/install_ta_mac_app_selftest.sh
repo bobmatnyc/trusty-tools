@@ -595,7 +595,14 @@ STUB
 # shellcheck disable=SC2016 # the stub expands $1
 printf '#!/bin/bash\ntouch "$1"\n' > "$N/NativeSession/build-icon.sh"
 cp "$SCRIPT_DIR/../assistants-app-native/.gitignore" "$N/"
-for file in gateway marin_speech speech_pauses spoken_numbers upstream_peer; do : > "$N/NativeSession/$file.py"; done
+# #14837: the gateway modules come from the build's own copy line, so a module added there is provided here
+# and checked in the built app below; a copy line this cannot read ends the selftest.
+MODULES="$(sed -n 's#^cp NativeSession/[{]\([a-z_,]*\)[}]\.py .*#\1#p' "$SRC" | tr ',' ' ')"
+if [ -z "$MODULES" ]; then
+  echo "install_ta_mac_app_selftest: no NativeSession module copy line in $SRC"
+  exit 1
+fi
+for file in $MODULES; do : > "$N/NativeSession/$file.py"; done
 for file in CC-BY-4.0 FluidAudio-LICENSE Parakeet-CREDITS fastcluster-LICENSE; do
   : > "$N/TrustyVoiceParakeet/Licenses/$file.txt"
 done
@@ -620,6 +627,9 @@ build
 check "exits 0" is "$RC" 0
 check "the build verifies" complete "$BUILT"
 check "records the commit" is "$(built_commit | head -n 1)" "$HEAD_COMMIT"
+for file in $MODULES; do
+  check "copies NativeSession/$file.py" is "$([ -f "$BUILT/Contents/Resources/$file.py" ] && echo copied)" copied
+done
 check "does not install without the option" absent "$C/install.args"
 build --install --dry-run
 check "exits 0 with --install" is "$RC" 0

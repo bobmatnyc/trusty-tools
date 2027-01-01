@@ -50,6 +50,40 @@ reads once `CLAUDE_CONFIG_DIR` points at the managed directory. The section is
 non-droppable — `validate_roster` rejects a package where the roster generator is
 optional or absent (#4069).
 
+## The Safety Core (#8533)
+
+Every section is replaceable except a small safety core. The core is
+enumerated once in code, `core/instruction_safety_core.rs::SAFETY_CORE`; a test
+fails if this table and that list diverge.
+
+<!-- safety-core:start -->
+| Member | Section token | Kind |
+|---|---|---|
+| Memory & Instruction Sources | `CORE` | fixed section |
+| Customization Surface | `CORE` | fixed section |
+| Completion Standard | `CORE` | fixed section |
+| Detected project stack | `CORE` | generated block |
+| Memory protocol | `MEMORY` | pinned block |
+| Code search protocol | `SEARCH` | pinned block |
+| Agent selection | `AGENT-DELEGATION` | pinned block |
+| Agent roster | `AGENT-DELEGATION` | generated block |
+<!-- safety-core:end -->
+
+- A **fixed section** declines a marker naming it. The decline is logged and
+  reported, and the bundled text stays.
+- A **pinned block** survives an override of its section; the project's text
+  replaces the rest of that section.
+- A **generated block** is computed at launch; no override can author or
+  remove it.
+
+There is no other floor: the `is_floor()`/`instruction_floor.sha256` machinery
+was retired by #4286, being the appearance of a control rather than one a
+project-owned `CLAUDE.md` could enforce.
+
+At session start, `core/instruction_overrides.rs::resolve_pm_prompt` (reached via
+`build_system_prompt_for*`) composes the final prompt. It is not a file a user
+edits — it is composed fresh per launch.
+
 ## Trigger Phrases
 
 | User says | PM writes to |

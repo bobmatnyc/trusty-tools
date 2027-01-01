@@ -262,6 +262,7 @@ package to its manifest, source, and documentation, use the
 
 | Crate | Description |
 |---|---|
+| `trusty-filer` | Organizes directory trees: plan, apply with a receipt, undo (library) |
 | `trusty-installer` | Install/upgrade orchestrator (bins: `trusty-installer`, `tctl` alias) |
 | `trusty-markdown` | Converts local documents to Markdown: library, CLI and MCP stdio server (bin: `trusty-markdown`) |
 | `trusty-okf` | OKF knowledge-bundle builder: format, profiles, build, import (bin: `trusty-okf`) |

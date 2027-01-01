@@ -104,6 +104,7 @@ fn sched(dir: &Path, line: &str, now: f64, ops: &FakeOps) -> Result<Outcome, Sch
         home: dir.to_owned(),
         cwd: dir.to_owned(),
         scratch: dir.join("scratch"),
+        core_activity: None,
     };
     let mut argv: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
     argv.push("--root".to_owned());
