@@ -453,6 +453,8 @@ pub const PAGE_ERRORS: &[&str] = &[
     crate::pages_console::TOO_OLD,
     // #12440: a hidden tab's read that could not force a frame.
     crate::pages_frames::NOT_PAINTED,
+    // #14813: an argument that leaves the page the owner attached; `cause` names it.
+    crate::panel_pages::NOT_ALLOWED,
 ];
 
 /// Broker refusal: a tab's emulation reset failed and is being retried; `select`

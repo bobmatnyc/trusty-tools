@@ -83,7 +83,9 @@ mod pages_timing;
 pub mod pages_url;
 pub mod pairing;
 mod panel;
+mod panel_open; // #14813
 mod panel_owner;
+mod panel_pages; // #14813
 mod panel_replies;
 mod panel_send;
 mod panel_state;

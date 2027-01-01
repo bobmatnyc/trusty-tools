@@ -82,6 +82,25 @@ output:not(:empty) { padding: 6px 20px 10px; }
 .box:focus-within { border-color: var(--edge); }
 textarea { flex: none; box-sizing: border-box; width: 100%; padding: 1px 4px 18px; border: 0; outline: 0; resize: none; font: inherit; color: inherit; background: none; }
 textarea::placeholder { color: var(--muted); opacity: 1; }
+/* #14813: the attached page. The title is one line; the site has its own, so no title can stand in for it. */
+#page { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; margin: 0 0 9px; padding: 0 0 9px 4px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 18px; }
+#page svg { color: var(--muted); }
+.page-name > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#page-title { color: var(--muted); }
+.attached #page-title { font-weight: 600; color: var(--text); }
+#page-site { color: var(--muted); }
+#page-toggle { min-width: 28px; height: 28px; padding: 0 8px; border-radius: 8px; color: var(--accent); }
+.attached #page-toggle { padding: 0; font-size: 20px; line-height: 28px; color: var(--muted); }
+#page-toggle:hover { background: var(--soft); }
+#page-note, #page-frames { grid-column: 2 / -1; font-size: 12px; line-height: 17px; color: var(--muted); }
+#page-frames { font-weight: 600; }
+#page-frames:empty { display: none; }
+/* The page of a sent message: its title and site in a box, each on a line of its own, so neither reads as the panel's words. */
+.page-sent { box-sizing: border-box; max-width: 100%; margin-top: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 12px; line-height: 17px; }
+.page-sent > * { display: block; }
+.page-label, .page-site { color: var(--muted); }
+.page-title { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.page-state { margin-top: 5px; font-size: 12px; line-height: 1.4; text-align: right; color: var(--muted); }
 #send { flex: none; align-self: flex-end; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 50%; color: var(--on-accent); background: var(--accent); }
 #send:disabled { color: var(--surface); background: var(--idle); }
 

@@ -28,7 +28,9 @@ globalThis.TrustyPageRead = (() => {
   //   `test_iframe_reads_measure_distance_in_top_coordinates`,
   //   `test_drag_reaches_a_draggable_inside_an_open_shadow_root` (#11288); tests/extension/test_frames.mjs
   //   `include_text keeps a text share on an element-heavy page` (#11284). Mode "find" is page_find (see find below).
+  // #14813: `options.pin` is the attached address this read is fixed to.
   function pageInspect(mode, reserve, options) {
+    if (options.pin !== undefined && location.href !== options.pin) return {error:"DocumentChanged"};
     const LIMIT = 262144 - reserve, KEY = "__trustyBrowserRefs";
     const epoch = () => 1 + crypto.getRandomValues(new Uint32Array(1))[0] % 999999999;
     let state = globalThis[KEY];

@@ -94,7 +94,8 @@ fn slow_reply(op: &str) -> Option<Duration> {
         "page_capture_network" => Some(CAPTURE_TIMEOUT), // #13580
         crate::pages_console::OP => Some(TIMING_TIMEOUT), // #11213: also after a window of at most 30 s.
         crate::headers::OP => Some(HEADERS_TIMEOUT),      // #14102
-        "select" | "close_tab" | "close_orphans" => Some(TAKEOVER_TIMEOUT), // #14102
+        // #14813: `panel_page` takes a tab as `select` does.
+        "select" | "close_tab" | "close_orphans" | crate::panel_open::OP => Some(TAKEOVER_TIMEOUT), // #14102
         _ => None,
     }
 }

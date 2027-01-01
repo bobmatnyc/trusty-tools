@@ -21,6 +21,7 @@ use tokio::sync::Notify;
 
 use crate::broker::Core;
 use crate::panel_owner::{ConfigOwnerGate, OwnerGate, OwnerList, parse_owner_list};
+use crate::panel_pages::{Entry, Page, Pages};
 use crate::panel_state::{self, PanelState};
 use crate::pyjson::Json;
 
@@ -80,6 +81,9 @@ pub struct PanelConfig {
     pub inbox: PathBuf,
     /// The owner list (`owner_emails`).
     pub owners: OwnerList,
+    /// #14813: the Architect's session name (`architect_session`), the one session that may
+    /// open an attached page; `None` when it is absent or no usable name.
+    pub architect_session: Option<String>,
 }
 
 /// Read `<state>/panel.json`.
@@ -110,7 +114,16 @@ pub fn load_config(state_dir: &Path) -> Result<PanelConfig, PanelError> {
         .get("owner_emails")
         .map(parse_owner_list)
         .ok_or(PanelError::NotConfigured)?;
-    Ok(PanelConfig { inbox, owners })
+    let architect_session = value
+        .get("architect_session")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty() && s.len() <= 256)
+        .map(str::to_owned);
+    Ok(PanelConfig {
+        inbox,
+        owners,
+        architect_session,
+    })
 }
 
 /// The panel's broker-side state, one per broker.
@@ -250,8 +263,10 @@ fn failure(id: &Json, e: &PanelError) -> Json {
 /// Why: before #13300 every frame from an active port was a reply to a broker
 /// command; panel frames are requests, told apart by their `op` key.
 /// What: the frame's `id` (string or integer) is echoed. `owner_panel_send`
-/// (keys exactly `id, op, thread, text`) answers `{id, ok, task_id, row_id}`;
+/// (keys exactly `id, op, thread, text`, and `page` when one is attached, #14813)
+/// answers `{id, ok, task_id, row_id}`;
 /// `panel_status` (keys `id, op`) answers `{id, ok, configured, architect_live}`;
+/// `panel_pages` (keys `id, op`) answers `{id, ok, ready, pages}`, the state of each attached page;
 /// any other op is `InvalidOperation`. Failures are `{id, ok:false, error, message}`.
 /// `panel_reply_ack` (keys `id, op, reply_id`) answers `{id, ok:true}` when the
 /// reply is this profile's and is now delivered, else `NotFound`.
@@ -268,14 +283,21 @@ pub(crate) fn request(core: &Core, peer: &crate::peer_conn::Peer, frame: &Json) 
     }
     match frame.get("op").and_then(Json::as_str) {
         Some("owner_panel_send") => {
-            if !crate::pairing::key_set_is(frame, &["id", "op", "thread", "text"]) {
+            // #14813: the page is optional, so an extension without it still sends.
+            let plain = crate::pairing::key_set_is(frame, &["id", "op", "thread", "text"]);
+            let paged = crate::pairing::key_set_is(frame, &["id", "op", "thread", "text", "page"]);
+            if !plain && !paged {
                 return failure(&id, &PanelError::Invalid("fields"));
             }
+            let page = match frame.get("page").map(Page::parse).transpose() {
+                Ok(page) => page,
+                Err(e) => return failure(&id, &e),
+            };
             let field = |k| frame.get(k).and_then(Json::as_str);
             let (Some(thread), Some(text)) = (field("thread"), field("text")) else {
                 return failure(&id, &PanelError::Invalid("fields"));
             };
-            match crate::panel_send::send(core, peer, thread, text) {
+            match send(core, peer, thread, text, page) {
                 Ok(sent) => reply_with(
                     &id,
                     vec![
@@ -303,6 +325,21 @@ pub(crate) fn request(core: &Core, peer: &crate::peer_conn::Peer, frame: &Json) 
                 ],
             )
         }
+        // #14813: what became of the pages this profile attached; `ready` is false while no
+        // session may open one. A broker without pages answers `InvalidOperation`.
+        Some("panel_pages") if crate::pairing::key_set_is(frame, &["id", "op"]) => {
+            let pages = core.pages.listed(&peer.profile, core.wall_clock.now());
+            let named = load_config(&core.state).is_ok_and(|c| c.architect_session.is_some());
+            reply_with(
+                &id,
+                vec![
+                    ("ok", Json::Bool(true)),
+                    ("ready", Json::Bool(named)),
+                    ("pages", pages),
+                ],
+            )
+        }
+        Some("panel_pages") => failure(&id, &PanelError::Invalid("fields")),
         Some("panel_status") => failure(&id, &PanelError::Invalid("fields")),
         // #13300: a reply leaves the queue only when the extension acknowledges it.
         Some("panel_reply_ack") => {
@@ -329,6 +366,50 @@ pub(crate) fn request(core: &Core, peer: &crate::peer_conn::Peer, frame: &Json) 
             ],
         ),
     }
+}
+
+/// Write the row, then keep its page in memory under the row's id (#14813).
+///
+/// Why: the Architect can read the row the moment it is written, so the pages
+/// stay locked until this one is kept. A message without a page is kept too: the
+/// Architect then hears that, not that a link was lost.
+/// What: ends the link [`crate::panel_pages::LIFE_SECS`] later even when nobody asks.
+/// Test: `a_page_leaves_no_trace_in_the_row_the_state_or_the_logs` in `tests/panel_page.rs`.
+fn send(
+    core: &Core,
+    peer: &crate::peer_conn::Peer,
+    thread: &str,
+    text: &str,
+    page: Option<Page>,
+) -> Result<crate::panel_send::Sent, PanelError> {
+    let now = core.wall_clock.now();
+    let mut entries = core.pages.entries(now);
+    let sent = crate::panel_send::send(core, peer, thread, text)?;
+    let ends = page.is_some();
+    let entry = Entry {
+        row_id: sent.row_id.clone(),
+        profile: peer.profile.clone(),
+        incarnation: peer.incarnation.clone(),
+        owner: sent.owner,
+        sent: now,
+        ended: (!ends).then_some(crate::panel_pages::NO_PAGE),
+        page,
+        opened_by: None,
+        refused: None,
+    };
+    Pages::keep(&mut entries, entry);
+    drop(entries);
+    let life = std::time::Duration::from_secs_f64(crate::panel_pages::LIFE_SECS);
+    if let (true, Ok(runtime)) = (ends, tokio::runtime::Handle::try_current()) {
+        let this = core.this.clone();
+        runtime.spawn(async move {
+            tokio::time::sleep(life).await;
+            if let Some(core) = this.upgrade() {
+                drop(core.pages.entries(core.wall_clock.now()));
+            }
+        });
+    }
+    Ok(sent)
 }
 
 /// Mark `profile`'s reply delivered and save; `Ok(false)` when it is not theirs or unknown.

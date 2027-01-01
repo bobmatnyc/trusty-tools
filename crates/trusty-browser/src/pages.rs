@@ -28,6 +28,8 @@ use crate::refusal::{MAX_STRING, Refusal, need_request_id, request_string};
 pub const OPS: &[(&str, &[&str])] = &[
     ("tabs", &["op"]),
     ("select", &["op", "tab"]),
+    // #14813: open the page the owner attached to a panel message.
+    (crate::panel_open::OP, &["op", "row_id"]),
     ("page_read", &["op", "lease"]),
     ("page_click", &["op", "lease", "request_id", "ref"]),
     ("page_hover", &["op", "lease", "request_id", "ref"]),

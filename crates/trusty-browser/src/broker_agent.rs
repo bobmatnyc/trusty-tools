@@ -32,6 +32,10 @@ use crate::wire::{WireError, read_frame, read_frame_within, write_frame};
 /// Serve one `agent.sock` connection.
 pub async fn agent(core: Arc<Core>, stream: UnixStream) {
     let checked = peer_ok(&core, &stream, "agent");
+    // #14813: no process is a session's MCP server under pid 0 or 1.
+    let pid = crate::headers_grant::peer_pid(&stream)
+        .ok()
+        .filter(|pid| *pid > 1);
     let (mut reader, mut writer) = stream.into_split();
     if let Err(r) = checked {
         let _ = write_frame(&mut writer, &relayed(&r)).await;
@@ -79,6 +83,7 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
                     journal,
                     captures: Vec::new(),
                     opened: Vec::new(),
+                    pid,
                 },
                 kill,
                 ack,
@@ -133,6 +138,7 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
             };
             // #14102: outside the journal and the audit, so a retry does not repeat it.
             let response = core.headers.tell(session.id, response);
+            let response = crate::panel_pages::marked(&request, response); // #14813: page data.
             if write_frame(&mut writer, &response).await.is_err() {
                 break;
             }
@@ -246,6 +252,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
     if !grant.active {
         return Err(gone(&grant).into());
     }
+    let attached = crate::panel_pages::on_attached(request); // #14813: its lines name no site.
     let op = request.get("op").and_then(Json::as_str);
     let name = op
         .filter(|o| pages::op_entry(o).is_some())
@@ -337,11 +344,12 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
         ("op", Some(name.into())),
         ("outcome", Some(outcome)),
         ("tab", tab.map(Json::Int)),
-        ("origin", origin.map(Json::from)),
+        ("origin", origin.filter(|_| !attached).map(Json::from)),
         // #11301: the child origins a cross-origin frame read returned.
         (
             "frames",
-            crate::pages_frames::child_hosts(crate::pages_console::audited(&reply)),
+            crate::pages_frames::child_hosts(crate::pages_console::audited(&reply))
+                .filter(|_| !attached),
         ),
         // #12446: which click ran, and on a script click the refused attach's holder.
         ("path", click_path(&reply)),

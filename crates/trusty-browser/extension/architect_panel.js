@@ -29,6 +29,7 @@ const REFUSED = new Map([
   ["PanelTaskIdsExhausted", "The service has no task id left for a new chat."],
   ["InvalidRequest", "The text is too long or holds characters that cannot be sent."],
   ["UnknownThread", "This chat is no longer stored."],
+  ["PageChanged", "The page or its frames changed. Check what is shown, then send again."], // #14813
 ]);
 const UNCONFIRMED = "No confirmation came back, so this message may have reached the Architect. Check before you send it again.";
 const failText = error => REFUSED.has(error) ? "Not sent. " + REFUSED.get(error) : UNCONFIRMED;
@@ -123,6 +124,14 @@ function setText(value) {
   $("text").value = value;
   fitText();
 }
+// #14813: the page's own name and site in a box of their own; what the panel says of it stands below, outside the box.
+function pageLines({title, site, state}) {
+  const said = node("p", "page-state", state);
+  if (title === undefined) return [said];
+  const box = node("div", "page-sent", "");
+  box.append(node("span", "page-label", "Attached page"), node("bdi", "page-title", title), node("bdi", "page-site", site));
+  return [box, said];
+}
 function messageItem(m) {
   const li = node("li", "message " + (m.role === "architect" ? "architect" : "owner") + (m.state === "failed" ? " failed" : "")
     + (settled(m) ? " settled" : ""));
@@ -135,6 +144,8 @@ function messageItem(m) {
   }
   li.append(meta, node("div", "body", m.text));
   if (m.state === "failed") li.append(node("p", "note", failText(m.error)));
+  const page = AttachedPage.line(m); // #14813
+  if (page) li.append(...pageLines(page));
   return li;
 }
 // Why: a new reply must be on screen for a reader at the end, and must not move one who scrolled up (#13420).
@@ -146,7 +157,7 @@ function messageItem(m) {
 //   and follows it`, `a message that settles does not move a reader`,
 //   `the message being read settles in place`.
 function renderMessages(thread) {
-  const messages = thread?.messages ?? [], next = JSON.stringify([selected, messages]);
+  const messages = thread?.messages ?? [], next = JSON.stringify([selected, messages, messages.map(AttachedPage.line)]);
   if (next === shown) return;
   shown = next;
   readScroll();
@@ -321,6 +332,7 @@ async function poll() {
     state = reply?.ok === true && Object.hasOwn(STATES, reply.state) ? reply.state : "disconnected";
   } catch { state = "disconnected"; }
   renderStatus();
+  void AttachedPage.poll(); // #14813
 }
 // Makes a chat and answers its id; the caller selects it.
 async function newThread() {
@@ -379,7 +391,9 @@ function putBack(to, text, why) {
 //   chat; then the notice says it.
 // Test: `a refused send keeps the text and says it was not sent`, `a lost answer never says the message was not sent`,
 //   `a first chat that cannot be made keeps the text and says so`, `the result of a send shows while the history is open`.
-async function sendText(to, text) {
+// #14813: `page` is the one the composer showed at the send. A tab that shows another one, or other frames, by
+//   then sends nothing: the text comes back and the composer shows what is there. Test: `a page that changed before the send sends nothing`.
+async function sendText(to, text, page) {
   if (to === null) {
     creating = true;
     try {
@@ -394,7 +408,9 @@ async function sendText(to, text) {
     selected ??= to;
     render();
   }
-  const reply = await chrome.runtime.sendMessage({type:"panel_send", thread:to, text}).catch(() => null);
+  const reply = await chrome.runtime.sendMessage({type:"panel_send", thread:to, text, ...page}).catch(() => null);
+  if (reply?.card) AttachedPage.show(reply.card);
+  if (page) void AttachedPage.poll();
   if (reply?.ok !== true && !reply?.key) return putBack(to, text, failText(reply?.error));
   if (historyOpen || to !== composing) sayResult(to, reply.ok ? "Message sent." : failText(reply.error), !reply.ok);
 }
@@ -403,16 +419,16 @@ $("composer").addEventListener("submit", event => {
   const text = $("text").value;
   if (!text.trim() || busy) return;
   busy = true;
+  const page = AttachedPage.attached(), along = page ? {page, ...AttachedPage.beside()} : undefined;
   note = "";
   say("");
   setText("");
   $("text").focus(); // The send button is about to be disabled, which would drop the focus.
   renderComposer();
-  void sendText(composing, text).finally(() => {
+  void sendText(composing, text, along).finally(() => {
     busy = false;
     renderComposer();
   });
 });
-void load();
-void poll();
+void load().finally(poll); // The first poll asks about the pages of the stored messages.
 setInterval(() => { refreshWaits(); void poll(); }, POLL_MS);

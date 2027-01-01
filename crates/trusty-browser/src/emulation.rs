@@ -25,7 +25,7 @@ use crate::broker::{Core, Inner};
 use crate::grants::Grant;
 use crate::leases::TTL;
 use crate::pages::{self, Shape, Stop, Ty};
-use crate::pages_ops::{Ran, send};
+use crate::pages_ops::{Held, Ran, send};
 use crate::peer_conn::Peer;
 use crate::pyjson::Json;
 
@@ -179,7 +179,7 @@ pub(crate) async fn run(
         });
         watch(core);
     }
-    let key = Some((peer.generation.clone(), tab));
+    let key = Some(Held::of(&peer.generation, tab));
     let raw = send(core, grant, key, peer, "page_emulate", args).await?;
     // #12983: the reset ran, but the user has the tab; the record goes at the lease's end.
     if let Some(cancelled) = crate::refusal::cancelled_result(&raw, tab) {
