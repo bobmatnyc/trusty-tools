@@ -233,8 +233,10 @@ final class ChatStore {
             directoryError = nil
             loaded = true
             try? await applyRequestBadges(index.threads)
-        } catch { if !Task.isCancelled { directoryError = error.localizedDescription } }
-        loaded = true
+        } catch {
+            // #14672: a cancelled load has no answer yet, so it neither fails nor counts as loaded.
+            if !Task.isCancelled { directoryError = error.localizedDescription; loaded = true }
+        }
     }
 
     func create(_ assistant: String, branch: (parent: String, turn: String)? = nil) async {

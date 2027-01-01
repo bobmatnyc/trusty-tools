@@ -274,18 +274,19 @@ pub(crate) struct PrOpenArgs {
 /// queue the merge rather than perform it, keep the remote branch, and target
 /// a repo other than the cwd's.
 /// What: the PR number plus `--auto`, `--no-delete-branch`, `--no-cleanup`,
-/// `--allow-failing`, `--allow-no-checks`, `--allow-single-merge` (#12404) and
-/// `--repo`.
+/// `--allow-failing`, `--allow-no-checks` and `--repo`. #14782: the #12404
+/// `--allow-single-merge` override is gone; a single merge beside a peer needs
+/// a batch record that excludes each peer with a reason.
 /// Test: `cli_parses_pr_merge`, `cli_parses_pr_merge_allow_failing_8614`,
-/// `pr_12404_the_override_merges_and_is_logged`.
+/// `pr_14782_allow_single_merge_is_no_longer_a_flag`.
 #[derive(Debug, clap::Args)]
 pub(crate) struct PrMergeArgs {
     /// PR number to squash-merge.
     pub(crate) pr: u64,
 
-    /// Arm GitHub auto-merge instead of merging now. Only this mode waits for a
-    /// running (or not yet registered) required check; a direct merge refuses
-    /// while any unwaived check is running (#8614).
+    /// Arm GitHub auto-merge instead of merging now. #14782: refused — an armed
+    /// merge fires after the batch and staleness checks could run. Kept so a
+    /// caller gets the named refusal rather than a usage error.
     #[arg(long)]
     pub(crate) auto: bool,
 
@@ -310,12 +311,6 @@ pub(crate) struct PrMergeArgs {
     /// requires none — for a repo with no CI (#8614).
     #[arg(long = "allow-no-checks")]
     pub(crate) allow_no_checks: bool,
-
-    /// Merge this PR alone although other reviewed PRs wait for the same
-    /// branch. Skips the rollup check; the use is printed and heads the squash
-    /// commit body (#12404).
-    #[arg(long = "allow-single-merge")]
-    pub(crate) allow_single_merge: bool,
 
     /// `owner/repo` (defaults to the cwd's git remote).
     #[arg(long)]

@@ -1,0 +1,2 @@
+Added
+- Architect dashboard, Decisions view: GitHub ticket references in a decision's detail text, its "Last output" and the "Show session" pane are links. A full issue or PR URL, `owner/repo#12`, `<project> #12` and a bare `#12` link to the repo they name, else the decision's or session's project repo. A reference whose repo is unknown or ambiguous, or whose number is cut short, stays text ([#14611](https://github.com/bobmatnyc/trusty-tools/issues/14611))

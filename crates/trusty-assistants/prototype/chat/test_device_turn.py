@@ -294,6 +294,19 @@ class ResultTests(DeviceCase):
         self.assertEqual(call.call_count, 0, call.call_args_list)
         self.assertEqual(set(self.home.rglob("*")) - before, {self.home / device_prompt.TURN_LOG})
 
+    def test_a_spoken_yes_on_a_device_turn_can_approve_nothing(self) -> None:
+        # #14811: no ask reaches the daemon, the model gets no tools, and the one record is not an owner turn.
+        with mock.patch.object(console_backend.ConsoleBackend, "_call",
+                               side_effect=console_backend.BackendError("no console in this test")) as call:
+            status, d = self.begin("yes", spoken=True)
+            self.assertEqual(status, 200, d)
+            self.assertNotIn("toolConfig", json.loads(base64.b64decode(d["bedrock_request"]["body"])))
+            self.assertEqual(self.call(f"/api/assistants/izzie/chat/stream/{d['turn_id']}"),
+                             (409, {"error": "device_turn"}))
+            self.assertEqual(self.result(d["turn_id"], converse("Done."))[0], 200)
+        self.assertEqual(call.call_count, 0, call.call_args_list)
+        self.assertEqual([t["origin"] for t in self.logged()], ["device-reported"])  # the daemon counts cli, chat_owner
+
     def test_the_reply_is_the_stored_display_text_without_a_request_fence(self) -> None:
         _, d = self.begin()
         fence = '```ta-request\n{"id": "r1", "question": "Which day?", "fields": [{"name": "day", "label": "Day", "kind": "text", "required": true}]}\n```'

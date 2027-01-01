@@ -93,7 +93,8 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ubuntu-latest
     # #10161 D3b: the dashboard tests (page tests under node) need more than 5 minutes.
-    timeout-minutes: 10
+    # #14264: a run with no failing test was cancelled at 10 minutes.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
 

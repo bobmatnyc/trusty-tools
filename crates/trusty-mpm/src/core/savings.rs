@@ -879,6 +879,25 @@ pub fn session_row_percents(ledger: &Path, session_id: &str) -> Vec<u32> {
     percents
 }
 
+/// The `ts` of `session_id`'s last accepted per-call row, in ledger order.
+///
+/// Why (#14766): the `💸` segment borrows a linked session's figure only when
+/// that session wrote a row in the current run, so it needs the row's age.
+/// What: [`for_each_accepted_row`] with a session filter, keeping the
+/// [`is_per_call_technique`] rows; `None` when there are none or the ledger is
+/// missing or unreadable. Ledger order is timestamp order (see
+/// [`session_row_percents`]).
+/// Test: `last_per_call_ts_is_the_sessions_newest_per_call_row`.
+pub fn last_per_call_ts(ledger: &Path, session_id: &str) -> Option<String> {
+    let mut last = None;
+    for_each_accepted_row(ledger, Some(session_id), |row| {
+        if is_per_call_technique(&row.technique) {
+            last = Some(row.ts.clone());
+        }
+    });
+    last
+}
+
 /// The arithmetic mean of whole percents, rounded and clamped to `[1, 100]`.
 ///
 /// Why: two averages share this rule — the cross-session one (#7074) and the

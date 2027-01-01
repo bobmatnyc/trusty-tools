@@ -21,6 +21,7 @@
 
 use std::fs::File;
 use std::io::Write;
+use std::ops::ControlFlow;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -36,7 +37,8 @@ use super::{
     verify::{Cause, Claim, verdict},
 };
 use crate::classify::alerts::iso;
-use crate::inbox::cursor::{Inbox, text_lines};
+use crate::inbox::cursor::Inbox;
+use crate::inbox::lines::scan_text_lines;
 use crate::inbox::receipt::{makedirs, py_os_error};
 use crate::process::{RunFailure, run_bounded};
 use crate::profiles::odict::{as_str, dict, text};
@@ -294,16 +296,25 @@ pub fn status(d: &Deps<'_>) -> Result<String, Fault> {
     Ok(format!("{}\n[truncated at 8 KB]", &out[..cut]))
 }
 
-/// `read_replies(mid)`: the reply rows for `mid`, in file order.
+/// `read_replies(mid)`: the reply rows for `mid`, in file order; none when
+/// the record cannot be read.
+/// Test: `get_reply_holds_no_copy_of_its_records`, the `serve-get-reply-*` recordings.
 fn read_replies(inbox: &Inbox, mid: &str) -> Vec<PyValue> {
-    let Ok(bytes) = std::fs::read(inbox.path("mcp-replies.jsonl")) else {
+    // #14795: one line at a time; the whole record was four copies at once.
+    let mut found = Vec::new();
+    let read = scan_text_lines(&inbox.path("mcp-replies.jsonl"), |l| {
+        if let Ok(r) = loads(l)
+            && matches!(get(&r, "id"), Some(PyValue::Str(s)) if s == mid)
+        {
+            found.push(r);
+        }
+        ControlFlow::<()>::Continue(())
+    });
+    // A failed read answered no rows before, so rows read before it are dropped.
+    if read.is_err() {
         return Vec::new();
-    };
-    text_lines(&bytes)
-        .iter()
-        .filter_map(|l| loads(l).ok())
-        .filter(|r| matches!(get(r, "id"), Some(PyValue::Str(s)) if s == mid))
-        .collect()
+    }
+    found
 }
 
 /// `float(wait)` after the type and sign checks; `Err` is the tool result or the crash.

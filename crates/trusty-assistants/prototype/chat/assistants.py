@@ -89,6 +89,8 @@ class Assistant:
         viz: Optional[dict[str, Any]] = None,
         thread_id: Optional[str] = None,
         kind: Optional[str] = None,
+        spoken: bool = False,
+        typed: bool = False,
     ) -> str:
         """Add a turn; a ``turn_id`` given with a ``reply`` is a finished history turn.
 
@@ -108,6 +110,8 @@ class Assistant:
                 "viz": viz,
                 "thread": thread_id,  # #12617: the thread whose file records this turn
                 "kind": kind,  # #13525
+                "spoken": spoken,  # #14811
+                "typed": typed and not spoken,  # #14811: the one mark that lets a chat yes skip Touch ID
             }
         return turn_id
 
@@ -122,6 +126,18 @@ class Assistant:
         with self._lock:
             turn = self._turns.get(turn_id)
             return None if turn is None else turn.get("kind")
+
+    def spoken_of(self, turn_id: str) -> bool:
+        """#14811: True only for a turn the client marked as spoken."""
+        with self._lock:
+            turn = self._turns.get(turn_id)
+            return turn is not None and turn.get("spoken") is True
+
+    def typed_of(self, turn_id: str) -> bool:
+        """#14811: True only for a turn the client marked as typed."""
+        with self._lock:
+            turn = self._turns.get(turn_id)
+            return turn is not None and turn.get("typed") is True
 
     def text_of(self, turn_id: str) -> str:
         with self._lock:

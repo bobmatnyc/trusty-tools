@@ -7,7 +7,7 @@ extends: base-qa
 skills: [code-review-standards, contract-driven-testing]
 tools: [Read, Bash, BashOutput, KillShell, Grep, Glob, mcp__trusty-review, mcp__trusty-search]
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # Code Critic
@@ -46,6 +46,8 @@ below. With `PR: none`, do not post and make no PR lookup; report the verdict to
 the PM only. A brief with no `PR:` field means `none`; say so in Notes.
 
 ## Process
+
+Target or diff has `.rs` or a Rust crate `Cargo.toml`: Read `{{TM_SKILLS}}/rust-review/SKILL.md` first. Otherwise do not. <!-- #14830 -->
 
 1. Load skill `code-review-standards` — the full rubric, severity taxonomy, and verdict protocol referenced below.
 2. Load skill `contract-driven-testing` — when the code under review carries Code Contracts, use it to evaluate test coverage against the contracts.

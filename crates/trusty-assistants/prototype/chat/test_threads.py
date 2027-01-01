@@ -209,21 +209,25 @@ class ProjectTests(ChatCase):
         self.assertEqual(self.call(path)[0], 404)
         self.assertEqual(self.call("/api/assistants/mock-a/threads/" + child["id"])[1]["turns"][0]["text"], "fixture")
 
-    def test_new_thread_takes_the_assistant_default_else_unsorted(self) -> None:
+    def test_new_thread_is_unsorted_and_the_default_is_its_first_suggestion(self) -> None:
+        # #14797: a configured default is a suggestion, never a link
         self.restart({"mock-a": "Planning"})
         a = self.turn("mock-a", "hello")["thread"]
         b = self.turn("mock-b", "hello")["thread"]
-        self.assertEqual((a["project"], a["project_source"]), ("Planning", "assistant-default"))
-        self.assertEqual((b["project"], b["project_source"]), ("Unsorted", "unsorted"))
+        self.assertEqual((a["project"], a["project_source"]), ("Unsorted", "unsorted"))
+        self.assertEqual(a["suggestion"], {"project": "Planning", "source": "assistant-default"})
+        self.assertEqual((b["project"], b["project_source"], b["suggestion"]), ("Unsorted", "unsorted", None))
 
-    def test_first_root_file_sets_the_project(self) -> None:
+    def test_first_root_file_suggests_the_project(self) -> None:
+        # #14797: a document-root file suggests its root and leaves the thread unlinked
         self.restart({"mock-a": "Planning"})
         upload = self.attach("mock-a", "upload.txt")
         d = self.turn("mock-a", "see this", atts=[upload])
-        self.assertEqual(d["thread"]["project"], "Planning")  # an upload has no root
+        self.assertEqual(d["thread"]["suggestion"]["project"], "Planning")  # an upload has no root
         picked = self.attach("mock-a", "plan.md", root="0")
         d = self.turn("mock-a", "and this", thread=d["thread"]["id"], atts=[picked])
-        self.assertEqual((d["thread"]["project"], d["thread"]["project_source"]), ("notes", "root"))
+        self.assertEqual((d["thread"]["project"], d["thread"]["project_source"]), ("Unsorted", "unsorted"))
+        self.assertEqual(d["thread"]["suggestion"], {"project": "notes", "source": "root"})
         status, _ = self.call("/api/assistants/mock-a/chat/attach?name=x.md", raw=b"x", headers={"X-Doc-Root": "7"})
         self.assertEqual(status, 400)
 
@@ -274,6 +278,49 @@ class PersistenceTests(ChatCase):
     def test_run_dir_under_a_document_root_is_refused(self) -> None:
         with self.assertRaises(SystemExit):
             server.build(["--run-dir", str(self.doc / "state"), "--doc-root", str(self.doc), "--port", "0"])
+
+
+class SpokenTurnStoreTests(ChatCase):
+    """#14811: the thread file keeps the marker."""
+
+    def spoken_turn(self) -> tuple[str, str]:
+        status, d = self.call("/api/assistants/mock-a/chat/turn", {"text": "yes", "spoken": True})
+        self.assertEqual(status, 200, d)
+        return d["thread"]["id"], d["turn_id"]
+
+    def stored(self, tid: str) -> list[dict[str, Any]]:
+        status, item = self.call(f"/api/assistants/mock-a/threads/{tid}")
+        self.assertEqual(status, 200, item)
+        return item["turns"]
+
+    def test_the_thread_file_stores_the_marker(self) -> None:
+        tid, _ = self.spoken_turn()
+        typed = self.turn("mock-a", "typed", thread=tid)
+        path = self.run_dir / "mock-a" / "threads" / f"{tid}.json"
+        turns = json.loads(path.read_text())["turns"]
+        self.assertIs(turns[0].get("spoken"), True)
+        self.assertEqual(turns[1]["turn_id"], typed["turn_id"])
+        self.assertNotIn("spoken", turns[1])
+
+    def test_a_finished_spoken_turn_is_not_asked_again_after_a_restart(self) -> None:
+        tid, turn_id = self.spoken_turn()
+        self.stream("mock-a", turn_id)
+        self.restart()
+        self.assertIs(self.stored(tid)[0].get("spoken"), True)  # opening the thread re-enters the turn
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.stream("mock-a", turn_id)
+        self.assertEqual(caught.exception.code, 410)
+        caught.exception.close()
+
+    def test_a_branch_copy_keeps_the_marker(self) -> None:
+        tid, turn_id = self.spoken_turn()
+        self.stream("mock-a", turn_id)
+        for part in ("message", "reply"):
+            with self.subTest(part=part):
+                status, child = self.call("/api/assistants/mock-a/threads",
+                                          {"parent": tid, "from_turn": turn_id, "from_part": part})
+                self.assertEqual(status, 200, child)
+                self.assertIs(self.stored(child["id"])[0].get("spoken"), True)
 
 
 class SaveFailureTests(ChatCase):

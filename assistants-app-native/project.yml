@@ -44,6 +44,7 @@ targets:
       - Sources/TrustyDesktop/WorkspaceSettings.swift
       - Sources/TrustyDesktop/WorkspaceMedia.swift
       - Sources/TrustyDesktop/AssistantPane.swift
+      - Sources/TrustyDesktop/AssistantMemory.swift
       - Sources/TrustyDesktop/ConfigurationAPI.swift
       - Sources/TrustyDesktop/ProjectPane.swift
       - Sources/TrustyDesktop/MediaSharePane.swift

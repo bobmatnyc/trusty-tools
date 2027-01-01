@@ -20,6 +20,7 @@ use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
 use crate::ask::owner_turns::{
     WINDOW_FORMAT_NOTE, WINDOW_NAME_REQUEST, WINDOW_SHORTCUT_NOTE, owner_part, plain_thread_id,
 };
+use crate::ask::spoken::TurnInput;
 use crate::assistants::AssistantHome;
 
 const MAIL: &str = "send_mail";
@@ -31,13 +32,15 @@ fn mail() -> Value {
 }
 
 /// A turn from `origin` in the window's thread; `text` is its message, not
-/// logged yet.
+/// logged yet. #14811: marked typed, as the window marks a typed turn.
 fn ctx(home: &AssistantHome, origin: AskOrigin, text: Option<&str>) -> ApprovalCtx {
     let thread = plain_thread_id(home.id(), Some(WINDOW));
     ApprovalCtx {
         home: home.path().to_path_buf(),
         instance: home.id().as_str().to_string(),
-        turn: engine_turn(&thread, text).with_origin(Some(origin)),
+        turn: engine_turn(&thread, text)
+            .with_origin(Some(origin))
+            .with_input(Some(TurnInput::Typed)),
         account: "izzie@example.com".to_string(),
     }
 }
@@ -98,10 +101,10 @@ fn a_typed_yes_as_the_window_sends_it_grants() {
     assert_eq!(answer.map(|ok| ok.id), Ok(id), "the logged yes");
 }
 
-/// REGRESSION (#14560): the same yes on the console's owner channel grants
-/// after exactly one presence answer, never without it.
+/// REGRESSION (#14560): the same yes on the console's owner channel grants.
+/// #13321: a mail now needs no presence answer, so no prompt is shown.
 #[test]
-fn a_chat_owner_yes_as_the_window_sends_it_asks_for_presence_once() {
+fn a_chat_owner_yes_as_the_window_sends_it_grants_with_no_prompt() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
     let fake = FakeTouchId::granted();
@@ -110,7 +113,7 @@ fn a_chat_owner_yes_as_the_window_sends_it_asks_for_presence_once() {
     let yes = ctx(&home, AskOrigin::ChatOwner, Some(&as_window_sends("yes")));
     let answer = permission(&yes, MAIL, &id, &mail());
     assert_eq!(answer.map(|ok| ok.id), Ok(id));
-    assert_eq!(fake.asked().len(), 1);
+    assert!(fake.asked().is_empty(), "{:?}", fake.asked());
 }
 
 /// Another reply with the window's notes is refused, and nothing is used up:

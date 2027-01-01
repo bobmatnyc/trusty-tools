@@ -42,6 +42,8 @@ pub const REFERENCED_SKILLS: &[&str] = &[
     "condition-based-waiting",
     // #8010: BASE-AGENT's revert/bisect rule points here (#7628).
     "git-workflow",
+    // #14830: code-critic and code-analyzer point here for a Rust review.
+    "rust-review",
     "self-improvement-loop",
     // #12707: `ticketing` points at tm-epic and tm-ticketing, and
     // `secrets-manager` at tm-secrets, now that both compose from the shared body.

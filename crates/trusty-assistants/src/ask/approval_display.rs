@@ -8,6 +8,7 @@
 use serde_json::Value;
 
 use super::PendingAction;
+use crate::ask::mail::SEND_MAIL_KIND;
 use crate::handoff::approval_gate::needs_escape;
 
 /// Prefix of every display line that carries part of a multi-line value.
@@ -123,6 +124,7 @@ const HEADER_FIELDS: [&str; 4] = ["to", "cc", "bcc", "subject"];
 /// `super::tests::a_literal_backslash_u_in_a_value_is_told_apart_from_an_escape`,
 /// `super::tests::control_characters_in_nested_json_the_header_and_a_key_are_escaped`,
 /// `crate::ask::tests::mail_tests::the_answer_shows_the_stored_pending_action_whatever_the_model_says`.
+/// #13321: a mail's text length is shown on a `length` line above its body.
 pub(super) fn render(kind: &str, account: &str, payload: &Value) -> String {
     // #12453: a value's lines are prefixed so none can read as a field line.
     let mut out = String::new();
@@ -135,6 +137,10 @@ pub(super) fn render(kind: &str, account: &str, payload: &Value) -> String {
             let mut fields: Vec<(&String, &Value)> = map.iter().collect();
             fields.sort_by_key(|(key, _)| rank(key).unwrap_or(HEADER_FIELDS.len()));
             for (key, value) in fields {
+                // #13321: a chat yes opens no prompt, so the question names the length.
+                if let (SEND_MAIL_KIND, "body", Value::String(body)) = (kind, key.as_str(), value) {
+                    push_field(&mut out, "length", &text_length(body));
+                }
                 match value {
                     Value::String(s) => push_field(&mut out, key, s),
                     other => push_field(&mut out, key, &other.to_string()),
@@ -144,6 +150,17 @@ pub(super) fn render(kind: &str, account: &str, payload: &Value) -> String {
         other => push_field(&mut out, "payload", &other.to_string()),
     }
     out
+}
+
+/// The length of a mail's text as the Touch ID dialog states it (#13321):
+/// `text of <n> characters`, counted in characters, or `no text`.
+/// Test: `crate::ask::tests::chat_yes_tests::the_mail_question_names_recipient_subject_and_length`.
+fn text_length(body: &str) -> String {
+    match body.chars().count() {
+        0 => "no text".to_string(),
+        1 => "text of 1 character".to_string(),
+        n => format!("text of {n} characters"),
+    }
 }
 
 /// The engine's pending-action block: a constant header naming the id, then

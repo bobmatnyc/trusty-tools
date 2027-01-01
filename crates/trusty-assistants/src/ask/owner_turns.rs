@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::error::AskError;
+use super::spoken::TurnInput;
 use super::threads::{Origin, THREADS_DIR};
 use super::turn_log::TurnLog;
 use crate::assistants::AssistantInstanceId;
@@ -106,9 +107,9 @@ pub enum AskOrigin {
     // #12975: made only by `AskRequest::channel_origin`, from a protocol 5
     // `chat` request carrying `owner_channel: true`; never parsed from a
     // request's own `origin` ([`wire_origin`]).
-    /// The console's verified owner: an owner channel whose every grant but a
-    /// memory change's (#13600) needs a fresh presence proof at this Mac
-    /// (`super::approval`).
+    /// The console's verified owner: an owner channel. #13321: its yes grants
+    /// the kinds of `super::approval::presence::CHAT_YES_KINDS` with no
+    /// prompt; any other kind needs a fresh presence proof at this Mac.
     ChatOwner,
     // #12797: posted by the plan runner when a keyed handoff finishes; its
     // text is the target's output, so the turn reads only.
@@ -128,9 +129,10 @@ impl AskOrigin {
     ///
     /// What: [`AskOrigin::Cli`] and (#12975) [`AskOrigin::ChatOwner`].
     /// `None` (an older client, which sends no origin) and every other
-    /// value, [`AskOrigin::Chat`] included, are not. The console sends
-    /// `cli` only for its configured tailnet owner login (trusty-console
-    /// `owner_origin`, #12453), else `chat` (#13140).
+    /// value, [`AskOrigin::Chat`] included, are not. The console never
+    /// sends `cli`: it sends `chat`, plus `owner_channel` for the verified
+    /// owner login (#12975, trusty-console `owner_origin`); only the local
+    /// `ta` client sends `cli`.
     /// Test: `super::approval::tests::only_the_cli_origin_is_an_owner_channel`,
     /// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_record_counts_as_an_owner_turn`,
     /// `crate::handoff::tests::notify_tests::a_finished_turn_origin_grants_no_owner_scope`.
@@ -201,9 +203,10 @@ impl Drop for EndOnDrop {
 /// nor grant. `owner_channel` (#12453) is cleared by
 /// [`AskTurn::off_owner_channel`] for an ask that did not come through an
 /// owner channel; such a turn can neither propose nor grant either. `origin`
-/// is the request's origin, kept for the owner-action audit line; #12975: a
-/// [`AskOrigin::ChatOwner`] grant also needs a presence proof, but not for a
-/// memory change (#13600). `life` says
+/// is the request's origin, kept for the owner-action audit line; #13321: a
+/// [`AskOrigin::ChatOwner`] yes grants the kinds of
+/// `approval::presence::CHAT_YES_KINDS` with no Touch ID, any other kind only
+/// with a presence proof (#12975). `life` says
 /// whether the turn still runs ([`AskTurn::is_live`]). `approved_run`
 /// (#12975) marks the run of an action the owner already approved
 /// ([`AskTurn::for_approved_run`]); such a turn never proposes. `said` (#13600)
@@ -221,6 +224,8 @@ pub struct AskTurn {
     life: TurnLife,
     approved_run: bool,
     said: Option<String>,
+    // #14811: the client's mark; only `Typed` lets a chat yes skip Touch ID.
+    input: Option<TurnInput>,
 }
 
 impl AskTurn {
@@ -236,13 +241,14 @@ impl AskTurn {
             origin: None,
             life: TurnLife::running(),
             approved_run: false,
+            input: None,
         }
     }
 
     /// This turn, recording that its ask came from `origin` (#12453 control
-    /// 5). Whether it may grant is [`AskTurn::off_owner_channel`]'s; #12975:
-    /// a [`AskOrigin::ChatOwner`] grant also asks for presence, but not for a
-    /// memory change (#13600).
+    /// 5). Whether it may grant is [`AskTurn::off_owner_channel`]'s; #13321:
+    /// a [`AskOrigin::ChatOwner`] yes grants the chat-yes kinds with no Touch
+    /// ID and asks for presence for any other kind (#12975).
     /// Test: `super::approval::tests::an_owner_propose_and_grant_each_write_one_audit_line`.
     pub(in crate::ask) fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
         self.origin = origin;
@@ -269,6 +275,19 @@ impl AskTurn {
         self.origin
     }
 
+    /// This turn, marked as the client marked its ask (#14811); `None` is no
+    /// mark, which never lets a chat yes skip the Touch ID step.
+    /// Test: `crate::ask::tests::chat_yes_tests::only_a_typed_chat_yes_grants_each_kind_with_no_prompt`.
+    pub(in crate::ask) fn with_input(mut self, input: Option<TurnInput>) -> Self {
+        self.input = input;
+        self
+    }
+
+    /// How the owner gave this turn, when the client marked it (#14811).
+    pub fn input(&self) -> Option<TurnInput> {
+        self.input
+    }
+
     /// This turn, marked as not from an owner channel (#12453).
     /// Test: `super::approval::tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`.
     pub(in crate::ask) fn off_owner_channel(mut self) -> Self {
@@ -291,6 +310,7 @@ impl AskTurn {
             origin: None,
             life: TurnLife::running(),
             approved_run: false,
+            input: None,
         })
     }
 

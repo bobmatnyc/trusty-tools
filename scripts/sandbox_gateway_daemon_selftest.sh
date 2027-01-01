@@ -12,6 +12,9 @@
 #   dot-env-local above <dir>/home, the real home, each production path,
 #   0.0.0.0, a public and a tailnet bind, and port 47620 refuse; (4) --stop of
 #   a TERM-ignoring fake on a mktemp dir leaves no process and no dir.
+#   (6) --enrollment copies a public enrollment in and leaves the source
+#   unchanged; a missing, unreadable, non-JSON, wrongly shaped, other-account
+#   or private-key file refuses with exit 1, writes nothing, prints no value.
 #   (5) When the default python imports `cryptography`, the real gateway runs
 #   on temp state: it listens on 127.0.0.1 only, answers an unsigned request
 #   with 401/403/404 over loopback, and --stop leaves no process and no dir.
@@ -45,8 +48,13 @@ check() {
 
 mkdir -p "$WORK/bin" "$WORK/sb" "$WORK/caller" "$WORK/envsb/sb" "$WORK/sk"
 FAKE="$WORK/bin/python3"
-cat > "$FAKE" <<'SH'
-#!/bin/sh
+# A real python3 runs the launcher's --enrollment check (`-c CHECK FILE`); the fake records the rest.
+REAL_PY=/opt/homebrew/bin/python3
+[ -x "$REAL_PY" ] || REAL_PY="$(command -v python3 || true)"
+{ echo '#!/bin/sh'
+  [ -z "$REAL_PY" ] || echo "if [ \"\$2\" = \"-c\" ] && [ -n \"\$4\" ]; then exec '$REAL_PY' \"\$@\"; fi"
+} > "$FAKE"
+cat >> "$FAKE" <<'SH'
 if [ "$2" = "-c" ]; then echo '{"uid":"1","user":"x","publicKey":"AA=="}'; exit 0; fi
 env | sort > "$HOME/../env.txt"
 pwd > "$HOME/../cwd.txt"
@@ -95,6 +103,58 @@ OUT="$(refuses --dir "$WORK/sb" --tailnet-bind "$TS_TEST_ADDR")"
 check "--tailnet-bind of a tailnet address refuses until the gateway has a host option" '[[ "$OUT" == *"binds 127.0.0.1 only"* ]]'
 OUT="$(refuses --dir "$WORK/sb" --port 47620)"
 check "the production port refuses" '[[ "$OUT" == *"refused: --port 47620 is the production"* ]]'
+
+# (6) --enrollment FILE: a public enrollment is copied in, the source untouched;
+# each bad file refuses with exit 1, writes nothing, and never prints a value.
+check "no --enrollment: dry run names the throwaway enrollment" '[[ "$DRY" == *"enrollment: throwaway"* ]]'
+if [ -n "$REAL_PY" ]; then
+  EN="$WORK/en"
+  mkdir -p "$EN" "$WORK/sbe"
+  ME_UID="$(id -u)"; ME_USER="$(id -un)"
+  # A synthetic uncompressed point (0x04 then 64 zero bytes); no real key is written.
+  POINT="$(printf '\004' | cat - /dev/zero | head -c 65 | base64 | tr -d '\n')"
+  printf '{"uid":"%s","user":"%s","publicKey":"%s"}' "$ME_UID" "$ME_USER" "$POINT" > "$EN/good.json"
+  chmod 0444 "$EN/good.json"
+  SUM_BEFORE="$(cksum < "$EN/good.json")"
+  "$LAUNCHER" --python "$FAKE" --gateway "$GW" --dir "$WORK/sbe" --port 40127 --enrollment "$EN/good.json" > "$WORK/en.log" 2>&1 || true
+  check "enrollment: the sandbox gateway gets the given enrollment" 'cmp -s "$EN/good.json" "$WORK/sbe/enrollment.json"'
+  check "enrollment: argv names the sandbox copy" '[[ "$(cat "$WORK/sbe/argv.txt")" == *" --enrollment $WORK/sbe/enrollment.json "* || "$(cat "$WORK/sbe/argv.txt")" == *"/sbe/enrollment.json --access-log"* ]]'
+  check "enrollment: the source file is unchanged" '[[ "$(cksum < "$EN/good.json")" == "$SUM_BEFORE" ]]'
+  SECRETVAL="SANDBOX_PRIVATE_SENTINEL"
+  printf '{"uid":"%s","user":"%s","publicKey":"%s","privateKey":"%s"}' "$ME_UID" "$ME_USER" "$POINT" "$SECRETVAL" > "$EN/priv.json"
+  printf '{"uid":"%s","user":"%s","publicKey":"%s","jwk":{"kty":"EC","d":"%s"}}' "$ME_UID" "$ME_USER" "$POINT" "$SECRETVAL" > "$EN/jwk.json"
+  printf '{"uid":"%s","user":"%s","publicKey":"%s","extra":"x"}' "$ME_UID" "$ME_USER" "$POINT" > "$EN/extra.json"
+  printf '{"uid":"%s","user":"%s","publicKey":"%s"}' "$((ME_UID + 1))" "$ME_USER" "$POINT" > "$EN/other.json"
+  printf '{"uid":"%s","user":"%s","publicKey":"AA=="}' "$ME_UID" "$ME_USER" > "$EN/short.json"
+  printf '{"uid": "%s",' "$ME_UID" > "$EN/broken.json"
+  printf '%s\n' "-----BEGIN PRIVATE KEY-----" "$SECRETVAL" "-----END PRIVATE KEY-----" > "$EN/pem.json"
+  : > "$EN/unreadable.json"; chmod 000 "$EN/unreadable.json"
+  mkdir -p "$WORK/sbr"
+  # bad_enrollment FILE TEXT: a real run refuses with exit 1, the message holds TEXT and no value, and nothing is written.
+  bad_enrollment() {
+    local rc=0
+    OUT="$("$LAUNCHER" --python "$FAKE" --gateway "$GW" --dir "$WORK/sbr" --port 40128 --enrollment "$1" 2>&1)" || rc=$?
+    [ "$rc" -eq 1 ] && [[ "$OUT" == *"refused: --enrollment"*"$2"* ]] && [[ "$OUT" != *"$SECRETVAL"* ]] \
+      && [[ "$OUT" != *"$POINT"* ]] && [ -z "$(ls -A "$WORK/sbr")" ]
+  }
+  check "enrollment-missing: a missing file refuses" 'bad_enrollment "$EN/nope.json" "is not a file"'
+  check "enrollment-dir: a directory refuses" 'bad_enrollment "$EN" "is not a file"'
+  if [ "$(id -u)" -ne 0 ]; then
+    check "enrollment-unreadable: an unreadable file refuses" 'bad_enrollment "$EN/unreadable.json" "is not readable"'
+  fi
+  check "enrollment-json: invalid JSON refuses" 'bad_enrollment "$EN/broken.json" "is not valid JSON"'
+  check "enrollment-pem: a PEM private key refuses without its value" 'bad_enrollment "$EN/pem.json" "is not valid JSON"'
+  check "enrollment-private: a privateKey field refuses without its value" 'bad_enrollment "$EN/priv.json" "private key material (field \$.privateKey)"'
+  check "enrollment-jwk: a nested JWK d field refuses without its value" 'bad_enrollment "$EN/jwk.json" "private key material (field \$.jwk.d)"'
+  check "enrollment-shape: an extra field refuses" 'bad_enrollment "$EN/extra.json" "expected exactly the fields uid, user, publicKey"'
+  check "enrollment-account: another uid refuses" 'bad_enrollment "$EN/other.json" "belongs to a different account"'
+  check "enrollment-point: a publicKey that is not a P-256 point refuses" 'bad_enrollment "$EN/short.json" "not an uncompressed P-256 point"'
+  OUT="$("$LAUNCHER" --python "$FAKE" --gateway "$GW" --dry-run --enrollment "$EN/priv.json" 2>&1 || true)"
+  check "enrollment-mktemp: a refusal without --dir makes no sandbox dir" '[[ "$OUT" == *"refused: --enrollment"* && "$OUT" != *"sandbox dir:"* ]]'
+  chmod 600 "$EN/unreadable.json"
+else
+  echo "skip - --enrollment checks: no python3"
+fi
 
 # #14756 fix round: the refusal compares file identity, not spelling. A stand-in
 # production dir (SANDBOX_GATEWAY_EXTRA_REFUSE only adds to the list) is reached
@@ -158,8 +218,6 @@ READY=fake_ready
 stop_case "fake" "$WORK/kill.log" $!
 
 # (5) the real gateway, temp state, loopback only.
-REAL_PY=/opt/homebrew/bin/python3
-[ -x "$REAL_PY" ] || REAL_PY="$(command -v python3 || true)"
 if [ -n "$REAL_PY" ] && [ -x /usr/sbin/lsof ] && env -i PATH=/usr/bin:/bin "$REAL_PY" -I -c 'import cryptography' 2>/dev/null; then
   "$LAUNCHER" > "$WORK/real.log" 2>&1 &
   # real_ready: wait for the gateway's listener, then probe it over loopback only.

@@ -12,6 +12,7 @@ on `127.0.0.1:47617`.
 | `mobile_sessions.py` | Sessions: open, `/mobile/renew`, the 12 h sign-in cap, retire, 2 rows per phone (#13125). Same file as `assistants-app-native/NativeSession/mobile_sessions.py`; `test_session_parity.py` fails if the copies differ |
 | `gateway.py` | Base request handler: route allowlist, size limits, forwarding; the sign-in cap clocks |
 | `marin_speech.py` | Speech relay and its credential-scoped worker. Same rules as `assistants-app-native/NativeSession/marin_speech.py`; `test_session_parity.py` fails if they differ |
+| `marin_usage.py` | Marin speech use per day and month, the signed `GET /api/speech/usage`, and the daily limit on new conversations (#14837); the same file as in `NativeSession`. The conversation routes are served by the `NativeSession` gateway only |
 | `speech_pauses.py` | Where a spoken reply may pause, at most 200 times; the same file as in `NativeSession` |
 | `spoken_numbers.py` | How the speech check reads simple numbers; the same file as in `NativeSession` |
 | `approve.swift` | Touch ID helper that signs a pairing approval |

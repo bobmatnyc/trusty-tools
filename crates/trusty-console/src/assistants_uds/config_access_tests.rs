@@ -76,8 +76,10 @@ const HISTORY_READS: [&str; 3] = [
 
 /// The assistants paths with their own rules (`ask_route::router`): the ask,
 /// the plan writes and the instance list. #14462: and the contacts, which the
-/// tailnet owner does not reach (`contacts_routes_tests.rs`).
-const OTHER_ROUTES: [&str; 10] = [
+/// tailnet owner does not reach (`contacts_routes_tests.rs`). #14811: and
+/// the daemon status, which dials a socket, not `ta`; its owner guard is
+/// proven in `tests/assistants_routes.rs`.
+const OTHER_ROUTES: [&str; 11] = [
     "/api/console/assistants",
     "/api/console/assistants/{id}/ask",
     "/api/console/assistants/{id}/plans/{plan_id}",
@@ -88,6 +90,7 @@ const OTHER_ROUTES: [&str; 10] = [
     "/api/console/assistants/settings/contacts/preview",
     "/api/console/assistants/settings/contacts/apply",
     "/api/console/assistants/settings/contacts/undo",
+    "/api/console/assistants/{id}/status",
 ];
 
 /// The path of `route` for instance `id` and one drawer.

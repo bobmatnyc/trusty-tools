@@ -122,6 +122,12 @@ concurrency:
   group: version-parity-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 
+# #14590: abort a git HTTP transfer that stays under 1000 B/s for 60 s, so a
+# silent checkout fetch fails fast and actions/checkout retries it.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   # Pre-merge guard (#4421). Pure shell + one HTTP GET per touched crate: no
   # Rust toolchain, no cargo build, so it adds seconds to a PR rather than the
