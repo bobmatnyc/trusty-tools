@@ -247,7 +247,7 @@ fn filter_page(held: Held<'_>, page: &mut Value) -> Result<Dropped, &'static str
     if foreign_context > 0 {
         tracing::warn!(
             dropped = foreign_context,
-            "mm-T0r: bound memory recall dropped context rows not from the requested palace"
+            "#14699: bound memory recall dropped context rows not from the requested palace"
         );
     }
     let returned = kept.len();

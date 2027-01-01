@@ -119,7 +119,7 @@ impl ScopeAdmission {
             Rule::RecallAll => self.judge_recall_all(scope, label, args).await,
             Rule::Global(_) => {
                 let decision = match &scope.class {
-                    CallerClass::External { .. } => Decision::allow("external: full access (D73)"),
+                    CallerClass::External { .. } => Decision::allow("external: full access"),
                     CallerClass::Bound(_) => Decision::deny("daemon-wide data"),
                     CallerClass::Unknown(reason) => Decision::deny(format!("unknown: {reason}")),
                 };
@@ -245,7 +245,7 @@ impl ScopeAdmission {
             .map(|p| self.engine.canonical_palace(p));
         let decision = match &scope.class {
             CallerClass::Unknown(reason) => Decision::deny(format!("unknown: {reason}")),
-            _ => Decision::allow("inbox append (F8)"),
+            _ => Decision::allow("inbox append"),
         };
         let verdict = self
             .engine
@@ -267,7 +267,7 @@ impl ScopeAdmission {
         // #14699: a Bound caller widens only after a real miss on its own
         // selected palace; access rights are unchanged (own and granted).
         let decision = match (&scope.class, self.engine.mode()) {
-            (CallerClass::External { .. }, _) => Decision::allow("external: full access (D73)"),
+            (CallerClass::External { .. }, _) => Decision::allow("external: full access"),
             (CallerClass::Unknown(reason), _) => Decision::deny(format!("unknown: {reason}")),
             (CallerClass::Bound(binding), _) if !self.sequence.may_widen(&binding.session_id) => {
                 Decision::deny("widen before a miss: recall the selected palace first")
@@ -327,7 +327,7 @@ impl ScopeAdmission {
         if !RULINGS_TOOLS.contains(&tool) {
             return;
         }
-        let decision = Decision::allow("rulings fold-in (daemon config, F8)");
+        let decision = Decision::allow("rulings fold-in (daemon config)");
         for palace in &self.rulings {
             self.engine
                 .conclude(scope, &format!("{label}#rulings"), Some(palace), &decision);

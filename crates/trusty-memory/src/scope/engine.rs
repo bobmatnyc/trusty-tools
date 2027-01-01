@@ -270,7 +270,7 @@ impl ScopeEngine {
         creates: bool,
     ) -> Decision {
         let binding = match &scope.class {
-            CallerClass::External { .. } => return Decision::allow("external: full access (D73)"),
+            CallerClass::External { .. } => return Decision::allow("external: full access"),
             CallerClass::Unknown(reason) => return Decision::deny(format!("unknown: {reason}")),
             CallerClass::Bound(binding) => binding,
         };
