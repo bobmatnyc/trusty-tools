@@ -7,6 +7,10 @@
 //! (the primary concrete impl).
 //! Test: see `tests` submodule for async unit tests.
 
+// #14345: exact vector search on an index small enough to scan.
+mod exact_search;
+#[cfg(test)]
+mod exact_small_14345_tests;
 // #9414: the search beam and query floor, scaled with index size.
 mod hnsw_tuning;
 // #12108: the cold vector-lane split the search log reports.

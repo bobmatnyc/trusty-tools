@@ -97,8 +97,9 @@ impl VectorStore for UsearchStore {
         // #12108: lap each sub-step so a cold query says where its time went.
         let mut split = VectorSplit::default();
         let started = Instant::now();
-        // #10303: read before the graph lock (lock order).
-        let tombstoned = self.has_tombstones().await;
+        // #10303: read before the graph lock (lock order). #14345: the count
+        // sizes the exact scan's spare slots.
+        let tombstoned = self.tombstones.lock().await.keys.len();
         let (matches, traverse_at) = {
             let _slot = self.slots.query().await?; // #14095
             let index = self.index.read().await;
@@ -110,17 +111,25 @@ impl VectorStore for UsearchStore {
             split.lock_wait = traverse_at - started;
             // #9414: ask for at least the size-scaled beam (usearch searches
             // with max(expansion_search, count)); hits are truncated below.
-            let count = super::hnsw_tuning::search_count(top_k, index.size());
-            let matches = if tombstoned {
+            let live = index.size();
+            let count = super::hnsw_tuning::search_count(top_k, live);
+            let matches = if super::exact_search::is_exact(live) {
+                // #14345: a small index is scanned, so a node the graph no
+                // longer reaches is still found.
+                super::exact_search::exact_matches(&index, query, top_k, tombstoned)?
+            } else if tombstoned > 0 {
                 // #10303: a tombstoned key is unmapped; keep it from taking a slot.
                 let key_to_id = self.key_to_id.read().await;
-                index.filtered_search(query, count, |key: usearch::Key| {
-                    key_to_id.contains_key(&key)
-                })
+                index
+                    .filtered_search(query, count, |key: usearch::Key| {
+                        key_to_id.contains_key(&key)
+                    })
+                    .map_err(|e| anyhow!("usearch search failed: {e}"))?
             } else {
-                index.search(query, count)
-            }
-            .map_err(|e| anyhow!("usearch search failed: {e}"))?;
+                index
+                    .search(query, count)
+                    .map_err(|e| anyhow!("usearch search failed: {e}"))?
+            };
             (matches, traverse_at)
         };
         let map_at = Instant::now();
@@ -166,9 +175,12 @@ impl VectorStore for UsearchStore {
     /// simultaneously because no code path in this store acquires them as
     /// writes together (see `upsert`/`upsert_batch`, which take them
     /// sequentially, never nested) — then maps `(key, dist)` matches back to
-    /// `VectorHit`s exactly like [`Self::search`].
+    /// `VectorHit`s exactly like [`Self::search`]. At or below
+    /// `exact_search::EXACT_SEARCH_MAX_KEYS` keys it scores every admitted key
+    /// instead of walking the graph (#14345).
     /// Test: `test_filtered_search_finds_match_ranked_below_top_k`,
-    /// `test_filtered_search_excludes_non_matching_keys`.
+    /// `test_filtered_search_excludes_non_matching_keys`,
+    /// `exact_small_14345_tests::a_filtered_small_index_returns_a_key_its_graph_cannot_reach`.
     async fn search_filtered(
         &self,
         query: &[f32],
@@ -202,28 +214,35 @@ impl VectorStore for UsearchStore {
         // `matches_chunk_id` (see `path_match` module docs for why the
         // colon-suffix allowance it has must not leak into a bare-file-path
         // check).
-        let filter = |key: usearch::Key| {
-            key_to_id.get(&key).is_some_and(|id| {
-                super::path_match::matches_chunk_id(id.as_str(), path_prefix, repos, shapes)
-            })
-        };
-        // #9414: the same size-scaled floor as `search`, truncated below.
-        let count = super::hnsw_tuning::search_count(top_k, index.size());
-        let matches = index
-            .filtered_search(query, count, filter)
-            .map_err(|e| anyhow!("usearch filtered_search failed: {e}"))?;
-        let map_at = Instant::now();
-
-        let mut hits = Vec::with_capacity(matches.keys.len());
-        for (key, dist) in matches.keys.iter().zip(matches.distances.iter()) {
-            if let Some(chunk_id) = key_to_id.get(key) {
-                let score = 1.0 - *dist;
-                hits.push(VectorHit {
-                    chunk_id: chunk_id.clone(),
-                    score,
-                });
+        let admit = |id: &str| super::path_match::matches_chunk_id(id, path_prefix, repos, shapes);
+        let live = index.size();
+        // #14345: a small index is scored key by key, so a node the graph no
+        // longer reaches is still found.
+        let (mut hits, map_at) = if super::exact_search::is_exact(live) {
+            let hits =
+                super::exact_search::exact_filtered_hits(&index, &key_to_id, query, top_k, admit)?;
+            (hits, Instant::now())
+        } else {
+            let filter =
+                |key: usearch::Key| key_to_id.get(&key).is_some_and(|id| admit(id.as_str()));
+            // #9414: the same size-scaled floor as `search`, truncated below.
+            let count = super::hnsw_tuning::search_count(top_k, live);
+            let matches = index
+                .filtered_search(query, count, filter)
+                .map_err(|e| anyhow!("usearch filtered_search failed: {e}"))?;
+            let map_at = Instant::now();
+            let mut hits = Vec::with_capacity(matches.keys.len());
+            for (key, dist) in matches.keys.iter().zip(matches.distances.iter()) {
+                if let Some(chunk_id) = key_to_id.get(key) {
+                    let score = 1.0 - *dist;
+                    hits.push(VectorHit {
+                        chunk_id: chunk_id.clone(),
+                        score,
+                    });
+                }
             }
-        }
+            (hits, map_at)
+        };
         hits.truncate(top_k);
         record(VectorSplit {
             lock_wait: traverse_at - started,
