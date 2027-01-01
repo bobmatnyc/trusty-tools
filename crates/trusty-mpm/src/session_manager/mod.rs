@@ -163,6 +163,8 @@ pub mod worktree_maker;
 // #8511: the marker's git-admin-dir location, its migration, and the fleet pass.
 pub mod worktree_marker_migration;
 pub(crate) mod worktree_ownership_location;
+// #12224: a live session's cwd keeps the worktree it stands in.
+pub(crate) mod worktree_live_cwd;
 // #2919: merged-PR reclamation + the disk accounting `tm doctor` reports.
 pub(crate) mod worktree_reclaim;
 // #6561: the `gh` runner `worktree_reclaim` calls, which reports WHY a lookup
