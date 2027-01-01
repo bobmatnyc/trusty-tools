@@ -600,3 +600,31 @@ async fn an_incremental_reindex_never_opens_an_unwalked_file() {
     );
     assert_eq!(files(&index).await, vec!["alphazero.rs", "betazulu.rs"]);
 }
+
+/// Why: ruling 1 on the zero-file path. A locked folder the index excludes
+/// counted as unreadable, so an incremental run over a tree whose indexed
+/// files were all deleted was refused instead of pruning them.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_zero_file_walk_ignores_an_unreadable_excluded_folder() {
+    if is_root() {
+        return;
+    }
+    let index = Index::configured("ts-13873-excluded-zero", |handle, _| {
+        handle.exclude_globs = vec!["nested/**".to_owned()];
+    });
+    write(&index.root, "primaryalpha.rs", "primaryalpha");
+    write(&index.root, "nested/locked.rs", "lockedbeta");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    assert_eq!(files(&index).await, vec!["primaryalpha.rs"], "setup");
+    std::fs::remove_file(index.root.join("primaryalpha.rs")).expect("delete");
+    let nested = index.root.join("nested");
+    mode(&nested, 0o000);
+
+    let status = index.reindex(false).await;
+    mode(&nested, 0o755);
+    assert_eq!(status, ReindexStatus::Complete, "{}", report(&index).await);
+    assert!(files(&index).await.is_empty(), "criterion 3: pruned");
+}
