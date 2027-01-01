@@ -641,6 +641,11 @@ def test_a_field_name_does_not_change_the_text_of_a_page(show, name):
     assert (named["text"], named.get("text_omitted")) == (plain["text"], plain.get("text_omitted"))
 
 
+def test_a_form_with_a_field_named_childnodes_and_undrawn_svg_text_keeps_its_text(show):
+    page = f'<form><input type="hidden" name="childNodes">FORM{UNDRAWN}<p>KID</p></form>'
+    assert bounded(show("<p>TOP</p>" + page))["text"].split() == ["TOP", "FORM", "KID"]
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_a_field_name_hides_neither_a_secret_nor_skipped_text(show, name):
     field = f'<input type="hidden" name="{name}">'

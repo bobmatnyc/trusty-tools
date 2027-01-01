@@ -202,6 +202,8 @@ globalThis.TrustyPageRead = (() => {
     }
     const editable = el => ["input","textarea","select"].includes(el.localName) || el.isContentEditable;
     const signature = el => roleOf(el) + "\n" + accessibleName(el, !editable(el));
+    // #14927: the host of `root` when it is a shadow root. A document can answer an element named "host" for `.host`.
+    const hostOf = root => root.nodeType === 11 ? root.host : null;
     // #11290: the hop path from the top document's light DOM to `el` ("", "shadow", "iframe/shadow"), or null
     // when `el` is not connected to the top document through every shadow host and frame element above it.
     function hops(el) {
@@ -456,7 +458,7 @@ globalThis.TrustyPageRead = (() => {
     // The flat-tree parent of `node`; null for an unslotted child of a shadow host, which is never drawn.
     function above(node) {
       const slot = slotOf(node), parent = dom(node, "parentElement");
-      return slot ?? (parent ? rootOf(parent) ? null : parent : dom(node, "getRootNode")().host ?? null);
+      return slot ?? (parent ? rootOf(parent) ? null : parent : hostOf(dom(node, "getRootNode")()));
     }
     // #14810: false when `el` is not rendered, where innerText answers the raw text of everything under it. An element
     // with display:contents has no box of its own, so its flat-tree parent answers; an unslotted one is never drawn.
@@ -488,7 +490,7 @@ globalThis.TrustyPageRead = (() => {
     function guarded(el) {
       for (let node = el; node;) {
         if (secret(node)) return true;
-        node = dom(node, "parentElement") ?? dom(node, "getRootNode")().host ?? node.ownerDocument.defaultView?.frameElement;
+        node = dom(node, "parentElement") ?? hostOf(dom(node, "getRootNode")()) ?? node.ownerDocument.defaultView?.frameElement;
       }
       return false;
     }
@@ -530,8 +532,10 @@ globalThis.TrustyPageRead = (() => {
       if (!box) return false;
       if (dom(box, "checkVisibility")?.({contentVisibilityAuto:true}) !== false) {
         // An element that skips its content is itself visible; then innerText leaves out what stands directly in it.
+        // innerText is asked last: it builds the text of the whole subtree.
+        if (styleOf(box).contentVisibility !== "auto") return false;
         const own = dom(el, "innerText");
-        if (styleOf(box).contentVisibility !== "auto" || own === undefined) return false;
+        if (own === undefined) return false;
         const plain = string => string.replace(/\s+/g, "").toLowerCase();
         if (slot ? plain(own).includes(plain(text.data)) : own.trim()) return false;
       }
@@ -610,11 +614,12 @@ globalThis.TrustyPageRead = (() => {
       const seen = {
         entered(el, root) {
           if (!onPage(el)) return;
-          if (!root.host && !rendered(el, true)) { counts.hidden_frame++; return; } // Such as in a closed <details>.
+          const host = hostOf(root);
+          if (!host && !rendered(el, true)) { counts.hidden_frame++; return; } // Such as in a closed <details>.
           if (text.length > max || guarded(el)) return;
-          const path = hops(el), at = (path ? path + "/" : "") + (root.host ? "shadow" : "iframe");
+          const path = hops(el), at = (path ? path + "/" : "") + (host ? "shadow" : "iframe");
           const own = root.body ?? root.documentElement; // #14812: an SVG document has no body.
-          if (!root.host) add(at, own && rendered(own) ? withheld(shownText(own)) : "");
+          if (!host) add(at, own && rendered(own) ? withheld(shownText(own)) : "");
           else if (rendered(el)) add(at, withheld(drawnText(root, false, el)));
         },
         unentered(el) {
