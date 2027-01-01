@@ -46,20 +46,18 @@ enum AssistantName {
 
 #if os(macOS)
 /// Why: #14907 the avatar is rightmost and its menu holds Settings; the gear is gone.
-/// What: a menu labelled with the avatar. It names the signed-in user and opens Settings,
-/// as ⌘, does.
-/// Test: `SettingsGearTests.testEverySettingHasOneEntryBehindTheAvatar`.
+/// What: a 26-point avatar button. It opens a popover that names the signed-in user and opens
+/// Settings, as ⌘, does. A plain button, because a macOS `Menu` keeps only the label's text or
+/// symbol and drops the circle and its frame.
+/// Test: `SettingsGearTests.testEverySettingHasOneEntryBehindTheAvatar`,
+/// `SettingsGearTests.testAvatarAndAccountPageFitTheMinimumWindow`.
 struct AccountMenu: View {
     let avatar: UserAvatar
     let open: () -> Void
+    @State private var showing = false
 
     var body: some View {
-        Menu {
-            Section(avatar.name.isEmpty ? "Account" : avatar.name) {
-                Button("Settings…", action: open)
-                    .accessibilityLabel("Settings").accessibilityIdentifier("desktop.settings")
-            }
-        } label: {
+        Button { showing = true } label: {
             ZStack {
                 Circle().fill(Foundry.accent)
                 if avatar.initials.isEmpty {
@@ -68,13 +66,34 @@ struct AccountMenu: View {
                     Text(avatar.initials).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                 }
             }
-            .foregroundStyle(Foundry.inverse).frame(width: 26, height: 26)
+            .foregroundStyle(Foundry.inverse).frame(width: 26, height: 26).contentShape(Circle())
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .buttonStyle(.plain)
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            AccountMenuItems(title: avatar.name.isEmpty ? "Account" : avatar.name) {
+                showing = false
+                open()
+            }
+        }
         .help(avatar.label + " · Settings (⌘,)")
         .accessibilityLabel(avatar.menuLabel)
         .accessibilityHint("Opens the account menu with Settings")
         .accessibilityIdentifier("desktop.avatar")
+    }
+}
+
+/// The avatar popover: the user's name over the one Settings item.
+private struct AccountMenuItems: View {
+    let title: String
+    let open: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline).lineLimit(1)
+            Button("Settings…", action: open)
+                .accessibilityLabel("Settings").accessibilityIdentifier("desktop.settings")
+        }
+        .padding(12)
     }
 }
 
