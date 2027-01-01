@@ -7,10 +7,9 @@ What: `Agent.main` listens on `ctl.sock`, starts the node, waits for `ping`, che
 `events.jsonl` once, by rising `seq`. A thread samples the container every 5 s; another enforces the deadline, also during boot: `driver_lead_s` before `deadline_s`
 it cancels the session, saves the patch and removes the container; the container's own `timeout` (start.sh) ends it at
 `deadline_s` regardless. The main loop rewrites `metrics.json` every 5 min. If the pipe drops without a shutdown, `node_status` becomes `failed` with the reason.
-Live on the node it also opens the signer link first (the Studio-side `ssh -R` tunnel, which it starts and watches by
-pid) and starts the forwarder sidecar once the coding container answers. Every process starts through the node's
-`gate.Gate`. A run whose work is done ends itself (`completion`). Every stop, automatic or
-`tc-run stop`, goes through `stops.end_run`, then `finish` on the main thread; #14192: so does a signal to the agent, a
+Live on the node it also opens the signer link first (the Studio-side `ssh -R` tunnel, which it starts and watches by pid)
+and starts the forwarder sidecar once the coding container answers. Every process starts through the node's `gate.Gate`. A run
+whose work is done ends itself (`completion`). Every stop, automatic or `tc-run stop`, goes through `stops.end_run`, then `finish` on the main thread; #14192: so does a signal to the agent, a
 `task.run` whose reply does not come within `TASK_REPLY_LIMIT_S` or does not confirm the micro coder, and an error on the
 thread that reads or records events (`lose_events`).
 Stdio is the transport here, so the live stream is `session.attach`'s notifications, not the socket-only
@@ -249,7 +248,7 @@ class Agent:
             watch.start()
 
     def open_link(self) -> None:
-        """Clear this run's stale socket, start the tunnel, wait for the bind, watch the tunnel by pid."""
+        """Clear this run's stale socket, start the tunnel, wait for the bind, watch it by pid."""
         self.node.prepare_link()
         self.gate.spawn("tunnel", self.node.spawn_tunnel)
         with self.lock:
@@ -273,7 +272,9 @@ class Agent:
         self.gate.end(*LINKS)
 
     def boot(self) -> None:
-        """Start the node, check out, run the first task, attach."""
+        """Hold the signer, start the node, check out, run the first task, attach."""
+        # #14692: held before a clone that can take long, and for the life of this process: its end ends the signer.
+        self.held_signer = signer_end.claim(self.state, self.save) if self.node.has_link() else None
         with self.lock:
             ops.prepare_source(self.state, self.rd, self.gate)
             self.save()

@@ -120,6 +120,14 @@ Redaction runs inside the extension before a result leaves the page context, and
 - Accepted risk (2026-12-28): Chrome may still run page code to describe a logged error, namely an inherited getter and a page-defined `Error.prepareStackTrace`. The page can then notice the read and delay it; it gets no more rights. Measured, one read with 4 logged errors: 8 more runs of an inherited `name` getter and 4 of `prepareStackTrace`. Read in V8's source and not measured: an inherited `message` when the error was made without one, and `stack` after the page deleted the error's own.
 - Leaves no page text in an error, the audit log or stderr. The audit line names the op, the outcome, the tab, its host, the hosts of the child frames read and whether a `reload` was asked for. After a reload that ends on another origin, that origin's host stands with the child frames'.
 
+**4.8.3 Exception: `page_dom` (#14814).** One op returns page content unmasked, secret field values included, because its caller needs the whole page that was attached for it. This exception covers the MCP tool and op `page_dom` only. The op:
+
+- Answers only on a lease fixed to a page the owner attached to an Architect message, or handed over from such a lease. `may_read` in `src/pages_dom.rs` is the only test for it; any other lease is refused `AttachedPageOnly` before the worker is asked.
+- Takes a cursor and a size, and no code. One fixed function in `extension/pages_dom.js` writes the markup: attributes, late nodes, open and closed shadow roots, same-site frames and the frames of other sites that the extension may read. It masks nothing, secret field values included.
+- Gives every page of a read from one snapshot, taken at the first call and kept in the worker's memory only. A change of document or address is `DocumentChanged`; a read that is gone is `DomReadEnded`.
+- Names what is not in the result by kind and count. Only the broker sets `complete`, and it refuses a reply that does not add up (`BrowserRefused`).
+- Marks each reply as page data that can hold secret values. The markup is in no log, audit line, inbox row or error.
+
 **4.9 Lease and grant.** Every op takes a `lease`, like `page_read`. No new consent step exists: the standing profile grant and the lease are the only authority. A tab without host access answers `PermissionNeeded`, as page ops do today (README, "Site reach").
 
 **4.10 Errors.** A refusal uses the existing frame shape (`src/refusal.rs`). Existing names are reused where they fit: `InvalidRequest`, `UnknownGrant`, `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`, `BrowserDisconnected`. New names are added to `PAGE_ERRORS` and to the parity tests in the same PR as the op that returns them. Proposed new names: `ObserveUnsupported` (a document the observer cannot read, such as a `chrome:` page), `WriteRefused` (explorer, section 6), `RateLimited` (crawler, section 7).

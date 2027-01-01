@@ -62,7 +62,8 @@ function serve(req, res) {
 const HELD_WAIT = 10000;
 // One read of `tab`. `held`: the debugger was attached within HELD_WAIT and before the read ended; what follows happens
 //   from then on. `banner`: the page showed the agent's banner then; the mark is read in the extension's isolated world,
-//   which logs nothing. `during` is a text the extension logs in its isolated world then, and `sent` says that the read
+//   which logs nothing; the reload can take the document away under that look, which then is made again, five times at most
+//   (#14942). `during` is a text the extension logs in its isolated world then, and `sent` says that the read
 //   still held the debugger after it was logged. `ran`: the page's own counts after the read.
 const READ = `async ({tab, window_ms = 1500, during = null, reload = false}) => {
   const look = func => chrome.scripting.executeScript({target:{tabId:tab, frameIds:[0]}, world:"MAIN", func});
@@ -76,8 +77,17 @@ const READ = `async ({tab, window_ms = 1500, during = null, reload = false}) => 
   for (const limit = Date.now() + ${HELD_WAIT}; !(held = await holds()) && !ended && Date.now() < limit;) {
     await new Promise(done => setTimeout(done, 25));
   }
-  const [mark] = await chrome.scripting.executeScript({target:{tabId:tab, frameIds:[0]},
-    func:() => { const host = globalThis.trustyOverlay?.host; return Boolean(host?.isConnected && getComputedStyle(host).display === "block"); }});
+  const drawn = async tries => {
+    try {
+      return await chrome.scripting.executeScript({target:{tabId:tab, frameIds:[0]},
+        func:() => { const host = globalThis.trustyOverlay?.host; return Boolean(host?.isConnected && getComputedStyle(host).display === "block"); }});
+    } catch (error) {
+      if (!reload || tries === 1 || error.message !== "Frame with ID 0 was removed.") throw error;
+      await new Promise(done => setTimeout(done, 25));
+      return drawn(tries - 1);
+    }
+  };
+  const [mark] = await drawn(5);
   if (during) {
     await chrome.scripting.executeScript({target:{tabId:tab}, args:[during], func:text => { console.log(text); console.error(text); }});
     sent = await holds() && !ended;
@@ -139,6 +149,35 @@ test("the accessor check fails for one run a read adds, and for a counter that d
   assert.deepEqual(read.of(TOUCH), {logs:0, stack:1, message:1, name:1});
   const broken = page(5, script => script.replace("window.ran[key] += 1", "window.ran[key] += 0"));
   assert.deepEqual(broken.of(TOUCH), {logs:0, stack:0, message:0, name:0});
+});
+
+// No browser: READ runs in Node over a stand-in for Chrome, whose look at the banner fails as `errors` says, one by one.
+test("the banner look of a read with reload survives the replaced document, and nothing else", async () => {
+  const gone = "Frame with ID 0 was removed.", refused = {id:"r", ok:false, error:"Refused"};
+  const read = async (errors, ask = {reload:true}, command = async () => ({ok:true})) => {
+    const seen = {looks:0, commands:0, took:0};
+    const executeScript = async ({world}) => {
+      if (world === "MAIN") return [{documentId:seen.commands ? "new" : "old", result:null}];
+      const message = errors[seen.looks++];
+      if (message) throw new Error(message);
+      return [{documentId:"new", result:true}];
+    };
+    const context = vm.createContext({navigator:{userAgent:"stand-in"}, setTimeout:(done, ms) => { seen.took += ms; setImmediate(done); },
+      chrome:{scripting:{executeScript}, debugger:{getTargets:async () => [{tabId:7, attached:true}]}},
+      __qa:{command:async () => { seen.commands += 1; return command(); }, failure:() => refused}});
+    return {...await vm.runInContext(`(${READ})`, context)({tab:7, ...ask}).catch(error => ({thrown:error.message})), ...seen};
+  };
+  const hit = await read([gone]);
+  assert.deepEqual([hit.thrown, hit.banner, hit.before, hit.after, hit.looks, hit.commands], [undefined, true, "old", "new", 2, 1]);
+  // An error of the extension is still the reply.
+  assert.deepEqual((await read([gone], {reload:true}, async () => { throw new Error("x"); })).reply, refused);
+  for (const [name, errors, ask, thrown, looks] of [["gone each time", Array(50).fill(gone), {reload:true}, gone, 5],
+    ["another error", ["Cannot access contents of the page"], {reload:true}, "Cannot access contents of the page", 1],
+    ["without a reload", [gone], {}, gone, 1]]) {
+    const seen = await read(errors, ask);
+    assert.deepEqual([seen.thrown, seen.looks, seen.commands], [thrown, looks, 1], name);
+    assert.ok(seen.took <= 100, `${name}: it waited ${seen.took} ms`);
+  }
 });
 
 // One limit for all browser cases, below 5 minutes; at the limit the running case's browser is stopped.

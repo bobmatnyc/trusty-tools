@@ -5,6 +5,7 @@
 //   with a copy of the extension granted `http://127.0.0.1/*`, serves one fixture page on loopback, attaches to
 //   the extension's service worker over --remote-debugging-pipe and hands the body `run(fn, arg)`, which
 //   evaluates `fn(arg)` in the worker, and `openPage(file, width, height)` for an extension page (#13420).
+//   The page's `cdp(method, params)` sends it real keys, a color scheme or a screenshot (#13300).
 //   `press(url, {x, y})` is the user's mouse on the tab at `url`, sent past the extension's own debugger (#12983).
 //   `shoot(url, clip)` is what the user sees of that tab.
 //   `restartWorker()` stops the worker, wakes it and hands back the new one's `run` (#14102). `prelude` is source
@@ -194,7 +195,7 @@ export async function withChromium(t, fixture, body,
       };
       await loaded();
       // `onLoad` runs `source` before the page's own scripts at each later load.
-      return {run:inPage, onLoad:async source => {
+      return {run:inPage, cdp:(method, params) => send(method, params, page), onLoad:async source => {
         await send("Page.enable", {}, page);
         await send("Page.addScriptToEvaluateOnNewDocument", {source}, page);
       }, reload:async () => {

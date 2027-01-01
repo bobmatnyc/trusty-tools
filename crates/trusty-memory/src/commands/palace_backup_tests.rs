@@ -141,3 +141,28 @@ fn restore_into_refuses_a_serving_or_unknown_daemon() {
     );
     assert!(is_empty(&fx.fresh));
 }
+
+/// Why (#14581): a restore makes a new palace folder, so a backup of a palace
+/// with a reserved id is refused before anything is written.
+/// Test: itself.
+#[test]
+fn restore_into_refuses_a_reserved_palace_id() {
+    let fx = fixture();
+    let path = fx.snap.join(SNAPSHOT_MANIFEST);
+    for id in trusty_common::palace_reserved::RESERVED_PALACE_IDS {
+        let mut manifest: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("parse");
+        manifest["palace"] = json!(id);
+        std::fs::write(&path, serde_json::to_vec(&manifest).expect("json")).expect("write");
+        let err = restore(&fx, None, SocketVerdict::NotServing).expect_err("reserved id");
+        assert!(
+            matches!(
+                err.downcast_ref::<RestoreError>(),
+                Some(RestoreError::ReservedPalaceId { .. })
+            ),
+            "{err:#}"
+        );
+        assert!(err.to_string().contains("is reserved"), "{err:#}");
+        assert!(is_empty(&fx.fresh), "nothing may be written");
+    }
+}

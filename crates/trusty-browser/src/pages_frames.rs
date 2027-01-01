@@ -9,6 +9,8 @@
 //! hosts of the child frames a result read, for the `frames` audit field.
 //! [`acted`] (#11808) splits the `frame` an action on a frame-scoped ref ran
 //! in off its result, so the op's shape check and the audit both see it.
+//! [`text_fields`] checks a read's optional `text_omitted` counts (#14810) and
+//! `text_marker` (#14812).
 //! Test: `a_result_with_frames_passes_and_an_unknown_field_still_refuses`,
 //! `child_hosts_names_each_child_frame_once`,
 //! `an_action_result_names_its_frame_or_is_refused` below.
@@ -84,6 +86,71 @@ pub fn framed(value: &Json, shape: Shape) -> Result<Json, Refusal> {
         }
     }
     Ok(value.clone())
+}
+
+/// One `text_omitted` entry (#14810).
+pub const OMITTED: Shape = &[("kind", &[Ty::Str]), ("count", &[Ty::Int])];
+/// The kinds of text a read may say it did not collect (#14810, #14812).
+pub const OMITTED_KINDS: &[&str] = &[
+    "closed_shadow",
+    "hidden_frame",
+    "offscreen_text",
+    "unplaced_frame",
+    "unreadable_frame",
+];
+/// The length of a `text_marker`, in lowercase hex digits (#14812).
+pub const MARKER_LEN: usize = 10;
+
+/// One entry or more, each exactly [`OMITTED`] with a kind of
+/// [`OMITTED_KINDS`] named once and a count above 0 (#14810).
+fn omitted_ok(list: &Json) -> Result<bool, Refusal> {
+    let mut kinds: Vec<&str> = Vec::new();
+    for entry in entries(Some(list), OMITTED_KINDS.len())? {
+        pages::shaped(entry, OMITTED)?;
+        let kind = entry.get("kind").and_then(Json::as_str).unwrap_or_default();
+        let counted = matches!(entry.get("count"), Some(Json::Int(n)) if *n > 0);
+        if !counted || !OMITTED_KINDS.contains(&kind) || kinds.contains(&kind) {
+            return Ok(false);
+        }
+        kinds.push(kind);
+    }
+    Ok(!kinds.is_empty())
+}
+
+/// Exactly [`MARKER_LEN`] lowercase hex digits, so it holds no page text (#14812).
+pub(crate) fn marker_ok(value: &Json) -> bool {
+    value.as_str().is_some_and(|m| {
+        m.len() == MARKER_LEN && m.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// Why: a read names the text it did not collect (#14810) and the value that
+/// starts its real marker lines (#14812); an older extension sends neither,
+/// and every other unknown key must still be refused.
+/// What: splits the optional `text_omitted` and `text_marker` off a
+/// `page_read` result and returns the rest, for [`framed`], and the two
+/// fields as sent. A malformed one is `BrowserRefused`. With `read` false
+/// nothing is split, so the op's shape check refuses the keys.
+/// Test: `a_read_may_count_omitted_text_and_nothing_else`,
+/// `a_read_may_name_its_marker_value`.
+pub fn text_fields(raw: &Json, read: bool) -> Result<(Json, Vec<(String, Json)>), Refusal> {
+    let (true, Json::Object(pairs)) = (read, raw) else {
+        return Ok((raw.clone(), Vec::new()));
+    };
+    let (fields, rest): (Vec<_>, Vec<_>) = pairs
+        .iter()
+        .cloned()
+        .partition(|(k, _)| k == "text_omitted" || k == "text_marker");
+    for (key, value) in &fields {
+        let ok = match key.as_str() {
+            "text_marker" => marker_ok(value),
+            _ => omitted_ok(value)?,
+        };
+        if !ok {
+            return Err(refused());
+        }
+    }
+    Ok((Json::Object(rest), fields))
 }
 
 /// Why a tab gave no frame (#12440): the `reason` of [`NOT_PAINTED`]. A
@@ -281,6 +348,61 @@ mod tests {
         }
         let found = r#"{"document":"D","origin":"https://a.test","matches":[],"truncated":false,"frames":[{"id":0,"origin":"o","url":"u","document":"D"}],"denied_frames":[]}"#;
         assert!(framed(&parse(found), pages::FOUND).is_ok());
+    }
+
+    // #14810: an older extension's read has no `text_omitted`; a newer one's is checked entry by entry.
+    #[test]
+    fn a_read_may_count_omitted_text_and_nothing_else() {
+        let old = parse(&format!("{{{READ}}}"));
+        assert_eq!(text_fields(&old, true), Ok((old.clone(), Vec::new())));
+        let list = r#"[{"kind":"closed_shadow","count":2},{"kind":"offscreen_text","count":1}]"#;
+        let new = parse(&format!(r#"{{{READ},"text_omitted":{list}}}"#));
+        let fields = vec![("text_omitted".to_string(), parse(list))];
+        assert_eq!(text_fields(&new, true), Ok((old, fields)));
+        // page_find carries no text, so its shape check still refuses the key.
+        let (kept, none) = text_fields(&new, false).expect("unsplit");
+        assert!(none.is_empty() && framed(&kept, pages::READ).is_err());
+        for bad in [
+            "[]",
+            "null",
+            "{}",
+            r#"[{"kind":"canvas","count":1}]"#,
+            r#"[{"kind":"hidden_frame","count":0}]"#,
+            r#"[{"kind":"hidden_frame","count":-1}]"#,
+            r#"[{"kind":"hidden_frame","count":"1"}]"#,
+            r#"[{"kind":"hidden_frame"}]"#,
+            r#"[{"kind":"hidden_frame","count":1,"text":"x"}]"#,
+            r#"[{"kind":"hidden_frame","count":1},{"kind":"hidden_frame","count":1}]"#,
+        ] {
+            let raw = parse(&format!(r#"{{{READ},"text_omitted":{bad}}}"#));
+            assert!(text_fields(&raw, true).is_err(), "{bad}");
+        }
+        let extra = parse(&format!(r#"{{{READ},"text_omitted":{list},"extra":1}}"#));
+        let (rest, _) = text_fields(&extra, true).expect("split");
+        assert!(framed(&rest, pages::READ).is_err());
+    }
+
+    // #14812: the marker value is ten lowercase hex digits, so no page text fits in the field.
+    #[test]
+    fn a_read_may_name_its_marker_value() {
+        let with = |value: &str| parse(&format!(r#"{{{READ},"text_marker":{value}}}"#));
+        let (rest, fields) = text_fields(&with(r#""0123abcdef""#), true).expect("split");
+        assert!(framed(&rest, pages::READ).is_ok());
+        assert_eq!(
+            fields,
+            [("text_marker".to_string(), Json::from("0123abcdef"))]
+        );
+        for bad in [
+            "\"\"",
+            "null",
+            "1234567890",
+            r#""0123ABCDEF""#,
+            r#""0123abcde""#,
+            r#""0123abcdef0""#,
+            r#""0123 bcdef""#,
+        ] {
+            assert!(text_fields(&with(bad), true).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -280,6 +280,49 @@ class PersistenceTests(ChatCase):
             server.build(["--run-dir", str(self.doc / "state"), "--doc-root", str(self.doc), "--port", "0"])
 
 
+class SpokenTurnStoreTests(ChatCase):
+    """#14811: the thread file keeps the marker."""
+
+    def spoken_turn(self) -> tuple[str, str]:
+        status, d = self.call("/api/assistants/mock-a/chat/turn", {"text": "yes", "spoken": True})
+        self.assertEqual(status, 200, d)
+        return d["thread"]["id"], d["turn_id"]
+
+    def stored(self, tid: str) -> list[dict[str, Any]]:
+        status, item = self.call(f"/api/assistants/mock-a/threads/{tid}")
+        self.assertEqual(status, 200, item)
+        return item["turns"]
+
+    def test_the_thread_file_stores_the_marker(self) -> None:
+        tid, _ = self.spoken_turn()
+        typed = self.turn("mock-a", "typed", thread=tid)
+        path = self.run_dir / "mock-a" / "threads" / f"{tid}.json"
+        turns = json.loads(path.read_text())["turns"]
+        self.assertIs(turns[0].get("spoken"), True)
+        self.assertEqual(turns[1]["turn_id"], typed["turn_id"])
+        self.assertNotIn("spoken", turns[1])
+
+    def test_a_finished_spoken_turn_is_not_asked_again_after_a_restart(self) -> None:
+        tid, turn_id = self.spoken_turn()
+        self.stream("mock-a", turn_id)
+        self.restart()
+        self.assertIs(self.stored(tid)[0].get("spoken"), True)  # opening the thread re-enters the turn
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.stream("mock-a", turn_id)
+        self.assertEqual(caught.exception.code, 410)
+        caught.exception.close()
+
+    def test_a_branch_copy_keeps_the_marker(self) -> None:
+        tid, turn_id = self.spoken_turn()
+        self.stream("mock-a", turn_id)
+        for part in ("message", "reply"):
+            with self.subTest(part=part):
+                status, child = self.call("/api/assistants/mock-a/threads",
+                                          {"parent": tid, "from_turn": turn_id, "from_part": part})
+                self.assertEqual(status, 200, child)
+                self.assertIs(self.stored(child["id"])[0].get("spoken"), True)
+
+
 class SaveFailureTests(ChatCase):
     """A turn is kept only once its thread file is written (#12617)."""
 

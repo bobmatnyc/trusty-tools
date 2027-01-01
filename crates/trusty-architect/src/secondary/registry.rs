@@ -26,6 +26,11 @@ const PROD_CRITICAL: [&str; 1] = ["tm-mcp-services-02"];
 pub(crate) struct User {
     pub(crate) name: String,
     pub(crate) active: bool,
+    /// The Google Chat sender, `users/<id>`; `None` when the entry has none or
+    /// a malformed one, which then matches no request (#13886).
+    pub(crate) sender_id: Option<String>,
+    /// Each channel's kind and id (#13886).
+    pub(crate) channels: Vec<(String, String)>,
     /// The channel ids (`_ids`).
     pub(crate) channel_ids: Vec<String>,
     pub(crate) sessions: Vec<String>,
@@ -56,6 +61,25 @@ fn strs(v: Option<&PyValue>) -> Option<Vec<String>> {
     }
 }
 
+/// Whether `s` is `users/[A-Za-z0-9_-]{1,64}`, a Google Chat user.
+pub(crate) fn is_sender(s: &str) -> bool {
+    s.strip_prefix("users/").is_some_and(|id| {
+        (1..=64).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    })
+}
+
+/// The entry's `sender_id` when it is well formed. One typo must not make the
+/// whole registry unusable for the old commands (#13886).
+fn sender_of(u: &PyValue) -> Option<String> {
+    match get(u, "sender_id") {
+        Some(PyValue::Str(s)) if is_sender(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
 fn validate(u: &PyValue) -> Result<User, PyErr> {
     let name = match get(u, "name") {
         Some(PyValue::Str(n)) if !n.is_empty() => n.clone(),
@@ -65,12 +89,12 @@ fn validate(u: &PyValue) -> Result<User, PyErr> {
         Some(PyValue::Str(s)) if s == "active" || s == "suspended" => s.clone(),
         _ => return Err(reg(&format!("{name}: bad status"))),
     };
-    let channel_ids = match get(u, "channels") {
+    let channels = match get(u, "channels") {
         Some(PyValue::List(chans)) => chans
             .iter()
             .map(|c| match (get(c, "kind"), get(c, "id")) {
-                (Some(PyValue::Str(_)), Some(PyValue::Str(id))) if !id.is_empty() => {
-                    Some(id.clone())
+                (Some(PyValue::Str(kind)), Some(PyValue::Str(id))) if !id.is_empty() => {
+                    Some((kind.clone(), id.clone()))
                 }
                 _ => None,
             })
@@ -112,7 +136,9 @@ fn validate(u: &PyValue) -> Result<User, PyErr> {
     Ok(User {
         name,
         active: status == "active",
-        channel_ids,
+        sender_id: sender_of(u),
+        channel_ids: channels.iter().map(|(_, id)| id.clone()).collect(),
+        channels,
         sessions,
         classes,
         palaces,
@@ -125,6 +151,50 @@ fn validate(u: &PyValue) -> Result<User, PyErr> {
 /// # Errors
 /// `RegistryError` with the script's message.
 pub(crate) fn load_registry(d: &Path, require_enabled: bool) -> Result<Vec<User>, PyErr> {
+    let mut out: Vec<User> = Vec::new();
+    for user in load_entries(d, require_enabled)? {
+        match out.iter_mut().find(|x| x.name == user.name) {
+            Some(slot) => *slot = user,
+            None => out.push(user),
+        }
+    }
+    Ok(out)
+}
+
+/// Why: #13886: a separate run belongs to one person, so nothing about who sent
+/// a message may be guessed: an id in two entries, or a name in two entries,
+/// is nobody.
+/// What: the name of the one active user with this `sender` and with a channel
+/// of this `kind` and `space`; `None` for anyone else, for no sender and for a
+/// malformed one. It looks at every entry, before repeated names are merged.
+/// Test: `only_one_exact_sender_matches` (tests/secondary_run_record.rs).
+///
+/// # Errors
+/// As [`load_registry`] with `require_enabled`.
+pub(crate) fn match_sender(
+    d: &Path,
+    sender: Option<&str>,
+    kind: &str,
+    space: &str,
+) -> Result<Option<String>, PyErr> {
+    let entries = load_entries(d, true)?;
+    if sender.is_none_or(|s| !is_sender(s)) {
+        return Ok(None);
+    }
+    let hits: Vec<&User> = entries
+        .iter()
+        .filter(|u| u.sender_id.as_deref() == sender)
+        .collect();
+    let [hit] = hits[..] else {
+        return Ok(None);
+    };
+    let once = entries.iter().filter(|u| u.name == hit.name).count() == 1;
+    let here = hit.channels.iter().any(|(k, id)| k == kind && id == space);
+    Ok((once && hit.active && here).then(|| hit.name.clone()))
+}
+
+/// Every entry of the registry, in its order, repeated names included.
+fn load_entries(d: &Path, require_enabled: bool) -> Result<Vec<User>, PyErr> {
     let path = d.join("registry.json");
     let text = read_text(&path).map_err(|e| {
         if e.class == "FileNotFoundError" {
@@ -144,14 +214,7 @@ pub(crate) fn load_registry(d: &Path, require_enabled: bool) -> Result<Vec<User>
     if require_enabled && !matches!(get(&raw, "enabled"), Some(PyValue::Bool(true))) {
         return Err(reg("facility disabled"));
     }
-    let mut out: Vec<User> = Vec::new();
-    for u in users {
-        let user = validate(u)?;
-        match out.iter_mut().find(|x| x.name == user.name) {
-            Some(slot) => *slot = user,
-            None => out.push(user),
-        }
-    }
+    let out = users.iter().map(validate).collect::<Result<Vec<_>, _>>()?;
     if users.is_empty() && require_enabled {
         return Err(reg("registry has no users"));
     }

@@ -7,7 +7,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const dir = new URL("../../extension/", import.meta.url);
-const sources = await Promise.all(["pages_read.js", "cancel.js", "emulation.js", "pages_frames.js", "timing.js", "pages.js"].map(f => readFile(new URL(f, dir), "utf8")));
+const sources = await Promise.all(["pages_read.js", "cancel.js", "emulation.js", "pages_frames.js", "timing.js", "pages_pin.js", "pages.js"].map(f => readFile(new URL(f, dir), "utf8")));
 const email = "qa@example.org";
 const READ = {scope_ref:null, max_chars:50000, viewport_only:false, include_text:false};
 const FIND = {role:null, name:"CHILD-LABEL", text:null, within_ref:null, limit:10};
@@ -47,7 +47,9 @@ function browser({frames, allowed = [TOP + "/*"], injected = null, cdp = {}}) {
   const answer = (f, func, args) => {
     if (func.name === "pageProbe") return [f.origin, "T", f.origin + "/"];
     if (func.name === "pageFrames") return {origin:f.origin, url:f.origin + "/", root:f.root ?? f.id !== 0,
-      children:f.children ?? []};
+      children:f.children ?? [], ...(f.place ?? {place:f.id === 0 ? "" : String(f.id), objects:0, drawn:true,
+        // #14812: the top lists each root child as a shown frame of its own.
+        frames:f.id === 0 ? frames.filter(c => c.id !== 0).map(c => ({place:String(c.id), boxed:true, shown:true})) : []})};
     // #12255: the child's witness reports `hit`; the top's reports where it saw the click (`landed`).
     if (func.name === "pageWitnessed") return f.id === 0 ? {ok:true, hit:false, landed:view.landed ?? null}
       : {ok:true, hit:view.hit, landed:null};
@@ -289,7 +291,7 @@ function inspect(count, text, options) {
   const els = Array.from({length:count}, (_, i) => ({nodeType:1, localName:"button", isConnected:true,
     // #11359: hasAttribute and parentElement feed the hidden-state walk.
     ownerDocument:doc, shadowRoot:null, innerText:"Button number " + i, labels:[], getAttribute:() => null,
-    hasAttribute:() => false, parentElement:null,
+    hasAttribute:() => false, parentElement:null, childNodes:[{nodeType:3, data:"Button number " + i}],
     getRootNode:() => doc, getClientRects:() => [{}], getBoundingClientRect:() => ({left:0, right:9, top:0, bottom:9}),
     matches:css => css !== "[draggable=true]"}));
   doc.querySelectorAll = () => els;

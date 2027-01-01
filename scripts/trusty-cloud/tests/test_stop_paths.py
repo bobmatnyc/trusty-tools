@@ -32,9 +32,9 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 from pinned import pin_known_hosts  # noqa: E402
-from tc_run import cli, ctl, nodes  # noqa: E402
+from tc_run import cli, ctl, nodes, records  # noqa: E402
 from tc_run.agent import Agent  # noqa: E402
-from tc_run.rundir import RunDir, pid_alive, write_atomic  # noqa: E402
+from tc_run.rundir import RunDir, now_iso, pid_alive, write_atomic  # noqa: E402
 from test_stops import StopCase, git  # noqa: E402
 from test_tc_signer import cred_json  # noqa: E402
 
@@ -88,7 +88,8 @@ class NodeCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="tcp", dir="/tmp"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.repo, self.runs, self.signer_made = self.tmp / "repo", self.tmp / "runs", None
+        self.repo, self.runs = self.tmp / "repo", self.tmp / "runs"
+        self.signer_made, self.signer_log = None, self.tmp / "signer.jsonl"
         self.repo.mkdir()
         git("init", "-q", cwd=self.repo)
         git("-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base",
@@ -108,6 +109,11 @@ class NodeCase(unittest.TestCase):
         os.environ.update(FAKE_NODE=str(self.evo), FAKE_NODE_SERVE=json.dumps(
             ["/usr/bin/env", *knobs, sys.executable, str(HERE / "fake_tcode.py")]))
 
+    def new_hanging_node(self):
+        """#14692: without a hang the tunnel ends itself after a crash, and a verb has nothing to end."""
+        self.new_node()
+        (self.evo / "keeps").touch()
+
     def end_processes(self, evo):
         """Each noted process that still lives, with its session: a container's children are not noted (#14626)."""
         ours = set(self.pids(evo))
@@ -124,7 +130,7 @@ class NodeCase(unittest.TestCase):
 
     def own_signer(self):
         """#14626: every run ends its signer, so each start needs one that lives. A test's own signer or log stays."""
-        log = self.tmp / "signer.jsonl"
+        log = self.signer_log
         if self.signer_made is None and log.exists() or self.signer_made is not None and self.signer_made.poll() is None:
             return
         log.unlink(missing_ok=True)
@@ -141,7 +147,7 @@ class NodeCase(unittest.TestCase):
         self.own_signer()
         return ["start", "--node", "evo", "--image", "img:1", "--test-image", "test:1", "--repo", str(self.repo), "--sha", "HEAD", "--task", "t",
                 "--test", "true", "--model", "fake-upstream", "--signer-url", "http://127.0.0.1:8711",
-                "--fwd-image", "fwd:1", "--signer-log", str(self.tmp / "signer.jsonl"), *extra]
+                "--fwd-image", "fwd:1", "--signer-log", str(self.signer_log), *extra]
 
     def launch(self, *extra):
         """The agent, on a thread of this process."""
@@ -306,7 +312,7 @@ class KillTest(RealAgentCase):
                 for fail, want in (("rmdir", "leftovers"), ("ls -A", "unproven")):
                     with self.subTest(verb=verb, agent=agent, fail=fail):
                         shutil.rmtree(self.runs, True)
-                        self.new_node()
+                        self.new_hanging_node()         # else the tunnel's own text removes the folder
                         self.start()
                         if agent == "killed":
                             os.kill(self.state["agent_pid"], signal.SIGKILL)
@@ -358,7 +364,7 @@ class KillTest(RealAgentCase):
         for verb in ("stop", "teardown", "cleanup"):
             with self.subTest(verb=verb):
                 shutil.rmtree(self.runs, True)
-                self.new_node()
+                self.new_hanging_node()
                 self.start()
                 os.kill(self.state["agent_pid"], signal.SIGKILL)
                 self.gone(self.state["agent_pid"])
@@ -374,6 +380,7 @@ class KillTest(RealAgentCase):
                 self.assertEqual((state["stop"]["by"], state["cleanup"]["result"]), ("operator", "clean"))
 
     def test_a_tunnel_that_ignores_sigterm_is_killed_by_the_next_verb(self):
+        self.new_hanging_node()
         self.start()
         os.kill(self.state["agent_pid"], signal.SIGKILL)
         self.gone(self.state["agent_pid"])
@@ -538,6 +545,7 @@ class NotGoneTest(RealAgentCase):
         for verb in self.ENDING:
             self.runs = self.tmp / f"runs-{len(cases)}"
             os.environ["TC_RUNS_DIR"] = str(self.runs)
+            self.signer_made, self.signer_log = None, self.tmp / f"signer-{len(cases)}.jsonl"     # #14692: one run holds one signer
             self.new_node()
             self.start()
             os.kill(self.state["agent_pid"], signal.SIGSTOP)
@@ -591,7 +599,7 @@ class NotGoneTest(RealAgentCase):
         for verb in self.ENDING:
             with self.subTest(verb=verb):
                 shutil.rmtree(self.runs, True)
-                self.new_node()
+                self.new_hanging_node()
                 self.start()
                 pid, run_id = self.state["agent_pid"], self.state["run_id"]
                 os.kill(pid, signal.SIGKILL)
@@ -616,7 +624,7 @@ class TunnelProofTest(RealAgentCase):
 
     def killed(self):
         shutil.rmtree(self.runs, True)
-        self.new_node()
+        self.new_hanging_node()
         self.start()
         os.kill(self.state["agent_pid"], signal.SIGKILL)
         self.gone(self.state["agent_pid"])
@@ -817,6 +825,62 @@ class FakeNodeTest(NodeCase):
             self.assertIn(b"start", fake.stdout.readline())
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertEqual(list(self.node_state()["containers"]), ["c-fwd"])
+
+
+class EndingAgentTest(NodeCase):
+    """#14692: an agent that is ending answers a ping, then takes its socket away; only its lock says that it is gone."""
+
+    def ask(self, verb, how, lives=False):
+        """`verb` on a run whose agent, played by a thread, answers one ping and no more."""
+        args = ["start", "--node", "local", "--repo", str(self.repo), "--sha", "HEAD", "--task", "t", "--test", "true"]
+        run_id, self.rd, state = cli.register(cli._parser().parse_args(args))
+        state.update(agent_pid=os.getpid(), agent_lock=True, node_status="failed", records={"format": 2, "state": "complete"},
+                     cleanup={"result": "clean"}, stop={"by": "boot", "reason": "r", "at": now_iso(), "cleanup": "clean"})
+        self.rd.save(state)
+        lock, sock, away, request = records.hold(self.rd), ctl.listen(self.rd.ctl_sock), threading.Event(), ctl.request
+
+        def end():
+            for answer in (b'{"ok": true}\n', b"")[:2 if how == "no answer" else 1]:
+                conn, _ = sock.accept()
+                ctl.read_line(conn)
+                conn.sendall(answer)
+                conn.close()
+                if how == "no answer":
+                    away.set()
+            sock.close()
+            if how != "refused":
+                self.rd.ctl_sock.unlink()
+            if not lives:
+                os.close(lock)
+            away.set()
+
+        def after(path, op, *rest, **fields):
+            if op != "ping":
+                self.assertTrue(away.wait(WAIT_S))
+            return request(path, op, *rest, **fields)
+
+        agent = threading.Thread(target=end, daemon=True)
+        agent.start()
+        with mock.patch.object(ctl, "request", after):
+            said = self.verb(verb, run_id)
+        agent.join(WAIT_S)
+        if lives:
+            os.close(lock)
+        return said
+
+    def test_a_verb_goes_on_when_the_agent_takes_its_socket_away(self):
+        for verb, want in (("teardown", "teardown:clean\n"), ("stop", "stopped:boot patch_saved:false cleanup:clean\n")):
+            for how in ("gone", "refused", "no answer"):
+                with self.subTest(verb=verb, how=how):
+                    self.assertEqual(self.ask(verb, how), (0, want, ""))
+
+    def test_a_lost_socket_does_not_prove_that_the_agent_is_gone(self):
+        clock = mock.Mock(monotonic=itertools.count().__next__)         # the 30 s pass at once
+        for verb in ("teardown", "stop"):
+            with self.subTest(verb=verb), mock.patch.object(cli, "time", clock):
+                code, out, err = self.ask(verb, "gone", lives=True)
+                self.assertEqual((code, out.partition(":")[0], err), (1, "unproven", ""), out)
+                self.assertIsNone(self.rd.load()["teardown"])
 
 
 class SourceTest(unittest.TestCase):

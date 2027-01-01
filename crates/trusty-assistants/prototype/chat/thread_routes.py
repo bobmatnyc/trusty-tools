@@ -120,6 +120,20 @@ def root_name(server: Any, root_id: Optional[str]) -> Optional[str]:
     raise ThreadError(HTTPStatus.BAD_REQUEST, "unknown document root")
 
 
+TURN_INPUTS = ("typed", "spoken")  # #14811: the values of a turn's ``input`` mark
+
+
+def turn_input(body: dict[str, Any]) -> Optional[str]:
+    """The turn's mark, failing closed (#14811): ``"spoken"`` when ``spoken`` is true or ``input`` says so,
+    ``"typed"`` only when ``input`` says typed and nothing says spoken, else None.
+
+    Why: the ask daemon grants an owner chat yes with no Touch ID only on a typed turn.
+    Test: ``test_server.SpokenTurnTests.test_the_input_mark_is_echoed_and_spoken_wins``.
+    """
+    if body.get("spoken") is True or body.get("input") == "spoken":
+        return "spoken"
+    return "typed" if body.get("input") == "typed" else None
+
 def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, atts: list[dict[str, Any]],
                answers: Optional[tuple] = None) -> dict[str, Any]:
     """Bind a new turn to its thread, making the thread when the page names none.
@@ -143,8 +157,11 @@ def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, att
     if not tid:
         tid = assistant.threads.create(_defaults(server).get(assistant.id))["id"]
     turn_id = "turn_" + secrets.token_hex(8)
-    thread = assistant.threads.add_turn(tid, turn_id, text, atts, answers)  # #12453 Part F
-    assistant.new_turn(text, atts, turn_id, thread_id=tid, kind=body.get("kind"))  # #13525: checked by the caller
+    mark = turn_input(body)  # #14811: stored with the turn, sent with its ask
+    spoken = mark == "spoken"
+    thread = assistant.threads.add_turn(tid, turn_id, text, atts, answers, spoken=spoken)  # #12453 Part F
+    assistant.new_turn(text, atts, turn_id, thread_id=tid, kind=body.get("kind"), spoken=spoken,
+                       typed=mark == "typed")  # #13525: checked by the caller
     return {"turn_id": turn_id, "attachments": atts, "thread": thread}
 
 

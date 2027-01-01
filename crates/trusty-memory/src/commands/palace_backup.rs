@@ -43,6 +43,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 /// (and a test) can tell them apart without matching message text.
 /// Test: `restore_into_refuses_a_palace_mismatch_before_writing`,
 /// `restore_into_refuses_an_invalid_manifest_palace_id`,
+/// `restore_into_refuses_a_reserved_palace_id`,
 /// `restore_into_refuses_a_serving_or_unknown_daemon`.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -59,6 +60,12 @@ pub enum RestoreError {
         "{snapshot}: the manifest names palace {found:?}, which is not a valid palace id; nothing was written"
     )]
     InvalidPalaceId { snapshot: PathBuf, found: String },
+    /// The manifest's palace id names one of the service's own folders (#14581).
+    #[error("{snapshot}: {source}; nothing was written")]
+    ReservedPalaceId {
+        snapshot: PathBuf,
+        source: trusty_common::palace_reserved::ReservedPalaceIdError,
+    },
     /// A daemon serves this data root; it could load a half-written palace.
     #[error(
         "a trusty-memory daemon is serving {socket}; stop it (`trusty-memory stop`) before restoring. Nothing was written"
@@ -167,7 +174,8 @@ pub async fn handle_restore(snapshot: PathBuf, palace: Option<String>) -> Result
 /// Why: requirement 2 and 3 of the PR 1 review — no write under a foreign
 /// palace id, and no write while a daemon may serve the root.
 /// What: in order, all before any write: read the manifest's palace id;
-/// refuse an invalid id ([`RestoreError::InvalidPalaceId`]) or one other
+/// refuse an invalid id ([`RestoreError::InvalidPalaceId`]), a reserved one
+/// ([`RestoreError::ReservedPalaceId`], #14581) or one other
 /// than `palace` ([`RestoreError::PalaceMismatch`]); refuse unless `verdict`
 /// proves the socket unserved ([`RestoreError::DaemonServing`],
 /// [`RestoreError::DaemonUnknown`]). Then `restore_palace_snapshot` into
@@ -176,6 +184,7 @@ pub async fn handle_restore(snapshot: PathBuf, palace: Option<String>) -> Result
 /// no palace or the whole one, never a half-written one.
 /// Test: `restore_into_refuses_a_palace_mismatch_before_writing`,
 /// `restore_into_refuses_an_invalid_manifest_palace_id`,
+/// `restore_into_refuses_a_reserved_palace_id`,
 /// `restore_into_refuses_a_serving_or_unknown_daemon`.
 pub fn restore_into(
     data_dir: &Path,
@@ -192,6 +201,13 @@ pub fn restore_into(
         }
         .into());
     }
+    // #14581: a restore always makes a new palace, so the rule applies as is.
+    trusty_common::palace_reserved::check_new_palace_id(&found).map_err(|source| {
+        RestoreError::ReservedPalaceId {
+            snapshot: snapshot.to_path_buf(),
+            source,
+        }
+    })?;
     match palace {
         Some(requested) if requested != found => {
             return Err(RestoreError::PalaceMismatch {

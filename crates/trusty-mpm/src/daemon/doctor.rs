@@ -352,7 +352,7 @@ pub use doctor_search_park::repair_duplicate_indexes;
 // every write and was previously invisible to every diagnostic).
 #[path = "doctor_session_store.rs"]
 mod doctor_session_store;
-use doctor_session_store::check_session_store;
+use doctor_session_store::{check_resume_breaker, check_session_store};
 // #8980: a `session-claudes.json` the daemon cannot trust seals the registry.
 #[path = "doctor_session_claudes.rs"]
 mod doctor_session_claudes;
@@ -512,7 +512,7 @@ use doctor_sidecars::{check_memory, check_search};
 /// the one tm-managed `CLAUDE_CONFIG_DIR` tier and nowhere else, so
 /// `check_agents`/`check_agent_skills` probe `paths.agent_deploy_dir()`, which
 /// is the same directory whether or not a `project_dir` was supplied.
-/// Test: `run_doctor_produces_eighty_nine_checks`,
+/// Test: `run_doctor_produces_ninety_checks`,
 /// `agents_check_probes_the_managed_config_tier_not_the_workspace`.
 pub async fn run_doctor(
     project_dir: Option<&Path>,
@@ -877,16 +877,18 @@ pub(crate) async fn run_doctor_with_claims(
         // every write while `tm ls` keeps serving the daemon's in-memory copy, so
         // without this probe the condition is invisible until someone attempts a
         // mutation. Read-only; the repair is `tm repair session-store`.
-        checks.push(check_session_store(&FrameworkPaths::default().root));
+        let fw_root = FrameworkPaths::default().root;
+        checks.push(check_session_store(&fw_root));
+        // #14317: a counter the daemon cannot read or write stops every automatic
+        // resume. Read-only; names the held sessions and `tm session resume <id>`.
+        checks.push(check_resume_breaker(&fw_root));
         // #8980: whether `session-claudes.json` is one the daemon trusts. An
         // untrusted file seals the registry until the daemon restarts. Read-only.
-        checks.push(check_session_claudes(&FrameworkPaths::default().root));
+        checks.push(check_session_claudes(&fw_root));
         // #6556: undelivered `SubagentStop` records waiting on disk, or a spool the
         // hook cannot write into — the one branch where a stop is dropped outright
         // and its delegation stays Running for six hours. Read-only.
-        checks.push(crate::core::stop_spool::check_stop_spool(
-            &FrameworkPaths::default().root,
-        ));
+        checks.push(crate::core::stop_spool::check_stop_spool(&fw_root));
         // A `.mcp.json` ABOVE the workspace is read by every session whose cwd is
         // beneath it — including agent scratchpads under /tmp — and nothing else
         // reports it. Read-only, and it names the provenance verdict per file so
@@ -1104,7 +1106,7 @@ fn replace_row(
 /// managed Claude config dir, then calls
 /// [`doctor_auto_memory::check_auto_memory`].
 /// Test: the three verdicts are covered directly in `doctor_auto_memory_tests`;
-/// this wiring is covered by `run_doctor_produces_eighty_nine_checks`.
+/// this wiring is covered by `run_doctor_produces_ninety_checks`.
 async fn auto_memory_row(
     project_dir: Option<&Path>,
     home: &Path,
@@ -1118,12 +1120,14 @@ async fn auto_memory_row(
     })
 }
 
-/// Test: `live_workspace_paths_drops_only_claims_a_probe_found_gone`.
+/// Test: `live_workspace_paths_drops_only_claims_a_probe_found_gone`,
+/// `live_workspace_paths_keeps_only_workspace_claims_12224`.
 fn live_workspace_paths(active: &LiveClaims) -> Vec<PathBuf> {
     active
         .claims
         .iter()
-        .filter(|c| c.liveness != ClaimLiveness::SessionGone)
+        // #12224: only `workspace_path` claims name a provisioned workspace.
+        .filter(|c| c.liveness != ClaimLiveness::SessionGone && c.is_workspace())
         .map(|c| c.path.clone())
         .collect()
 }

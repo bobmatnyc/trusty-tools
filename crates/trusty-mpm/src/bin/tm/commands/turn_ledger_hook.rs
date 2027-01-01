@@ -94,7 +94,7 @@ pub(crate) fn on_agent_stop(
 /// What: `None` for a blocked stop; otherwise the agent row for the parent
 /// session (`session_id`), folding `agent_transcript_path` from where this
 /// agent's previous row ended, with `task` the stop's bound task.
-/// Test: `a_blocked_subagent_stop_writes_no_row_and_the_next_writes_one`.
+/// Test: `a_blocked_subagent_stop_writes_no_row_and_the_next_writes_its_rows`.
 pub(crate) fn agent_stop_in(
     root: &Path,
     config_dir: Option<&Path>,

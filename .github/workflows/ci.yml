@@ -210,6 +210,10 @@ env:
   CARGO_TERM_COLOR: always
   # Reduce noise from ort/fastembed download progress bars.
   RUST_LOG: "warn"
+  # #14590: abort a git HTTP transfer that stays under 1000 B/s for 60 s, so a
+  # silent checkout fetch fails fast and actions/checkout retries it.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
   # --------------------------------------------------------------------------
@@ -386,6 +390,11 @@ jobs:
       # #14013: the voice-test problem reporter; fake MCP server, temp store, no build.
       - name: Voice-test reporter tests (#14013)
         run: python3 -m unittest discover -s scripts/tests -p 'test_voice_test_report.py'
+
+      # #14911: the Mac app autobuild decisions; temp git origin, fake build,
+      # install, load, lease and inbox. No Swift build, no install.
+      - name: Mac app autobuild decision tests (#14911)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_ta_mac_autobuild.py'
 
       - name: Sandbox install-paths selftest (#11821)
         run: bash scripts/sandbox_install_paths_selftest.sh

@@ -598,6 +598,13 @@ fn from_anyhow_maps_palace_rename_errors() {
             REFUSED,
         ),
         (
+            core(PalaceRenameError::SourceHoldsPalaces {
+                palace: "p".into(),
+                inside: vec!["i".into()],
+            }),
+            REFUSED,
+        ),
+        (
             core(PalaceRenameError::TargetIsAlias {
                 new: "n".into(),
                 target: "t".into(),

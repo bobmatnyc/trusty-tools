@@ -26,7 +26,7 @@ use super::ask_progress::ActivityTx;
 use super::owner_origin::AskIdentity;
 use super::{
     AskKind, AskReply, AskRequest, FilesSession, ReplyDraft, ReplyErrorKind, ReplyOutcome,
-    attachments_protocol, request_protocol, sent_protocol,
+    TurnInput, attachments_protocol, request_protocol, sent_protocol, spoken_protocol,
 };
 
 /// Bound on dialling the socket.
@@ -173,6 +173,7 @@ pub async fn ask_socket(
         None,
         Vec::new(),
         AskIdentity::UNNAMED,
+        None,
         limits,
         None,
     )
@@ -185,13 +186,17 @@ pub async fn ask_socket(
 /// cannot honour it refuses the ask. `identity` (#12453) goes as the
 /// request's `origin` and, #12975, `owner_channel` at protocol 5 or above;
 /// only `owner_origin::ask_origin` picks it. #14330: `attachments` goes as the
-/// request's `attachments`, at protocol 7. #14098: with `activity` the
+/// request's `attachments`, at protocol 7. #14811: a marked `input` goes
+/// as `"input"` at protocol 9, a spoken one also as `"spoken": true`; no mark
+/// sends neither key. #14098: with `activity` the
 /// request asks for the daemon's step lines, each handed to `activity` as it
 /// arrives; without it the exchange is unchanged.
 /// Test: `ask_forwards_client_surface_as_metadata` (`tests/assistants_ask.rs`),
 /// `ask_progress_tests::the_exchange_hands_step_lines_to_the_sink_then_reads_the_reply`,
 /// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`,
-/// `ask_forwards_kind_digest_and_refuses_any_other_kind` (`tests/assistants_ask.rs`).
+/// `ask_forwards_kind_digest_and_refuses_any_other_kind`,
+/// `ask_forwards_spoken_at_protocol_9`,
+/// `ask_forwards_the_input_mark_at_protocol_9` (`tests/assistants_ask.rs`).
 #[allow(clippy::too_many_arguments)] // #13525: the request's kind.
 pub(crate) async fn ask_socket_with_surface(
     socket: &Path,
@@ -203,6 +208,7 @@ pub(crate) async fn ask_socket_with_surface(
     kind: Option<AskKind>,
     attachments: Vec<String>,
     identity: AskIdentity,
+    input: Option<TurnInput>,
     limits: AskLimits,
     activity: Option<&ActivityTx>,
 ) -> Result<Answered, AskFailure> {
@@ -222,6 +228,7 @@ pub(crate) async fn ask_socket_with_surface(
             kind,
             attachments,
             identity,
+            input,
             max_reply,
             activity,
         )
@@ -236,7 +243,8 @@ pub(crate) async fn ask_socket_with_surface(
 
 /// Dial `socket` with `ta`'s hardened check; absent or refused is
 /// [`AskFailure::NotRunning`].
-async fn connect(socket: &Path) -> Result<UnixStream, AskFailure> {
+// #14811: the status route dials through it too.
+pub(super) async fn connect(socket: &Path) -> Result<UnixStream, AskFailure> {
     // Same order as `ta`'s client: no socket means no daemon, before the
     // directory check could refuse a directory the daemon never hardened.
     if matches!(std::fs::symlink_metadata(socket), Err(e) if e.kind() == ErrorKind::NotFound) {
@@ -277,6 +285,7 @@ async fn exchange(
     kind: Option<AskKind>,
     attachments: Vec<String>,
     identity: AskIdentity,
+    input: Option<TurnInput>,
     max_reply: usize,
     activity: Option<&ActivityTx>,
 ) -> Result<Answered, AskFailure> {
@@ -286,10 +295,12 @@ async fn exchange(
     // #13525: a kind goes at protocol 2 or above; an older daemon refuses it.
     // #12975: the owner goes at protocol 5; an older daemon refuses it.
     // #14330: files go at protocol 7; an older daemon refuses them.
+    // #14811: a marked ask goes at protocol 9; an older daemon refuses it.
     let sent = sent_protocol(files_session)
         .max(request_protocol(kind))
         .max(attachments_protocol(&attachments))
-        .max(identity.protocol_floor());
+        .max(identity.protocol_floor())
+        .max(spoken_protocol(input.is_some()));
     let request = AskRequest {
         protocol: sent,
         question: question.to_owned(),
@@ -309,6 +320,9 @@ async fn exchange(
         progress: activity.map(|_| true),
         // #14330: upload names; none keeps the old bytes.
         attachments,
+        // #14811: a spoken ask also carries the older marker; no mark keeps the old bytes.
+        spoken: (input == Some(TurnInput::Spoken)).then_some(true),
+        input,
     };
     let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');

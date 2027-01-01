@@ -36,6 +36,7 @@
 use std::time::Duration;
 
 use super::manager::SessionManager;
+use super::worktree_live_cwd::{CwdRead, STORE_UNREADABLE, live_cwd_of};
 use super::worktree_reclaim_claim::{ClaimLiveness, LiveClaims, WorkspaceClaim};
 use super::worktree_reclaim_ownership::{LinkHistory, SessionOwners};
 
@@ -62,15 +63,23 @@ impl SessionManager {
     /// record that has a `workspace_path`, and one [`LiveClaims::owners`] entry
     /// per record whether or not it has one (#7652). `caller` is the invoking
     /// managed session id, passed straight through to [`LiveClaims::caller`].
+    /// #12224: plus the [`cwd_claims`] of live records, and one claim over
+    /// every candidate when the store reload failed.
     /// Test: as the module doc, plus
-    /// `worktree_7652_owners_include_a_record_with_no_workspace_path` and
-    /// `worktree_7652_an_errored_tmux_probe_is_refused`.
+    /// `worktree_7652_owners_include_a_record_with_no_workspace_path`,
+    /// `worktree_7652_an_errored_tmux_probe_is_refused`,
+    /// `reclaim_spares_a_live_records_cwd_12224` and
+    /// `reclaim_keeps_every_tree_when_the_store_is_unreadable_12224`.
     pub(crate) async fn workspace_claims(&self, caller: Option<String>) -> LiveClaims {
         // #5856: `Err` means tmux could not be observed, which is not an empty
         // tmux. `None` here — from an error OR from #7965's timeout — is read by
         // `liveness_of` as "every claim stays live".
         let live_names = self.bounded_live_managed_names().await;
         let records = self.list().await;
+        // #12224: `list` serves cached records when the reload fails, and a
+        // cached set can miss a live session, so that failure keeps every tree.
+        let store_error = self.store_health().await.map(|d| d.message);
+        let cwd_claims = cwd_claims(&records, live_names.as_ref(), store_error.as_deref());
         // #7652: built from EVERY record. Gate 4 judges a sentinel's owner by its
         // record, and the claim list below drops a record with no workspace.
         let owners = SessionOwners::observed(
@@ -96,7 +105,7 @@ impl SessionManager {
                 .map(|r| (r.id.to_string(), r.tmux_name.clone())),
         )
         .with_claude(self.claude_registry());
-        let claims = records
+        let mut claims: Vec<WorkspaceClaim> = records
             .into_iter()
             .filter_map(|r| {
                 let liveness = liveness_of(live_names.as_ref(), &r);
@@ -108,6 +117,7 @@ impl SessionManager {
                 ))
             })
             .collect();
+        claims.extend(cwd_claims);
         LiveClaims {
             claims,
             caller,
@@ -175,6 +185,51 @@ impl SessionManager {
             }
         }
     }
+}
+
+/// The `cwd` claims of live records, and the fail-closed claims (#12224).
+///
+/// Why: `adopt_existing` records a live pane's project root as `cwd` with no
+/// `workspace_path`, and the claim list above drops such a record.
+/// What: one [`WorkspaceClaim::cwd`] per live record ([`live_cwd_of`]) whose
+/// `cwd` differs from its `workspace_path` (an equal one is already claimed,
+/// in both directions). One [`WorkspaceClaim::unverifiable`] when
+/// `store_error` is set, and one per live record whose `cwd` is not an
+/// absolute path, unless a probe found that session gone (#7232).
+/// Test: `reclaim_spares_a_live_records_cwd_12224`,
+/// `reclaim_keeps_every_tree_when_the_store_is_unreadable_12224`.
+fn cwd_claims(
+    records: &[super::record::SessionRecord],
+    live_names: Option<&super::tmux_route::LiveSessions>,
+    store_error: Option<&str>,
+) -> Vec<WorkspaceClaim> {
+    let mut claims = Vec::new();
+    if let Some(e) = store_error {
+        tracing::warn!(
+            "workspace claims: the session store could not be read ({e}); every worktree is \
+             kept (#12224)"
+        );
+        claims.push(WorkspaceClaim::unverifiable(STORE_UNREADABLE));
+    }
+    for r in records {
+        let liveness = liveness_of(live_names, r);
+        match live_cwd_of(r) {
+            CwdRead::NotLive => {}
+            CwdRead::Live(cwd) if r.workspace_path.as_deref() == Some(cwd.as_path()) => {}
+            CwdRead::Live(cwd) => {
+                claims.push(WorkspaceClaim::cwd(r.id.to_string(), cwd, liveness));
+            }
+            CwdRead::Unreadable(_) if liveness == ClaimLiveness::SessionGone => {}
+            CwdRead::Unreadable(reason) => {
+                tracing::warn!("workspace claims: {reason}");
+                claims.push(WorkspaceClaim::unverifiable(format!(
+                    "<unverifiable: live session {} has no absolute cwd (#12224)>",
+                    r.id
+                )));
+            }
+        }
+    }
+    claims
 }
 
 /// Classify one record's tmux name against the probe's answer (#7232).

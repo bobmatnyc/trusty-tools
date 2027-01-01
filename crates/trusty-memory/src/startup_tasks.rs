@@ -83,6 +83,7 @@ pub(crate) fn spawn_startup_tasks(state: &AppState) {
     // when the host is below the documented 16 GB minimum. Nothing is retuned off
     // it yet — #6823 is what makes `max_open_palaces` read `state.machine.tier`.
     log_machine_budget(&state.machine);
+    log_palace_root(&state.data_root);
 
     // Issue #1529: build watch channel for the autonomous dream scheduler.
     // The sender (`dtx`) is intentionally held here and moved into the
@@ -314,5 +315,18 @@ fn log_machine_budget(budget: &trusty_common::machine_tier::MachineBudget) {
     );
     if let Some(advisory) = budget.minimum_advisory() {
         tracing::warn!("trusty-memory: {advisory}");
+    }
+}
+
+/// Report the palace root in use, and any palace it leaves out (#14581).
+///
+/// Why: the root depends on what lies in the data folder, and no other line
+/// named it, so a short palace list could not be traced to its cause.
+/// What: the root at `info`; the text of `palace_layout_problem` at `error`.
+/// Test: the text by `trusty_common::palace_reserved::tests`; this only logs.
+fn log_palace_root(root: &std::path::Path) {
+    tracing::info!(root = %root.display(), "trusty-memory: palace root in use");
+    if let Some(problem) = trusty_common::palace_reserved::palace_layout_problem(root) {
+        tracing::error!("trusty-memory: {problem}");
     }
 }

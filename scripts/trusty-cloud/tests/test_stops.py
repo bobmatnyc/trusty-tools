@@ -255,7 +255,7 @@ class StopControlTests(StopCase):
     def test_forwarder_idle_timeout_on_silent_upstream_ends_the_run(self):
         silent = SilentSocket(self.sock)
         self.addCleanup(silent.close)
-        agent = self.agent(signer_port=1, silent=True, idle=0.5)
+        agent = self.agent(self.signer_in_process(), silent=True, idle=0.5)
         start = time.monotonic()
         with self.assertRaises((ConnectionError, http.client.HTTPException)):
             self.post()

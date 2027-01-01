@@ -2035,6 +2035,43 @@ assert_eq "test-count still runs the guard's fixtures unconditionally" "1" \
 assert_eq "no gate in test-count branches on the activity type" "0" \
   "$(grep -c 'github\.event\.action' <<<"$(sed -n '/^jobs:/,$p' "${tc_wf}")" || true)"
 
+# ---------------------------------------------------------------------------
+# check-checkout-low-speed.sh (#14590)
+#
+# The live repo must pass, and each mutation of a copy must fail, so the gate
+# is shown able to go red. No EXIT trap (see check-red-main-coverage above).
+# ---------------------------------------------------------------------------
+echo
+echo "check-checkout-low-speed:"
+CLS_TMP="$(mktemp -d)"
+cls_exit() {
+  CHECKOUT_LOW_SPEED_WORKFLOWS_DIR="$1" bash scripts/check-checkout-low-speed.sh >/dev/null 2>&1
+  echo "$?"
+}
+bash scripts/check-checkout-low-speed.sh >/dev/null 2>&1
+assert_eq "every required workflow sets the low-speed abort" "0" "$?"
+cls_copy() { cp -R .github/workflows "${CLS_TMP}/$1"; echo "${CLS_TMP}/$1"; }
+cls_dir="$(cls_copy unmodified)"
+assert_eq "an unmodified copy still passes" "0" "$(cls_exit "${cls_dir}")"
+cls_dir="$(cls_copy no-time)"
+grep -v 'GIT_HTTP_LOW_SPEED_TIME' "${cls_dir}/line-cap.yml" >"${cls_dir}/x" && mv "${cls_dir}/x" "${cls_dir}/line-cap.yml"
+assert_eq "line-cap.yml without the TIME var fails" "1" "$(cls_exit "${cls_dir}")"
+cls_dir="$(cls_copy no-limit)"
+grep -v 'GIT_HTTP_LOW_SPEED_LIMIT' "${cls_dir}/ci.yml" >"${cls_dir}/x" && mv "${cls_dir}/x" "${cls_dir}/ci.yml"
+assert_eq "ci.yml without the LIMIT var fails" "1" "$(cls_exit "${cls_dir}")"
+cls_dir="$(cls_copy wrong-value)"
+sed -i.bak 's/GIT_HTTP_LOW_SPEED_TIME: "60"/GIT_HTTP_LOW_SPEED_TIME: "600"/' "${cls_dir}/test-pointers.yml"
+assert_eq "a changed TIME value fails" "1" "$(cls_exit "${cls_dir}")"
+cls_dir="$(cls_copy job-override)"
+printf '    env:\n      GIT_HTTP_LOW_SPEED_LIMIT: "0"\n' >>"${cls_dir}/bundle-pr-current.yml"
+assert_eq "a second, overriding setting fails" "1" "$(cls_exit "${cls_dir}")"
+cls_dir="$(cls_copy missing-file)"
+rm -f "${cls_dir}/architect-bundle-meta.yml"
+assert_eq "a missing required workflow fails" "1" "$(cls_exit "${cls_dir}")"
+assert_eq "ci.yml runs this selftest, so the gate runs in CI" "1" \
+  "$(grep -c '^        run: bash scripts/check-ci-helpers-selftest\.sh$' .github/workflows/ci.yml || true)"
+rm -rf "${CLS_TMP}"
+
 echo
 if [ "${FAILURES}" -gt 0 ]; then
   echo "check-ci-helpers-selftest: ${FAILURES}/${CASES} case(s) FAILED"

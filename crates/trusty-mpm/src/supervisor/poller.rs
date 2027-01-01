@@ -97,7 +97,8 @@ pub async fn resume_sweep(mgr: &Arc<SessionManager>, cfg: &SupervisorConfig) -> 
 /// bounded by `cfg.step_timeout` (#8335; an expired resume counts as a failure
 /// and is retried next sweep). `Ok` counts a resume. `ResumeInFlight` (#8233)
 /// is skipped without a failure. `AutoResumeRecorded` is counted but not
-/// re-marked. Any other error goes to [`settle_failed_resume`].
+/// re-marked. `AutoResumeRefused` (#14317) is counted and leaves the record
+/// alone. Any other error goes to [`settle_failed_resume`].
 /// Test: as [`resume_sweep`].
 async fn resume_one(
     mgr: &Arc<SessionManager>,
@@ -140,6 +141,9 @@ async fn resume_one(
             );
             report.resume_failures += 1;
         }
+        // #14317: the resume counter refused, and `resume_auto` already
+        // warned its alert on the park target. The record is left as it is.
+        Err(ManagedError::AutoResumeRefused(_)) => report.resume_failures += 1,
         Err(e) => settle_failed_resume(mgr, record, e, report).await,
     }
 }

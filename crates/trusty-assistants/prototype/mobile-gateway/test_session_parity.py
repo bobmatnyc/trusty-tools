@@ -11,10 +11,16 @@ current directory off sys.path.
 """
 
 import base64
+import hashlib
+import http.client
 import importlib
 import sys
+import threading
 import types
 import unittest
+import uuid
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes, serialization
@@ -108,6 +114,49 @@ def scripted_run(copy):
     return out
 
 
+def forwarded(copy, method, path, body, upstream_reply):
+    """One request through ``copy``'s signed gateway to a stub upstream; (body sent on, reply bytes)."""
+    seen = []
+
+    class Upstream(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def answer(self):
+            seen.append(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(upstream_reply)
+
+        do_GET = do_POST = answer
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+
+    class Local(copy.gateway.Gateway):
+        upstream_port = upstream.server_port
+
+    front = ThreadingHTTPServer(("127.0.0.1", 0), Local)
+    front.key, front.challenge = key.public_key(), str(uuid.uuid4())
+    front.used, front.nonce_lock = set(), threading.Lock()
+    for server in (upstream, front):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        nonce = str(uuid.uuid4())
+        text = "\n".join(["ta-request-v1", front.challenge, nonce, method, path, hashlib.sha256(body).hexdigest()])
+        signature = base64.b64encode(key.sign(text.encode(), ec.ECDSA(hashes.SHA256()))).decode()
+        with closing(http.client.HTTPConnection(*front.server_address, timeout=4)) as conn:
+            conn.request(method, path, body=body or None,
+                         headers={"X-TA-Nonce": nonce, "X-TA-Signature": signature})
+            reply = conn.getresponse().read()
+    finally:
+        for server in (front, upstream):
+            server.shutdown()
+            server.server_close()
+    return seen[0], reply
+
+
 class SessionParity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -151,6 +200,15 @@ class SessionParity(unittest.TestCase):
         expected = [200, False, True, True, 200, True, False, False, 401, True, False, False, False]
         self.assertEqual(scripted_run(self.native), expected)
         self.assertEqual(scripted_run(self.prototype), expected)
+
+    def test_both_copies_pass_a_spoken_body_and_features_unchanged(self):
+        """#14811: each copy forwards the marker and the features list byte for byte."""
+        body = b'{"text": "yes",  "spoken": true}'
+        listed = b'{"assistants":[{"id":"izzie","features":["spoken_turn_v1","later"]}]}'
+        for copy in (self.native, self.prototype):
+            with self.subTest(copy=copy.gateway.__file__):
+                self.assertEqual(forwarded(copy, "POST", "/api/assistants/izzie/chat/turn", body, b"{}")[0], body)
+                self.assertEqual(forwarded(copy, "GET", "/api/assistants", b"", listed)[1], listed)
 
     def test_speech_comparison_matches(self):
         native, prototype = self.native.gateway.marin_speech, self.prototype.gateway.marin_speech

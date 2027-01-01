@@ -80,10 +80,14 @@ impl PalaceRegistry {
     /// (`try_exists`; a probe error refuses the create) → open it and return
     /// [`PalaceCreateOutcome::Exists`] without writing. A live alias →
     /// [`PalaceCreateOutcome::LiveAlias`]; an unreadable alias file refuses
-    /// (#9544). Otherwise creates `data_root/<id>`, writes `palace.json`, opens
+    /// (#9544). An id the service uses for its own folders is refused with
+    /// [`trusty_common::palace_reserved::ReservedPalaceIdError`] (#14581).
+    /// Otherwise creates `data_root/<id>`, writes `palace.json`, opens
     /// and registers the handle → [`PalaceCreateOutcome::Created`].
     /// Test: `create_on_an_existing_palace_leaves_palace_json_byte_identical`,
-    /// `palace_create_fails_when_the_alias_file_is_unreadable`.
+    /// `palace_create_fails_when_the_alias_file_is_unreadable`,
+    /// `force_create_refuses_every_reserved_id`,
+    /// `an_existing_palace_with_a_reserved_id_stays_usable`.
     pub fn create_palace_or_existing(
         &self,
         data_root: &Path,
@@ -117,6 +121,8 @@ impl PalaceRegistry {
         {
             return Ok(PalaceCreateOutcome::LiveAlias { target });
         }
+        // #14581: only a NEW palace is checked; the arms above answered the rest.
+        trusty_common::palace_reserved::check_new_palace_id(palace.id.as_str())?;
         palace.data_dir = palace_dir.clone();
         std::fs::create_dir_all(&palace_dir)
             .with_context(|| format!("create palace dir {}", palace_dir.display()))?;

@@ -81,7 +81,7 @@ pub(crate) mod prompt;
 // #13321: how a grant was given lives beside this file (SLOC cap).
 #[path = "approval_grant.rs"]
 pub(crate) mod grant;
-use grant::{Grant, SessionGrant};
+use grant::{Grant, SessionGrant, needs_presence};
 
 /// File name of the write-approval store inside the home's `stores/` dir.
 pub const WRITE_APPROVALS_FILE: &str = "write_approvals.jsonl";
@@ -599,10 +599,12 @@ pub fn open_at_turn(home: &Path, instance: &str, turn: &AskTurn) -> Result<bool,
 /// where the proposal's turn stood → [`Refused::ThreadChanged`]; no owner turn
 /// since → [`Refused::NotApproved`]; a first one that is not a yes for `id`
 /// ([`is_yes`]), or any owner turn after the yes → [`Refused::Interrupted`].
-/// #13321: an [`AskOrigin::ChatOwner`] turn grants a stored kind that is not
-/// [`presence::needed`] (every PR-1 kind and a memory change) with no prompt,
-/// sealing no proof: its `consumed` line holds a [`SessionGrant`] and its
-/// audit line says `session`. #12975: for any other kind it drops the lock,
+/// #13321: an [`AskOrigin::ChatOwner`] turn that #14811 the client marked
+/// typed grants a stored kind that is not [`presence::needed`] (every PR-1
+/// kind and a memory change) with no prompt, sealing no proof: its `consumed`
+/// line holds a [`SessionGrant`] and its audit line says `session`
+/// ([`needs_presence`]). #12975: for any other kind, or a turn with no typed
+/// mark, it drops the lock,
 /// asks for presence ([`presence::seal`]), takes the lock again, runs every
 /// check again and checks the proof ([`presence::confirm`]); any failure is
 /// [`Refused::Presence`] and consumes nothing. Only then appends `consumed`
@@ -629,6 +631,7 @@ pub fn open_at_turn(home: &Path, instance: &str, turn: &AskTurn) -> Result<bool,
 /// `crate::ask::tests::chat_owner_presence_tests::a_chat_owner_yes_to_a_memory_change_grants_once_with_no_prompt`,
 /// `crate::ask::tests::chat_owner_presence_tests::a_yes_during_the_prompt_is_refused_after_the_relock`,
 /// `crate::ask::tests::chat_yes_tests::a_chat_yes_grants_each_kind_once_with_no_prompt`,
+/// `crate::ask::tests::chat_yes_tests::only_a_typed_chat_yes_grants_each_kind_with_no_prompt`,
 /// `crate::ask::tests::chat_yes_tests::an_unreadable_store_refuses_a_chat_yes_and_uses_nothing_up`.
 pub fn permission(
     ctx: &ApprovalCtx,
@@ -649,7 +652,8 @@ pub fn permission(
     let entry = grantable(ctx, &log, kind, &id, payload)?;
     // #12975: by the stored kind (#13600), an owner chat grant needs the owner at this Mac.
     let chat_owner = ctx.turn.origin() == Some(AskOrigin::ChatOwner);
-    let grant = if chat_owner && presence::needed(&entry.kind) {
+    // #14811: a chat yes skips Touch ID only on a turn marked typed.
+    let grant = if needs_presence(chat_owner, ctx.turn.input(), &entry.kind) {
         // Never hold the store lock across a prompt that can last 120 s.
         drop(log);
         let sealed = presence::seal(ctx, &id, &entry)?;

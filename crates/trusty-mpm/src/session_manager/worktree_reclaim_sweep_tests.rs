@@ -2745,3 +2745,237 @@ fn reclaim_spares_a_merged_clean_worktree_a_live_tmux_pane_stands_in_12224() {
         "the refusal names the pane's session: {out:?}"
     );
 }
+
+/// The tmux name the #12224 adopted-pane test registers on its fake driver.
+const ADOPTED_12224: &str = "tm-adopted-cwd-12224";
+
+/// Why: #12224 residual gap. `adopt_existing` stores an `Active` record whose
+/// `cwd` is the pane's project root and whose `workspace_path` is `None`, and
+/// `workspace_claims` drops every record with no `workspace_path`, so neither
+/// gate 2 nor the last-moment guard sees the session.
+/// What: adopts a pane whose `cwd` is a merged, clean worktree, builds the
+/// claim set through the real `SessionManager::workspace_claims`, and runs a
+/// Remove-mode reclaim with no process and no pane inside the tree. The tree
+/// must survive, and the outcome must name the adopted session.
+/// Test: this function IS the test; red-first, expected to fail on main.
+#[test]
+fn reclaim_spares_a_live_records_cwd_12224() {
+    // #12224: the record shape `adopt_existing` builds (adopt.rs:308/313).
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build a test runtime");
+    let fx = GitWorktreeFixture::new();
+    let path = fx.add_worktree("live-cwd-12224");
+    land(&path);
+    let store_dir = tempfile::TempDir::new().expect("store tempdir");
+    let (record, claims) = rt.block_on(async {
+        let (mgr, fake) = crate::session_manager::tests::make_manager(&store_dir).await;
+        // The pane is live: the probe lists it, so its record reads Live.
+        fake.seeded_names.lock().unwrap().push(ADOPTED_12224.into());
+        let record = mgr
+            .adopt_existing(
+                ADOPTED_12224,
+                path.clone(),
+                "adopted pane whose root is a worktree".into(),
+                crate::runtime::RuntimeKind::default(),
+                false,
+            )
+            .await
+            .expect("adopt the live pane");
+        (record, mgr.workspace_claims(None).await)
+    });
+    assert_eq!(
+        record.state,
+        crate::session_manager::record::ManagedSessionState::Active
+    );
+    assert_eq!(record.cwd, path, "the adopted record's cwd is the tree");
+    assert!(
+        record.workspace_path.is_none(),
+        "the adopt shape carries no workspace_path: {record:?}"
+    );
+
+    let out = reclaim_scoped(
+        &fx.repos_root,
+        &FreshProbes {
+            prove: &crate::session_manager::worktree_reclaim_landed::reclaim_landed_proof,
+            launched_from: &[],
+            cwd_holder: &|_| None,
+            keep_list: &no_keeps,
+            agent_state: &no_agents,
+            in_use_now: &|| Some(claims.clone()),
+            index_for: &|_: &Path| merged_index("session/live-cwd-12224", 12224),
+        },
+        ReclaimMode::Remove,
+        &[],
+        &crate::session_manager::worktree_scope::WorktreeScope::all(),
+    );
+    assert!(
+        path.exists(),
+        "the sweep deleted a live adopted session's cwd (#12224): {out:?}"
+    );
+    assert!(out.removed.is_empty(), "outcome: {out:?}");
+    assert!(
+        format!("{out:?}").contains(&record.id.to_string()),
+        "the refusal names the adopted session {}: {out:?}",
+        record.id
+    );
+}
+
+/// How a #12224 fail-closed reclaim test leaves the store after its adopt.
+#[derive(Debug, Clone, Copy)]
+enum Damage12224 {
+    /// The record's state is unknown, so `sessions.json` no longer loads.
+    UnknownState,
+    /// `sessions.json` is not JSON at all.
+    Garbage,
+    /// The record's cwd is a relative path.
+    RelativeCwd,
+    /// The record reads `stopped` and its cwd is the tree.
+    Stopped,
+}
+
+/// Leave the store as `damage` says; `record` was adopted with its cwd
+/// outside `tree`, so only the damage can protect the tree (#12224).
+async fn damage_store_12224(
+    mgr: &crate::session_manager::SessionManager,
+    store_dir: &Path,
+    record: &crate::session_manager::record::SessionRecord,
+    tree: &Path,
+    damage: Damage12224,
+) {
+    let store = store_dir.join("sessions.json");
+    let mut changed = record.clone();
+    match damage {
+        Damage12224::UnknownState => {
+            let mut value = serde_json::to_value(record).expect("record as json");
+            value["state"] = serde_json::json!("zombie-12224");
+            value["cwd"] = serde_json::json!(tree);
+            let mut sessions = serde_json::Map::new();
+            sessions.insert(record.id.to_string(), value);
+            let doc = serde_json::json!({ "sessions": sessions });
+            std::fs::write(&store, doc.to_string()).expect("write the store");
+            return;
+        }
+        Damage12224::Garbage => {
+            std::fs::write(&store, b"{ not json ]").expect("write the store");
+            return;
+        }
+        Damage12224::RelativeCwd => changed.cwd = PathBuf::from("relative/cwd-12224"),
+        Damage12224::Stopped => {
+            changed.state = crate::session_manager::record::ManagedSessionState::Stopped;
+            changed.cwd = tree.to_path_buf();
+        }
+    }
+    mgr.store
+        .write()
+        .await
+        .upsert(changed)
+        .await
+        .expect("upsert the changed record");
+}
+
+/// Why: #12224 fail-closed arms, reclaim side — every one must keep the tree.
+/// What: adopts a live pane whose cwd is elsewhere, applies `damage`, builds
+/// the claims through the real `workspace_claims`, and runs a Remove-mode
+/// reclaim over one merged, clean tree with no process or pane inside it.
+/// Asserts the tree survives and the outcome carries `reason`, or the adopted
+/// session's id when `reason` is `None`.
+fn assert_reclaim_keeps_12224(name: &str, damage: Damage12224, reason: Option<&str>) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build a test runtime");
+    let fx = GitWorktreeFixture::new();
+    let path = fx.add_worktree(name);
+    land(&path);
+    let store_dir = tempfile::TempDir::new().expect("store tempdir");
+    let elsewhere = tempfile::TempDir::new().expect("elsewhere tempdir");
+    let tmux_name = format!("tm-{name}");
+    let (record, claims) = rt.block_on(async {
+        let (mgr, fake) = crate::session_manager::tests::make_manager(&store_dir).await;
+        fake.seeded_names.lock().unwrap().push(tmux_name.clone());
+        let record = mgr
+            .adopt_existing(
+                &tmux_name,
+                elsewhere.path().to_path_buf(),
+                "adopted pane standing elsewhere".into(),
+                crate::runtime::RuntimeKind::default(),
+                false,
+            )
+            .await
+            .expect("adopt the live pane");
+        damage_store_12224(&mgr, store_dir.path(), &record, &path, damage).await;
+        let claims = mgr.workspace_claims(None).await;
+        (record, claims)
+    });
+    let branch = format!("session/{name}");
+    let out = reclaim_scoped(
+        &fx.repos_root,
+        &FreshProbes {
+            prove: &crate::session_manager::worktree_reclaim_landed::reclaim_landed_proof,
+            launched_from: &[],
+            cwd_holder: &|_| None,
+            keep_list: &no_keeps,
+            agent_state: &no_agents,
+            in_use_now: &|| Some(claims.clone()),
+            index_for: &|_: &Path| merged_index(&branch, 12224),
+        },
+        ReclaimMode::Remove,
+        &[],
+        &crate::session_manager::worktree_scope::WorktreeScope::all(),
+    );
+    assert!(
+        path.exists(),
+        "{damage:?} let the reclaim delete the tree (#12224): {out:?}"
+    );
+    assert!(out.removed.is_empty(), "{damage:?}: {out:?}");
+    let expected = reason.map_or_else(|| record.id.to_string(), str::to_string);
+    assert!(
+        format!("{out:?}").contains(&expected),
+        "{damage:?}: the keep names `{expected}`: {out:?}"
+    );
+}
+
+/// Why: #12224 fail-closed arm — a record of unknown state stops the store
+/// loading, and `list` then serves a cached set that can miss a live session.
+/// Test: this function IS the test; on 923dd0f960 the tree is removed.
+#[test]
+fn reclaim_keeps_every_tree_when_the_store_is_unreadable_12224() {
+    assert_reclaim_keeps_12224(
+        "unreadable-store-12224",
+        Damage12224::UnknownState,
+        Some("session store could not be read"),
+    );
+}
+
+/// Why: #12224 fail-closed arm — a store file that is not JSON at all.
+/// Test: this function IS the test; on 923dd0f960 the tree is removed.
+#[test]
+fn reclaim_keeps_every_tree_when_the_store_is_garbage_12224() {
+    assert_reclaim_keeps_12224(
+        "garbage-store-12224",
+        Damage12224::Garbage,
+        Some("session store could not be read"),
+    );
+}
+
+/// Why: #12224 fail-closed arm — a live record whose cwd is relative cannot
+/// be placed, so no tree can be shown free of it.
+/// Test: this function IS the test; on 923dd0f960 the tree is removed.
+#[test]
+fn reclaim_keeps_every_tree_for_a_relative_live_cwd_12224() {
+    assert_reclaim_keeps_12224(
+        "relative-cwd-12224",
+        Damage12224::RelativeCwd,
+        Some("has no absolute cwd"),
+    );
+}
+
+/// Why: #12224 critic — state is not liveness (#4288). A pane tmux still
+/// lists, whose record drifted to `stopped`, keeps the tree it stands in.
+/// Test: this function IS the test; on 923dd0f960 the tree is removed.
+#[test]
+fn reclaim_spares_a_stopped_records_cwd_12224() {
+    assert_reclaim_keeps_12224("stopped-cwd-12224", Damage12224::Stopped, None);
+}
