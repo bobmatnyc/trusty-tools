@@ -513,13 +513,11 @@ pub(crate) fn split_shell_segments(command: &str) -> Vec<String> {
 /// Test: `split_shell_segments_keeps_a_heredoc_body_whole`,
 /// `continuation_tests::split_shell_segments_keep_a_continued_command_whole_9180`,
 /// `split_shell_segments_still_splits_an_unterminated_heredoc`,
-/// `split_shell_segments_still_splits_a_shell_heredoc_body`,
-/// `split_shell_segments_read_quotes_inside_a_quoted_substitution`.
+/// `split_shell_segments_still_splits_a_shell_heredoc_body`.
 // #10672: crate-visible so the script rule reads the separators between
 // segments as written, with no wrapper descent.
 pub(crate) fn split_shell_segments_raw(command: &str) -> Vec<&str> {
-    // A `"…"` inside `"$( … )"` is the substitution's own quoting.
-    let scan = QuoteScan::for_separators(command);
+    let scan = QuoteScan::new(command);
     let quoted = |i: usize| scan.balanced && !scan.is_unquoted(i);
     let bodies = heredoc::HeredocBodies::scan(command);
     let bytes = command.as_bytes();
