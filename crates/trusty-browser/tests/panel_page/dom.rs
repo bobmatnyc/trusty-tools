@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::env::*;
 
-const MARKUP: &str = "<input type=\"password\" m-value=\"zz-markup\">\u{e9}";
+pub(crate) const MARKUP: &str = "<input type=\"password\" m-value=\"zz-markup\">\u{e9}";
 const READ: &str = "0123456789abcdef0123456789abcdef";
 // #14814: whole markers; the sealed key in registry.sqlite3 is random base64, which can hold "zz-".
 const MARKERS: [&str; 8] = [
@@ -22,7 +22,7 @@ const MARKERS: [&str; 8] = [
 ];
 
 /// The worker's page of a read whose markup is [`MARKUP`] twice.
-fn page(part: i64) -> Value {
+pub(crate) fn page(part: i64) -> Value {
     let size = i64::try_from(MARKUP.encode_utf16().count()).expect("small");
     let next = (part == 0).then(|| format!("{READ}.{size}"));
     json!({"document": DOCUMENT, "origin": ORIGIN, "html": MARKUP, "marker": "0123456789",

@@ -789,6 +789,29 @@ fn page_dom_tool_takes_no_code_and_says_what_it_returns() {
     mcp.finish();
 }
 
+/// #14815: every tool of an attached page says what such a lease shows, as the panel tells the owner.
+#[test]
+fn the_attached_page_tools_name_hidden_content_passwords_and_frames() {
+    let list = Json::parse(trusty_browser::mcp_tools::CONNECT_TOOLS.as_bytes()).expect("json");
+    let words =
+        "hidden content, field values such as passwords and the frames Trusty Browser can read";
+    let own = "the frames of other sites the extension may read are included";
+    for (name, words) in [
+        ("browser_panel_page", words),
+        ("browser_handoff", words),
+        ("browser_accept_handoff", words),
+        ("page_dom", own),
+    ] {
+        let entry = items(list.get("tools").expect("tools"))
+            .iter()
+            .find(|t| t.get("name") == Some(&Json::from(name)));
+        let description = entry
+            .and_then(|t| t.get("description"))
+            .and_then(Json::as_str);
+        assert!(description.is_some_and(|d| d.contains(words)), "{name}");
+    }
+}
+
 /// #13580: the `page_capture_network` tool sends the broker op's frame with
 /// every default in tool order (`reload` false), returns the broker's summary
 /// as its structured result, and refuses an argument it does not list without

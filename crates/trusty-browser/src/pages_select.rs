@@ -85,6 +85,7 @@ pub(crate) async fn take(
         return Err(Refusal::new("OutOfScope").with("tab", tab).into());
     }
     let peer = peer_of(core, grant)?;
+    crate::handoffs::settle(core); // #14815: an idled-out lease holds no tab, also after a sleep.
     let now = core.lease_clock.now();
     let (token, created) = {
         let mut inner = core.lock();
@@ -186,7 +187,7 @@ pub(crate) async fn take(
     let deadline = core.lease_clock.now() + TTL;
     inner.with_claim(&token, |c| {
         c.document = opt_str(seen.get("document"));
-        c.deadline = deadline;
+        c.deadline = c.deadline.max(deadline); // #14815: an offer holds it longer.
         c.origin = origin.clone().filter(|_| access);
     });
     drop(inner);

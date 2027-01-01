@@ -119,8 +119,10 @@ globalThis.TrustyPanelLink = ({origin, storageReady, send, architect, deniedFram
   //   #14813: `page` is the page the composer shows, `denied` its number of closed frames. Both are checked
   //   against the window's active tab first; when one changed, nothing is stored or sent and the answer carries the new
   //   card. A message without a page is sent as before.
-  // Test: `a send stores sending, then sent with its task id`, `each send error code is stored on the message`.
-  async function sendText({thread, text, page:shown = null, window = null, denied}) {
+  //   #14815: `told` is what the panel showed beside the page; an older broker gets the message without it.
+  // Test: `a send stores sending, then sent with its task id`, `each send error code is stored on the message`,
+  //   `the words shown beside the page go with it, and an older broker still gets the message`.
+  async function sendText({thread, text, page:shown = null, window = null, denied, told}) {
     if (typeof thread !== "string" || !THREAD.test(thread) || typeof text !== "string" || !text.trim()
       || [...text].length > MAX_TEXT || control(text)) return {ok:false, error:"InvalidRequest"};
     let page = null;
@@ -136,7 +138,11 @@ globalThis.TrustyPanelLink = ({origin, storageReady, send, architect, deniedFram
       return true;
     });
     if (!known) return {ok:false, error:"UnknownThread"};
-    const result = await request({op:"owner_panel_send", thread, text, ...(page ? {page} : {})});
+    const frame = {op:"owner_panel_send", thread, text, ...(page ? {page} : {})};
+    const named = page && typeof told === "string" && told !== "";
+    let result = await request(named ? {...frame, told} : frame);
+    // A broker from before #14815 refuses the field before it writes anything, and hands no page over.
+    if (named && result?.ok !== true && result?.error === "InvalidRequest") result = await request(frame);
     const sent = result?.ok === true && typeof result.task_id === "string";
     const error = sent ? null : ERROR.test(result?.error ?? "") ? result.error : "SendFailed";
     // #14813: only the row id is stored with the message; the page itself is in memory (panel_page.js).

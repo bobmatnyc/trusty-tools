@@ -263,7 +263,8 @@ fn failure(id: &Json, e: &PanelError) -> Json {
 /// Why: before #13300 every frame from an active port was a reply to a broker
 /// command; panel frames are requests, told apart by their `op` key.
 /// What: the frame's `id` (string or integer) is echoed. `owner_panel_send`
-/// (keys exactly `id, op, thread, text`, and `page` when one is attached, #14813)
+/// (keys exactly `id, op, thread, text`, and `page` when one is attached, #14813; with a
+/// page also `told`, the sentence the panel showed beside it, #14815)
 /// answers `{id, ok, task_id, row_id}`;
 /// `panel_status` (keys `id, op`) answers `{id, ok, configured, architect_live}`;
 /// `panel_pages` (keys `id, op`) answers `{id, ok, ready, pages}`, the state of each attached page;
@@ -286,9 +287,16 @@ pub(crate) fn request(core: &Core, peer: &crate::peer_conn::Peer, frame: &Json) 
             // #14813: the page is optional, so an extension without it still sends.
             let plain = crate::pairing::key_set_is(frame, &["id", "op", "thread", "text"]);
             let paged = crate::pairing::key_set_is(frame, &["id", "op", "thread", "text", "page"]);
-            if !plain && !paged {
+            // #14815: an older panel has no such field, and its page then stays with the Architect.
+            let keys = ["id", "op", "thread", "text", "page", "told"];
+            if !plain && !paged && !crate::pairing::key_set_is(frame, &keys) {
                 return failure(&id, &PanelError::Invalid("fields"));
             }
+            let told = match frame.get("told") {
+                None => false,
+                Some(Json::Str(words)) => words == crate::handoffs::SENTENCE,
+                Some(_) => return failure(&id, &PanelError::Invalid("told")),
+            };
             let page = match frame.get("page").map(Page::parse).transpose() {
                 Ok(page) => page,
                 Err(e) => return failure(&id, &e),
@@ -297,7 +305,7 @@ pub(crate) fn request(core: &Core, peer: &crate::peer_conn::Peer, frame: &Json) 
             let (Some(thread), Some(text)) = (field("thread"), field("text")) else {
                 return failure(&id, &PanelError::Invalid("fields"));
             };
-            match send(core, peer, thread, text, page) {
+            match send(core, peer, thread, text, page, told) {
                 Ok(sent) => reply_with(
                     &id,
                     vec![
@@ -328,6 +336,7 @@ pub(crate) fn request(core: &Core, peer: &crate::peer_conn::Peer, frame: &Json) 
         // #14813: what became of the pages this profile attached; `ready` is false while no
         // session may open one. A broker without pages answers `InvalidOperation`.
         Some("panel_pages") if crate::pairing::key_set_is(frame, &["id", "op"]) => {
+            crate::handoffs::settle(core); // #14815
             let pages = core.pages.listed(&peer.profile, core.wall_clock.now());
             let named = load_config(&core.state).is_ok_and(|c| c.architect_session.is_some());
             reply_with(
@@ -381,6 +390,7 @@ fn send(
     thread: &str,
     text: &str,
     page: Option<Page>,
+    told: bool,
 ) -> Result<crate::panel_send::Sent, PanelError> {
     let now = core.wall_clock.now();
     let mut entries = core.pages.entries(now);
@@ -392,9 +402,12 @@ fn send(
         incarnation: peer.incarnation.clone(),
         owner: sent.owner,
         sent: now,
+        told,
         ended: (!ends).then_some(crate::panel_pages::NO_PAGE),
         page,
         opened_by: None,
+        handed: None,
+        used: now,
         refused: None,
     };
     Pages::keep(&mut entries, entry);

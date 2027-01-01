@@ -953,7 +953,7 @@ TrustyPages.commands = deps => {
     // #11213: settings as data only; the stop is the broker's, when the reading agent has gone.
     ...(consoles ? {page_console_read:{tab, document:doc, ...consoles.spec}, page_console_stop:{tab}} : {}),
     ...(headers ? {page_headers:{tab, ...headers.spec}} : {}), // #14102
-    ...(doms ? {page_dom:{tab, document:doc, ...doms.spec}} : {}), // #14814
+    ...(doms ? {page_dom:{tab, document:doc, ...doms.spec}, page_dom_stop:{tab}} : {}), // #14814, #14815
   };
   const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
   // #12255: an OutcomeUnknown names a distinct `reason` and the `site` that raised it.
@@ -2133,6 +2133,11 @@ TrustyPages.commands = deps => {
       if (req.op === "tab_mark") { // #12983: touches no page state, so a cancelled or held tab takes it too.
         stands(req, live); // A mark of a lost link says nothing of who works here now.
         marks.named?.(req.tab, req.on ? req : null);
+        return {id:req.id, ok:true, email:req.email, result:true, tab:req.tab};
+      }
+      // #14815: the lease went to another session. Touches no page, so it asks nothing of the tab.
+      if (req.op === "page_dom_stop") {
+        doms.cancelTab(req.tab);
         return {id:req.id, ok:true, email:req.email, result:true, tab:req.tab};
       }
       try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }

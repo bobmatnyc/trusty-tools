@@ -56,12 +56,16 @@ fn a_cursor_is_null_or_well_formed() {
 
 #[test]
 fn only_a_lease_with_an_attached_page_may_read() {
-    let pin = Pin {
-        row_id: "r1".into(),
-        document: "d1".into(),
-        url: "https://a.test/".into(),
-    };
-    assert!(may_read(Some(&pin), 7).is_ok());
+    // #14815: also after the lease was handed to another session.
+    for handed in [false, true] {
+        let pin = Pin {
+            row_id: "r1".into(),
+            document: "d1".into(),
+            url: "https://a.test/".into(),
+            handed,
+        };
+        assert!(may_read(Some(&pin), 7).is_ok(), "handed: {handed}");
+    }
     let exc = may_read(None, 7).err().expect("refused");
     assert_eq!(exc.code, ATTACHED_ONLY);
     assert!(exc.details.iter().any(|(k, _)| k == "next"));

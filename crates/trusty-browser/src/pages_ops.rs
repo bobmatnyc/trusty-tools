@@ -185,6 +185,9 @@ pub(crate) async fn send(
             }
         }
     };
+    if let (Some((generation, tab)), Some(pin)) = (&claim, &pin) {
+        crate::handoffs::begin(core, generation, *tab, pin)?; // #14815
+    }
     set_busy(true);
     let result = peer.page(&*core.entropy, op, &grant.ident, args).await;
     set_busy(false);
@@ -196,8 +199,9 @@ pub(crate) async fn send(
         ended = core.pages.saw(&pin.row_id, &exc, core.wall_clock.now());
         exc = crate::panel_pages::not_allowed(exc);
     }
-    if ended {
+    if let Some(pin) = pin.as_ref().filter(|_| ended) {
         exc = crate::panel_open::with_next(exc);
+        crate::handoffs::let_go(core, &pin.row_id); // #14815
     }
     if KEEP_LEASE.contains(&exc.code.as_str()) {
         return Err(exc);
@@ -239,7 +243,10 @@ pub(crate) fn leased(
     request: &Json,
 ) -> Result<Leased, Refusal> {
     let token = request_string(request, "lease")?;
-    let stale = || Refusal::new("StaleLease");
+    crate::handoffs::settle(core); // #14815: a handed-over lease that idled out is over.
+    let wall = core.wall_clock.now();
+    let idled = || core.pages.idled(token, wall);
+    let stale = || idled().unwrap_or_else(|| Refusal::new("StaleLease"));
     let now = core.lease_clock.now();
     let mut inner = core.lock();
     let Some(claim) = inner
@@ -268,7 +275,6 @@ pub(crate) fn leased(
         return Err(Refusal::new("OutOfScope").with("tab", claim.tab));
     }
     drop(inner);
-    let wall = core.wall_clock.now();
     let pin = core.pages.admit(&claim.token, claim.tab, request, wall)?; // #14813
     Ok(Leased {
         token: claim.token,
@@ -322,6 +328,9 @@ pub async fn run(
     if op == crate::panel_open::OP {
         return crate::panel_open::open(core, session, grant, request).await; // #14813
     }
+    if let Some(ran) = crate::handoffs::route(core, session, grant, op, request).await {
+        return ran; // #14815
+    }
     if MUTATING.contains(&op) {
         let rid = request_string(request, "request_id")?;
         if let Some((copy, reply)) = session.journal.get(rid) {
@@ -342,6 +351,7 @@ pub async fn run(
     let tab = claim.tab;
     match op {
         "release" => {
+            crate::handoffs::released(core, claim.pin.as_ref()); // #14815
             core.lock().drop_claim(&claim.token);
             crate::emulation::reconcile(core).await; // #11371: reset on release.
             crate::marks::released(core, session, &claim.peer, tab); // #12983
@@ -428,9 +438,15 @@ pub async fn run(
     Ok((reply, Some(tab), where_))
 }
 
+/// The lease was used: it lives on for its idle time, and never shorter than it did.
+/// #14815: one that was handed over and whose link ended does not.
 pub(crate) fn renew(core: &Core, token: &str) {
-    let deadline = core.lease_clock.now() + TTL;
-    core.lock().with_claim(token, |c| c.deadline = deadline);
+    let pin = core.pages.pin_of(token);
+    let mut inner = core.lock();
+    if let Ok(idle) = core.pages.used(pin.as_ref(), core.wall_clock.now()) {
+        let deadline = core.lease_clock.now() + idle;
+        inner.with_claim(token, |c| c.deadline = c.deadline.max(deadline));
+    }
 }
 
 async fn tabs(core: &Core, grant: &Grant) -> Result<Ran, Refusal> {
@@ -487,14 +503,14 @@ async fn query(
     if changed && let Some(pin) = &claim.pin {
         let moved = Refusal::new(crate::panel_pages::CHANGED).with("tab", claim.tab);
         core.pages.saw(&pin.row_id, &moved, core.wall_clock.now());
+        crate::handoffs::let_go(core, &pin.row_id); // #14815
         return Err(crate::panel_open::with_next(moved).into());
     }
-    let deadline = core.lease_clock.now() + TTL;
     core.lock().with_claim(&claim.token, |c| {
         c.document.clone_from(&document);
         c.origin.clone_from(&origin);
-        c.deadline = deadline;
     });
+    renew(core, &claim.token);
     let mut reply = reply_with(ok_tab(claim.tab), result);
     for (key, value) in text_fields {
         reply.insert(key, value);

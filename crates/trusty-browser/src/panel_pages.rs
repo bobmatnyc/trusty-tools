@@ -7,7 +7,9 @@
 //! page is dropped when its link ends: after [`LIFE_SECS`], or for good under
 //! the name of what ended it. [`Pin`] is the tab document and address a redeemed
 //! lease is fixed to; [`Pages::admit`] is the check every op on such a lease
-//! passes, and it refuses an op [`PINNED_OPS`] does not list.
+//! passes, and it refuses an op [`PINNED_OPS`] does not list. That a lease has a [`Pin`] is
+//! the one fact that says it stems from a page the owner attached, also after a
+//! handoff to another session (`handoffs.rs`, #14815).
 //! Test: `panel_pages_tests.rs`; `tests/panel_page.rs`.
 
 use std::collections::{HashMap, VecDeque};
@@ -35,6 +37,11 @@ pub(crate) const TOKEN_PREFIX: &str = "page.";
 pub(crate) const EXPIRED: &str = "PageExpired";
 /// The document or its address is not the attached one any more.
 pub(crate) const CHANGED: &str = "DocumentChanged";
+/// #14815: the receiver of a handed-over page did not use it for its idle time.
+pub(crate) const IDLE: &str = "HandoffIdle";
+/// How far two readings of the wall clock may run backwards. Two threads can note
+/// theirs in the other order; a clock set back by more ends the link.
+const CLOCK_SLACK: f64 = 1.0;
 /// The tab is closed.
 pub(crate) const CLOSED: &str = "TabNotFound";
 /// The message had no page.
@@ -112,6 +119,8 @@ pub(crate) const PINNED_OPS: &[&str] = &[
     "page_capture_network",
     "page_console_read",
     "page_dom",
+    // #14815: reaches no page; `handoffs` refuses it on a lease that was handed over.
+    crate::handoffs::OFFER,
 ];
 
 /// The page of one message, as the extension read it.
@@ -177,6 +186,8 @@ pub(crate) struct Pin {
     pub(crate) document: String,
     /// The address that document must have when an op acts.
     pub(crate) url: String,
+    /// #14815: the lease was handed to this session, which cannot pass it on.
+    pub(crate) handed: bool,
 }
 
 impl Pin {
@@ -202,10 +213,16 @@ pub(crate) struct Entry {
     pub(crate) owner: bool,
     /// When it was sent (wall clock).
     pub(crate) sent: f64,
+    /// #14815: the owner's panel showed [`crate::handoffs::SENTENCE`] when this was sent.
+    pub(crate) told: bool,
     /// The page; `None` once `ended` is set.
     pub(crate) page: Option<Page>,
     /// The agent connection it is bound to: the first that opened it.
     pub(crate) opened_by: Option<u64>,
+    /// #14815: the session the lease was handed to. Nobody opens the page after that.
+    pub(crate) handed: Option<String>,
+    /// When the receiver last used it (wall clock: a sleeping Mac counts). Read only once `handed`.
+    pub(crate) used: f64,
     /// Why the link ended, for good.
     pub(crate) ended: Option<&'static str>,
     /// The last refusal that did not end it, for the panel.
@@ -235,18 +252,27 @@ pub(crate) fn ended(code: &str) -> Refusal {
 pub(crate) struct Pages {
     entries: Mutex<VecDeque<Entry>>,
     pins: Mutex<HashMap<String, Pin>>,
+    /// #14815: the codes that hand a lease over.
+    pub(crate) offers: crate::handoffs::Offers,
 }
 
 impl Pages {
     /// Lock the messages with every aged link ended at `now`.
     ///
     /// Why wall time: the broker's monotonic clock stands still while the Mac
-    /// sleeps. A clock set back ends the link too. Test: `a_link_ends_with_age`.
+    /// sleeps. A clock set back ends the link too. So does
+    /// [`crate::handoffs::HANDED_LEASE_IDLE_SECS`] without use once the page was
+    /// handed over (#14815). An ended link never comes back. Test: `a_link_ends_with_age`,
+    /// `sleep_counts_as_idle_time_and_a_clock_set_back_ends_the_lease` in `tests/panel_page/handoff_ends.rs`.
     pub(crate) fn entries(&self, now: f64) -> MutexGuard<'_, VecDeque<Entry>> {
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         for entry in entries.iter_mut() {
             if !(0.0..LIFE_SECS).contains(&(now - entry.sent)) {
                 entry.end(EXPIRED);
+            }
+            let quiet = -CLOCK_SLACK..crate::handoffs::HANDED_LEASE_IDLE_SECS;
+            if entry.handed.is_some() && !quiet.contains(&(now - entry.used)) {
+                entry.end(IDLE);
             }
         }
         entries
@@ -274,6 +300,43 @@ impl Pages {
     /// The message a lease on an attached page came from.
     pub(crate) fn row_of(&self, token: &str) -> Option<String> {
         self.pins().get(token).map(|p| p.row_id.clone())
+    }
+
+    /// The page the lease `token` is fixed to.
+    pub(crate) fn pin_of(&self, token: &str) -> Option<Pin> {
+        self.pins().get(token).cloned()
+    }
+
+    /// Note a use of the lease fixed to `pin` at `now`; answers the seconds it lives on.
+    ///
+    /// Why: no use may bring a handed-over lease back whose time is over (#14815).
+    /// What: the refusal of its ended link, else the idle time, which a lease that
+    /// was not handed over has as [`crate::leases::TTL`] whatever its link says.
+    /// Test: `a_handed_over_lease_ends_after_its_idle_time` in `handoffs_tests.rs`.
+    pub(crate) fn used(&self, pin: Option<&Pin>, now: f64) -> Result<f64, Refusal> {
+        let Some(pin) = pin.filter(|p| p.handed) else {
+            return Ok(crate::leases::TTL);
+        };
+        let mut entries = self.entries(now);
+        if let Some(entry) = entries.iter_mut().find(|e| e.row_id == pin.row_id) {
+            entry.over().map_or(Ok(()), Err)?;
+            entry.used = entry.used.max(now);
+        }
+        Ok(crate::handoffs::HANDED_LEASE_IDLE_SECS)
+    }
+
+    /// The refusal of a handed-over lease that ended by idle time, also once the broker forgot the lease.
+    pub(crate) fn idled(&self, token: &str, now: f64) -> Option<Refusal> {
+        let pin = self.pin_of(token).filter(|p| p.handed)?;
+        let entries = self.entries(now);
+        let entry = entries.iter().find(|e| e.row_id == pin.row_id)?;
+        entry.over().filter(|over| over.code == IDLE)
+    }
+
+    /// Whether the owner's panel named the second session when the message `row_id` was sent (#14815).
+    pub(crate) fn told(&self, row_id: &str, now: f64) -> bool {
+        let entries = self.entries(now);
+        entries.iter().any(|e| e.row_id == row_id && e.told)
     }
 
     /// Check an op on the lease `token`; `None` for an ordinary lease.
@@ -341,8 +404,9 @@ impl Pages {
 
     /// `profile`'s messages, for its panel: the row id, the state and the refusal's name.
     ///
-    /// What: `state` is `waiting`, `opened` or `ended`; `error` is the name the
-    /// link ended under or was last refused with, else null. No page data.
+    /// What: `state` is `waiting`, `opened`, `handed` or `ended`; `error` is the name the
+    /// link ended under or was last refused with, else null. A page that was handed over
+    /// has the receiver's name as `session` (#14815). No page data.
     /// Test: `the_panel_reads_the_state_and_no_page_data`.
     pub(crate) fn listed(&self, profile: &str, now: f64) -> Json {
         let entries = self.entries(now);
@@ -352,15 +416,20 @@ impl Pages {
         let row = |e: &Entry| {
             let state = match (e.ended, e.opened_by) {
                 (Some(_), _) => "ended",
+                (None, _) if e.handed.is_some() => "handed",
                 (None, Some(_)) => "opened",
                 (None, None) => "waiting",
             };
             let error = e.ended.or(e.refused.as_deref());
-            Json::object([
+            let mut row = Json::object([
                 ("row_id", Json::from(e.row_id.as_str())),
                 ("state", Json::from(state)),
                 ("error", error.map_or(Json::Null, Json::from)),
-            ])
+            ]);
+            if let Some(session) = &e.handed {
+                row.insert("session", Json::from(session.as_str()));
+            }
+            row
         };
         Json::Array(rows.map(row).collect())
     }

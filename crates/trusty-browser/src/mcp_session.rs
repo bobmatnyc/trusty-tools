@@ -96,6 +96,7 @@ fn slow_reply(op: &str) -> Option<Duration> {
         crate::headers::OP => Some(HEADERS_TIMEOUT),      // #14102
         // #14813: `panel_page` takes a tab as `select` does.
         "select" | "close_tab" | "close_orphans" | crate::panel_open::OP => Some(TAKEOVER_TIMEOUT), // #14102
+        crate::handoffs::ACCEPT => Some(TAKEOVER_TIMEOUT), // #14815: so does this.
         _ => None,
     }
 }

@@ -9,6 +9,10 @@ mod common;
 mod dom;
 #[path = "panel_page/env.rs"]
 mod env;
+#[path = "panel_page/handoff.rs"]
+mod handoff;
+#[path = "panel_page/handoff_ends.rs"]
+mod handoff_ends;
 #[path = "panel_page/replies.rs"]
 mod replies;
 

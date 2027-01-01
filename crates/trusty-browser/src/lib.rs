@@ -39,6 +39,7 @@ pub mod entropy;
 pub mod frame;
 pub mod grant_store;
 pub mod grants;
+mod handoffs; // #14815
 // #14102: extra request headers of one tab and origin, and their vault values.
 mod headers;
 mod headers_grant;
