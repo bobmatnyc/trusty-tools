@@ -368,6 +368,8 @@ async fn load_for_read(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
 ) -> Result<Arc<IndexHandle>, (StatusCode, serde_json::Value)> {
+    // #14256: read before the load; a load that finishes removes the entry.
+    let parked_by = state.cold_store.park_reason(index_id);
     let load = async {
         let handle = resolve_or_load_index(state, index_id)
             .await
@@ -385,7 +387,9 @@ async fn load_for_read(
         .await
         .unwrap_or_else(|_expired| {
             let hint = state.query_timeout.timeout.as_secs().max(1);
-            let (status, body) = index_loading_response(index_id, hint);
+            // #14545: an expired load is still arriving, as the `Loading` arm says.
+            let why = parked_and(parked_by, "it is not loaded yet");
+            let (status, body) = index_loading_response(index_id, hint, &why);
             Err((status, body.0))
         })
 }
