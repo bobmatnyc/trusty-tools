@@ -837,3 +837,30 @@ fn a_project_opt_in_still_declares_browser_and_computer_11795() {
         assert_eq!(user, None, "{} at user scope", s.bin);
     }
 }
+
+/// Why (#11795, code-critic on 239f8b4882): the user-scope cleanup read the
+/// config through `get_server`, which renames a malformed `.claude.json` to a
+/// quarantine copy and reports nothing wrong, on every host.
+/// What: a malformed managed config stays byte-identical with no sibling,
+/// and each server's outcome is `Failed`, printed as a cleanup failure.
+/// Test: This is the test.
+#[test]
+fn a_malformed_config_is_left_untouched_and_failed_11795() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = env_in(tmp.path(), None);
+    std::fs::create_dir_all(&env.config_dir).unwrap();
+    let file = env.config_dir.join(".claude.json");
+    std::fs::write(&file, "{ not json, oauth: secret").unwrap();
+    let out = ensure(&env);
+    assert_eq!(std::fs::read(&file).unwrap(), b"{ not json, oauth: secret");
+    let names: Vec<_> = std::fs::read_dir(&env.config_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names.len(), 1, "no quarantine sibling: {names:?}");
+    for o in &out {
+        assert!(matches!(o.register, Register::Failed(_)), "{o:?}");
+    }
+    let lines = report_lines(&out);
+    assert!(lines[0].contains("user-scope cleanup FAILED"), "{lines:?}");
+}
