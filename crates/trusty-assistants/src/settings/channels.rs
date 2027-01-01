@@ -37,7 +37,8 @@ pub const MAX_BINDINGS_BYTES: usize = 8 * 1024 * 1024;
 /// # Errors
 ///
 /// As [`run_at`]; [`SettingsError::Invalid`] for stdin over the limit or not
-/// UTF-8.
+/// UTF-8; [`SettingsError::Failed`] for a `config.toml` that exists and cannot
+/// be read or parsed (a missing one gives the default channels).
 pub(crate) async fn run(
     root: &Path,
     verb: &str,
@@ -48,7 +49,13 @@ pub(crate) async fn run(
     } else {
         None
     };
-    let globals = crate::mcp::config::GlobalConfig::load().await.channels;
+    // #14066: an unreadable or unparsable config.toml fails the read, not a 200 with no channels.
+    let globals = crate::mcp::config::GlobalConfig::load_checked()
+        .await
+        .map_err(|e| {
+            SettingsError::Failed(format!("the harness config could not be read ({e:#})"))
+        })?
+        .channels;
     let dirs = crate::agents::agents_dir_candidates();
     run_at(root, &dirs, &globals, verb, flags, input.as_deref()).await
 }
