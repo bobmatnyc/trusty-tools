@@ -20,10 +20,16 @@ import VoiceMacCore
     private var questionKeys = QuitQuestionKeys()
     private var isCheckingForUpdates = false
     private var updateAnswer: UpdateAnswer?
-    private let updates = UpdateWatch(check: { await BuildSignature.check() }, pause: { try? await Task.sleep(for: $0) })
+    private let updates: UpdateWatch
+
+    private init(updates: UpdateWatch) {
+        self.updates = updates
+        super.init()
+    }
 
     static func main() {
-        let delegate = TrustyVoiceMacApp()
+        let updates = UpdateWatch(check: { await BuildSignature.check() }, pause: { try? await Task.sleep(for: $0) })
+        let delegate = TrustyVoiceMacApp(updates: updates)
         NSApplication.shared.delegate = delegate
         NSApplication.shared.setActivationPolicy(.accessory)
         // `run` keeps this frame, and so the delegate, until the app ends.

@@ -90,7 +90,7 @@ struct ConversationStateTests {
             "It costs money.",
             "New conversations stop after a daily limit for the Marin voice, on all your devices together. A running conversation may finish."
         ])
-        #expect(!plain.joined().contains(where: \.isNumber))
+        #expect(!plain.joined().contains { $0.isNumber })
         state.centsPerTurn = 8...12
         state.dailyLimit = 20
         #expect(state.linesBeforeStart.suffix(2) == [
