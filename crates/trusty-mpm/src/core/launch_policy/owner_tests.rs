@@ -232,7 +232,7 @@ fn one_git_timeout_is_retried_and_two_stay_an_error_14436() {
             "remote",
             "add",
             "origin",
-            "git@github.com:bobmatnyc/tool.git",
+            "https://github.com/bobmatnyc/tool.git",
         ],
     );
 
