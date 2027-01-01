@@ -330,7 +330,8 @@ final class SignInRecordTests: XCTestCase {
 
     /// A gate that keeps its hands off this Mac's own saved conversations.
     private func macGate(_ time: FakeSignInClock, in root: URL) -> SessionGate {
-        SessionGate(clock: time.clock, record: SignInRecord(clock: time.clock, root: root))
+        SessionGate(clock: time.clock, record: SignInRecord(clock: time.clock, root: root),
+                    cache: { _ in preconditionFailure("no owner here") })
     }
 
     func testMacDeletesSavedConversationsWhileLocked() async throws {

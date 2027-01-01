@@ -156,7 +156,7 @@ private final class SettingsTransport: URLProtocol, @unchecked Sendable {
         defer { session.close() }
         SettingsTransport.server.reset(name: "River Stone", hold: true)
         let old = ChatStore(api: .init(session: session))
-        let gate = SessionGate()
+        let gate = SessionGate(cache: { _ in preconditionFailure("no owner here") })
         gate.store = old
         let load = Task { await old.loadUserName() }
         try await Self.wait { SettingsTransport.server.profileRequests == 1 }
