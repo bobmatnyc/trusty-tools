@@ -1,0 +1,3 @@
+Fixed
+- The Rust token ledger now matches `task_tokens.py`: a replaced, cut or returned transcript is reread whole and the turns it already counted (up to the new per-file `hi`) are skipped, a returned file with no inode that is shorter than its offset no longer underflows, each discovery prunes the file state on the 14-day horizon, and the `mtime`, `hi` and `skip` state keys survive a load and a save (Architect df1e618b8c, 9222f6e13b).
+- Token ledger discovery scans a session's `subagents/` directory when its parent transcript is fresh, as `task_tokens.py` does, so a resumed subagent is read again after a restart and its turns are counted.

@@ -11,15 +11,18 @@ use std::path::PathBuf;
 
 use super::{AskEngine, AskKind, AskOrigin, Origin, ThreadRef, owner_turns, threads};
 use crate::assistants::AssistantHome;
+use crate::assistants::project::read_home_config;
 
 /// The chat turn an ask's tools run in (#12453).
 ///
 /// What: a plain ask is [`owner_turns::plain_thread_id`] of its window key
 /// with `question` as the owner's current message, which `ask-turns.jsonl`
 /// holds only after the answer. A thread ask is its `thr_<16 hex>` id with no
-/// extra message: the open turn is already in the thread file. The only maker
-/// of an engine turn, the one kind the gate accepts. An `origin` that is not
-/// an owner channel ([`AskOrigin::is_owner_channel`]) marks the turn
+/// extra message: the open turn is already in the thread file. #13600: when
+/// the owner started that thread, `question` is still what he said in the turn
+/// ([`owner_turns::AskTurn::said`]); in any other it is not his. The only
+/// maker of an engine turn, the one kind the gate accepts. An `origin` that is
+/// not an owner channel ([`AskOrigin::is_owner_channel`]) marks the turn
 /// [`owner_turns::AskTurn::off_owner_channel`], which the gate refuses.
 /// Test: `approval::tests::the_engine_turn_reaches_a_tool_and_falls_back_outside_it`,
 /// `approval::tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`.
@@ -31,7 +34,12 @@ pub(crate) fn turn_for(
     origin: Option<AskOrigin>,
 ) -> owner_turns::AskTurn {
     let turn = match thread {
-        Some(t) => owner_turns::AskTurn::engine(threads::thread_id(t.origin, &t.key), None),
+        Some(t) => {
+            // #13600: a task, event or Architect thread holds no owner text.
+            let owners = matches!(t.origin, Origin::Owner | Origin::Branch);
+            owner_turns::AskTurn::engine(threads::thread_id(t.origin, &t.key), None)
+                .saying(owners.then(|| question.to_string()))
+        }
         None => owner_turns::AskTurn::engine(
             owner_turns::plain_thread_id(instance, key),
             Some(question.to_string()),
@@ -91,5 +99,12 @@ impl AskEngine {
             can_answer,
             owner: can_answer && AskOrigin::is_owner_channel(self.origin),
         }
+    }
+
+    /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].
+    /// #14169: moved from `ask/mod.rs` for the SLOC cap, unchanged.
+    pub(super) fn project_root(&self) -> Result<PathBuf, super::AskError> {
+        let config = read_home_config(&self.home).map_err(super::AskError::Config)?;
+        Ok(project_root_of(&self.home, config.as_ref()))
     }
 }

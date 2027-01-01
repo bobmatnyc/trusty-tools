@@ -35,6 +35,9 @@ a time limit and an output-size limit. A parser crash or hang fails one
 document and leaves the caller running. A missing worker fails those formats
 with `worker_missing`; CSV, JSON and text still convert.
 
+An HTML page nested deeper than the 1,024 levels the converter reads fails
+with `depth_limit` instead of converting with the deep text missing.
+
 The worker is found from `--worker`, then `$TRUSTY_SUMMARIZER_CONVERT`, then
 beside the executable, then `PATH`.
 

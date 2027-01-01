@@ -387,6 +387,25 @@ async fn the_stop_report_says_the_runtime_was_left_running() {
     f.assert_untouched();
 }
 
+/// #14104: what `tm sessions stop` does for a record that is Stopped already
+/// while its pane lives on: the pane is ended and the record stays Stopped.
+#[serial_test::serial]
+#[tokio::test]
+async fn stopping_a_stopped_record_ends_its_leftover_pane_14104() {
+    let f = Fixture::new(FakeTmux::default()).await;
+    let id = f.seed_on("stopped", Some("%9"), Some(LIVE_SERVER)).await;
+
+    let report = f
+        .scoped(f.mgr.stop_reporting(&id, StopCause::Deliberate))
+        .await
+        .expect("stop");
+
+    assert_eq!(report.runtime, RuntimeTeardown::Terminated);
+    assert_eq!(report.record.state, ManagedSessionState::Stopped);
+    let calls = f.calls();
+    assert!(calls.contains("kill-session"), "{calls}");
+}
+
 /// The fix keeps its job: a record whose own pane is live is signalled and
 /// its session reclaimed.
 #[serial_test::serial]

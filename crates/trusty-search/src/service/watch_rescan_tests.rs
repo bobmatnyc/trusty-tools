@@ -38,6 +38,10 @@ mod watch_rescan_14269_vectors_tests;
 #[path = "watch_rescan_14284_tests.rs"]
 mod watch_rescan_14284_tests;
 
+// #14864: the rescan and a watcher save skip minified content.
+#[path = "watch_rescan_14864_tests.rs"]
+mod watch_rescan_14864_tests;
+
 /// The event macOS delivers on a queue overflow.
 ///
 /// `fsevent.rs`'s `translate_flags` builds `EventKind::Other` + `Flag::Rescan`

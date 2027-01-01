@@ -1,6 +1,6 @@
 //! The load-bearing, idempotent `.mcp.json` patch stage of `tctl ensure`.
 //!
-//! Why: Claude Code reaches the trusty MCP servers (search, memory, review, mpm)
+//! Why: Claude Code reaches the trusty MCP servers (search, memory, mpm)
 //! via the per-project `.mcp.json`. Patching it is the original, always-on core
 //! of `ensure`: running twice must not duplicate entries or rewrite an unchanged
 //! file — exactly the contract `trusty_common::claude_config::patch_mcp_server`
@@ -50,11 +50,11 @@ struct McpMember {
 ///
 /// Why: the single source of truth for which members get an `.mcp.json` entry
 /// and exactly how they are launched (matches the repo's live config).
-/// What: search (`serve`), memory (`serve --stdio`), review (`serve --stdio`),
-/// mpm (`serve --stdio`). trusty-analyze and tga are not MCP stdio servers and
-/// are intentionally absent. #13770: [`members_in_scope`] drops the review row
-/// on a host without its binary.
-/// Test: `tests::mcp_members_table`.
+/// What: search (`serve`), memory (`serve --stdio`), mpm (`serve --stdio`).
+/// trusty-analyze and tga are not MCP stdio servers and are intentionally
+/// absent. trusty-review has no row (#11795), so `ensure` never adds it and
+/// never rewrites an entry the user keeps.
+/// Test: `tests::mcp_members_table`, `tests::ensure_never_declares_trusty_review_11795`.
 fn mcp_members() -> Vec<McpMember> {
     vec![
         McpMember {
@@ -67,11 +67,7 @@ fn mcp_members() -> Vec<McpMember> {
             command: "trusty-memory",
             args: &["serve", "--stdio"],
         },
-        McpMember {
-            key: "trusty-review",
-            command: "trusty-review",
-            args: &["serve", "--stdio"],
-        },
+        // #11795: no trusty-review row; a tm session declares no review server.
         McpMember {
             key: "trusty-mpm",
             // One full binary (owner ruling 2026-09-27): `trusty-mpm` is only
@@ -171,38 +167,29 @@ mod tests {
 
     /// Why: the MCP entry table is load-bearing — a wrong command/args breaks the
     /// member's MCP wiring. Pin it against the repo's live `.mcp.json`.
-    /// What: asserts the four members and their exact launch entries.
+    /// What: asserts the three members and their exact launch entries.
     /// Test: This is the test.
     #[test]
     fn mcp_members_table() {
         let members = mcp_members();
         let keys: Vec<&str> = members.iter().map(|m| m.key).collect();
-        assert_eq!(
-            keys,
-            vec![
-                "trusty-search",
-                "trusty-memory",
-                "trusty-review",
-                "trusty-mpm"
-            ]
-        );
+        assert_eq!(keys, vec!["trusty-search", "trusty-memory", "trusty-mpm"]);
         let search = &members[0];
         assert_eq!(search.command, "trusty-search");
         assert_eq!(search.args, &["serve"]);
         let memory = &members[1];
         assert_eq!(memory.args, &["serve", "--stdio"]);
-        let mpm = &members[3];
+        let mpm = &members[2];
         assert_eq!(mpm.command, "tm");
         assert_eq!(mpm.args, &["serve", "--stdio"]);
     }
 
     /// Why (#13770): the opt-in skip joins this table to the stable set by
     /// key. A key that names no stable-set crate would be dropped by
-    /// [`members_in_scope`] on every host, and an opt-in member with no row
-    /// here would make the skip a no-op.
-    /// What: every row's key is a stable-set crate name, every opt-in
-    /// stable-set member has a row, and with every binary present no row is
-    /// dropped.
+    /// [`members_in_scope`] on every host. #11795: no opt-in member has a
+    /// row, so `ensure` declares none even with its binary present.
+    /// What: every row's key is a stable-set crate name, no opt-in stable-set
+    /// member has a row, and with every binary present no row is dropped.
     /// Test: This is the test.
     #[test]
     fn every_mcp_key_is_a_stable_set_crate_13770() {
@@ -216,8 +203,8 @@ mod tests {
         }
         for opt_in in set.iter().filter(|s| s.is_opt_in()) {
             assert!(
-                mcp_members().iter().any(|row| row.key == opt_in.crate_name),
-                "{} has no MCP row",
+                !mcp_members().iter().any(|row| row.key == opt_in.crate_name),
+                "{} must have no MCP row (#11795)",
                 opt_in.crate_name
             );
         }
@@ -226,8 +213,8 @@ mod tests {
 
     /// Why (#13770): `tctl ensure` wrote a `trusty-review` entry on a host
     /// without the binary.
-    /// What: patches a temp project with review absent: the file holds every
-    /// other key and no `trusty-review`; with review present it holds all four.
+    /// What: patches a temp project with review absent and with it present;
+    /// both files hold the same three keys and no `trusty-review` (#11795).
     /// Test: This is the test.
     #[test]
     fn an_absent_opt_in_member_gets_no_mcp_entry_13770() {
@@ -252,12 +239,52 @@ mod tests {
         );
         assert_eq!(
             keys(|_| true),
-            vec![
-                "trusty-memory",
-                "trusty-mpm",
-                "trusty-review",
-                "trusty-search"
-            ]
+            vec!["trusty-memory", "trusty-mpm", "trusty-search"]
         );
+    }
+
+    /// Why (#11795): a tm session declares no trusty-review server, but
+    /// `ensure` added one whenever the binary was on the host, and replaced a
+    /// hand-edited entry with the standard one.
+    /// What: (a) with every binary present, an empty folder gets exactly the
+    /// memory, mpm and search keys; (b) a file holding the three current
+    /// entries plus an edited review entry is byte-for-byte unchanged.
+    /// Test: This is the test.
+    #[test]
+    fn ensure_never_declares_trusty_review_11795() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let outcomes = patch_all_in_with(dir.path(), |_| true);
+        assert!(outcomes.iter().all(|o| o.ok), "{outcomes:?}");
+        let text = std::fs::read_to_string(dir.path().join(MCP_FILE)).expect("read");
+        let v: serde_json::Value = serde_json::from_str(&text).expect("json");
+        let mut keys: Vec<&str> = v["mcpServers"]
+            .as_object()
+            .expect("mcpServers")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["trusty-memory", "trusty-mpm", "trusty-search"]);
+
+        let seeded = tempfile::tempdir().expect("tempdir");
+        let path = seeded.path().join(MCP_FILE);
+        let edited = serde_json::json!({
+            "command": "/opt/review/bin/trusty-review",
+            "args": ["serve", "--stdio", "--verbose"],
+            "env": { "REVIEW_MODE": "strict" }
+        });
+        let before = serde_json::to_string_pretty(&serde_json::json!({
+            "mcpServers": {
+                "trusty-search": mcp_server_entry("trusty-search", &["serve"]),
+                "trusty-memory": mcp_server_entry("trusty-memory", &["serve", "--stdio"]),
+                "trusty-review": edited,
+                "trusty-mpm": mcp_server_entry("tm", &["serve", "--stdio"]),
+            }
+        }))
+        .expect("serialize");
+        std::fs::write(&path, &before).expect("seed");
+        let outcomes = patch_all_in_with(seeded.path(), |_| true);
+        assert!(outcomes.iter().all(|o| o.ok), "{outcomes:?}");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), before);
     }
 }

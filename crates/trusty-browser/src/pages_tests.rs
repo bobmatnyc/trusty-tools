@@ -386,3 +386,23 @@ fn page_replace_text_names_the_field_it_refuses() {
         assert_eq!(outcome(&frame(&rest)), want, "{rest}");
     }
 }
+
+/// #12777: `attributes` is optional and takes a bool only; `page_find` names the field.
+#[test]
+fn attributes_must_be_a_bool() {
+    let find = r#""op":"page_find","role":"b""#;
+    let named = r#"{"ok":false,"error":"InvalidRequest","field":"attributes"}"#;
+    for (op, name, refused) in [
+        (r#""op":"page_read""#, "page_read", BARE),
+        (find, "page_find", named),
+    ] {
+        for good in ["true", "false"] {
+            let frame = format!(r#"{{{op},"lease":"L","attributes":{good}}}"#);
+            assert_eq!(outcome(&frame), name, "{frame}");
+        }
+        for bad in ["1", r#""true""#, "null", r#"["class"]"#] {
+            let frame = format!(r#"{{{op},"lease":"L","attributes":{bad}}}"#);
+            assert_eq!(outcome(&frame), refused, "{frame}");
+        }
+    }
+}

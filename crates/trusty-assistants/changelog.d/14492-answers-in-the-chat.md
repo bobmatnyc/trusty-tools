@@ -1,0 +1,2 @@
+Added
+- An answer of the Architect shows once in the chat that sent the message, labelled as the Architect's text, when that chat is opened. `ta plan run` finds it; no model runs for it, so it cannot make the assistant do anything. It reads only what is new in the Architect's reply file. When that file was cut or replaced it is read again from its start, and nothing shows twice. Update `ta` first, then the console, then the chat server ([#14492](https://github.com/bobmatnyc/trusty-tools/issues/14492))

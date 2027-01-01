@@ -75,6 +75,7 @@ from typing import Any, Optional
 import app_dirs
 import ask_attachments
 import build_id
+import capability
 import design_assets
 import device_turn
 import doc_routes
@@ -91,7 +92,7 @@ import turn_post
 import turn_stream
 import usage_report
 from assistants import Assistant, Registry
-from console_backend import CONSOLE_PORT, BackendError, ConsoleBackend, check_port
+from console_backend import ARCHITECT_ORIGIN, CONSOLE_PORT, BackendError, ConsoleBackend, check_port
 from origin_guard import check_origin, host_allowed, origin_allowed
 from tool_ledger import ToolLedger
 from workspace import MAX_ATTACHMENT_BYTES, Workspace, WorkspaceError, share_preview
@@ -136,6 +137,7 @@ class ChatServer(ThreadingHTTPServer):
         self.delay = delay
         self.label = label
         self.backend = backend  # None: mock stream (tests only)
+        self.features = capability.FeatureCache()  # #14811
         self.owner_route = owner_route.OwnerRoute(None)  # #13070: no token file, every ask on loopback
         self.device_turns = device_turn.DeviceTurns(device_turn.DeviceConfig())  # no account suffix: refuses every sign
         self.assistants_dir: Optional[Path] = None  # ta homes; the delegated-tasks ledger fallback (drawer_routes)
@@ -320,6 +322,7 @@ class ChatHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
             return
         backend = self.server.backend
+        features = self.server.features.of(backend, [a.id for a in listed])  # #14811
         self._json(
             HTTPStatus.OK,
             {
@@ -327,7 +330,7 @@ class ChatHandler(BaseHTTPRequestHandler):
                 "backend": "mock stream (tests only)" if backend is None else f"console {backend.origin}",
                 "default": self.server.assistants.default_id,
                 "label": self.server.label,
-                "assistants": [a.describe() for a in listed],
+                "assistants": [capability.entry(a.describe(), features[a.id]) for a in listed],
             },
         )
 
@@ -362,6 +365,7 @@ class ChatHandler(BaseHTTPRequestHandler):
             elif path == "/api/chat/turn":
                 body = self._read_json()
                 architect_chat.check_turn(self, assistant.id, body)  # See #12453: raises WorkspaceError
+                turn_post.check_spoken(body)  # #14811: before the device split
                 device = "device_inference" in body  # a Mac-signed device turn (device_turn.py)
                 begin = self.server.device_turns.begin(self, assistant, body) if device else turn_post.post_turn(self.server, assistant, body)
                 self._json(HTTPStatus.OK, begin)
@@ -438,6 +442,7 @@ class ChatHandler(BaseHTTPRequestHandler):
         except BackendError as e:
             self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
             return
+        turns = [t for t in turns if t.get("origin") != ARCHITECT_ORIGIN]  # #14492: shown in its own thread only
         for t in turns:  # the viz is re-derived from the stored answer on every load
             t["question"] = thread_names.strip_request(t["question"])  # #12617: as the owner typed it
             t["answer"], t["viz"], _ = pending_action.process(t["answer"])  # #12453: a Pending action block stays as stored

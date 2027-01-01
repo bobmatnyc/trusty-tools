@@ -53,6 +53,8 @@ d = os.environ["FAKE_TMUX_DIR"]
 a = sys.argv[1:]
 while a and a[0] in ("-S", "-L", "-u"):
     a = a[1:] if a[0] == "-u" else a[2:]
+if a and a[0] == "copy-mode" and ";" in a:  # #14264: leaves copy mode, then sends
+    a = a[a.index(";") + 1:]
 box_p = os.path.join(d, "box.txt")
 box = open(box_p, encoding="utf-8").read() if os.path.exists(box_p) else ""
 def log(line):

@@ -44,6 +44,7 @@ const RID: Field = field("request_id", K::OptStr, D::Null);
 const CAPTURE: Field = field("capture_id", K::Str, D::Required);
 const X: Field = field("x", K::Int, D::Required);
 const Y: Field = field("y", K::Int, D::Required);
+const ATTRIBUTES: Field = field("attributes", K::Bool, D::Bool(false));
 
 const fn tool(
     name: &'static str,
@@ -76,6 +77,26 @@ pub const CONNECT: &[Tool] = &[
         "select",
         &["tab"],
     ),
+    // #14813: a lease fixed to the page the owner attached to a panel message.
+    tool(
+        "browser_panel_page",
+        &[field("row_id", K::Str, D::Required)],
+        crate::panel_open::OP,
+        &["row_id"],
+    ),
+    // #14815: that lease, once, to one named session.
+    tool(
+        "browser_handoff",
+        &[LEASE, field("to", K::Str, D::Required)],
+        crate::handoffs::OFFER,
+        &["lease", "to"],
+    ),
+    tool(
+        "browser_accept_handoff",
+        &[field("code", K::Str, D::Required)],
+        crate::handoffs::ACCEPT,
+        &["code"],
+    ),
     tool("browser_switch", &[LEASE], "switch", &["lease"]),
     tool(
         "page_read",
@@ -85,6 +106,7 @@ pub const CONNECT: &[Tool] = &[
             field("max_chars", K::Int, D::Int(50000)),
             field("viewport_only", K::Bool, D::Bool(false)),
             field("include_text", K::Bool, D::Bool(false)),
+            ATTRIBUTES,
         ],
         "page_read",
         &[
@@ -93,6 +115,7 @@ pub const CONNECT: &[Tool] = &[
             "max_chars",
             "viewport_only",
             "include_text",
+            "attributes",
         ],
     ),
     tool(
@@ -104,9 +127,18 @@ pub const CONNECT: &[Tool] = &[
             field("text", K::OptStr, D::Null),
             field("within_ref", K::OptStr, D::Null),
             field("limit", K::Int, D::Int(10)),
+            ATTRIBUTES,
         ],
         "page_find",
-        &["lease", "role", "name", "text", "within_ref", "limit"],
+        &[
+            "lease",
+            "role",
+            "name",
+            "text",
+            "within_ref",
+            "limit",
+            "attributes",
+        ],
     ),
     tool(
         "page_click",
@@ -327,6 +359,29 @@ pub const CONNECT: &[Tool] = &[
             "reload",
         ],
     ),
+    // #11213: the leased tab's console, script errors and failed requests.
+    tool(
+        "browser_console_read",
+        &[
+            LEASE,
+            field("window_ms", K::Int, D::Int(1_000)),
+            field("max_entries", K::Int, D::Int(100)),
+            field("reload", K::Bool, D::Bool(false)),
+        ],
+        crate::pages_console::OP,
+        &["lease", "window_ms", "max_entries", "reload"],
+    ),
+    // #14814: the full DOM of the page the owner attached, in pages.
+    tool(
+        crate::pages_dom::OP,
+        &[
+            LEASE,
+            field("cursor", K::OptStr, D::Null),
+            field("max_chars", K::Int, D::Int(50_000)),
+        ],
+        crate::pages_dom::OP,
+        &["lease", "cursor", "max_chars"],
+    ),
     tool("browser_release", &[LEASE], "release", &["lease"]),
 ];
 
@@ -395,8 +450,11 @@ impl Server {
         };
         // #13486: page_timing's settings are data only; an argument it does not list is refused, not dropped.
         // #13580: so are page_capture_network's.
-        if matches!(tool.name, "page_timing" | "page_capture_network")
-            && let Json::Object(items) = args
+        // #11213, #14814: and browser_console_read's and page_dom's.
+        if matches!(
+            tool.name,
+            "page_timing" | "page_capture_network" | "browser_console_read" | "page_dom"
+        ) && let Json::Object(items) = args
             && let Some((key, _)) = items
                 .iter()
                 .find(|(k, _)| tool.fields.iter().all(|f| f.name != k.as_str()))
@@ -445,7 +503,7 @@ impl Server {
     }
 }
 
-/// The frame fields after `op`, in Python's keyword order.
+/// The frame fields after `op`, in Python's keyword order; `attributes` only when true.
 fn frame_fields(
     tool: &Tool,
     get: &dyn Fn(&str) -> Option<Json>,
@@ -465,7 +523,10 @@ fn frame_fields(
             },
             k => get(k).unwrap_or(Json::Null),
         };
-        out.push((*key, value));
+        // #12777: an older broker refuses the key.
+        if *key != "attributes" || value == Json::Bool(true) {
+            out.push((*key, value));
+        }
     }
     Ok(out)
 }

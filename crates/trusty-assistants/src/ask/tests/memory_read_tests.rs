@@ -22,6 +22,7 @@ use super::connector_scope_tests::{fixture_listing, global, home};
 use super::{Scripted, text, tool_call};
 use crate::ask::memory_read::{MEMORY_UNAVAILABLE, NO_MEMORIES_YET, READ_FAILED};
 use crate::ask::tool_fence::fenced_body;
+use crate::ask::tools::memory_permissions::test_seam;
 use crate::ask::{AskEngine, AskOrigin, turn_prompt};
 use crate::assistants::AssistantHome;
 use crate::assistants::memory_policy::alias_tests::in_isolated_child;
@@ -142,6 +143,39 @@ async fn every_memory_read_is_held_to_the_own_palace() {
     assert_eq!(received(&memory.calls()), expected);
 }
 
+/// Why: #12453 G3 (Architect ruling) — the trusty-memory reads follow the
+/// manifest's `memory.read` scope alone: an allow list that names no read
+/// still gets every read, and without `memory.read` none is offered.
+#[tokio::test]
+async fn memory_reads_follow_the_read_scope_not_the_allow_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = memory_server(tmp.path());
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home(tmp.path(), "home-a");
+    let dir = tmp.path().canonicalize().unwrap().join("agents");
+    std::fs::create_dir_all(&dir).unwrap();
+    let grant = |tools: &str| {
+        let raw = format!(
+            "[agent]\nname='home-a'\nrole='assistant'\nmodel='fixture'\ndescription='Synthetic'\n\
+             [llm]\nmax_tokens=128\ntemperature=0.0\n[system_prompt]\ncontent='Synthetic'\n\
+             [tools]\n{tools}\n"
+        );
+        std::fs::write(dir.join("home-a.toml"), raw).unwrap();
+    };
+    let _seam = test_seam::install(&a, vec![dir.clone()]);
+
+    grant("allow=['memory_remember']\nscopes=['memory.read']");
+    let mut expected: Vec<String> = PALACE_READS
+        .iter()
+        .map(|tool| composed_name(MEMORY, tool))
+        .collect();
+    expected.sort();
+    assert_eq!(ask_with(a.clone(), &servers, &[]).await, expected);
+
+    grant("allow=['memory_remember']\nscopes=['memory.write']");
+    assert!(ask_with(a, &servers, &[]).await.is_empty());
+}
+
 /// Why: #12453 M42 on the bound registry branch — an engine with an account
 /// binding builds its registry through `build_registry_bound` directly, and a
 /// foreign palace is refused there too; a call naming none gets the own one.
@@ -220,6 +254,81 @@ async fn an_unresolvable_own_palace_refuses_every_memory_read() {
         "",
         "a memory read ran without an own palace"
     );
+}
+
+/// The reply to each of [`PALACE_READS`] in one ask of `home-a`, bound to
+/// `a-notes`, beside `home-b` with `config` and no agent config; also whether
+/// each was an error, the log, and what the memory server received (#14335).
+async fn reads_beside(config: &str) -> (Vec<String>, Vec<bool>, String, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = memory_server(tmp.path());
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home(tmp.path(), "home-a");
+    let own = "[ask]\nmax_turns = 20\n\n[memory]\npalace = \"a-notes\"\n";
+    std::fs::write(a.config_path(), own).unwrap();
+    let b = home(tmp.path(), "home-b");
+    std::fs::write(b.config_path(), config).unwrap();
+    let calls: Vec<(String, Value)> = PALACE_READS
+        .iter()
+        .map(|tool| (composed_name(MEMORY, tool), json!({})))
+        .collect();
+    let (replies, flags, log) = with_error_log(tool_replies(a, &servers, &calls)).await;
+    assert_eq!(replies.len(), PALACE_READS.len(), "{replies:?}");
+    (replies, flags, log, memory.calls())
+}
+
+/// Every read of [`reads_beside`] `config` is refused in plain words, with
+/// `reason` logged; no call reaches the server, no reply names the other home
+/// or a palace, and the logged error names no palace.
+async fn assert_reads_refused(config: &str, reason: &str) {
+    let (replies, flags, log, received) = reads_beside(config).await;
+    assert_eq!(received, "", "a read of the palace was sent");
+    let ids = ["a-notes", "home-b"];
+    for (n, reply) in replies.iter().enumerate() {
+        let lead = assert_plain_error(reply, flags[n], &ids, reason);
+        assert_eq!(lead, MEMORY_UNAVAILABLE.to_lowercase());
+    }
+    assert_logged(&log, reason);
+    for line in log.lines().filter(|l| l.contains("memory tool error")) {
+        assert!(!line.contains("-notes"), "{line}");
+    }
+}
+
+/// Why: #14335 — a palace that another home is bound to is not read, also
+/// when that home has no agent config. The ask itself still answers.
+#[tokio::test]
+async fn a_palace_bound_to_another_home_refuses_every_memory_read() {
+    assert_reads_refused(
+        "[memory]\npalace = \"a-notes\"\n",
+        "another assistant is bound to it",
+    )
+    .await;
+}
+
+/// Why: #14335 — a binding that cannot be read may claim the palace, so the
+/// check refuses instead of passing. The log names the home and the fault,
+/// and quotes nothing of the file.
+#[tokio::test]
+async fn an_unreadable_binding_of_another_home_refuses_every_memory_read() {
+    assert_reads_refused(
+        "[memory]\npalace = \"b-notes",
+        "assistant home-b is not known: its config.toml cannot be parsed",
+    )
+    .await;
+}
+
+/// The positive control of the two refusals above (#14335), also beside a
+/// home with a fault outside its `[memory]` table.
+#[tokio::test]
+async fn the_own_palace_is_read_beside_another_home() {
+    for fault in ["", "\n[architect]\nauthority = \"boss\"\n"] {
+        let config = format!("[memory]\npalace = \"b-notes\"\n{fault}");
+        let (_, _, _, calls) = reads_beside(&config).await;
+        for tool in PALACE_READS {
+            let sent = ((*tool).to_string(), Some("a-notes".to_string()));
+            assert!(received(&calls).contains(&sent), "{tool}: {calls}");
+        }
+    }
 }
 
 /// A stdio `trusty-memory` stand-in whose every `tools/call` is answered by

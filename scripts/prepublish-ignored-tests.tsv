@@ -346,5 +346,13 @@ trusty-mpm	config_dir_deploy_12048::session_start_refuses_a_malformed_install_to
 # against a sandboxed console and secrets daemon; this job sets up none of
 # them. It is a new test; no existing test was newly ignored. 163 + 1 -> 164.
 #
+# #14095 (PR #14180) adds two trusty-search tests in
+# `src/core/store/build_repair_14095_tests.rs`: `small_builds_converge_on_every_seed`
+# (`#[ignore = "40 builds of 12-50K keys; run in release by hand"]`) and
+# `every_key_finds_itself_at_150k_dim_384` (`#[ignore = "builds 150K dim-384
+# vectors (~90 s release); an extra to the 12K test"]`). Both are hand-run
+# release-build checks, so they stay unselected. 164 + 2 -> 166 (Architect
+# ruling, Refs #14095; failing run 52519575999 at 50b81d929c).
+#
 # LOWERING THIS NUMBER IS ALWAYS WELCOME. Raising it is a review decision.
-# UNSELECTED-BASELINE: 164
+# UNSELECTED-BASELINE: 166

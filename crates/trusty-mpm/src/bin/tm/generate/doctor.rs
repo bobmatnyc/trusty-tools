@@ -358,6 +358,10 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
         "Whether `~/.trusty-mpm/session-manager/sessions.json` still LOADS — validated against the same type the daemon deserializes, so this check can never call a store healthy that the daemon rejects. A store the daemon cannot read blocks every write (each write path reloads before it saves) while `tm ls` keeps serving the daemon's in-memory copy, so the condition is otherwise invisible until someone attempts a mutation. Fails with the byte offset where the valid document ends, and names `tm repair session-store` only when truncating there would actually leave a loadable store. An absent store is `Ok` (a machine that has never run a managed session has none); an unreadable one is UNKNOWN, never `Ok`. Read-only — it never truncates or writes (issue #5007).", // path-literal: allow (display text)
     ),
     (
+        "resume_breaker",
+        "Whether `~/.trusty-mpm/session-manager/resume-breaker.json` — the automatic-resume counter (#14317) — is one the daemon can read and write, parsed as the daemon's own type. An unreadable or corrupt file, or one in a directory this user cannot write, stops automatic resume for every session of the daemon; a resume by hand still works. Warns — never `Ok` — naming the file, the failure, and each auto-resumable session it holds with its `tm session resume <id>` command. An absent file is `Ok` (nothing has been counted yet). Read-only: it never writes, creates or repairs the file (issue #14317).", // path-literal: allow (display text)
+    ),
+    (
         "session_claudes",
         "Whether `~/.trusty-mpm/session-claudes.json` — the first-`SessionStart` registry that binds each session id to its `claude` process (#8531) — is a file the daemon trusts, read through the daemon's own rules. A file that is unreadable, corrupt, owned by another uid, or open to other users SEALS the registry: no session may repair its own delegation records, `PATCH /sessions/{id}/pid` is refused for every session, and the session reaper skips every session. Warns — never `Ok` — naming the refusal. The daemon reads the file only at start, so it stays sealed until restart even after the file is fixed: fix or remove the file, then `tm restart`. An absent file is `Ok` (no session has announced itself over the socket yet). Read-only (issue #8980).", // path-literal: allow (display text)
     ),
@@ -398,6 +402,10 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
         "The trusty-console LaunchAgent (`trusty_common::launchd_labels::CONSOLE`) in the user's GUI domain, read with `launchctl print-disabled gui/<uid>` and `launchctl print gui/<uid>/<label>`; the `print` output is never shown, because it can carry the job's environment. After a reboot the console did not start: the label had been disabled, launchd does not load a disabled label at login, and `launchctl bootstrap` refuses one (issue #12849). FAILS when the label is disabled; WARNS when the plist is missing or present but not loaded; `Ok` when loaded (with its pid when it has a process) or when trusty-console is not installed. UNKNOWN when `launchctl print-disabled` fails. macOS only; other platforms report not applicable. Read-only; `tm doctor --fix --only console_launchd --yes` runs `launchctl enable`, then `launchctl bootstrap` for a present plist or `trusty-console service install` for a missing one. It never rewrites a present plist, so hand-set serve arguments survive, and it counts a load as applied only when `launchctl print` then finds the label; a launchctl failure is reported with its stderr.",
     ),
     (
+        "plan_runner",
+        "The LaunchAgent that keeps `ta plan run` alive (the `plan` sub-unit of trusty-assistants, derived with `trusty_common::launchd_labels`) in the user's GUI domain, read with `launchctl print gui/<uid>/<label>`, whose output is never shown because it can carry the job's environment, and `launchctl print-disabled gui/<uid>`. It is the only job that starts a due plan, so a missing or stopped one stalls every plan (issue #13141). `Ok` when it is running with its plist in place and its label enabled, naming the pid. WARNS when it is not installed or not loaded, naming `ta plan install-agent --load`; when it is loaded but not running, with launchd's state and last exit code or signal, naming `ta plan install-agent --load --restart`; and when it runs without a plist or with a disabled label, so it would not start at the next login. For a disabled label every line names `launchctl enable` first, because launchd refuses to load one. When only the disabled state cannot be read, a running job is UNKNOWN and any other still WARNS, with the cause. `Ok` with the reason, and no `launchctl` call, when no assistant is set up: no trusty-assistants LaunchAgent plist, and no directory with an `instructions.md` under `$TA_ASSISTANTS_DIR`, `$TAGENT_ASSISTANTS_DIR` or `~/trusty-agents`. UNKNOWN — never `Ok` — when launchd cannot be asked or its answer cannot be read. The Assistant Runner (`ta runner run`) has no scheduler and does not stand in for it. macOS only; other platforms report not applicable. Read-only.",
+    ),
+    (
         "pty_headroom",
         "How much pseudo-terminal capacity the host has left. Every tmux pane holds one pty and macOS caps the total at `kern.tty.ptmx_max` (511 by default), so a session leak presents as a bare `ENXIO` on the next spawn, naming neither the limit nor the leak — 456 sessions the stalled orphan-GC never reaped put this host over the cap (issue #6529). Warns at 80% of the cap, FAILS at 95%, and names both numbers plus what actually reaps the sessions holding them. UNKNOWN — never `Ok` — when either number could not be read. macOS only; other platforms report the skip. Read-only — it counts device nodes and reaps nothing.",
     ),
@@ -427,7 +435,7 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
     ),
     (
         "savings_by_subagent",
-        "The `savings_by_tool` figures per subagent, as the hook event named it: `main` is the main thread, `unknown` a row with no name (every row from before issue #10973), and `<name> (Agent result)` the dispatching call's result, which overlaps `<name>`. No `compress` row names a subagent, so a named group reads `saved unknown` (`null` in the JSON) and `unknown`, always printed, carries the whole figure; no compressed share is given. `Ok` with `PARTIAL` and the dropped share when the 8 MiB day cap cut a day, with every figure that misses rows printed as `>=`; `Warn` naming the error when a ledger cannot be read. Tokens only, never a price. Never `Fail`. Read-only (issue #10973).",
+        "The `savings_by_tool` figures per subagent, as the hook event named it: `main` is the main thread, `unknown` a row with no name (every row from before issue #10973), and `<name> (Agent result)` the dispatching call's result, which overlaps `<name>`. A group no `compress` row names reads `saved unknown` (`null` in the JSON); `unknown`, always printed, carries what has no name; no compressed share is given. `Ok` with `PARTIAL` and the dropped share when the 8 MiB day cap cut a day, with every figure that misses rows printed as `>=`; `Warn` naming the error when a ledger cannot be read. Tokens only, never a price. Never `Fail`. Read-only (issue #10973).",
     ),
 ];
 
@@ -457,6 +465,10 @@ pub(crate) fn render() -> String {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "doctor_home_child_tests.rs"]
+mod home_child;
 
 #[cfg(test)]
 mod tests {
@@ -504,8 +516,20 @@ mod tests {
     /// "unit test asserting the generator's doctor list length == the
     /// doctor's actual check count" the issue #2913 brief requires — and
     /// goes further by also asserting name equality, not just length.
-    #[tokio::test]
-    async fn doctor_checks_match_run_doctor_names() {
+    /// #14697: the battery runs in a child process under a temp home, because
+    /// its manifest walk reads the whole home directory and can block there.
+    /// The child is killed at the limit, far above the 15 s a doctor run has.
+    #[test]
+    fn doctor_checks_match_run_doctor_names() {
+        if !super::home_child::in_child() {
+            let limit = std::time::Duration::from_secs(120);
+            super::home_child::run_in_temp_home(
+                "tests::doctor_checks_match_run_doctor_names",
+                limit,
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            return;
+        }
         // #8415 owner rule: the bin builds the library without `cfg(test)`, so
         // point the `launchd_process_type` row at a temp path that does not
         // exist, never the operator's real `~/Library/LaunchAgents`. An
@@ -516,7 +540,11 @@ mod tests {
                 std::process::id()
             )),
         );
-        let report = run_doctor(None, None, &[], None).await;
+        let report = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(run_doctor(None, None, &[], None));
         let actual: Vec<&str> = report.checks.iter().map(|c| c.name.as_str()).collect();
         let expected: Vec<&str> = DOCTOR_CHECKS.iter().map(|(name, _)| *name).collect();
         assert_eq!(

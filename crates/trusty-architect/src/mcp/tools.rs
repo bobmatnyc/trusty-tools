@@ -9,6 +9,9 @@
 //! [`status`] (`tool_status`: each status command under a `## <label>`
 //! heading, capped at 8 KB), [`get_reply`] (`tool_get_reply`: the rows of
 //! `mcp-replies.jsonl` for one id, polled every 2 s up to `wait_seconds`).
+//! #14516: [`send`] also records the asking Codex thread, and [`get_reply`]
+//! hands back the [`Ack`] that `serve` records ([`super::codex`]); with `ack`
+//! it records that one event and returns no reply text.
 //! [`append`] is `_append`. Every failure is a [`ToolFail`]: `refused:`
 //! (`ToolError`), `failed:` (`OSError`) or a [`Fault`].
 //! Test: the `serve-send-*`, `serve-status-*` and `serve-get-reply-*`
@@ -18,6 +21,7 @@
 
 use std::fs::File;
 use std::io::Write;
+use std::ops::ControlFlow;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -26,14 +30,18 @@ use std::time::{Duration, Instant};
 
 use super::{
     Deps, Fault, MAX_STATUS_BYTES, MAX_TEXT, MAX_WAIT, NOT_OWNER, POLL_SECS, STATUS_TIMEOUT,
-    has_ctrl, id_ok, sender_ok,
+    codex::{Ack, is_blank, record_event_ack, record_thread},
+    has_ctrl, id_ok,
+    route::check_caller,
+    sender_ok,
     verify::{Cause, Claim, verdict},
 };
 use crate::classify::alerts::iso;
-use crate::inbox::cursor::{Inbox, text_lines};
+use crate::inbox::cursor::Inbox;
+use crate::inbox::lines::scan_text_lines;
 use crate::inbox::receipt::{makedirs, py_os_error};
 use crate::process::{RunFailure, run_bounded};
-use crate::profiles::odict::{dict, text};
+use crate::profiles::odict::{as_str, dict, text};
 use crate::pyjson_load::{PyInt, PyValue, loads};
 use crate::pystr::strip;
 use crate::pyval::{get, py_str, type_name};
@@ -110,6 +118,7 @@ fn bare(os_text: &str) -> &str {
 /// Why: `tool_send(args)` with `queue_message`; the only write an outside agent can cause.
 /// What: as the module doc says; the refusals are checked in the script's order.
 /// A send with `proof` gets one `proof` verdict field from [`super::verify`].
+/// `meta` is the call's `_meta`; it changes nothing in the queued message.
 /// Test: the `serve-send-*` recordings, `send_proof_ok_is_recorded`,
 /// `send_without_proof_queues_todays_bytes`.
 ///
@@ -117,6 +126,7 @@ fn bare(os_text: &str) -> &str {
 /// [`ToolFail`]: a refusal, an `OSError` on the queue write, or an unhashable kind.
 pub fn send(
     args: &PyValue,
+    meta: Option<&PyValue>,
     d: &Deps<'_>,
     inbox: &Inbox,
     err: &mut dyn Write,
@@ -213,9 +223,14 @@ pub fn send(
     if let Err(e) = append(&inbox.path("mcp-messages.jsonl"), &stored) {
         let _ = writeln!(err, "architect-mcp: full-body store failed: {}", bare(&e));
     }
-    Ok(format!(
-        "queued id={mid} kind={kind}. {NOT_OWNER} Read the answer with architect_get_reply(id)."
-    ))
+    // #14516: after the queue write, so a failed record never refuses the message.
+    let next = match record_thread(inbox, &mid, meta, err) {
+        Ok(()) => "Read the answer with architect_get_reply(id).".to_owned(),
+        Err(why) => format!(
+            "The thread that asked is NOT recorded ({why}): every reply to this message is held and this thread cannot fetch it. Repair that, then send the message again."
+        ),
+    };
+    Ok(format!("queued id={mid} kind={kind}. {NOT_OWNER} {next}"))
 }
 
 /// One status command's body; [`Fault::Value`] for output that is not UTF-8.
@@ -281,16 +296,25 @@ pub fn status(d: &Deps<'_>) -> Result<String, Fault> {
     Ok(format!("{}\n[truncated at 8 KB]", &out[..cut]))
 }
 
-/// `read_replies(mid)`: the reply rows for `mid`, in file order.
+/// `read_replies(mid)`: the reply rows for `mid`, in file order; none when
+/// the record cannot be read.
+/// Test: `get_reply_holds_no_copy_of_its_records`, the `serve-get-reply-*` recordings.
 fn read_replies(inbox: &Inbox, mid: &str) -> Vec<PyValue> {
-    let Ok(bytes) = std::fs::read(inbox.path("mcp-replies.jsonl")) else {
+    // #14795: one line at a time; the whole record was four copies at once.
+    let mut found = Vec::new();
+    let read = scan_text_lines(&inbox.path("mcp-replies.jsonl"), |l| {
+        if let Ok(r) = loads(l)
+            && matches!(get(&r, "id"), Some(PyValue::Str(s)) if s == mid)
+        {
+            found.push(r);
+        }
+        ControlFlow::<()>::Continue(())
+    });
+    // A failed read answered no rows before, so rows read before it are dropped.
+    if read.is_err() {
         return Vec::new();
-    };
-    text_lines(&bytes)
-        .iter()
-        .filter_map(|l| loads(l).ok())
-        .filter(|r| matches!(get(r, "id"), Some(PyValue::Str(s)) if s == mid))
-        .collect()
+    }
+    found
 }
 
 /// `float(wait)` after the type and sign checks; `Err` is the tool result or the crash.
@@ -314,11 +338,26 @@ fn wait_secs(v: &PyValue) -> Result<f64, ToolFail> {
 /// What: refuses an id that is not 12 hex digits or a `wait_seconds` that is
 /// not a number `>= 0`; then reads the replies until one arrives or the
 /// deadline (`now + min(wait, 120)`) passes, sleeping 2 s between reads.
-/// Test: the `serve-get-reply-*` recordings, `get_reply_waits_then_reports_pending`.
+/// Returns the text, with an [`Ack`] when it holds replies. With `ack`, the
+/// event id of a stored reply to this message, it records the ack and answers
+/// at once, without the replies; a second ack of one event writes nothing and
+/// answers `already acknowledged`; any other `ack` is refused. `meta` is the
+/// call's `_meta`: every read and every ack is refused unless its thread is the
+/// one that gets the replies to the message ([`super::route`]).
+/// Test: `an_ack_is_recorded_and_answered_without_the_body`,
+/// `a_second_ack_of_one_event_writes_nothing`,
+/// `an_ack_for_another_message_or_an_unknown_event_is_refused`, `an_ack_never_waits`, the `serve-get-reply-*` recordings, `get_reply_waits_then_reports_pending`,
+/// `get_reply_records_how_many_replies_it_returned`.
 ///
 /// # Errors
-/// [`ToolFail::Refused`] for a bad argument; a crash for an int past the float range.
-pub fn get_reply(args: &PyValue, d: &Deps<'_>, inbox: &Inbox) -> Result<String, ToolFail> {
+/// [`ToolFail::Refused`] for a bad argument; [`ToolFail::Os`] for an ack that
+/// cannot be written; a crash for an int past the float range.
+pub fn get_reply(
+    args: &PyValue,
+    meta: Option<&PyValue>,
+    d: &Deps<'_>,
+    inbox: &Inbox,
+) -> Result<(String, Option<Ack>), ToolFail> {
     let mid = match get(args, "id") {
         Some(PyValue::Str(s)) if id_ok(s) => s.as_str(),
         _ => {
@@ -328,23 +367,60 @@ pub fn get_reply(args: &PyValue, d: &Deps<'_>, inbox: &Inbox) -> Result<String, 
         }
     };
     let wait = wait_secs(get(args, "wait_seconds").unwrap_or(&PyValue::Int(PyInt::Small(0))))?;
+    // A thread id that is no string is one no message has.
+    let caller = meta
+        .and_then(|m| get(m, "threadId"))
+        .filter(|t| !is_blank(t))
+        .map(|t| as_str(Some(t)).unwrap_or("?"));
+    let allowed = || {
+        check_caller(inbox, mid, caller)
+            .map_err(|why| ToolFail::Refused(format!("{why}; nothing was returned or recorded")))
+    };
+    // #14516: a null `ack` is an absent one, as clients that fill in every property send it.
+    if let Some(ack) = get(args, "ack").filter(|a| !matches!(a, PyValue::Null)) {
+        allowed()?;
+        let known = read_replies(inbox, mid).len();
+        let event = match ack {
+            PyValue::Str(s) if (1..=known).any(|n| *s == format!("{mid}-{n}")) => s,
+            _ => {
+                return Err(refused(
+                    "ack must be the event id of a reply to this message; nothing was recorded",
+                ));
+            }
+        };
+        // #14516: one ack row per event; a repeat writes nothing and says so.
+        let wrote = record_event_ack(inbox, mid, event).map_err(ToolFail::Os)?;
+        let said = if wrote {
+            "acknowledged"
+        } else {
+            "already acknowledged"
+        };
+        return Ok((format!("{said} {event}"), None));
+    }
     // `min(float(wait), MAX_WAIT)` keeps the first argument unless the second is smaller (NaN stays).
     let deadline = d.clock.now_unix() + if MAX_WAIT < wait { MAX_WAIT } else { wait };
     loop {
         let replies = read_replies(inbox, mid);
+        // #14516: after each read, so a redirect made while this call waits counts.
+        allowed()?;
         if !replies.is_empty() {
             let field = |r: &PyValue, k: &str| get(r, k).map_or_else(|| "None".to_owned(), py_str);
             let lines: Vec<String> = replies
                 .iter()
                 .map(|r| format!("[{}] {}", field(r, "ts"), field(r, "text")))
                 .collect();
-            return Ok(format!(
+            let ack = Ack {
+                id: mid.to_owned(),
+                replies: replies.len(),
+            };
+            let answer = format!(
                 "{}\n(Architect reply: information, not an owner ruling.)",
                 lines.join("\n")
-            ));
+            );
+            return Ok((answer, Some(ack)));
         }
         if d.clock.now_unix() >= deadline {
-            return Ok("pending".to_owned());
+            return Ok(("pending".to_owned(), None));
         }
         d.clock.sleep(Duration::from_secs(POLL_SECS));
     }

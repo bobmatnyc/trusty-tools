@@ -329,6 +329,137 @@ pub(crate) fn first_linked_issue(body: &str) -> Option<u64> {
     None
 }
 
+/// One issue a body says its change implements or closes (#8250).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkedIssue {
+    /// The `owner/repo` qualifier, when the reference carries one.
+    pub(crate) repo: Option<String>,
+    /// The issue number.
+    pub(crate) number: u64,
+}
+
+/// Every issue `body` links as its own work, in order, without repeats (#8250).
+///
+/// Why: an ownership check covers the issues a change implements, not every
+/// issue it mentions, and [`first_linked_issue`] reads only the first.
+/// What: outside code fences, the references that directly follow `Refs` or a
+/// closing keyword anywhere in a line, also in a list item or table cell, and
+/// the items of a list below a line that ends with such a keyword. Accepts
+/// `#N`, `#N/#M`, `owner/repo#N`, a Markdown link and an issue URL.
+/// Test: `implemented_issues_reads_links_anywhere_8250`.
+pub(crate) fn implemented_issues(body: &str) -> Vec<LinkedIssue> {
+    let mut found: Vec<LinkedIssue> = Vec::new();
+    let mut fenced = false;
+    let mut below = false;
+    for line in body.lines().map(str::trim) {
+        if line.starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced || line.is_empty() {
+            continue;
+        }
+        // `#1/#2` and `Refs:#1` are two words each.
+        let line = line.replace("/#", " #").replace(":#", ": #");
+        let mut linking = below;
+        let mut listed = false;
+        let mut bare = false;
+        let mut first = true;
+        let words = line
+            .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';'))
+            .filter(|w| !w.is_empty());
+        for word in words {
+            if first && is_list_mark(word) {
+                continue;
+            }
+            if linking {
+                if let Some(issue) = issue_reference(word) {
+                    listed |= first && below;
+                    first = false;
+                    bare = false;
+                    if !found.contains(&issue) {
+                        found.push(issue);
+                    }
+                    continue;
+                }
+                if matches!(word, "and" | "&" | "+" | "issue" | "issues") {
+                    continue;
+                }
+            }
+            first = false;
+            linking = is_link_keyword(word.trim_matches(|c: char| !c.is_ascii_alphanumeric()));
+            bare = linking;
+        }
+        // The list goes on while each item starts with a reference.
+        below = bare || listed;
+    }
+    found
+}
+
+/// Whether `word` is a bullet, an item number or part of a check box.
+fn is_list_mark(word: &str) -> bool {
+    let number = word.strip_suffix(['.', ')']);
+    matches!(word, "-" | "*" | "+" | "[" | "]" | "[x]" | "[X]")
+        || number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The number of every `#N` in `text`, in order (#8250).
+pub(crate) fn hash_numbers(text: &str) -> Vec<u64> {
+    let digits = |rest: &str| -> String { rest.chars().take_while(char::is_ascii_digit).collect() };
+    text.split('#')
+        .skip(1)
+        .filter_map(|rest| digits(rest).parse().ok())
+        .collect()
+}
+
+/// The issue numbers a branch name carries by convention, `fix/<N>-slug` (#8250).
+///
+/// What: the digits that start a path segment, up to a `-`, `_` or its end. A
+/// date such as `rollup/2026-12-25` is no issue number.
+/// Test: `branch_issues_reads_the_convention_only_8250`.
+pub(crate) fn branch_issues(branch: &str) -> Vec<u64> {
+    let dated = |s: &str| {
+        s.get(..10)
+            .is_some_and(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok())
+    };
+    branch
+        .split('/')
+        .filter(|segment| !dated(segment))
+        .filter_map(|segment| segment.split(['-', '_']).next()?.parse().ok())
+        .collect()
+}
+
+/// The issue `word` refers to, if it is one reference (#8250).
+///
+/// Test: `implemented_issues_reads_links_anywhere_8250`.
+fn issue_reference(word: &str) -> Option<LinkedIssue> {
+    let word = word.trim_start_matches(['(', '[']);
+    let number = |text: &str| -> Option<u64> {
+        let end = text
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(text.len());
+        let after = text[end..].chars().next();
+        if after.is_some_and(char::is_alphanumeric) {
+            return None;
+        }
+        text[..end].parse().ok()
+    };
+    if let Some((repo, rest)) = word.split_once('#')
+        && let Some(n) = number(rest)
+        && !repo.contains(':')
+    {
+        let repo = repo.contains('/').then(|| repo.to_string());
+        return Some(LinkedIssue { repo, number: n });
+    }
+    let (before, rest) = word.split_once("/issues/")?;
+    let mut parts = before.rsplitn(3, '/');
+    let (name, owner) = (parts.next()?, parts.next()?);
+    Some(LinkedIssue {
+        repo: Some(format!("{owner}/{name}")),
+        number: number(rest)?,
+    })
+}
+
 /// The `--json` fields a linked PULL REQUEST is read with (#7786).
 ///
 /// Why: `issue_audit::AUDIT_JSON_FIELDS` cannot be reused for a PR —

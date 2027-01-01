@@ -53,6 +53,27 @@ fn send_logged(dir: &Path, verifier: Option<PathBuf>, args: &str) -> (serde_json
     let _g = SPAWN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    send_held(dir, verifier, args)
+}
+
+/// [`send_logged`] and how long the send took once it held [`SPAWN`].
+// #14595: an escaped holder now keeps a verifier run to its 5 s bound, so a
+// clock started before the lock also counts the runs queued ahead.
+fn send_timed(
+    dir: &Path,
+    verifier: Option<PathBuf>,
+    args: &str,
+) -> (serde_json::Value, String, Duration) {
+    let _g = SPAWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let start = Instant::now();
+    let (v, log) = send_held(dir, verifier, args);
+    (v, log, start.elapsed())
+}
+
+/// The body of [`send_logged`], for a caller holding [`SPAWN`].
+fn send_held(dir: &Path, verifier: Option<PathBuf>, args: &str) -> (serde_json::Value, String) {
     let clock = FakeClock::new(NOW);
     let d = Deps {
         env: &no_env,
@@ -64,7 +85,7 @@ fn send_logged(dir: &Path, verifier: Option<PathBuf>, args: &str) -> (serde_json
     };
     let inbox = Inbox::locate(&no_env, Some(dir)).unwrap();
     let mut err = Vec::new();
-    let out = send(&loads(args).unwrap(), &d, &inbox, &mut err);
+    let out = send(&loads(args).unwrap(), None, &d, &inbox, &mut err);
     assert!(out.is_ok(), "the send is queued: {out:?}");
     let q = std::fs::read_to_string(dir.join("inbox/pm-messages.jsonl")).unwrap();
     let last = q.lines().last().unwrap();
@@ -191,9 +212,11 @@ fn send_proof_timeout_fails_closed_and_kills_the_child() {
         dir.path(),
         &format!("sleep 30 & echo $! > '{d}/gc'\nwait\necho ok"),
     );
-    let start = Instant::now();
-    let (v, log) = send_logged(dir.path(), Some(ta.clone()), PROOF);
-    assert!(start.elapsed() < Duration::from_secs(10), "bounded at 5 s");
+    let (v, log, took) = send_timed(dir.path(), Some(ta.clone()), PROOF);
+    assert!(
+        took < Duration::from_secs(10),
+        "bounded at 5 s, took {took:?}"
+    );
     assert_eq!(v["proof"], UNAVAILABLE);
     assert_cause(&log, Cause::Timeout, "timeout", Some(ta.as_path()));
     assert_gone(read_pid(dir.path()));
@@ -246,9 +269,7 @@ fn send_proof_descendant_holding_stdout_is_bounded_and_killed() {
         dir.path(),
         &format!("sleep 30 & echo $! > '{d}/gc'\necho ok"),
     );
-    let start = Instant::now();
-    let (v, log) = send_logged(dir.path(), Some(ta), PROOF);
-    let took = start.elapsed();
+    let (v, log, took) = send_timed(dir.path(), Some(ta), PROOF);
     assert!(took < Duration::from_secs(10), "bounded, took {took:?}");
     assert_eq!(v["proof"], "ok");
     assert_eq!(log, "", "an ok verdict logs no cause");

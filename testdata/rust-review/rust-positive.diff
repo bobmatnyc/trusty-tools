@@ -1,0 +1,32 @@
+diff --git a/crates/demo/src/cache.rs b/crates/demo/src/cache.rs
+--- a/crates/demo/src/cache.rs
++++ b/crates/demo/src/cache.rs
+@@ -1,6 +1,28 @@
+ use std::collections::HashMap;
+ use std::sync::Mutex;
+
++#[allow(dead_code)]
++fn old_lookup(map: &HashMap<String, String>, key: &String) -> Option<String> {
++    map.get(key).cloned()
++}
++
+ pub struct Cache {
+     inner: Mutex<HashMap<String, String>>,
+ }
++
++impl Cache {
++    pub fn load(path: &str) -> Cache {
++        let text = std::fs::read_to_string(path).unwrap();
++        let names: Vec<String> = text.lines().map(|l| l.to_string()).collect();
++        let count = names.iter().collect::<Vec<_>>().len();
++        let inner = names.into_iter().map(|n| (n.clone(), n.clone())).collect();
++        let _ = count;
++        Cache { inner: Mutex::new(inner) }
++    }
++
++    pub async fn refresh(&self, key: &str) {
++        let mut guard = self.inner.lock().unwrap();
++        let value = fetch(key).await;
++        guard.insert(key.to_owned(), value);
++    }
++}

@@ -41,6 +41,11 @@ pub const FIELDS: &[&str] = &[
     // #14102: the header names of a `page_headers` call, never a value. Its
     // `origin` is the exact origin, scheme and port included, not a host.
     "headers",
+    // #11213: whether a console read was asked to reload the page.
+    "reload",
+    // #14815: who passed the lease on an attached page on, and to whom.
+    "from_session",
+    "to_session",
 ];
 
 /// Refusal reason codes (`docs/activation-codes.md`, "Refusal log").

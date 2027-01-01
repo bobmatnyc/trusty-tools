@@ -95,8 +95,9 @@ new_fixture() {
 install_gate() {
   local fixture="$1" name="$2"
   shift 2
-  mkdir -p "$fixture/scripts"
+  mkdir -p "$fixture/scripts/lib"
   cp "$REPO_ROOT/scripts/$name" "$fixture/scripts/$name"
+  cp "$REPO_ROOT/scripts/lib/require_full.sh" "$fixture/scripts/lib/"
   local extra
   for extra in "$@"; do
     cp -R "$REPO_ROOT/scripts/$extra" "$fixture/scripts/"

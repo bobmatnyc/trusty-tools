@@ -96,7 +96,7 @@ pub fn unquote(s: &str) -> &str {
 }
 
 /// Whether the whole of `s` is one mail address.
-fn is_address(s: &str) -> bool {
+pub(in crate::import) fn is_address(s: &str) -> bool {
     let Some((user, host)) = s.split_once('@') else {
         return false;
     };

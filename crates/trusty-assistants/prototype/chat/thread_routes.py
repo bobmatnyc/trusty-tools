@@ -5,8 +5,9 @@ Why: ``server.py`` sits near its size cap; the thread routes, the
 What:
 
 - ``POST <prefix>/chat/turn`` (through ``start_turn``) takes an optional
-  ``thread_id``; without one a new thread is made, its project chosen with no
-  input. The answer adds ``thread``, the thread's summary.
+  ``thread_id``; without one a new ``Unsorted`` thread is made, the
+  assistant's default its suggestion (#14797). The answer adds ``thread``,
+  the thread's summary.
 - ``POST <prefix>/chat/attach?name=..`` with header ``X-Doc-Root: <id>``:
   ``root_name`` turns the document root id of a picked file into the root's
   name (400 when unknown).
@@ -20,6 +21,10 @@ What:
   formal title and home folder (#12453, ``project_registry.py``).
 - ``POST <prefix>/threads/<id>/project`` ``{"project"}`` is the owner's
   choice, one of those projects; it is recorded as ``manual``.
+- #14797: ``POST <prefix>/threads/<id>/project/accept`` links the thread's
+  suggestion, ``.../dismiss`` drops it for good and ``.../unlink`` moves the
+  thread back to ``Unsorted`` (``ThreadStore.project_action``); each answers
+  the summary, 409 for accept or dismiss without a suggestion.
 - ``POST <prefix>/threads/<id>/delete`` retires the thread (``ThreadStore.delete``):
   ``{"deleted": <id>}``, or 409 while one of its turns is open (#12453).
 - ``POST <prefix>/threads/<id>/name`` ``{"name"}`` is the owner's title
@@ -43,7 +48,7 @@ What:
   stream. The answer is ``{"turn_id", "state"}``, the state the thread saved,
   or ``cancelling`` when the turn is still ``open`` after ``CANCEL_WAIT``.
 
-Test: ``test_threads.ProjectTests``, ``test_threads_view.ThreadRouteTests``, ``test_cancel``,
+Test: ``test_threads.ProjectTests``, ``test_thread_links.LinkTests``, ``test_threads_view.ThreadRouteTests``, ``test_cancel``,
 ``test_header_projects.ProjectRouteTests``, ``test_name_hidden.StoredLineTests``.
 
 All custom prototype code will be ported to Tauri and Rust.
@@ -70,6 +75,7 @@ DELETE_RE = re.compile(r"^/api/threads/(thr_[0-9a-f]{16})/delete$")
 NAME_RE = re.compile(r"^/api/threads/(thr_[0-9a-f]{16})/name$")
 FEEDBACK_RE = re.compile(r"^/api/threads/([A-Za-z0-9_]{1,64})/feedback$")
 PROJECT_RE = re.compile(r"^/api/threads/([A-Za-z0-9_]{1,64})/project$")
+LINK_RE = re.compile(r"^/api/threads/(thr_[0-9a-f]{16})/project/(accept|dismiss|unlink)$")  # #14797
 THREAD_PATH_RE = re.compile(r"^/api/threads/([^/]{1,80})$")
 CANCEL_RE = re.compile(r"^/api/chat/cancel/([A-Za-z0-9_-]{1,64})$")
 CANCEL_WAIT = 2.0  # seconds a cancel waits for the stopped turn to be saved
@@ -114,6 +120,20 @@ def root_name(server: Any, root_id: Optional[str]) -> Optional[str]:
     raise ThreadError(HTTPStatus.BAD_REQUEST, "unknown document root")
 
 
+TURN_INPUTS = ("typed", "spoken")  # #14811: the values of a turn's ``input`` mark
+
+
+def turn_input(body: dict[str, Any]) -> Optional[str]:
+    """The turn's mark, failing closed (#14811): ``"spoken"`` when ``spoken`` is true or ``input`` says so,
+    ``"typed"`` only when ``input`` says typed and nothing says spoken, else None.
+
+    Why: the ask daemon grants an owner chat yes with no Touch ID only on a typed turn.
+    Test: ``test_server.SpokenTurnTests.test_the_input_mark_is_echoed_and_spoken_wins``.
+    """
+    if body.get("spoken") is True or body.get("input") == "spoken":
+        return "spoken"
+    return "typed" if body.get("input") == "typed" else None
+
 def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, atts: list[dict[str, Any]],
                answers: Optional[tuple] = None) -> dict[str, Any]:
     """Bind a new turn to its thread, making the thread when the page names none.
@@ -137,8 +157,11 @@ def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, att
     if not tid:
         tid = assistant.threads.create(_defaults(server).get(assistant.id))["id"]
     turn_id = "turn_" + secrets.token_hex(8)
-    thread = assistant.threads.add_turn(tid, turn_id, text, atts, answers)  # #12453 Part F
-    assistant.new_turn(text, atts, turn_id, thread_id=tid, kind=body.get("kind"))  # #13525: checked by the caller
+    mark = turn_input(body)  # #14811: stored with the turn, sent with its ask
+    spoken = mark == "spoken"
+    thread = assistant.threads.add_turn(tid, turn_id, text, atts, answers, spoken=spoken)  # #12453 Part F
+    assistant.new_turn(text, atts, turn_id, thread_id=tid, kind=body.get("kind"), spoken=spoken,
+                       typed=mark == "typed")  # #13525: checked by the caller
     return {"turn_id": turn_id, "attachments": atts, "thread": thread}
 
 
@@ -165,6 +188,7 @@ def serve_global(handler: Any) -> bool:
     items = [t for a in listed for t in a.threads.summaries()]
     items.sort(key=lambda t: t["updated"], reverse=True)
     names = [r["name"] for r in handler.server.doc_roots.describe()] + [t["project"] for t in items]
+    names += [t["suggestion"]["project"] for t in items if t.get("suggestion")]  # #14797: a suggestion's title too
     handler._json(HTTPStatus.OK, {"threads": items, "assistants": [a.id for a in listed],
                                   "projects": project_entries(handler.server, names)})  # #14069: labels only, no discovery
     return True
@@ -185,7 +209,9 @@ def serve_get(handler: Any, assistant: Any, path: str) -> bool:
         handler._json(e.status, {"error": str(e)})
         return True
     # See #13112: the scheduled runs of the plans this thread's card made; shown, never stored.
-    scheduled = drawer_routes.scheduled_turns(handler.server.backend, assistant.id, item["id"])
+    # #14492: and the Architect's answers to a message this thread sent.
+    asked = drawer_routes.asked_architect(item["turns"])
+    scheduled = drawer_routes.scheduled_turns(handler.server.backend, assistant.id, item["id"], asked)
     handler._json(HTTPStatus.OK, {**item, "scheduled": scheduled})
     return True
 
@@ -292,6 +318,11 @@ def serve_post(handler: Any, assistant: Any, path: str) -> bool:
     if rename:  # #12453: the owner's title, kept from then on
         body = handler._read_json()
         handler._json(HTTPStatus.OK, assistant.threads.set_name(rename.group(1), body.get("name")))
+        return True
+    action = LINK_RE.match(path)
+    if action:  # #14797: the owner accepts, dismisses or unlinks; inference never links
+        handler._read_json()
+        handler._json(HTTPStatus.OK, assistant.threads.project_action(action.group(1), action.group(2)))
         return True
     m = PROJECT_RE.match(path)
     if m is None:

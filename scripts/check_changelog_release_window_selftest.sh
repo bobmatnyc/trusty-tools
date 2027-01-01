@@ -24,6 +24,9 @@
 #                                folds it in with `--merge`. BOTH gates pass.
 #                                This is the case that goes red against the
 #                                pre-#6695 fragment gate.
+#     large-diff-found-every-run the same fold under a CHANGELOG.md diff larger
+#                                than a pipe buffer passes 50 of 50 runs. Red
+#                                before #14531 (SIGPIPE under pipefail).
 #     tagged-section-rejected    the same tree once crate-a-v0.1.1 exists. That
 #                                section is released history, so a bullet
 #                                written into it is a back-dated record, not
@@ -89,6 +92,7 @@ cp "$SCRIPT_DIR/check_changelog_fragment.sh" "$REPO/scripts/"
 cp "$SCRIPT_DIR/assemble-changelog.sh" "$REPO/scripts/"
 cp "$SCRIPT_DIR/check-changelog-assembled.sh" "$REPO/scripts/"
 cp "$SCRIPT_DIR/lib/source_class.sh" "$REPO/scripts/lib/"
+cp "$SCRIPT_DIR/lib/crate_lookup.sh" "$SCRIPT_DIR/lib/require_full.sh" "$REPO/scripts/lib/"
 
 CRATE="$REPO/crates/crate-a"
 mkdir -p "$CRATE/src" "$CRATE/changelog.d"
@@ -210,6 +214,35 @@ fi
 assert_gate merge-window-passes-both 0 \
   "OK   crate-a: bullet folded into the cut '## \[0\.1\.1\]' section"
 assert_assembled merge-window-assembled-agrees 0
+
+# ---------------------------------------------------------------------------
+# 1b. #14531 fault 2. The same good fold plus a CHANGELOG.md diff far larger
+#     than a pipe buffer, its bullet in the first hunk. Piped into `grep -q`
+#     under pipefail, git took SIGPIPE and the found bullet read as missing:
+#     the pre-fix script fails nearly every run here. Must pass 50 of 50.
+# ---------------------------------------------------------------------------
+i=0
+while [ "$i" -lt 20000 ]; do
+  printf 'release note prose line %d, long enough to grow the diff\n' "$i"
+  i=$((i + 1))
+done >>"$CRATE/CHANGELOG.md"
+g commit -qam "PR: a large CHANGELOG.md diff below the folded bullet"
+sigpipe_misses=0
+i=0
+while [ "$i" -lt 50 ]; do
+  (cd "$REPO" && CHANGELOG_GATE_BASE=main bash "$GATE" >/dev/null 2>&1) ||
+    sigpipe_misses=$((sigpipe_misses + 1))
+  i=$((i + 1))
+done
+if [ "$sigpipe_misses" -ne 0 ]; then
+  echo "FAIL: large-diff-found-every-run -> missed the bullet in ${sigpipe_misses}/50 runs" >&2
+  fail=1
+else
+  echo "PASS: large-diff-found-every-run -> 50/50 runs passed"
+fi
+assert_gate large-diff-verdict 0 \
+  "OK   crate-a: bullet folded into the cut '## \[0\.1\.1\]' section"
+g reset -q --hard HEAD~1
 
 # ---------------------------------------------------------------------------
 # 2. NOT A BLANK CHEQUE. Once 0.1.1 is tagged, that section is released

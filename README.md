@@ -262,6 +262,7 @@ package to its manifest, source, and documentation, use the
 
 | Crate | Description |
 |---|---|
+| `trusty-filer` | Organizes directory trees: plan, apply with a receipt, undo (library) |
 | `trusty-installer` | Install/upgrade orchestrator (bins: `trusty-installer`, `tctl` alias) |
 | `trusty-markdown` | Converts local documents to Markdown: library, CLI and MCP stdio server (bin: `trusty-markdown`) |
 | `trusty-okf` | OKF knowledge-bundle builder: format, profiles, build, import (bin: `trusty-okf`) |
@@ -284,6 +285,12 @@ package to its manifest, source, and documentation, use the
 [bobmatnyc/trusty-git-analytics](https://github.com/bobmatnyc/trusty-git-analytics).
 `tctl install tga` still installs `tga`; `tctl install` does not take
 `trusty-audit` by name.
+
+## In Preview
+
+**Trusty Voice** lets you speak instead of typing. It is an early preview, and
+you cannot get it yet. Read
+[what it does today and what is planned](https://trustytools.dev/articles/trusty-voice).
 
 ## Architecture
 

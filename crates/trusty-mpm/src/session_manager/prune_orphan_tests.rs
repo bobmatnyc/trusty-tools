@@ -165,6 +165,7 @@ async fn prune_orphaned_worktrees_store_snapshot_blocks_deletion() {
         ephemeral: false,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -1104,6 +1105,7 @@ async fn reap_aged_ephemeral_spares_a_worktree_holding_unsaved_work() {
         ephemeral: true,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
@@ -1392,7 +1394,7 @@ async fn prune_orphaned_worktrees_dry_run_reports_dirty_skip() {
 async fn phase2_fresh_snapshot_spares_a_record_the_caller_set_missed() {
     use crate::session_manager::record::{ManagedSessionState, SessionRecord};
 
-    let (mgr, _store, fx, wt) = reclaimable_fixture("stale-caller-set").await;
+    let (mgr, store, fx, wt) = reclaimable_fixture("stale-caller-set").await;
 
     // Register the worktree to a record and drive it to `Stopped` — the shape
     // observed on a session that was in fact still running.
@@ -1416,6 +1418,9 @@ async fn phase2_fresh_snapshot_spares_a_record_the_caller_set_missed() {
         parent_session_id: None,
         tmux_session_id: None,
         state: ManagedSessionState::Stopped,
+        // #12224: a non-terminal record's cwd keeps its tree before Phase 2,
+        // so the cwd stands outside it; only `workspace_path` names the tree.
+        cwd: store.path().to_path_buf(),
         ..record
     };
     mgr.store
@@ -1821,4 +1826,222 @@ async fn orphan_removal_keeps_a_worktree_when_the_pr_lookup_fails_12339() {
         wt.exists(),
         "an unreadable PR state must not permit removal"
     );
+}
+
+/// Why: #12224 residual gap, orphan side. `reap_orphaned_worktrees` and the
+/// action-time `fresh_in_use` set read only `workspace_path`
+/// (prune_orphan_remove.rs:199), so an adopted record whose `cwd` is the tree
+/// and whose `workspace_path` is `None` protects nothing.
+/// What: a clean worktree the ownership gate would reclaim (aged sentinel, an
+/// owner no record names), then a live pane adopted through the real
+/// `adopt_existing` with that tree as its `cwd`, then the unattended
+/// `reap_orphaned_worktrees` pass. The tree must survive.
+/// Test: this function IS the test; red-first, expected to fail on main.
+#[tokio::test]
+// #12224: the sweep evicts the shared #3715 streak map the #12386 tests read.
+#[serial_test::serial]
+async fn orphan_sweep_spares_a_live_records_cwd_12224() {
+    const ADOPTED: &str = "tm-adopted-orphan-12224";
+    let store_dir = tempfile::tempdir().unwrap();
+    let fake = crate::session_manager::tests::FakeTmuxDriver::new();
+    // The pane is live: the fake tmux lists it, so `adopt_existing` accepts it.
+    fake.seeded_names.lock().unwrap().push(ADOPTED.into());
+    let mgr = SessionManager::new(store_dir.path(), fake)
+        .await
+        .expect("manager");
+    assert!(mgr.install_pr_state_probe(no_open_pr));
+    let fx = GitWorktreeFixture::new();
+    let wt = fx.add_worktree("live-cwd-orphan-12224");
+    GitWorktreeFixture::stamp_reclaimable_sentinel(&wt);
+    // #12224: the record shape `adopt_existing` builds (adopt.rs:308/313).
+    let record = mgr
+        .adopt_existing(
+            ADOPTED,
+            wt.clone(),
+            "adopted pane whose root is a worktree".into(),
+            crate::runtime::RuntimeKind::default(),
+            false,
+        )
+        .await
+        .expect("adopt the live pane");
+    assert_eq!(
+        record.state,
+        crate::session_manager::record::ManagedSessionState::Active
+    );
+    assert_eq!(record.cwd, wt, "the adopted record's cwd is the tree");
+    assert!(
+        record.workspace_path.is_none(),
+        "the adopt shape carries no workspace_path: {record:?}"
+    );
+
+    let outcome = mgr
+        .reap_orphaned_worktrees(&fx.repos_root, &[])
+        .await
+        .expect("the reap must not error");
+
+    assert!(
+        wt.exists(),
+        "the orphan sweep deleted live session {}'s cwd (#12224): {:?}",
+        record.id,
+        outcome.removed
+    );
+    assert!(
+        !outcome.removed.iter().any(|p| p == &wt),
+        "the adopted session's cwd must not be reported removed: {:?}",
+        outcome.removed
+    );
+}
+
+/// How a #12224 fail-closed orphan test leaves the store after its adopt.
+#[derive(Debug, Clone, Copy)]
+enum Damage12224 {
+    /// The record's state is unknown, so `sessions.json` no longer loads.
+    UnknownState,
+    /// `sessions.json` is not JSON at all.
+    Garbage,
+    /// The record's cwd is a relative path.
+    RelativeCwd,
+    /// The record reads `stopped` and its cwd is the tree.
+    Stopped,
+}
+
+/// Leave the store as `damage` says; `record` was adopted with its cwd
+/// outside `tree`, so only the damage can protect the tree (#12224).
+async fn damage_store_12224(
+    mgr: &SessionManager,
+    store_dir: &std::path::Path,
+    record: &crate::session_manager::record::SessionRecord,
+    tree: &std::path::Path,
+    damage: Damage12224,
+) {
+    let store = store_dir.join("sessions.json");
+    let mut changed = record.clone();
+    match damage {
+        Damage12224::UnknownState => {
+            let mut value = serde_json::to_value(record).expect("record as json");
+            value["state"] = serde_json::json!("zombie-12224");
+            value["cwd"] = serde_json::json!(tree);
+            let mut sessions = serde_json::Map::new();
+            sessions.insert(record.id.to_string(), value);
+            let doc = serde_json::json!({ "sessions": sessions });
+            std::fs::write(&store, doc.to_string()).expect("write the store");
+            return;
+        }
+        Damage12224::Garbage => {
+            std::fs::write(&store, b"{ not json ]").expect("write the store");
+            return;
+        }
+        Damage12224::RelativeCwd => {
+            changed.cwd = std::path::PathBuf::from("relative/cwd-12224");
+        }
+        Damage12224::Stopped => {
+            changed.state = crate::session_manager::record::ManagedSessionState::Stopped;
+            changed.cwd = tree.to_path_buf();
+        }
+    }
+    mgr.store
+        .write()
+        .await
+        .upsert(changed)
+        .await
+        .expect("upsert the changed record");
+}
+
+/// Why: #12224 fail-closed arms, orphan side — every one must keep the tree.
+/// What: adopts a live pane whose cwd is elsewhere, makes a clean orphan
+/// candidate (aged sentinel, an owner no record names), applies `damage`, and
+/// runs the unattended reap. Asserts the tree survives and the outcome carries
+/// `reason`, or the adopted session's id when `reason` is `None`.
+async fn assert_orphan_keeps_12224(name: &str, damage: Damage12224, reason: Option<&str>) {
+    let store_dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let tmux_name = format!("tm-{name}");
+    let fake = crate::session_manager::tests::FakeTmuxDriver::new();
+    fake.seeded_names.lock().unwrap().push(tmux_name.clone());
+    let mgr = SessionManager::new(store_dir.path(), fake)
+        .await
+        .expect("manager");
+    assert!(mgr.install_pr_state_probe(no_open_pr));
+    let fx = GitWorktreeFixture::new();
+    let wt = fx.add_worktree(name);
+    GitWorktreeFixture::stamp_reclaimable_sentinel(&wt);
+    let record = mgr
+        .adopt_existing(
+            &tmux_name,
+            elsewhere.path().to_path_buf(),
+            "adopted pane standing elsewhere".into(),
+            crate::runtime::RuntimeKind::default(),
+            false,
+        )
+        .await
+        .expect("adopt the live pane");
+    damage_store_12224(&mgr, store_dir.path(), &record, &wt, damage).await;
+
+    let outcome = mgr
+        .reap_orphaned_worktrees(&fx.repos_root, &[])
+        .await
+        .expect("the reap must not error");
+
+    assert!(
+        wt.exists(),
+        "{damage:?} let the orphan sweep delete the tree (#12224): {:?}",
+        outcome.removed
+    );
+    let expected = reason.map_or_else(|| record.id.to_string(), str::to_string);
+    assert!(
+        format!("{outcome:?}").contains(&expected),
+        "{damage:?}: the keep names `{expected}`: {outcome:?}"
+    );
+}
+
+/// Why: #12224 fail-closed arm — a record of unknown state stops the store
+/// loading, and the sweep's reads then serve a cached set that can miss a
+/// live session.
+/// Test: this function IS the test; on 923dd0f960 the tree is removed.
+#[tokio::test]
+// #12224: the sweep evicts the shared #3715 streak map the #12386 tests read.
+#[serial_test::serial]
+async fn orphan_sweep_keeps_every_tree_when_the_store_is_unreadable_12224() {
+    assert_orphan_keeps_12224(
+        "unreadable-store-orphan-12224",
+        Damage12224::UnknownState,
+        Some("session store could not be read"),
+    )
+    .await;
+}
+
+/// Why: #12224 fail-closed arm — a store file that is not JSON at all.
+/// Test: this function IS the test; on 923dd0f960 the tree is removed.
+#[tokio::test]
+#[serial_test::serial]
+async fn orphan_sweep_keeps_every_tree_when_the_store_is_garbage_12224() {
+    assert_orphan_keeps_12224(
+        "garbage-store-orphan-12224",
+        Damage12224::Garbage,
+        Some("session store could not be read"),
+    )
+    .await;
+}
+
+/// Why: #12224 fail-closed arm — a live record whose cwd is relative cannot
+/// be placed, so no tree can be shown free of it.
+/// Test: this function IS the test; on 923dd0f960 the tree is removed.
+#[tokio::test]
+#[serial_test::serial]
+async fn orphan_sweep_keeps_every_tree_for_a_relative_live_cwd_12224() {
+    assert_orphan_keeps_12224(
+        "relative-cwd-orphan-12224",
+        Damage12224::RelativeCwd,
+        Some("not an absolute path"),
+    )
+    .await;
+}
+
+/// Why: #12224 critic — state is not liveness (#4288). A session whose
+/// record drifted to `stopped` keeps the tree it stands in.
+/// Test: this function IS the test; on 923dd0f960 the tree is removed.
+#[tokio::test]
+#[serial_test::serial]
+async fn orphan_sweep_spares_a_stopped_records_cwd_12224() {
+    assert_orphan_keeps_12224("stopped-cwd-orphan-12224", Damage12224::Stopped, None).await;
 }

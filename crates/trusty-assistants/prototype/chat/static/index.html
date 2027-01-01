@@ -1675,7 +1675,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #12453: a thread with no name of its own yet, and the empty view of an assistant with no thread.
   const UNTITLED = "Untitled thread";
   const threadName = (t) => (!t.name || t.name_source === "new" ? UNTITLED : t.name);
-  const HOW = { root: "from a document folder", "assistant-default": "the assistant's default", manual: "chosen by you", unsorted: "no folder or default" };
+  const HOW = { root: "from a document folder", "assistant-default": "the assistant's default", manual: "chosen by you", accepted: "a suggestion you accepted", unsorted: "no folder or default" };  // #14797: accepted
   // #12453: a tap on the title edits it in place; Enter saves it as the owner's title, Escape cancels.
   let titleEdit = null;
   function closeTitleEditor() {
@@ -2008,7 +2008,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // See #13112: a finished run of a plan this thread's card made, as the server read it from the console
   // (thread_routes.py). Shown with its label and run time, never stored, never a card, a branch or a clip.
   // #12800: a routine check says so, by name, and says when it failed; as App.svelte does.
-  const scheduledLabel = (s) => (isObj(s.check)
+  // #14492: an answer of the Architect says whose text it is.
+  const scheduledLabel = (s) => s.architect === true ? "Answer from the Architect" : (isObj(s.check)
     ? (s.check.failed === true ? "Routine check failed · " : "Routine check · ") + String(s.check.title) : "Sent by scheduled task");
   function renderScheduled(aid, s) {
     if (!isObj(s) || typeof s.at !== "string" || typeof s.answer !== "string") return;

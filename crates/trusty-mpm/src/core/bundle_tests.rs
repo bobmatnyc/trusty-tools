@@ -23,6 +23,10 @@ mod fix_bar_criterion;
 #[path = "bundle_data_design_tests.rs"]
 mod data_design;
 
+// #14830: the rust-review skill and the two reviewer agents' pointer line.
+#[path = "bundle_rust_review_tests.rs"]
+mod rust_review;
+
 // Owner ruling 2026-11-16: the issue-cluster rule in the PM prompt and version-control.
 #[path = "bundle_issue_cluster_tests.rs"]
 mod issue_cluster;
@@ -34,6 +38,10 @@ mod milestone_order;
 // #14174: the scratch-git guards reach every agent, and stop a failed clone.
 #[path = "bundle_scratch_git_tests.rs"]
 mod scratch_git;
+
+// #13814: the cleanup rule reaches every agent.
+#[path = "bundle_cleanup_rule_tests.rs"]
+mod cleanup_rule;
 
 /// A skill file's text from the checkout's content (#9012: skills are runtime
 /// content, no longer compiled-in constants).

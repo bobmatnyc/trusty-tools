@@ -387,3 +387,66 @@ fn an_unwritable_instance_log_falls_back_to_stderr() {
         "{stderr}"
     );
 }
+
+/// Why: #14745 — an instance whose declared AWS profile the AWS files do not
+/// define is not hosted, its log names the profile, and the other instance is
+/// still hosted. The live client (no `TCODE_MOCK_LLM`) with fake AWS files in
+/// a temp dir; beta is never asked, so nothing calls a model or AWS. Fails on
+/// 1a25e4dd0b, which hosted alpha.
+/// Test: itself.
+#[test]
+fn an_instance_with_an_undefined_profile_is_not_hosted() {
+    let env = Env::with_instances(&["alpha", "beta"]);
+    let agents = env.home.path().join(".trusty-agents/agents");
+    std::fs::create_dir_all(&agents).expect("agent dir");
+    std::fs::write(
+        agents.join("alpha.toml"),
+        "[agent]\nname = \"alpha\"\nrole = \"assistant\"\n\
+         model = \"bedrock/us.anthropic.claude-sonnet-4-6\"\ndescription = \"test\"\n\n\
+         [llm]\ntemperature = 0.0\nmax_tokens = 1024\naws_profile = \"missing-14745\"\n\n\
+         [system_prompt]\ncontent = \"You are alpha.\"\n",
+    )
+    .expect("agent config");
+    std::fs::write(
+        env.home.path().join("trusty-agents/alpha/config.toml"),
+        "id = \"alpha\"\n\n[ask]\nmodel = \"bedrock/us.anthropic.claude-sonnet-4-6\"\n",
+    )
+    .expect("home config");
+    let aws = env.home.path().join("aws-14745");
+    std::fs::create_dir_all(&aws).expect("aws dir");
+    std::fs::write(aws.join("config"), "[profile other]\nregion = us-east-1\n").expect("config");
+    std::fs::write(
+        aws.join("credentials"),
+        "[other]\naws_access_key_id = AKIAFAKEOTHER0014745\naws_secret_access_key = fake\n",
+    )
+    .expect("credentials");
+
+    let mut runner = env
+        .ta()
+        .env_remove("TCODE_MOCK_LLM")
+        .env("AWS_CONFIG_FILE", aws.join("config"))
+        .env("AWS_SHARED_CREDENTIALS_FILE", aws.join("credentials"))
+        .args(["runner", "run"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn runner");
+    let mut ready = String::new();
+    BufReader::new(runner.stdout.take().expect("stdout"))
+        .read_line(&mut ready)
+        .expect("ready line");
+    assert_eq!(ready.trim(), "ready");
+    let alpha_bound = env.socket_of("alpha").exists();
+    let beta_bound = env.socket_of("beta").exists();
+    sigterm(&runner);
+    wait_exit(&mut runner);
+    assert!(!alpha_bound, "alpha, on an undefined profile, was hosted");
+    assert!(beta_bound, "beta, with no declared profile, was not hosted");
+    let log = env.log_of("alpha");
+    assert!(log.contains("runner `alpha`: not hosted"), "{log}");
+    assert!(
+        log.contains("missing-14745"),
+        "the log names the profile: {log}"
+    );
+}

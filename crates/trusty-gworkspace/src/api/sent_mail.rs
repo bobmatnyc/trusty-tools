@@ -11,8 +11,6 @@
 //! `a_wait_is_bounded_and_obeys_retry_after`,
 //! `the_reader_only_gets_and_lists_only_sent_mail`.
 
-use std::time::Duration;
-
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
@@ -20,66 +18,14 @@ use self::bodies::Bodies;
 use crate::api::bulk::{GmailPage, gmail_page_of, pct_encode};
 use crate::api::client::BaseClient;
 use crate::api::constants::GMAIL_API_BASE;
+use crate::api::read_only::Reads;
+// #14482: the wait and the errors are shared with the Drive reader.
+pub use crate::api::read_only::{ReadError, Wait};
 
 mod bodies;
 
 /// Mails per listing page: the most Gmail allows.
 const PAGE: usize = 500;
-/// The longest pause this side picks by itself; `Retry-After` may ask more.
-const MAX_STEP: Duration = Duration::from_secs(64);
-/// How long one request may take before it counts as a network failure.
-const REQUEST_LIMIT: Duration = Duration::from_secs(120);
-/// The reasons of a 403 that mean "too fast", not "not allowed".
-const RATE_REASONS: [&str; 3] = [
-    "rateLimitExceeded",
-    "userRateLimitExceeded",
-    "RATE_LIMIT_EXCEEDED",
-];
-
-/// Why a read failed. No variant carries text from Google.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum ReadError {
-    /// No usable sign-in for the named account.
-    #[error("the sign-in of this account is missing or was refused")]
-    SignIn,
-    /// Google says this sign-in may not read mail (403, not a rate limit).
-    #[error("Google refused this read: the sign-in may not read mail")]
-    Refused,
-    /// The message does not exist (404).
-    #[error("the mail does not exist any more")]
-    Missing,
-    /// The rate limit lasted longer than the wait allowed.
-    #[error("Google still limits the reads (status {0}) after the longest wait")]
-    Limited(u16),
-    /// Any other status.
-    #[error("Google answered with status {0}")]
-    Status(u16),
-    /// No answer.
-    #[error("Google could not be reached")]
-    Network,
-    /// An answer that does not have the expected form.
-    #[error("Google answered in an unexpected form")]
-    BadReply,
-}
-
-/// How long one read waits out rate limits.
-#[derive(Debug, Clone, Copy)]
-pub struct Wait {
-    /// The first pause; each further one doubles, up to 64 seconds.
-    pub first: Duration,
-    /// The most one read waits in all.
-    pub total: Duration,
-}
-
-impl Default for Wait {
-    fn default() -> Self {
-        Wait {
-            first: Duration::from_secs(1),
-            total: Duration::from_secs(600),
-        }
-    }
-}
-
 /// One mail as Google holds it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FullMail {
@@ -108,18 +54,14 @@ pub struct FullMail {
 ///
 /// Test: `the_reader_only_gets_and_lists_only_sent_mail`.
 pub struct SentMailReader {
-    client: BaseClient,
-    account: String,
-    wait: Wait,
+    reads: Reads,
 }
 
 impl SentMailReader {
     /// A reader for exactly the profile `account`; there is no default.
     pub fn new(client: BaseClient, account: &str, wait: Wait) -> SentMailReader {
         SentMailReader {
-            client,
-            account: account.to_string(),
-            wait,
+            reads: Reads::new(client, account, wait),
         }
     }
 
@@ -129,7 +71,8 @@ impl SentMailReader {
     /// [`ReadError`]; `BadReply` when the profile names no address.
     pub async fn mailbox(&self) -> Result<String, ReadError> {
         let profile = self
-            .get(&format!("{GMAIL_API_BASE}/users/me/profile"))
+            .reads
+            .json(&format!("{GMAIL_API_BASE}/users/me/profile"))
             .await?;
         profile
             .get("emailAddress")
@@ -165,7 +108,7 @@ impl SentMailReader {
         if let Some(token) = page {
             url.push_str(&format!("&pageToken={}", pct_encode(token)));
         }
-        let reply = self.get(&url).await?;
+        let reply = self.reads.json(&url).await?;
         page_of(&reply, page.is_none()).ok_or(ReadError::BadReply)
     }
 
@@ -179,54 +122,14 @@ impl SentMailReader {
             return Err(ReadError::BadReply);
         }
         let reply = self
-            .get(&format!(
+            .reads
+            .json(&format!(
                 "{GMAIL_API_BASE}/users/me/messages/{id}?format=full"
             ))
             .await?;
         mail_of(&reply)
             .filter(|m| m.id == id)
             .ok_or(ReadError::BadReply)
-    }
-
-    /// GET with the wait on rate limits.
-    async fn get(&self, url: &str) -> Result<Value, ReadError> {
-        let mut waited = Duration::ZERO;
-        let mut step = self.wait.first;
-        loop {
-            let call = self.client.get_response(url, &self.account);
-            let reply = tokio::time::timeout(REQUEST_LIMIT, call)
-                .await
-                .map_err(|_| ReadError::Network)?
-                .map_err(|e| {
-                    if e.chain().any(|c| c.is::<reqwest::Error>()) {
-                        ReadError::Network
-                    } else {
-                        ReadError::SignIn
-                    }
-                })?;
-            let status = reply.status().as_u16();
-            let asked = retry_after(reply.headers(), Utc::now());
-            let body = tokio::time::timeout(REQUEST_LIMIT, reply.text())
-                .await
-                .map_err(|_| ReadError::Network)?
-                .map_err(|_| ReadError::Network)?;
-            match status {
-                200..=299 => return serde_json::from_str(&body).map_err(|_| ReadError::BadReply),
-                401 => return Err(ReadError::SignIn),
-                404 => return Err(ReadError::Missing),
-                429 | 500..=599 => {}
-                403 if is_rate_reason(&body) => {}
-                403 => return Err(ReadError::Refused),
-                other => return Err(ReadError::Status(other)),
-            }
-            let pause = asked.unwrap_or_default().max(step);
-            if waited.saturating_add(pause) > self.wait.total {
-                return Err(ReadError::Limited(status));
-            }
-            tokio::time::sleep(pause).await;
-            waited += pause;
-            step = step.saturating_mul(2).min(MAX_STEP);
-        }
     }
 }
 
@@ -236,32 +139,6 @@ impl SentMailReader {
 /// Test: `the_reader_only_gets_and_lists_only_sent_mail`.
 pub fn is_mail_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
-}
-
-/// The pause a `Retry-After` header asks for: seconds, or an HTTP date.
-fn retry_after(headers: &reqwest::header::HeaderMap, now: DateTime<Utc>) -> Option<Duration> {
-    let value = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
-    if let Ok(seconds) = value.trim().parse::<u64>() {
-        return Some(Duration::from_secs(seconds));
-    }
-    let until = DateTime::parse_from_rfc2822(value.trim()).ok()?;
-    // One second more, because the header drops the fraction.
-    let left = (until.with_timezone(&Utc) - now).num_seconds() + 1;
-    Some(Duration::from_secs(u64::try_from(left).unwrap_or(0)))
-}
-
-/// Whether the body of a 403 names a rate limit.
-fn is_rate_reason(body: &str) -> bool {
-    let Ok(body) = serde_json::from_str::<Value>(body) else {
-        return false;
-    };
-    ["errors", "details"].iter().any(|list| {
-        body["error"][*list].as_array().is_some_and(|all| {
-            all.iter()
-                .filter_map(|e| e["reason"].as_str())
-                .any(|r| RATE_REASONS.contains(&r))
-        })
-    })
 }
 
 /// The page in a listing answer; `None` when it is not one.

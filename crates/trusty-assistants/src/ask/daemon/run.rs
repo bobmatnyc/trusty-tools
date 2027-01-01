@@ -16,6 +16,7 @@ use super::{
     instance_socket_in, resolve_home,
 };
 use crate::ask::{AskEngine, SharedMcp};
+use crate::operations::knowledge_pipeline::indexing::at_start;
 
 // #12655: MCP startup runs before `ready`, so it must fit the client's wait.
 const _: () =
@@ -84,24 +85,34 @@ pub struct DaemonExitCode(pub i32);
 /// the refusal is logged to stderr, the instance log when spawned, and the
 /// daemon returns [`DaemonExit::Stopped`], exit 0, so launchd leaves it down, or
 /// [`DaemonExit::StopMarkerUnreadable`], exit 1, when the marker is corrupt;
-/// #12453 made it an error before the bind); install SIGTERM/SIGINT
+/// #12453 made it an error before the bind); refuse an engine that cannot be
+/// built, such as one on an undefined declared AWS profile (#14745: an error
+/// before the bind, so exit 1); install SIGTERM/SIGINT
 /// handlers; bind the instance socket ([`super::bind`]). `busy` on stdout
 /// means another daemon serves it, and this one exits 0. Otherwise start the
 /// MCP servers every ask shares (#12655; each is bounded by the 10 s
 /// handshake, inside the client's 15 s start budget), print `ready`, point
-/// stdout at `/dev/null`, and serve. The spawner holds the
-/// daemon's stdin; its EOF is the release the idle exit waits for, so a
+/// stdout at `/dev/null`, start the document index check (#13766), and serve.
+/// The spawner holds the daemon's stdin; its EOF is the release the idle exit waits for, so a
 /// daemon run by hand from a terminal stays until that terminal closes stdin
 /// or sends a signal; a signal returns [`DaemonExit::Shutdown`] (#13116).
 /// Lifecycle lines go to stderr, the instance log when spawned. A bind
 /// failure is an error before `ready`, which the client reports with the log
-/// path.
+/// path. Before any of it, a valid id arms the log rotation (#12745), so a
+/// start that fails still bounds the log.
 /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle`,
 /// `a_second_ask_reuses_the_running_daemon`, `stopped_stays_stopped`,
-/// `a_signalled_daemon_exits_143`, `a_busy_or_idle_daemon_exits_0` (`tests/ask_daemon.rs`);
+/// `a_signalled_daemon_exits_143`, `a_busy_or_idle_daemon_exits_0`,
+/// `a_declared_aws_profile_that_is_not_defined_fails_the_start`,
+/// `a_daemon_start_rotates_an_oversized_launchd_log` (`tests/ask_daemon.rs`);
 /// the shared MCP set is `engines_sharing_the_set_spawn_each_server_once`.
 pub async fn run_daemon(raw_id: &str) -> Result<DaemonExit, AskDaemonError> {
     init_tracing();
+    // #12745: first, so a start that fails under KeepAlive cannot grow the log.
+    // The watcher lives until this function returns, then stops its ticker.
+    let _rotation = crate::assistants::AssistantInstanceId::new(raw_id)
+        .ok()
+        .and_then(|id| super::log_rotation::arm(&id));
     let home = resolve_home(None, raw_id)?;
     if let Some(reason) = crate::lifecycle::refusal(&home) {
         // #13116: a recorded stop exits 0 so launchd keeps it down; an
@@ -115,6 +126,12 @@ pub async fn run_daemon(raw_id: &str) -> Result<DaemonExit, AskDaemonError> {
         });
     }
     let id = home.id().to_string();
+    // #14745: an engine that cannot be built fails the start before the bind,
+    // exit 1, so launchd retries; it never serves asks that all fail.
+    crate::ask::declared_aws::check_at_start(&home).map_err(|e| AskDaemonError::EngineStart {
+        id: id.clone(),
+        reason: e.to_string(),
+    })?;
     let socket = instance_socket_in(&data_dir()?, home.id());
     let health_socket = match trusty_agents_common::health::agents_socket() {
         Ok(path) => Some(path),
@@ -164,6 +181,10 @@ pub async fn run_daemon(raw_id: &str) -> Result<DaemonExit, AskDaemonError> {
         "ask daemon `{id}`: serving {} as pid {pid}",
         socket.display()
     ));
+
+    // #13766: in its own task, so a slow or absent search never holds the serve.
+    let log = Arc::new(crate::runner::log::InstanceLog::stderr());
+    at_start::spawn(vec![(home, log)]);
 
     let options = ServeOptions {
         health_socket,

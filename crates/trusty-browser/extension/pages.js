@@ -12,11 +12,24 @@ if (!globalThis.TrustyTiming && typeof importScripts === "function") importScrip
 // #14102: extra request headers (page_headers), and what a capture hides of them; both before netcapture.js.
 if (!globalThis.TrustyHeaderMasks && typeof importScripts === "function") importScripts("header_masks.js");
 if (!globalThis.TrustyHeaders && typeof importScripts === "function") importScripts("headers.js");
-// #13580: the network capture (page_capture_network), under its own guard.
+// #14546, #11213: the checked reload of the network capture and the console read, before both.
+if (!globalThis.TrustyReloadGate && typeof importScripts === "function") importScripts("reload_gate.js");
+// #13580: the secret shapes masked in text, before netcapture.js; then the network capture (page_capture_network).
+if (!globalThis.TrustySecretText && typeof importScripts === "function") importScripts("secret_text.js");
 if (!globalThis.TrustyNetCapture && typeof importScripts === "function") importScripts("netcapture.js");
+// #11213: the console read (page_console_read) and its text rules, which need netcapture.js.
+if (!globalThis.TrustyConsoleText && typeof importScripts === "function") importScripts("console_text.js");
+if (!globalThis.TrustyConsoleRead && typeof importScripts === "function") importScripts("console_read.js");
 // #14053: the rich-text range replacement (page_replace_text), under its own guard.
 if (!globalThis.TrustyPageText && typeof importScripts === "function") importScripts("pages_text.js");
+// #12983: the user's Cancel on a tab, under its own guard.
+if (!globalThis.TrustyCancel && typeof importScripts === "function") importScripts("cancel.js");
+// #14813: commands fixed to the page the owner attached, under its own guard.
+if (!globalThis.TrustyPin && typeof importScripts === "function") importScripts("pages_pin.js");
+// #14814: the full DOM of an attached page (page_dom), under its own guard.
+if (!globalThis.TrustyPageDom && typeof importScripts === "function") importScripts("pages_dom.js");
 globalThis.TrustyPages = (() => {
+  // #14813: a last argument `pin` is the address the owner attached; each function compares it in the task that acts.
   // Returns [origin, title, url, visibilityState] and changes nothing; the InjectionResult supplies the documentId.
   // #12440: visibilityState tells page_read the tab draws no frames (a background tab or a hidden window).
   function pageProbe() {
@@ -35,14 +48,19 @@ globalThis.TrustyPages = (() => {
   // Test: tests/test_pages_dom.py `test_target_refuses_stale_refs_and_covered_points`,
   //   `test_target_reads_the_rect_after_an_instant_scroll_under_smooth_css`,
   //   `test_trusted_click_lands_inside_iframes_and_shadow_roots`.
-  function pageTarget(ref) {
+  function pageTarget(ref, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
+    const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
+      const own = globalThis.trustyOverlay;
+      return typeof own?.at === "function" ? own.at(root, x, y) : root?.elementFromPoint?.(x, y);
+    };
     el.scrollIntoView({block:"center", inline:"center", behavior:"instant"});
     const box = el.getBoundingClientRect();
     let x = box.left + box.width / 2, y = box.top + box.height / 2;
     for (let node = el; ;) {
-      const root = node.getRootNode(), hit = root.elementFromPoint?.(x, y);
+      const root = node.getRootNode(), hit = atPoint(root, x, y);
       if (!hit || !(hit === node || node.contains(hit))) return {error:"Obscured"};
       if (root.host) { node = root.host; continue; }
       const frame = root.defaultView?.frameElement;
@@ -55,7 +73,7 @@ globalThis.TrustyPages = (() => {
     }
   }
 
-  // Why: #12446 (owner decision Duv): when another extension's frame keeps Chrome from lending the debugger,
+  // Why: #12446: when another extension's frame keeps Chrome from lending the debugger,
   //   a click may still land as a page-script click. It is a scoped exception to #11294's trusted-only input,
   //   never the first path: act() runs it only after the trusted click was refused.
   // What: hit-tests the point in this document's CSS pixels, follows it down open shadow roots and into
@@ -64,10 +82,15 @@ globalThis.TrustyPages = (() => {
   //   isTrusted false. Nothing at the point answers Obscured; a frame whose document it cannot read answers
   //   FrameUnreachable. Either way nothing was clicked. Self-contained for injection.
   // Test: tests/extension/test_debugger_uat.py `test_another_extensions_frame_refuses_then_the_script_click_lands`.
-  function pageScriptClick({x, y}) {
-    let hit = document.elementFromPoint(x, y);
+  function pageScriptClick({x, y}, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
+    const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
+      const own = globalThis.trustyOverlay;
+      return typeof own?.at === "function" ? own.at(root, x, y) : root?.elementFromPoint?.(x, y);
+    };
+    let hit = atPoint(document, x, y);
     for (let depth = 0; hit && depth < 32; depth++) {
-      const inner = hit.shadowRoot?.elementFromPoint?.(x, y);
+      const inner = atPoint(hit.shadowRoot, x, y);
       if (inner && inner !== hit) { hit = inner; continue; }
       if (!["iframe","frame"].includes(hit.localName)) break;
       let doc = null;
@@ -76,7 +99,7 @@ globalThis.TrustyPages = (() => {
       const at = hit.getBoundingClientRect(), css = hit.ownerDocument.defaultView.getComputedStyle(hit);
       x -= at.left + hit.clientLeft + parseFloat(css.paddingLeft);
       y -= at.top + hit.clientTop + parseFloat(css.paddingTop);
-      hit = doc.elementFromPoint(x, y);
+      hit = atPoint(doc, x, y);
     }
     if (!hit) return {error:"Obscured"};
     if (typeof hit.click === "function") hit.click();
@@ -87,7 +110,8 @@ globalThis.TrustyPages = (() => {
   // Why: a screenshot must record which viewport it shows, and a coordinate action must see the same one (#11211).
   // What: returns the top viewport's CSS size, devicePixelRatio and scroll. Self-contained for injection.
   // Test: live check; the broker's mapping is `image_pixels_map_to_css_at_1x_2x_and_zoomed`.
-  function pageView() {
+  function pageView(pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     return {ok:true, metrics:{css_width:innerWidth, css_height:innerHeight, device_pixel_ratio:devicePixelRatio,
       scroll_x:scrollX, scroll_y:scrollY}};
   }
@@ -109,7 +133,9 @@ globalThis.TrustyPages = (() => {
   //   `page_type_at types after a click on a label's text`,
   //   `page_type_at types after a click in a delegatesFocus host's padding`,
   //   `page_type_at refuses when a wrapper forwards focus by script`.
-  function pageFocus(point) {
+  // #14813: with `pin`, `text` is typed here, in the task that checked the address, not by a later CDP command.
+  function pageFocus(point, text, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     // #12437: the refusal no longer names an origin; it named the site to grant.
     const unknown = {error:"NotTypable"};
     try {
@@ -134,11 +160,15 @@ globalThis.TrustyPages = (() => {
       }
       // #12246: the click point's element, followed down the same chain; a focus that lags the click (into an
       //   out-of-process child) or moved after it does not contain that element, and refuses.
+      const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
+        const own = globalThis.trustyOverlay;
+        return typeof own?.at === "function" ? own.at(root, x, y) : root?.elementFromPoint?.(x, y);
+      };
       let x = point?.x, y = point?.y;
-      let hit = Number.isFinite(x) && Number.isFinite(y) ? document.elementFromPoint(x, y) : null;
+      let hit = Number.isFinite(x) && Number.isFinite(y) ? atPoint(document, x, y) : null;
       for (;;) {
         if (!hit) return unknown;
-        const inner = rootOf(hit)?.elementFromPoint?.(x, y);
+        const inner = atPoint(rootOf(hit), x, y);
         if (inner && inner !== hit) { hit = inner; continue; }
         if (!owner(hit)) break;
         const doc = hit.contentDocument;
@@ -147,7 +177,7 @@ globalThis.TrustyPages = (() => {
         x -= box.left + hit.clientLeft + parseFloat(css.paddingLeft);
         y -= box.top + hit.clientTop + parseFloat(css.paddingTop);
         if (!Number.isFinite(x) || !Number.isFinite(y)) return unknown;
-        hit = doc.elementFromPoint(x, y);
+        hit = atPoint(doc, x, y);
       }
       // #12246: true when the composed path up from `from`, across shadow roots, reaches `to`.
       const holds = (from, to) => {
@@ -165,7 +195,9 @@ globalThis.TrustyPages = (() => {
         }
         return false;
       };
-      return holds(hit, node) || forwarded() ? {ok:true} : unknown;
+      if (!holds(hit, node) && !forwarded()) return unknown;
+      if (pin === undefined) return {ok:true};
+      return !text || node.ownerDocument.execCommand("insertText", false, text) ? {ok:true} : unknown;
     } catch {
       return unknown;
     }
@@ -179,7 +211,8 @@ globalThis.TrustyPages = (() => {
   //   cancelled dragstart ends the drag at once. The events are synthetic (isTrusted false); see #11312.
   // Test: tests/test_pages_dom.py `test_drag_fires_the_drag_sequence_and_drops`,
   //   `test_drag_reaches_a_draggable_inside_an_open_shadow_root`.
-  function pageDrag(ref, target) {
+  function pageDrag(ref, target, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     const resolve = globalThis.__trustyBrowserRefs?.resolve;
     const source = resolve?.(ref), sink = resolve?.(target);
     if (!source || !sink) return {error:"StaleElement"};
@@ -203,6 +236,7 @@ globalThis.TrustyPages = (() => {
     fire(sink, "dragenter", to);
     data.dropEffect = "move";
     const accepted = !fire(sink, "dragover", to);
+    if (pin !== undefined && location.href !== pin) return {error:"PageMoved"}; // #14813: a handler left the page.
     if (accepted) fire(sink, "drop", to);
     else {
       data.dropEffect = "none";
@@ -236,7 +270,11 @@ globalThis.TrustyPages = (() => {
   //   owner whose document is unreadable answers NotTypable, for a press and for a typed key that would reach it.
   // Test: tests/extension/test_secret_fields.py `test_typing_into_a_secret_field_needs_no_grant`,
   //   `test_a_tab_into_a_secret_field_keeps_typing`, `test_a_character_press_into_a_secret_field_needs_no_grant`.
-  function pageKeys(ref, action, input) {
+  function pageKeys(ref, action, input, pin) {
+    // #14813: a key's handler can leave the attached page; the next key, and this key's own effect, do not follow it.
+    const LEFT = {}, left = () => pin !== undefined && location.href !== pin;
+    let keyed = false;
+    if (left()) return {error:"DocumentChanged"};
     let el = null;
     if (ref !== null) {
       el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
@@ -458,6 +496,9 @@ globalThis.TrustyPages = (() => {
       const flags = {ctrlKey:false, altKey:false, shiftKey:false, metaKey:false};
       const held = ["Control","Alt","Shift","Meta"].filter(m => modifiers.includes(m));
       let node = start, go, after = null;
+      const stay = () => { if (left()) throw LEFT; };
+      stay();
+      keyed = true;
       for (const m of held) {
         flags[MODS[m][2]] = true;
         [node] = follow(node, () => fire(node, "keydown", {key:m, code:MODS[m][0], keyCode:MODS[m][1]}, flags));
@@ -471,7 +512,9 @@ globalThis.TrustyPages = (() => {
       if (go && (d.text !== undefined || d.key === "Enter") && !flags.ctrlKey && !flags.metaKey) {
         [node, go] = follow(node, () => fire(node, "keypress", d, flags));
       }
+      stay();
       if (go) [node, after] = follow(node, () => defaultAction(node, d, flags));
+      if (left()) return node; // #14813: the key did it; its keyup belongs to no page the owner attached.
       [node] = follow(node, () => fire(node, "keyup", d, flags));
       if (after) [node] = follow(node, after);
       for (const m of held.reverse()) {
@@ -504,6 +547,7 @@ globalThis.TrustyPages = (() => {
       typeInto();
     } catch (error) {
       if (error === BLOCKED) return notTypable();
+      if (error === LEFT) return {error:keyed ? "PageMoved" : "DocumentChanged"};
       throw error;
     }
     return outcome();
@@ -578,6 +622,7 @@ globalThis.TrustyPages = (() => {
         : {ok:true, native:true, value:node.value.slice(0, 8192)};
       if (node.value === next) return report();
       node.focus();
+      if (left()) return {error:"PageMoved"};
       // A focus handler may have removed, retyped, disabled or locked the field.
       if (!node.isConnected || typeOf(node) !== kind || !editable(node)) return {error:"NotEditable"};
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(node, next);
@@ -596,7 +641,8 @@ globalThis.TrustyPages = (() => {
   //   whether the document grew and whether it now sits at the bottom. Refs stay valid: no read runs.
   // Test: tests/test_pages_dom.py `test_scroll_drives_an_infinite_feed_until_it_ends`,
   //   `test_scroll_to_element_and_stale_refs_after_dom_change`.
-  async function pageScroll(to, ref, waitMs) {
+  async function pageScroll(to, ref, waitMs, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     let el = null;
     if (to === "element") {
       el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
@@ -606,7 +652,7 @@ globalThis.TrustyPages = (() => {
     let added = false, quiet = null, finish;
     const done = new Promise(resolve => { finish = resolve; });
     const observer = new MutationObserver(records => {
-      if (!records.some(r => r.addedNodes.length)) return;
+      if (!records.some(r => [...r.addedNodes].some(n => n !== globalThis.trustyOverlay?.host))) return; // #12983: not our marks.
       added = true;
       clearTimeout(quiet);
       quiet = setTimeout(finish, 150);
@@ -623,6 +669,7 @@ globalThis.TrustyPages = (() => {
     observer.disconnect();
     clearTimeout(limit);
     clearTimeout(quiet);
+    if (pin !== undefined && location.href !== pin) return {error:"PageMoved"}; // #14813
     const y = Math.round(scrollY), height = root.scrollHeight;
     return {ok:true, view:{scroll_y:y, scroll_height:height, viewport_height:innerHeight,
       grew:added && height > before, at_end:y + innerHeight >= height - 2}};
@@ -649,7 +696,8 @@ globalThis.TrustyPages = (() => {
   //   than one file for a single-file input, answers NotEditable and changes nothing.
   // Test: tests/test_pages_dom.py `test_set_files_reaches_the_page_and_the_server`,
   //   `test_set_files_refuses_other_targets`.
-  function pageSetFiles(ref, files) {
+  function pageSetFiles(ref, files, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
     const isFile = el.localName === "input" && (el.getAttribute("type") || "").toLowerCase() === "file";
@@ -685,7 +733,8 @@ globalThis.TrustyPages = (() => {
   // Test: tests/test_pages_dom.py `test_select_sets_value_and_reports_no_effect`,
   //   `test_select_refuses_non_select_and_unknown_options`, `test_select_fixture_logs_the_change`;
   //   tests/js/protected_fields.test.mjs `page_select answers a protected select like a protected value field`.
-  function pageSelect(ref, value) {
+  function pageSelect(ref, value, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
     if (el.localName !== "select" || el.multiple || el.disabled || el.matches(":disabled")) return {error:"NotSelectable"};
@@ -697,6 +746,7 @@ globalThis.TrustyPages = (() => {
       : {ok:true, changed, value:el.value};
     if (option.selected) return report(false);
     el.focus();
+    if (pin !== undefined && location.href !== pin) return {error:"PageMoved"}; // #14813
     el.selectedIndex = option.index;
     el.dispatchEvent(new Event("input", {bubbles:true, composed:true}));
     el.dispatchEvent(new Event("change", {bubbles:true}));
@@ -713,7 +763,8 @@ globalThis.TrustyPages = (() => {
   // Test: tests/test_pages_dom.py `test_hover_fires_enter_over_and_move_then_leaves_the_old_target`,
   //   `test_hover_fixture_reveals_the_hover_action`,
   //   `test_hover_reaches_an_element_inside_a_same_origin_iframe`.
-  function pageHover(ref) {
+  function pageHover(ref, pin) {
+    if (pin !== undefined && location.href !== pin) return {error:"DocumentChanged"}; // #14813
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
     el.scrollIntoView({block:"center", inline:"center"});
@@ -739,6 +790,7 @@ globalThis.TrustyPages = (() => {
         fire(last, [[PointerEvent, "pointerout"], [MouseEvent, "mouseout"]], true, el);
         for (const node of old.filter(n => !now.includes(n)))
           fire(node, [[PointerEvent, "pointerleave"], [MouseEvent, "mouseleave"]], false, el);
+        if (pin !== undefined && location.href !== pin) return {error:"PageMoved"}; // #14813: a handler left the page.
       }
       fire(el, [[PointerEvent, "pointerover"], [MouseEvent, "mouseover"]], true, last);
       for (const node of now.filter(n => !old.includes(n)).reverse())
@@ -833,21 +885,40 @@ TrustyPages.commands = deps => {
   const marks = globalThis.TrustyControlIndicator ?? {};
   // #12983: tab ops that only look at the tab, or end it, do not mark it as worked in. #13486: page_timing draws
   //   nothing into the page it measures.
-  const UNMARKED = ["page_tab","page_downloads","page_close_tab","page_timing","page_capture_network",
-    "page_capture_fetch"]; // #13580: a capture draws nothing into the page either.
+  //   A capture shows the banner, whose drawing sends no request, so the user can cancel it.
+  const UNMARKED = ["page_tab","page_downloads","page_close_tab","page_timing","page_capture_fetch"];
   // #13580: the capture ops exist where netcapture.js is loaded (the worker always loads it).
   const netcap = globalThis.TrustyNetCapture;
+  const consoles = globalThis.TrustyConsoleRead; // #11213: absent in some unit tests.
+  const doms = globalThis.TrustyPageDom; // #14814: absent in some unit tests.
+  const cancels = globalThis.TrustyCancel;
+  // #12983: the Cancel watch (cancel.js `start`) of each command under way.
+  const stops = new WeakMap();
+  const stopOf = req => stops.get(req);
+  // #12983: the grants that ended while this worker ran, from the moment grant_end came: the table loses the row later.
+  const ends = new Set();
+  // Why: a grant can end, or the native link be lost, while a command waits for its tab, its headers or its banner;
+  //   what those stop finds nothing of the command yet.
+  // What: `fallen` names what an ended grant or a lost link answers; `stands` throws it. `served` calls `stands` with
+  //   no await before the op starts.
+  // Test: tests/js/prepared_stop.test.mjs.
+  const fallen = (req, live) => !live() ? "BrowserDisconnected" : ends.has(req.grant) ? "UnknownGrant" : null;
+  const stands = (req, live) => {
+    const error = fallen(req, live);
+    if (error) throw refuse(error);
+  };
   const headers = globalThis.TrustyHeaders; // #14102: absent in some unit tests.
   // #14053: one line of text; a control character in the replacement would press a key or split the block.
   const line = v => typeof v === "string" && v.length <= 8192 && !/\p{Cc}/u.test(v);
+  const name = v => v === null || (typeof v === "string" && v.length > 0 && v.length <= 128); // #12983
   const SPECS = {
     page_tabs:{}, page_tab:{tab}, page_click:{tab, document:doc, ref:actRef, dialog},
     page_drag:{tab, document:doc, ref, target:ref},
     // #11356: the broker always sends every read control.
-    page_read:{tab, document:doc, scope_ref:scopeRef, viewport_only:bool, include_text:bool,
+    page_read:{tab, document:doc, scope_ref:scopeRef, viewport_only:bool, include_text:bool, attributes:bool,
       max_chars:v => Number.isInteger(v) && v >= 1000 && v <= 250000},
     // #11357: at least one of role, name and text; within_ref limits the search to a subtree.
-    page_find:{tab, document:doc, role:term, name:term, text:term, within_ref:scopeRef,
+    page_find:{tab, document:doc, role:term, name:term, text:term, within_ref:scopeRef, attributes:bool,
       limit:v => Number.isInteger(v) && v >= 1 && v <= 50},
     page_hover:{tab, document:doc, ref:actRef},
     page_type:{tab, document:doc, ref:actRef, text:v => typeof v === "string" && v.length <= 8192},
@@ -874,10 +945,15 @@ TrustyPages.commands = deps => {
     page_click_at:{tab, document:doc, x:coord, y:coord, metrics:view, dialog},
     page_type_at:{tab, document:doc, x:coord, y:coord, metrics:view, dialog,
       text:v => typeof v === "string" && v.length <= 8192},
+    // #12983: whose work the tab's banner names; `on` false: its lease ended.
+    tab_mark:{tab, client:name, project:name, on:bool},
     grant_end:{reason:v => REASONS.includes(v), last:v => typeof v === "boolean"},
     ...(netcap ? {page_capture_network:{tab, document:doc, ...netcap.spec}, page_capture_fetch:{tab, ...netcap.fetchSpec}}
       : {}), // #13580: settings as data only.
+    // #11213: settings as data only; the stop is the broker's, when the reading agent has gone.
+    ...(consoles ? {page_console_read:{tab, document:doc, ...consoles.spec}, page_console_stop:{tab}} : {}),
     ...(headers ? {page_headers:{tab, ...headers.spec}} : {}), // #14102
+    ...(doms ? {page_dom:{tab, document:doc, ...doms.spec}, page_dom_stop:{tab}} : {}), // #14814, #14815
   };
   const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
   // #12255: an OutcomeUnknown names a distinct `reason` and the `site` that raised it.
@@ -924,54 +1000,91 @@ TrustyPages.commands = deps => {
   }
   // Why: a child frame's content may reach the agent only under host permission for that child's own origin
   //   (#11301); the worker holds no webNavigation permission, so it finds frames by injecting.
-  // What: injects pageFrames into every frame. Each root child frame (its parent is cross-origin) is checked on
+  // What: injects pageFrames into every frame. Each root child frame (its parent may not enter it) is checked on
   //   its own origin: an opaque origin, a missing permission or more than CHILD_FRAMES granted frames deny it.
-  //   Declared cross-origin children Chrome did not inject into are denied when their origin is not granted.
-  //   Answers null when the top frame did not answer, else {top, frames, denied}; it reads no child content.
+  //   #14814: a `src` only says where a frame began. Its site is denied while a frame with that `src` may have given no
+  //   answer: as "no_permission" when it is not granted, else as "navigated". A read with `text` counts the latter in
+  //   `unread` instead. `closed` holds the sites of which a frame surely stays unread: no answer came from its place,
+  //   or its own document is refused. An opaque document is no site.
+  //   Answers null when the top frame did not answer, else {top, frames, denied, closed, unread}; it reads no child content.
+  //   #14812: with `text`, each frame has a `state` (TrustyFrameActs.textGaps). #14810: `unread` counts the shown
+  //   frames that are neither in `frames` nor denied, such as one that failed to load.
   // Test: tests/extension/test_frames.mjs `a granted child frame is read with attribution`,
-  //   `a child frame without host permission is denied with no content`, `grants are not inherited by grandchildren`.
-  async function framesOf(tabId) {
+  //   `a child frame without host permission is denied with no content`, `grants are not inherited by grandchildren`;
+  //   tests/js/frame_kinds.test.mjs `page_dom names exactly what it does not send`.
+  async function framesOf(tabId, text = false) {
     let hits;
     try { hits = await chrome.scripting.executeScript({target:{tabId, allFrames:true}, func:pageFrames}); } catch { return null; }
     const top = Array.isArray(hits) ? hits.find(h => h?.frameId === 0) : null;
     if (typeof top?.documentId !== "string" || typeof top.result?.origin !== "string") return null;
-    const frames = [], denied = new Map(), seen = new Set();
+    const frames = [], denied = new Map(), closed = new Set();
     const deny = (origin, reason) => { if (denied.size < DENIED_FRAMES && !denied.has(origin)) denied.set(origin, reason); };
     const listed = h => Array.isArray(h.result.children) ? h.result.children.filter(o => typeof o === "string") : [];
-    const declared = listed(top);
+    const read = [top];
     const roots = hits.filter(h => Number.isInteger(h?.frameId) && h.frameId !== 0 && h.result?.root === true &&
       typeof h.documentId === "string" && typeof h.result.origin === "string").sort((a, b) => a.frameId - b.frameId);
     for (const h of roots) {
       const origin = h.result.origin;
-      seen.add(origin);
-      if (!/^https?:\/\//.test(origin)) deny(origin, "opaque");
-      else if (!await granted(origin)) deny(origin, "no_permission");
-      else if (frames.length === CHILD_FRAMES) deny(origin, "frame_limit");
-      else {
-        frames.push({id:h.frameId, origin, url:String(h.result.url ?? "").slice(0, 2048), document:h.documentId});
-        declared.push(...listed(h));
-      }
+      if (!/^https?:\/\//.test(origin)) { deny(origin, "opaque"); continue; }
+      const reason = !await granted(origin) ? "no_permission" : frames.length === CHILD_FRAMES ? "frame_limit" : null;
+      if (reason) { deny(origin, reason); closed.add(origin); continue; }
+      frames.push({id:h.frameId, origin, url:String(h.result.url ?? "").slice(0, 2048), document:h.documentId});
+      read.push(h);
     }
-    for (const origin of declared) {
-      if (seen.has(origin)) continue;
-      seen.add(origin);
-      if (!await granted(origin)) deny(origin, "no_permission");
+    // #14814: the answers and the frame elements at each place. Frames in the shadow trees of one document share "?".
+    const landed = new Map(), held = new Map(), count = (map, place) => map.set(place, (map.get(place) ?? 0) + 1);
+    for (const h of hits) {
+      if (typeof h?.result?.place === "string") count(landed, h.result.place);
+      for (const f of h?.result?.frames ?? []) count(held, f.place);
     }
-    return {top, frames, denied:[...denied].map(([origin, reason]) => ({origin, reason}))};
+    const above = place => place.split("/").slice(0, -1).join("/");
+    // Below "?" an answer can come from a frame of another document.
+    const answered = ({place}) => !above(place).includes("?") && (landed.get(place) ?? 0) >= held.get(place);
+    // False when a frame that runs scripts gave no place, or stands where its page had none: the places moved meanwhile.
+    const settled = hits.every(h => h === top || (typeof h?.result?.place === "string" &&
+      (h.result.place.includes("?") || held.has(h.result.place) || !landed.has(above(h.result.place)))));
+    const strayed = new Set();
+    for (const origin of new Set(read.flatMap(listed))) {
+      const named = read.flatMap(h => h.result.frames ?? []).filter(f => f.unread && f.origin === origin);
+      if (named.length && named.every(answered)) continue;
+      if (await granted(origin)) { if (named.length) strayed.add(origin); continue; }
+      deny(origin, "no_permission");
+      if (settled && named.some(f => !landed.has(f.place))) closed.add(origin);
+    }
+    const gaps = TrustyFrameActs.textGaps(hits, read, denied);
+    for (const frame of text ? frames : []) frame.state = gaps.state(frame.id);
+    for (const origin of text ? [] : strayed) deny(origin, "navigated");
+    return {top, frames, closed, unread:gaps.unread,
+      denied:[...denied].map(([origin, reason]) => ({origin, reason}))};
   }
   const frameKey = (tab, id) => tab + ":" + id;
+  // #14813: the checks of a command fixed to an attached page; `pinArg` is the last argument of the injected functions.
+  const pins = TrustyPin.worker({refuse, unknown, granted, accessNext:ACCESS_NEXT, stop:req => {
+    if (req.op === "page_timing") return TrustyTiming.cancel(req.tab);
+    if (req.op === "page_dom") return doms.cancelTab(req.tab); // #14814
+    if (req.op === "page_console_read") return consoles.cancelRead(req.grant, req.tab);
+    return req.op.startsWith("page_capture_") ? netcap.cancelTab(req.tab) : null;
+  }});
+  const pinArg = req => req.pin ? [req.pin.url] : [];
+  const topOf = req => req.pin ? {tabId:req.tab, documentIds:[req.pin.document]} : {tabId:req.tab, frameIds:[0]};
   // #11808: resolves a frame-scoped action ref to the child document a read recorded.
   const frameActs = TrustyFrameActs.worker({refuse, probe, granted, frameDocs, frameKey, pageProbe,
     accessNext:ACCESS_NEXT});
   // A child entry's ref (and its container's) gain the frame key; every entry names its frame.
   const inFrame = (id, entry) => id === 0 ? {...entry, frame:0} : {...entry, ref:id + ":" + entry.ref, frame:id,
     ...(entry.in ? {in:{...entry.in, ref:id + ":" + entry.in.ref}} : {})};
+  const {tally} = TrustyFrameActs; // #14810
+  const withheld = frame => [{kind:frame?.state === "hidden" ? "hidden_frame" : "unplaced_frame", count:1}];
+  // #14812: the random start of every marker line of one read. It goes to the isolated worlds only, so page text
+  // cannot carry it, and the reply names it as `text_marker`.
+  const newMark = () => [...crypto.getRandomValues(new Uint8Array(5))].map(b => b.toString(16).padStart(2, "0")).join("");
+  const marked = options => options.include_text ? {text_marker:options.mark} : {};
   const size = value => new TextEncoder().encode(JSON.stringify(value)).length;
   // Cuts text first, then entries from the end (child frames come last), until `out` fits `budget`.
   function fit(out, list, budget) {
     for (let over = size(out) - budget; over > 0; over = size(out) - budget) {
       out.truncated = true;
-      if (out.text) out.text = out.text.slice(0, Math.max(0, out.text.length - over));
+      if (out.text) out.text = TrustyFrameActs.longest(out.text, text => size({...out, text}) <= budget); // #14810
       else if (out[list].length) out[list].pop();
       else break;
     }
@@ -1001,8 +1114,11 @@ TrustyPages.commands = deps => {
     const url = base.url ?? String(plan.top.result.url ?? "").slice(0, 2048);
     const out = {...base, [list]:base[list].map(e => inFrame(0, e))};
     const frames = [{id:0, origin:base.origin, url, document:base.document}], denied = [...plan.denied];
-    for (const frame of plan.frames) {
-      const child = await childInspect(req.tab, frame, mode, options);
+    const omitted = [base.text_omitted];
+    for (const {state, ...frame} of plan.frames) {
+      // #14810: a child cannot tell that the page hides its frame, so its text is asked for only when it is shown.
+      const mute = mode === "read" && options.include_text && state !== "shown";
+      const child = await childInspect(req.tab, frame, mode, mute ? {...options, include_text:false} : options);
       if (!Array.isArray(child?.[list])) {
         if (!denied.some(d => d.origin === frame.origin)) denied.push({origin:frame.origin, reason:"navigated"});
         continue;
@@ -1012,9 +1128,13 @@ TrustyPages.commands = deps => {
         top:base.document});
       out[list].push(...child[list].map(e => inFrame(frame.id, e)));
       // #11284: a child's text joins the result's text under a frame marker; it was read within its share.
-      if (mode === "read" && child.text) out.text += "\n\n[frame " + frame.id + "]\n" + child.text;
+      if (mode === "read" && child.text) out.text += "\n\n" + options.mark + " [frame " + frame.id + "]\n" + child.text;
       if (child.truncated) out.truncated = true;
+      omitted.push(mute ? withheld({state}) : child.text_omitted);
     }
+    // #14810: the plan knows which shown frames were read or denied; the in-page counts do not.
+    delete out.text_omitted;
+    if (mode === "read" && options.include_text) Object.assign(out, tally(omitted, plan.unread));
     if (out[list].length > limit) { out[list].length = limit; out.truncated = true; }
     return fit({...out, frames, denied_frames:denied.slice(0, DENIED_FRAMES)}, list, budget);
   }
@@ -1030,7 +1150,11 @@ TrustyPages.commands = deps => {
     const top = await probe(req.tab, true);
     if (!top.access || !await granted(known.origin)) throw await needed(req.tab);
     const frame = {id:Number(id), document:known.document, origin:known.origin, url:known.url};
-    const result = await childInspect(req.tab, frame, mode, {...options, [key]:local});
+    // #14810: the frame may be hidden since the read that gave the ref. #14812: a lookup that fails withholds the text.
+    const now = options.include_text ?
+      (await framesOf(req.tab, true))?.frames.find(f => f.id === frame.id && f.document === frame.document) : null;
+    const mute = options.include_text === true && now?.state !== "shown";
+    const result = await childInspect(req.tab, frame, mode, {...options, [key]:local, ...(mute ? {include_text:false} : {})});
     const list = mode === "read" ? "elements" : "matches";
     if (!Array.isArray(result?.[list])) {
       frameDocs.delete(frameKey(req.tab, id));
@@ -1038,7 +1162,7 @@ TrustyPages.commands = deps => {
     }
     const head = {document:top.document, origin:top.origin};
     const out = mode === "read" ? {...head, url:top.url, title:top.title, text:result.text, elements:[],
-      truncated:result.truncated} : {...head, matches:[], truncated:result.truncated === true};
+      truncated:result.truncated, ...tally([mute ? withheld(now) : result.text_omitted]), ...marked(options)} : {...head, matches:[], truncated:result.truncated === true};
     out[list] = result[list].map(e => inFrame(frame.id, e));
     const frames = [{id:0, origin:top.origin, url:top.url, document:top.document},
       {id:frame.id, origin:known.origin, url:known.url, document:known.document}];
@@ -1083,12 +1207,30 @@ TrustyPages.commands = deps => {
     return {access, document, origin, settled};
   }
 
+  // Why: a cancelled navigation must not go on loading (#12983).
+  // What: at the user's Cancel, ends `wait` and stops the load: window.stop() in the current document, then, while
+  //   the tab still loads (a navigation that has not committed belongs to no document yet), CDP Page.stopLoading.
+  //   Best effort; the command's answer has left before.
+  // Test: tests/js/cancel.test.mjs `a cancelled navigation stops loading`.
+  function pageStop() { window.stop(); }
+  const halts = (req, wait) => stopOf(req).hook(async () => {
+    wait.cancel();
+    const brief = work => Promise.race([work.catch(() => {}), new Promise(done => setTimeout(done, 500))]);
+    await brief(chrome.scripting.executeScript({target:{tabId:req.tab, frameIds:[0]}, func:pageStop}));
+    if ((await chrome.tabs.get(req.tab)).status !== "loading") return;
+    const turn = await TrustyEmulation.claim(req.tab);
+    try { await brief(chrome.debugger.sendCommand({tabId:req.tab}, "Page.stopLoading", {})); } finally {
+      await turn.release(turn.own);
+    }
+  });
+
   // Why: history and reload act on the explicit tab through chrome.tabs, so they need no page access and
   //   no extension reload path (#11292). What: goBack/goForward reject when the tab has no such history
   //   entry, which answers NoHistory with nothing changed; reload keeps the cache.
   // Test: tests/test_worker.mjs `back, forward and reload report where the tab landed`.
-  async function step(tabId, method) {
-    const wait = settle(tabId);
+  async function step(req, method) {
+    const tabId = req.tab, wait = settle(tabId);
+    halts(req, wait);
     try {
       await (method === "reload" ? chrome.tabs.reload(tabId, {bypassCache:false}) : chrome.tabs[method](tabId));
     } catch {
@@ -1124,9 +1266,10 @@ TrustyPages.commands = deps => {
   async function injected(req, func, args, frame) {
     const target = frame ? frame.document : req.document;
     let hit;
+    stopOf(req).check(); // #12983: a script that was sent cannot be stopped, so none is sent after a Cancel.
     try {
       [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[target]}, func,
-        args:args(frame ? frame.childRef : req.ref)});
+        args:[...args(frame ? frame.childRef : req.ref), ...pinArg(req)]});
     } catch {
       if (frame) throw await frameActs.lost(req, frame);
       const now = await probe(req.tab);
@@ -1135,6 +1278,8 @@ TrustyPages.commands = deps => {
       throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     }
     const result = hit?.result, error = result?.error;
+    if (error === "DocumentChanged") throw pins.changed(req); // #14813
+    if (error === "PageMoved") throw unknown("page_moved", "inject");
     if (["StaleElement","NotEditable","NotSelectable","NoSuchOption","NotDraggable"].includes(error)) {
       throw refuse(error, {tab:req.tab});
     }
@@ -1198,8 +1343,9 @@ TrustyPages.commands = deps => {
     try {
       // #12246: the point lets pageFocus refuse a focus that lags or left the clicked element.
       [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
-        func:pageFocus, args:[{x:point.x, y:point.y}]});
+        func:pageFocus, args:[{x:point.x, y:point.y}, ...(req.pin ? [req.text, req.pin.url] : [])]});
     } catch { throw refuse("NotTypable", {tab:req.tab}); }
+    if (hit?.result?.error === "DocumentChanged") throw pins.changed(req); // #14813
     if (hit?.result?.ok === true && hit.documentId === req.document) return;
     throw refuse("NotTypable", {tab:req.tab});
   }
@@ -1257,10 +1403,12 @@ TrustyPages.commands = deps => {
     const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     // #11294: once act returns, its leftover work must not reach a later attachment to this tab.
     let aborted = false;
+    const stop = stopOf(req); // #12983: nor may anything be sent once the user pressed Cancel.
     // #12438: the step reached, named on a refusal or a lost outcome. From `dispatch` on, input was sent.
-    let stage = "attach";
+    let stage = "attach", pressed = false;
     const debuggee = {tabId:req.tab}, raw = async (method, params = {}) => {
       if (aborted) throw unknown("after_return", "act.raw");
+      stop.check();
       if (method.startsWith("Input.")) stage = "dispatch";
       return chrome.debugger.sendCommand(debuggee, method, params);
     };
@@ -1272,13 +1420,16 @@ TrustyPages.commands = deps => {
         if (!(await answered)) throw unknown("dialog_unanswered", "act.send");
         const now = await probe(req.tab);
         if (!now.access || now.document !== req.document || now.origin !== first.origin) throw changed(now);
+        if (req.pin) await pins.held(req); // #14813: the address too.
       }
       // #12246: `gate` (page_type_at's focus check) runs last, so no other round trip sits before the command.
       if (gate) await gate();
+      if (params.type === "mousePressed") pressed = true;
       return raw(method, params);
     };
     // #11371: an emulated tab keeps its attachment; act() shares it and leaves it attached.
     // #12244: a refused attach names its holder and a next step; our own leftover is freed and retried.
+    stop.check();
     const {own, release} = await claimed(req).catch(error => { throw staged(error, stage); });
     stage = "page_enable";
     // #12660: set once focus emulation is on; a shared (emulation) attachment has it turned off again.
@@ -1295,7 +1446,7 @@ TrustyPages.commands = deps => {
       timer = setTimeout(() => reject(unknown("timed_out", "act.bound")), 5000);
     });
     try {
-      await Promise.race([bound, steps()]);
+      await Promise.race([bound, stop.over, steps()]);
     } catch (error) {
       // An error Chrome threw carries no fields: name it as failure() and frameActs.tag would, plus the stage.
       const named = frame ? unknown("frame_exception", "frames.tag") : unknown("exception", "failure");
@@ -1339,21 +1490,29 @@ TrustyPages.commands = deps => {
       }
       // #12255: no witness is installed once act() has returned.
       if (frame) stage = "frame_watch";
-      const witness = frame ? await frameActs.watch(req, frame, () => aborted) : null;
+      const witness = frame ? await frameActs.watch(req, frame, () => aborted || stop.stopped) : null;
       let seen = null;
       // #12983: the agent's pointer at the point, drawn before the input; it takes no pointer events.
+      //   A banner under the point moves away; a click its Cancel button took all the same is not the user's, and
+      //   the page did not get it.
+      const mine = cancels.aim(req.tab, at);
       await marks.point?.(req.tab, req.document, at);
       try {
-        await drive(send, at);
-        stage = "settle";
-        await raw("Runtime.evaluate", {expression:"new Promise(done => setTimeout(done, 100))", awaitPromise:true})
-          .catch(() => {});
+        const input = async () => {
+          await drive(send, at);
+          stage = "settle";
+          await raw("Runtime.evaluate", {expression:"new Promise(done => setTimeout(done, 100))", awaitPromise:true})
+            .catch(() => {});
+        };
+        await (req.pin ? pins.guarded(req, at, input, () => pressed) : input()); // #14813
+        if (mine.hit) throw refuse("Obscured");
         if (witness) stage = "witness";
         // A dialog Chrome would not close leaves the page blocked: the outcome is not the one reported.
         if (!(await answered)) throw unknown("dialog_left_open", "act.dialog");
         // #12255: a click the child did not see says where the top document saw it land, if anywhere.
         if (witness) seen = await frameActs.witnessed(req, frame, witness);
       } finally {
+        mine.done();
         // #12255: every other way out removes the witnesses too; witnessed uses executeScript, not raw.
         if (witness && !seen) await frameActs.witnessed(req, frame, witness);
       }
@@ -1367,7 +1526,7 @@ TrustyPages.commands = deps => {
     if (!marks.point || req.document === null || !REF.test(req.ref)) return;
     try {
       const [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
-        func:pageTarget, args:[req.ref]});
+        func:pageTarget, args:[req.ref, ...pinArg(req)]});
       if (hit?.result?.ok === true && hit.documentId === req.document) await marks.point(req.tab, req.document, hit.result);
     } catch { /* The pointer is advisory. */ }
   }
@@ -1379,7 +1538,7 @@ TrustyPages.commands = deps => {
     let hit;
     try {
       [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[target]},
-        func:pageTarget, args:[frame ? frame.childRef : req.ref]});
+        func:pageTarget, args:[frame ? frame.childRef : req.ref, ...pinArg(req)]});
     } catch {
       if (frame) throw await frameActs.lost(req, frame);
       const now = await probe(req.tab);
@@ -1388,13 +1547,14 @@ TrustyPages.commands = deps => {
       throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     }
     const point = hit?.result, error = point?.error;
+    if (error === "DocumentChanged") throw pins.changed(req); // #14813
     if (["StaleElement","Obscured"].includes(error)) throw refuse(error, {tab:req.tab});
     if (point?.ok !== true || hit.documentId !== target || !Number.isFinite(point.x) ||
         !Number.isFinite(point.y)) throw unknown("target_unconfirmed", "act.target.reply");
     return point;
   }
 
-  // Why: #12446 (owner decision Duv, "Allow the fallback only when the normal click is refused"): a page where
+  // Why: #12446: a page where
   //   another extension's frame keeps Chrome from lending the debugger must still take a click, without
   //   weakening #11294 anywhere the trusted click can run.
   // What: true only for the trusted click's own attach refusal: DebuggerBusy at stage attach whose holder is
@@ -1421,16 +1581,19 @@ TrustyPages.commands = deps => {
     try { point = await (aim || (() => targetOf(req, frame)))(); } catch (error) { throw unclicked(refused, error); }
     // #12983: a child frame's point is in its own viewport, so only a top-document click shows the pointer.
     if (!frame) await marks.point?.(req.tab, req.document, point);
+    stopOf(req).check(); // #12983
     let hit, timer;
     const bound = new Promise(done => { timer = setTimeout(() => done(null), SCRIPT_WAIT); });
     try {
       [hit] = await Promise.race([bound.then(() => [null]), chrome.scripting.executeScript({
-        target:{tabId:req.tab, documentIds:[target]}, func:pageScriptClick, args:[{x:point.x, y:point.y}]})]);
+        target:{tabId:req.tab, documentIds:[target]}, func:pageScriptClick,
+        args:[{x:point.x, y:point.y}, ...pinArg(req)]})]);
     } catch {
       throw unknown("script_injection_failed", "act.script", {stage:"script"});
     } finally { clearTimeout(timer); }
     if (hit === null) throw unknown("script_unanswered", "act.script", {stage:"script"});
     const result = hit?.result;
+    if (result?.error === "DocumentChanged") throw pins.changed(req); // #14813
     if (hit?.documentId === target && ["Obscured","FrameUnreachable"].includes(result?.error)) {
       throw unclicked(refused, new Error(result.error));
     }
@@ -1449,17 +1612,22 @@ TrustyPages.commands = deps => {
   // #11211: the viewport metrics (with the tab's zoom), read in the lease's document.
   async function viewOf(req) {
     let hit;
+    stopOf(req).check(); // #12983: settledView (#14448) reads again and again; no read starts after a Cancel.
     try {
       [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
-        func:pageView});
+        func:pageView, ...(req.pin ? {args:pinArg(req)} : {})});
     } catch {
       const now = await probe(req.tab);
       if (now.access && now.document === req.document) throw unknown("view_injection_failed", "view");
       throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     }
     const result = hit?.result, m = result?.metrics;
+    if (result?.error === "DocumentChanged") throw pins.changed(req); // #14813
     if (result?.ok !== true || hit.documentId !== req.document || !m) throw unknown("view_unconfirmed", "view.reply");
-    const zoom = await chrome.tabs.getZoom(req.tab);
+    // #14415: named for a screenshot only, whose `unshot` tells a tab that is gone; a click answers as before.
+    const zoom = await chrome.tabs.getZoom(req.tab).catch(error => {
+      throw req.op === "page_screenshot" ? unknown("zoom_failed", "view.zoom") : error;
+    });
     const metrics = {css_width:m.css_width, css_height:m.css_height, device_pixel_ratio:m.device_pixel_ratio, zoom,
       scroll_x:m.scroll_x, scroll_y:m.scroll_y};
     if (!view(metrics)) throw unknown("view_malformed", "view.metrics");
@@ -1503,11 +1671,16 @@ TrustyPages.commands = deps => {
   //   over CAPTURE_BUDGET answers CaptureTooLarge, naming its size and the limit in base64 characters (#12777);
   //   it is never retaken smaller (#11211 AC4).
   //   Bounded at 6 s; always detaches, and once it returns no leftover capture reaches a later attachment.
+  //   A capture that outlasts that bound, or the whole op's SHOT_WAIT (`inTime`), refuses NotPainted (#14415).
+  //   A capture Chrome refuses, or answers without an image, is `noImage`, which `unshot` then names (#14415).
+  //   In a hidden tab an unanswered capture is asked for once more (`twice`, #14415).
   //   Uses the existing debugger permission only.
   // Test: tests/js/pages.test.mjs `the first png over the budget is refused CaptureTooLarge with no retake`,
   //   `a screenshot naming an element ref is refused and a moved document is refused`,
   //   `a screenshot whose attach fails on the same document answers DebuggerBusy`,
-  //   `a timed-out screenshot sends no capture after it returns`; `png_size_reads_the_ihdr`.
+  //   `a timed-out screenshot sends no capture after it returns`,
+  //   `a screenshot whose worker steps run long is refused before the broker stops waiting`,
+  //   the tests named at `twice`; `png_size_reads_the_ihdr`.
   async function capture(req) {
     const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     if (req.document === null) throw changed(await probe(req.tab));
@@ -1515,36 +1688,56 @@ TrustyPages.commands = deps => {
     if (!first.access || first.document !== req.document) throw changed(first);
     const debuggee = {tabId:req.tab};
     // #11294: as in act, a timed-out capture sends nothing after it returns.
-    let aborted = false;
+    let aborted = false, halt = () => {};
     const shotOf = params => {
       if (aborted) throw unknown("capture_after_return", "capture.raw");
+      stopOf(req).check(); // #12983
       return chrome.debugger.sendCommand(debuggee, "Page.captureScreenshot", params);
     };
+    // #14415: an op `inTime` already answered attaches nothing.
+    const late = lates.get(req);
+    if (late.over) throw noFrame(req);
     // #11371: as in act, an emulated tab's attachment is shared and left attached.
+    stopOf(req).check(); // #12983
     const {own, release} = await claimed(req);
     let timer;
-    const bound = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("capture")), 6000); });
+    // #14415: no image in time is a named refusal; a bare Error here read as a lost browser and dropped the lease.
+    const bound = new Promise((_, reject) => { timer = setTimeout(() => reject(noFrame(req)), 6000); });
     try {
-      return await Promise.race([bound, shoot()]);
+      return await Promise.race([late.ends, bound, stopOf(req).over, shoot()]);
     } finally {
       aborted = true;
       clearTimeout(timer);
+      halt(); // #14415: ends `twice`, so the marks show again whatever Chrome still owes.
       await release(own);
     }
 
     async function shoot() {
       let metrics = await viewOf(req);
       if (own) metrics = await settledView(req, metrics); // #14448
+      // #14415: a page without a size, as in a minimized window, gives no picture; `unshot` names the refusal.
+      if (!(metrics.css_width > 0 && metrics.css_height > 0)) throw noImage(req);
       const region = {x:0, y:0, width:metrics.css_width, height:metrics.css_height};
       // #12983: the capture tries to show the page without the agent's marks; a failed conceal never refuses it.
       let shot;
       try {
+        // #14415: asked beside the conceal, so a visible tab waits no longer for it.
+        const unseen = !aborted && hidden(req.tab);
         await marks.conceal?.(req.tab, req.document, true);
-        shot = await shotOf({format:"png", captureBeyondViewport:false});
+        // #14415: Chrome's own refusal and an answer without an image are named; a throw in this worker is not.
+        const picture = async () => {
+          const got = await shotOf({format:"png", captureBeyondViewport:false}).catch(() => null);
+          if (typeof got?.data !== "string" || !got.data) throw noImage(req);
+          return got;
+        };
+        if (await unseen) {
+          const asked = twice(picture);
+          halt = asked.stop;
+          shot = await asked.answer;
+        } else shot = await picture();
       } finally {
         await marks.conceal?.(req.tab, req.document, false);
       }
-      if (typeof shot?.data !== "string") throw new Error("capture");
       // #11211 AC4: the first capture over the budget is refused; no downscale retry.
       if (shot.data.length > CAPTURE_BUDGET) {
         throw refuse("CaptureTooLarge", {tab:req.tab, captured_base64_chars:shot.data.length,
@@ -1552,6 +1745,31 @@ TrustyPages.commands = deps => {
       }
       return {document:req.document, data:shot.data, region, metrics};
     }
+  }
+
+  // Why: a screenshot changes nothing, so a step Chrome refused is no unknown outcome and no lost browser; both used
+  //   to reach the agent as BrowserDisconnected and cost the lease (#14415).
+  // What: rethrows `error` of a failed capture() under its real name. For a refused or empty capture, a view Chrome
+  //   would not give (`site` view...), or a document it could not reach, it looks at the tab again, after the debugger
+  //   turn ended: TabNotFound when the tab is gone, DocumentChanged when the document moved, else NotPainted
+  //   `capture_failed`. Every other refusal, and an unexpected exception, passes unchanged. `inTime` bounds it.
+  // Test: tests/js/pages.test.mjs `a capture without an image is NotPainted capture_failed, never a lost browser`,
+  //   `a failed screenshot names a tab that is gone and a document that changed`,
+  //   `an unexpected exception in a screenshot still answers worker_exception`.
+  const noImage = req => refuse("NotPainted", {tab:req.tab, reason:"capture_failed"});
+  const VIEW_SITES = ["view","view.reply","view.zoom","view.metrics"];
+  async function unshot(req, error) {
+    const {reason, site, access} = error?.fields ?? {};
+    const unreached = error?.message === "DocumentChanged" && access === false;
+    const failed = error?.message === "NotPainted" ? reason === "capture_failed"
+      : error?.message === "OutcomeUnknown" && VIEW_SITES.includes(site);
+    if (!(unreached || failed) || lates.get(req).over) throw error;
+    try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
+    if (unreached) throw error;
+    stopOf(req).check(); // #12983: no script for a cancelled screenshot.
+    const now = await probe(req.tab);
+    if (now.access && now.document === req.document) throw noImage(req);
+    throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
   }
 
   // #11211: the point of a coordinate action, refused StaleCapture when the viewport metrics (read after the
@@ -1565,6 +1783,36 @@ TrustyPages.commands = deps => {
     return {ok:true, x:req.x, y:req.y};
   };
 
+  // Why: a static page in a hidden tab draws no frame, and a capture alone there can wait forever for one; a second
+  //   request while the first still waits makes Chrome answer both (#14415). A capture that ends before the one
+  //   that matters does not help: it can use up the only frame.
+  // What: calls `send()` and, if it is unanswered after SECOND_SHOT ms, calls it once more. `answer` resolves with
+  //   the first success, whichever request gave it, and rejects when every request sent has failed, or at `stop()`,
+  //   after which nothing is sent. Later answers and errors are swallowed. A request answered in time costs nothing
+  //   extra. The caller bounds the wait and calls `stop` when it ends.
+  // Test: tests/js/pages.test.mjs `a hidden tab's unanswered screenshot is asked for once more`,
+  //   `a screenshot answered at once sends exactly one request`,
+  //   `a screenshot no request answers is refused and sends nothing more`,
+  //   `a failed request leaves the picture to the other one`,
+  //   `a hidden tab's read asks once more for an unanswered frame`; real Chromium in
+  //   tests/extension/test_hidden_screenshot.mjs and test_hidden_read.mjs.
+  const SECOND_SHOT = 300;
+  function twice(send) {
+    let stop;
+    const answer = new Promise((resolve, reject) => {
+      let open = 0, second;
+      const end = (settle, value) => { clearTimeout(second); settle(value); };
+      stop = () => end(reject, unknown("capture_after_return", "capture.raw"));
+      const ask = async () => {
+        open++;
+        try { end(resolve, await send()); } catch (error) { if (--open === 0) end(reject, error); }
+      };
+      second = setTimeout(ask, SECOND_SHOT);
+      ask();
+    });
+    return {answer, stop};
+  }
+
   // #12440: true when the tab's top document is hidden: a background tab, or a minimized or covered window.
   async function hidden(tabId) {
     try {
@@ -1575,9 +1823,9 @@ TrustyPages.commands = deps => {
 
   // Why: a hidden tab draws no frames, so a streamed page's Suspense swap (React's `$RC` reveal, which waits on
   //   a rendering frame) never runs and a read returns the loading fallback (#12440).
-  // What: takes the tab's debugger turn (TrustyEmulation.claim) and sends one CDP Page.captureScreenshot,
-  //   whose image it discards: Chrome draws a frame for it without activating the tab or focusing its window,
-  //   and the frame runs the page's animation-frame callbacks. A JPEG at quality 1 with no clip is the cheapest
+  // What: takes the tab's debugger turn (TrustyEmulation.claim) and sends one CDP Page.captureScreenshot
+  //   (once more if it stays unanswered: `twice`, #14415), whose image it discards: Chrome draws a frame for it
+  //   without activating the tab or focusing its window, and the frame runs the page's animation-frame callbacks. A JPEG at quality 1 with no clip is the cheapest
   //   form of the capture page_screenshot already takes (a clip would set a device-metrics override). Bounded at
   //   PAINT_WAIT, claim included; it never throws. Returns null after a frame, else why none was forced:
   //   "debugger_busy" (the attach was refused), "timed_out" or "capture_failed"; page_read then refuses
@@ -1586,11 +1834,14 @@ TrustyPages.commands = deps => {
   // Test: tests/js/pages.test.mjs `a read of a hidden tab forces one frame before it reads`,
   //   `a read of a visible tab never attaches the debugger`,
   //   `a read of a hidden tab that forces no frame refuses NotPainted and never reads`,
-  //   `a read whose frame capture hangs refuses NotPainted after the bound and detaches`; real Chromium in
-  //   tests/extension/test_streamed_read.mjs.
+  //   `a read whose frame capture hangs refuses NotPainted after the bound and detaches`,
+  //   `a hidden tab's read asks once more for an unanswered frame`,
+  //   `a read no frame request answers is refused and sends nothing more`; real Chromium in
+  //   tests/extension/test_streamed_read.mjs and test_hidden_read.mjs.
   const PAINT_WAIT = 2000;
-  async function painted(tabId) {
-    let turn = null, ended = false, late = false, timer;
+  async function painted(req) {
+    const tabId = req.tab;
+    let turn = null, ended = false, late = false, timer, asked = null;
     const end = async () => {
       if (!turn || ended) return;
       ended = true;
@@ -1598,20 +1849,23 @@ TrustyPages.commands = deps => {
     };
     const work = (async () => {
       try { turn = await TrustyEmulation.claim(tabId); } catch { return "debugger_busy"; }
-      if (late) { await end(); return "timed_out"; }
-      await chrome.debugger.sendCommand({tabId}, "Page.captureScreenshot",
-        {format:"jpeg", quality:1, captureBeyondViewport:false});
+      if (late || stopOf(req).stopped) { await end(); return "timed_out"; } // #12983
+      asked = twice(async () => chrome.debugger.sendCommand({tabId}, "Page.captureScreenshot",
+        {format:"jpeg", quality:1, captureBeyondViewport:false}));
+      await asked.answer;
       return null;
     })().catch(() => "capture_failed");
     const bound = new Promise(done => {
       timer = setTimeout(() => { late = true; done("timed_out"); }, PAINT_WAIT);
     });
-    try { return await Promise.race([work, bound]); } finally {
+    try { return await Promise.race([work, bound, stopOf(req).over]); } finally {
       clearTimeout(timer);
+      asked?.stop(); // #14415: no second request once the wait has ended.
       await end();
     }
   }
 
+  const domRead = doms?.worker({refuse, framesOf, landed}); // #14814
   const run = {
     async page_tabs(req, row) {
       let tabs;
@@ -1631,44 +1885,50 @@ TrustyPages.commands = deps => {
       // #12440: a hidden tab draws one frame first, so a streamed swap waiting on a frame has run. A read that
       //   could not force one refuses NotPainted with the `reason`: its DOM may still hold a loading fallback,
       //   so it is never answered ok.
-      const unpainted = await hidden(req.tab) ? await painted(req.tab) : null;
+      const unhidden = !await hidden(req.tab);
+      stopOf(req).check(); // #12983: no debugger for a cancelled read.
+      const unpainted = unhidden ? null : await painted(req);
       if (unpainted) throw refuse("NotPainted", {tab:req.tab, reason:unpainted});
       const options = {scope_ref:req.scope_ref, max_chars:req.max_chars, viewport_only:req.viewport_only,
-        include_text:req.include_text};
+        include_text:req.include_text, ...(req.include_text ? {mark:newMark()} : {}), // #14812
+        ...(req.attributes ? {attributes:true} : {})}; // #12777
       if (FRAME_REF.test(req.scope_ref ?? "")) return frameScoped(req, "read", "scope_ref", options);
       // #11301: an unscoped read also reads the granted cross-origin child frames, which share half the budget.
-      const plan = req.scope_ref === null ? await framesOf(req.tab) : null;
+      const plan = req.scope_ref === null ? await framesOf(req.tab, req.include_text) : null;
       const many = plan !== null && (plan.frames.length > 0 || plan.denied.length > 0);
       const budget = Math.min(READ_LIMIT, req.max_chars);
       const share = many ? Math.floor(budget / 2 / Math.max(1, plan.frames.length)) : 0;
       let hit;
       try {
-        [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, frameIds:[0]}, func:pageInspect,
-          args:["read", 512, many ? {...options, max_chars:budget - share * plan.frames.length} : options]});
+        [hit] = await chrome.scripting.executeScript({target:topOf(req), func:pageInspect,
+          args:["read", 512, {...options, ...(many ? {max_chars:budget - share * plan.frames.length} : {}),
+            ...(req.pin ? {pin:req.pin.url} : {})}]}); // #14813
       } catch { throw await needed(req.tab); }
       const result = hit?.result;
+      if (result?.error === "DocumentChanged") throw pins.changed(req); // #14813
       if (result?.error === "StaleElement") throw refuse("StaleElement", {tab:req.tab});
       if (!result || typeof hit.documentId !== "string" || typeof result.origin !== "string") throw await needed(req.tab);
       await deps.remember(req.tab, result.origin);
       const base = {document:hit.documentId, origin:result.origin, url:result.url, title:result.title,
-        text:result.text, elements:result.elements, truncated:result.truncated};
-      if (!many || hit.documentId !== plan.top.documentId) return base;
-      return withFrames(req, base, plan, "read", {scope_ref:null, max_chars:Math.max(1, share),
-        viewport_only:req.viewport_only, include_text:req.include_text}, 500, budget);
+        text:result.text, elements:result.elements, truncated:result.truncated, ...tally([result.text_omitted]), ...marked(options)};
+      if (!many || hit.documentId !== plan.top.documentId) return fit(base, "elements", budget);
+      return withFrames(req, base, plan, "read", {...options, max_chars:Math.max(1, share)}, 500, budget);
     },
     // #11357: a read like page_read, of matches only.
     async page_find(req) {
       if (req.role === null && req.name === null && req.text === null) throw refuse("InvalidRequest");
       await landed(req.tab);
-      const terms = {role:req.role, name:req.name, text:req.text, within_ref:req.within_ref, limit:req.limit};
+      const terms = {role:req.role, name:req.name, text:req.text, within_ref:req.within_ref, limit:req.limit,
+        ...(req.attributes ? {attributes:true} : {})}; // #12777
       if (FRAME_REF.test(req.within_ref ?? "")) return frameScoped(req, "find", "within_ref", terms);
       const plan = req.within_ref === null ? await framesOf(req.tab) : null;
       let hit;
       try {
-        [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, frameIds:[0]}, func:pageInspect,
-          args:["find", 512, terms]});
+        [hit] = await chrome.scripting.executeScript({target:topOf(req), func:pageInspect,
+          args:["find", 512, {...terms, ...(req.pin ? {pin:req.pin.url} : {})}]}); // #14813
       } catch { throw await needed(req.tab); }
       const result = hit?.result;
+      if (result?.error === "DocumentChanged") throw pins.changed(req); // #14813
       if (result?.error === "StaleElement") throw refuse("StaleElement", {tab:req.tab});
       if (!result || typeof hit.documentId !== "string" || typeof result.origin !== "string" ||
           !Array.isArray(result.matches)) throw await needed(req.tab);
@@ -1683,10 +1943,12 @@ TrustyPages.commands = deps => {
     // #11211: a trusted click focuses the point, then CDP Input.insertText types as one trusted input.
     page_type_at:req => act(req, async (send, point) => {
       await trusted.click(send, point);
+      // #14813: the text goes in where the address is checked. The harmless command refuses once act() has returned.
+      if (req.pin) { await send("Page.enable"); return typable(req, point); }
       // #12246: the focus the click left is checked as the last step before the text is sent.
       await send("Input.insertText", {text:req.text}, () => typable(req, point));
     }, atPoint(req)),
-    page_screenshot:req => capture(req),
+    page_screenshot:req => capture(req).catch(error => unshot(req, error)), // #14415
     // #11208: a new background tab; the broker leases it to the session that asked.
     // Test: tests/js/pages.test.mjs `a tab that fails after it is created is closed and answers OutcomeUnknown`.
     async page_open_tab(req, row) {
@@ -1755,6 +2017,7 @@ TrustyPages.commands = deps => {
     async page_navigate(req) {
       if (!urlAllowed(req.url)) throw refuse("InvalidUrl");
       const wait = settle(req.tab);
+      halts(req, wait); // #12983
       try { await chrome.tabs.update(req.tab, {url:req.url}); } catch {
         wait.cancel();
         throw refuse("TabNotFound", {tab:req.tab});
@@ -1762,13 +2025,27 @@ TrustyPages.commands = deps => {
       await deps.remember(req.tab, new URL(req.url).origin);
       return arrived(req.tab, wait);
     },
-    page_back:req => step(req.tab, "goBack"), page_forward:req => step(req.tab, "goForward"),
-    page_reload:req => step(req.tab, "reload"),
-    page_emulate:req => TrustyEmulation.apply(req),
-    page_timing:req => TrustyTiming.observe(req, {probe, hidden, claim:TrustyEmulation.claim}), // #13486
-    page_capture_network:req => netcap.capture(req, {probe, claim:TrustyEmulation.claim,
-      headers:TrustyEmulation.headers, bypass:TrustyEmulation.bypass}), // #13580, #14102
+    page_back:req => step(req, "goBack"), page_forward:req => step(req, "goForward"),
+    page_reload:req => step(req, "reload"),
+    page_emulate(req) {
+      const done = TrustyEmulation.apply(req).then(state => cancels.noted(req.tab, state));
+      // #12983: an emulation that lands after the Cancel's own reset goes too.
+      stopOf(req).hook(() => done.catch(() => {}).then(() => TrustyEmulation.reset(req.tab)));
+      return done;
+    },
+    page_timing(req) { // #13486
+      stopOf(req).hook(() => TrustyTiming.cancel(req.tab)); // #12983
+      return TrustyTiming.observe(req, {probe, hidden, claim:TrustyEmulation.claim, stopped:() => stopOf(req).stopped});
+    },
+    page_capture_network(req) {
+      // #12983: cancel.js ends a running capture; `stopped` covers one that has not begun to record.
+      return netcap.capture(req, {probe, claim:TrustyEmulation.claim, stopped:() => stopOf(req).stopped,
+        headers:TrustyEmulation.headers, bypass:TrustyEmulation.bypass}); // #13580, #14102
+    },
     page_capture_fetch:req => netcap.fetch(req), // #13580
+    page_dom:req => domRead(req), // #14814
+    page_console_read:req => consoles.read(req, {probe, granted, claim:TrustyEmulation.claim,
+      stopped:() => stopOf(req).stopped, headers:TrustyEmulation.headers, bypass:TrustyEmulation.bypass}), // #11213
     // #11293: focus changes browser-wide state, so a tab grant may not switch even to its own tab.
     async page_switch(req, row) {
       if (row.scope === "tab") throw refuse("OutOfScope", {tab:req.tab});
@@ -1781,27 +2058,70 @@ TrustyPages.commands = deps => {
   };
 
   // #14102: `live` answers whether the port `req` came on still stands.
+  // #12983: a command on a tab ends at the user's Cancel at once: `served` goes on alone, and its hooks and checks
+  //   stop what it can still stop. page_headers is not raced, since the broker reads an unfinished answer to it as a
+  //   lost one: its set ends by headers.js `cancelled`. page_open_tab has no banner before its tab has loaded.
+  // Test: tests/js/cancel.test.mjs.
   async function command(req, live = () => true) {
     const spec = SPECS[req.op];
     if (!spec) throw refuse("InvalidOperation");
+    // #12777: the broker names `attributes` only when it is true, so an older extension still reads.
+    if (spec.attributes && !Object.hasOwn(req, "attributes")) req = {...req, attributes:false};
     // #12437: a typing op no longer carries `secret_origins`; the key now refuses like any unknown key.
-    const keys = ["id","op","email","grant", ...Object.keys(spec)];
+    const pinned = Object.hasOwn(req, "pin"); // #14813
+    const keys = ["id","op","email","grant", ...(pinned ? ["pin"] : []), ...Object.keys(spec)];
     if (Object.keys(req).length !== keys.length || !keys.every(k => Object.hasOwn(req, k)) ||
         typeof req.email !== "string" || typeof req.grant !== "string" || !req.grant ||
         !Object.entries(spec).every(([k, ok]) => ok(req[k]))) throw refuse("InvalidRequest");
-    // #14102: takes its tab's queue before any wait, needs no row for a clear, and draws nothing into the page.
-    if (req.op === "page_headers") {
-      const result = await headers.command(req, {identity:deps.identity, grant:deps.grant, live});
-      return {id:req.id, ok:true, email:req.email, result, tab:req.tab};
+    if (pinned) pins.admit(req);
+    if (!("tab" in spec) || req.op === "tab_mark") return served(req, spec, live);
+    if (req.op === "page_console_stop") return consoleStop(req);
+    const stop = cancels.start(req.tab);
+    stops.set(req, stop);
+    if (req.op === "page_console_read") consoles.begin(req); // #11213: a stop finds it from here on.
+    try {
+      return await (req.op === "page_headers" ? headered(req, live, stop) : Promise.race([served(req, spec, live), stop.over]));
+    } finally {
+      stop.end();
+      if (req.op === "page_console_read") consoles.end(req);
+      // #12983: a banner it drew after the end took the others goes, unless another command in the tab needs its
+      //   button; then the last command that no longer stands takes it.
+      if (fallen(req, live) && !cancels.busy(req.tab)) marks.clear?.(req.tab, req.grant).catch(() => {});
     }
+  }
+  // #11213: the stop comes before every wait and check of a tab op, since it only ends the grant's own read.
+  async function consoleStop(req) {
+    if (await deps.identity() !== req.email) throw refuse("ProfileMismatch");
+    const stopped = consoles.cancelRead(req.grant, req.tab);
+    await headers?.free(req.tab); // #14102 N1: the answer follows the rule of every op on a held-back tab.
+    return {id:req.id, ok:true, email:req.email, result:{stopped}, tab:req.tab};
+  }
+  // #14102: takes its tab's queue before any wait, needs no row for a clear, and draws nothing into the page.
+  async function headered(req, live, stop) {
+    cancels.admit(req);
+    // #12983: a set the user cancelled is refused and leaves no rule; a clear goes on.
+    const over = () => stop.stopped && req.origin !== null;
+    let result;
+    try {
+      result = await headers.command(req, {identity:deps.identity, grant:deps.grant, live:() => live() && !over()});
+    } catch (error) { throw over() ? cancels.refusal(req.tab) : error; }
+    if (over()) throw cancels.refusal(req.tab);
+    return {id:req.id, ok:true, email:req.email, result:cancels.noted(req.tab, result), tab:req.tab};
+  }
+  async function served(req, spec, live) {
     if (await deps.identity() !== req.email) throw refuse("ProfileMismatch");
     if (req.op === "grant_end") {
+      ends.add(req.grant);
       const gone = headers?.ended(req.grant); // #14102: first, so no set of the grant installs from here on.
+      // #13580, #12983: its capture and any buffer it left end too, before any wait below, which would hold the tab.
+      const captured = netcap?.cancelGrant(req.grant);
+      consoles?.cancelGrant(req.grant); // #11213
+      doms?.cancelGrant(req.grant); // #14814
       // grant_end refuses only a malformed frame or another account; an unknown grant is already ended.
       try { await deps.ended(req.grant, req.last); } catch { /* The next acknowledgement prunes the row. */ }
       // #11371, #13486: the grant's emulation is reset and its observation, if any, ends.
       await TrustyEmulation.resetGrant(req.grant); await TrustyTiming.cancelGrant(req.grant);
-      await netcap?.cancelGrant(req.grant); // #13580: its capture and any buffer it left end too.
+      await captured;
       await gone;
       await marks.ended?.(req.grant); // #12983: the grant's work ends, so its banners go.
       return {id:req.id, ok:true, email:req.email, result:"ended"};
@@ -1810,14 +2130,57 @@ TrustyPages.commands = deps => {
     if (!row) throw refuse("UnknownGrant");
     if ("tab" in spec) {
       if (row.scope === "tab" && req.tab !== row.tab) throw refuse("OutOfScope", {tab:req.tab});
+      if (req.op === "tab_mark") { // #12983: touches no page state, so a cancelled or held tab takes it too.
+        stands(req, live); // A mark of a lost link says nothing of who works here now.
+        marks.named?.(req.tab, req.on ? req : null);
+        return {id:req.id, ok:true, email:req.email, result:true, tab:req.tab};
+      }
+      // #14815: the lease went to another session. Touches no page, so it asks nothing of the tab.
+      if (req.op === "page_dom_stop") {
+        doms.cancelTab(req.tab);
+        return {id:req.id, ok:true, email:req.email, result:true, tab:req.tab};
+      }
       try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
+      cancels.admit(req); // #12983: a tab the user cancelled.
+      if (req.op === "page_tab") await cancels.settled(req.tab);
       await headers?.free(req.tab); // #14102 N1: no op on a tab an earlier set may still reach.
       await TrustyEmulation.guard(req); // #11371: another grant never sees this tab emulated.
-      // #12983: the tab the agent acts on shows the banner but keeps its own group (AC3); this never fails the op.
-      if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant);
     }
-    const result = await run[req.op](req, row);
+    // #14813: a pinned command draws no banner, and does nothing, on another page.
+    const result = await (req.pin ? pins.during(req, () => begun(req, row, spec, live)) : begun(req, row, spec, live));
     return {id:req.id, ok:true, email:req.email, result, ...("tab" in spec ? {tab:req.tab} : {})};
+  }
+  // The tab is checked: marks it and runs the op.
+  async function begun(req, row, spec, live) {
+    if ("tab" in spec) {
+      // #12983: the tab the agent acts on shows the banner but keeps its own group (AC3); this never fails the op.
+      const extra = ["page_capture_network", "page_console_read"].includes(req.op) ? req.window_ms : 0;
+      if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant, {extra});
+      stopOf(req).check(); // #12983: the user can press Cancel as soon as the banner shows.
+    }
+    stands(req, live);
+    if (req.op === "page_tab") {
+      cancels.selected(req.tab, stopOf(req));
+      marks.forget?.(req.tab); // #12983: the broker names the new holder next, when it knows it.
+    }
+    return run[req.op](req, row);
+  }
+  // Why: the steps before and around a capture (header release, banner, debugger turn, attach) can add up to more
+  //   than the broker's 8 s PAGE_WAIT, which answers BrowserDisconnected `reply_timeout` (#14415).
+  // What: runs `command`; a page_screenshot not answered SHOT_WAIT after it arrived refuses NotPainted. `lates`
+  //   tells `capture`, which then sends no capture and ends its debugger turn. Every other op is unchanged.
+  // Test: tests/js/pages.test.mjs `a screenshot whose worker steps run long is refused before the broker stops waiting`.
+  const SHOT_WAIT = 7000, lates = new WeakMap();
+  const noFrame = req => refuse("NotPainted", {tab:req.tab, reason:"timed_out"});
+  async function inTime(req, live) {
+    if (req.op !== "page_screenshot") return command(req, live);
+    const late = {over:false};
+    let timer;
+    late.ends = new Promise((_, reject) => {
+      timer = setTimeout(() => { late.over = true; reject(noFrame(req)); }, SHOT_WAIT);
+    });
+    lates.set(req, late);
+    try { return await Promise.race([command(req, live), late.ends]); } finally { clearTimeout(timer); }
   }
   // A refusal carries only the fields the contract lets accompany an error.
   // An unexpected exception never relays Chrome's text (it can carry a URL): a command that may have
@@ -1841,6 +2204,14 @@ TrustyPages.commands = deps => {
     const fields = Object.fromEntries(Object.entries(error.fields || {}).filter(([k]) => RELAYED.includes(k)));
     return {id:req.id, ok:false, error:error.message, ...fields};
   }
-  return {command, failure, probe, handles:op => Object.hasOwn(SPECS, op)};
+  // #14813: how many other sites have a frame in the tab that no read may enter, by the rules of a read; null when the
+  //   page did not answer. The origins stay here: a page chooses them, so they are no text for the panel.
+  //   #14814: the line says "cannot read", so a site counts only when a frame of it surely stays unread and none is read.
+  //   The reply names the unclear ones.
+  const deniedFrames = async tabId => {
+    const found = await framesOf(tabId);
+    return found && Math.min(DENIED_FRAMES, [...found.closed].filter(origin => !found.frames.some(f => f.origin === origin)).length);
+  };
+  return {command:inTime, failure, probe, deniedFrames, handles:op => Object.hasOwn(SPECS, op)};
 };
 

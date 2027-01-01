@@ -12,6 +12,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use trusty_architect::SystemClock;
+use trusty_architect::core_activity::discovery_path;
 use trusty_architect::sched::cli::{Deps, execute};
 use trusty_architect::sched::{SystemRunner, logger};
 
@@ -23,6 +24,8 @@ fn main() -> ExitCode {
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_default();
+    // #14894: only this binary names the real discovery file.
+    let core_activity = (!home.as_os_str().is_empty()).then(|| discovery_path(&home));
     let deps = Deps {
         clock: &SystemClock,
         runner: Arc::new(SystemRunner),
@@ -31,6 +34,7 @@ fn main() -> ExitCode {
         home,
         cwd: std::env::current_dir().unwrap_or_default(),
         scratch: std::env::temp_dir().join("trusty-architect-sched"),
+        core_activity,
     };
     match execute(&argv, &deps) {
         Ok(out) => {

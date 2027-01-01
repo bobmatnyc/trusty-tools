@@ -86,8 +86,11 @@ pub(super) fn detach(
             ))
         });
         let outcome = match steps {
-            Ok(()) => RouteOutcome::ok(&record_to_summary(record))
-                .with_index_warning(task.mgr.index_warning(&record.id)),
+            Ok(()) => {
+                note_relaunch(&state, &task).await;
+                RouteOutcome::ok(&record_to_summary(record))
+                    .with_index_warning(task.mgr.index_warning(&record.id))
+            }
             Err(why) => RouteOutcome::text(500, roll_back(&task, why).await),
         };
         if let Err(outcome) = tx.send(outcome)
@@ -147,6 +150,22 @@ async fn reactivate_project_and_index(
     })?;
     attempt.mgr.restore_parked_index(&registry, record).await?;
     Ok(())
+}
+
+/// Record whether the client's in-place exec resumes a conversation (#14511).
+///
+/// What: judges the id the record held before the mark cleared it, which is
+/// the id the client launches with.
+/// Test: `an_inplace_relaunch_without_a_stored_id_says_so_14511`.
+async fn note_relaunch(state: &DaemonState, attempt: &Attempt) {
+    let record = &attempt.marked;
+    let earlier = attempt.prior.as_ref();
+    let claude_id = earlier.and_then(|p| p.claude_session_id.as_deref());
+    let workspace = record.workspace_path.as_ref().unwrap_or(&record.cwd);
+    attempt
+        .mgr
+        .note_relaunch(record, state.framework_root(), workspace, claude_id)
+        .await;
 }
 
 /// Roll a failed in-place reactivate back off `Active`; answers the route's

@@ -108,10 +108,10 @@ fn unwritable_burst_flag_denies_and_writes_no_escalation() {
     assert!(!log.contains("escalate") && !w.join("users/burst.json").exists());
 }
 
-/// Why: the prompt hook never blocks the turn, but a failed promotion must
+/// Why: the prompt hook does not block an unmarked prompt, but a failed promotion must
 /// say so and must not inject context (rule 1 keeps this warning on purpose).
-/// What: `current.json` is a directory; the staged message is consumed, the
-/// hook prints no context, and stderr names the error.
+/// What: `current.json` is a directory; the hook prints no context, stderr names
+/// the error, and the staged message is kept: the limits go first (#13886).
 /// Test: this test.
 #[test]
 fn unwritable_context_reports_and_injects_nothing() {
@@ -127,7 +127,8 @@ fn unwritable_context_reports_and_injects_nothing() {
         out.stderr,
         "secondary-guard prompt: IsADirectoryError(21, 'Is a directory')\n"
     );
-    assert!(!w.join("users/pending.json").exists());
+    assert!(w.join("users/pending.json").exists());
+    assert!(!w.join("users/current.json.tmp").exists());
 }
 
 /// Why: an inbound row that cannot be appended to the thread log must not

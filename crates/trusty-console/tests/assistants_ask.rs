@@ -10,6 +10,10 @@
 //! bare router on `127.0.0.1:0` with neither guard.
 //! Test: this file IS the test.
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -1186,4 +1190,194 @@ async fn reply_feedback_is_scoped_and_separate_from_the_question() {
     assert_eq!(request["question"], "continue");
     assert_eq!(request["reply_feedback"], body["reply_feedback"]);
     assert_eq!(request["origin"], "chat");
+}
+
+// ─── #14811: spoken turns ────────────────────────────────────────────────────
+
+/// #14811: `spoken: true` goes to the daemon as `"spoken": true` and
+/// `"input": "spoken"` at protocol 9, the highest floor of the ask, with
+/// files too.
+#[tokio::test]
+async fn ask_forwards_spoken_at_protocol_9() {
+    let fx = Fixture::new(&["izzie"]);
+    let reply = reply_line(&json!({
+        "protocol": 9, "daemon_pid": 1, "outcome": "answer", "answer": "heard"
+    }));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    let body = json!({ "question": "yes", "spoken": true }).to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["answer"], "heard", "{got}");
+    assert_eq!(
+        daemon.await.expect("daemon task").request,
+        json!({ "protocol": 9, "question": "yes", "origin": "chat", "spoken": true,
+                "input": "spoken" })
+    );
+
+    let fx = Fixture::new(&["izzie"]);
+    let reply = reply_line(&json!({
+        "protocol": 9, "daemon_pid": 1, "outcome": "answer", "answer": "seen"
+    }));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    let name = "att_0123456789abcdef-a.txt";
+    let body = json!({
+        "question": "look", "thread_id": "thr_0123456789abcdef", "attachments": [name],
+        "spoken": true
+    })
+    .to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let seen = daemon.await.expect("daemon task").request;
+    assert_eq!(
+        (
+            seen["protocol"].clone(),
+            seen["spoken"].clone(),
+            seen["input"].clone()
+        ),
+        (json!(9), json!(true), json!("spoken"))
+    );
+}
+
+/// #14811: a typed ask, and one with `spoken: false`, keep their bytes: no
+/// `spoken` key and the protocol they had.
+#[tokio::test]
+async fn a_typed_ask_carries_no_spoken_key() {
+    for body in [
+        question("yes"),
+        json!({ "question": "yes", "spoken": false }).to_string(),
+    ] {
+        let fx = Fixture::new(&["izzie"]);
+        let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, answer("ok"));
+        let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::OK, "{body}: {got}");
+        assert_eq!(
+            daemon.await.expect("daemon task").request,
+            json!({ "protocol": 1, "question": "yes", "origin": "chat" }),
+            "{body}"
+        );
+    }
+}
+
+/// #14811: a `spoken` that is not a JSON boolean is `400` before any dial.
+/// No daemon listens, so a dial would be `503`.
+#[tokio::test]
+async fn ask_with_a_non_boolean_spoken_is_400_and_never_dials() {
+    let fx = Fixture::new(&["izzie"]);
+    for spoken in [
+        json!("yes"),
+        json!(1),
+        Value::Null,
+        json!("true"),
+        json!([true]),
+    ] {
+        let body = json!({ "question": "yes", "spoken": spoken }).to_string();
+        let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {got}");
+        assert!(got.to_string().contains("spoken"), "{body}: {got}");
+    }
+}
+
+/// #14811: the mark goes to the daemon as `"input"` at protocol 9. A typed
+/// mark goes alone; a spoken one also as `"spoken": true`, so a daemon that
+/// reads only the older marker still refuses its yes; `spoken: true` wins
+/// over a typed mark.
+#[tokio::test]
+async fn ask_forwards_the_input_mark_at_protocol_9() {
+    let cases = [
+        (
+            json!({ "question": "yes", "input": "typed" }),
+            json!({ "protocol": 9, "question": "yes", "origin": "chat", "input": "typed" }),
+        ),
+        (
+            json!({ "question": "yes", "input": "spoken" }),
+            json!({ "protocol": 9, "question": "yes", "origin": "chat", "spoken": true,
+                    "input": "spoken" }),
+        ),
+        (
+            json!({ "question": "yes", "input": "typed", "spoken": true }),
+            json!({ "protocol": 9, "question": "yes", "origin": "chat", "spoken": true,
+                    "input": "spoken" }),
+        ),
+    ];
+    for (body, want) in cases {
+        let fx = Fixture::new(&["izzie"]);
+        let reply = reply_line(&json!({
+            "protocol": 9, "daemon_pid": 1, "outcome": "answer", "answer": "ok"
+        }));
+        let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+        let sent = body.to_string();
+        let (status, got) = post_ask(fx.state(), "izzie", &sent, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::OK, "{sent}: {got}");
+        assert_eq!(daemon.await.expect("daemon task").request, want, "{sent}");
+    }
+}
+
+/// #14811: an `input` that is not `"typed"` or `"spoken"`, `null` included,
+/// is `400` before any dial. No daemon listens, so a dial would be `503`.
+#[tokio::test]
+async fn ask_with_a_malformed_input_mark_is_400_and_never_dials() {
+    let fx = Fixture::new(&["izzie"]);
+    for input in [
+        json!("Typed"),
+        json!("voice"),
+        json!(""),
+        json!(true),
+        Value::Null,
+        json!(["typed"]),
+    ] {
+        let body = json!({ "question": "yes", "input": input }).to_string();
+        let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {got}");
+        assert!(got.to_string().contains("input"), "{body}: {got}");
+    }
+}
+
+/// #14811: a daemon built before the spoken protocol answers 1 to 5, 7 and 8
+/// and refuses 9. The spoken ask is a `502 protocol_mismatch`, never an
+/// answer; the same daemon still answers a typed ask.
+#[tokio::test]
+async fn a_spoken_ask_to_an_older_daemon_is_refused_not_answered() {
+    /// One connection of a daemon that speaks 1 to 5, 7 and 8.
+    fn older_daemon(listener: UnixListener) -> JoinHandle<Value> {
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let (read, mut write) = stream.into_split();
+            let mut line = String::new();
+            BufReader::new(read)
+                .read_line(&mut line)
+                .await
+                .expect("read");
+            let request: Value = serde_json::from_str(&line).expect("json");
+            let protocol = request["protocol"].as_u64().unwrap_or(0);
+            let reply = if matches!(protocol, 1..=5 | 7 | 8) {
+                json!({"protocol": protocol, "daemon_pid": 1, "outcome": "answer",
+                       "answer": "granted?"})
+            } else {
+                json!({"protocol": 4, "daemon_pid": 1, "outcome": "error",
+                       "kind": "protocol_mismatch",
+                       "message": "the client speaks protocol 9, this daemon speaks 1 to 5, 7 and 8"})
+            };
+            write.write_all(&reply_line(&reply)).await.expect("write");
+            request
+        })
+    }
+    let fx = Fixture::new(&["izzie"]);
+    let path = fx.socket("izzie");
+    let listener = UnixListener::bind(&path).expect("bind");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let daemon = older_daemon(listener);
+    let body = json!({ "question": "yes", "spoken": true }).to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{got}");
+    assert_eq!(got["kind"], "protocol_mismatch", "{got}");
+    assert!(got.get("answer").is_none(), "{got}");
+    assert_eq!(daemon.await.expect("daemon")["protocol"], 9);
+
+    std::fs::remove_file(&path).expect("unlink");
+    let listener = UnixListener::bind(&path).expect("bind");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let daemon = older_daemon(listener);
+    let (status, got) = post_ask(fx.state(), "izzie", &question("yes"), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(daemon.await.expect("daemon")["protocol"], 1);
 }

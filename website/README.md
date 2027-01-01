@@ -220,6 +220,15 @@ raised surface appears only under a fenced code block, which cannot contain a
 link. Everything else clears AA in both themes; the accent clears the 3:1
 non-text minimum, so it — never a border token (1.42:1) — carries the focus ring.
 
+## Backdrop
+
+`SiteBackdrop.svelte` draws the trusty robot faintly behind every page, from the
+files in `static/backdrop/`: `landscape` has the robot on the left and plain sky
+on the right, `portrait` is the robot's head with the sky extended upward to 1:2.
+The opacity is set per theme in the component.
+In light mode a mask fades it under the text column so text and links keep
+4.5:1; on a phone the column is the whole screen.
+
 ## Fonts
 
 IBM Plex Sans, Chakra Petch, and IBM Plex Mono are self-hosted from

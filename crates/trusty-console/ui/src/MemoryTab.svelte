@@ -23,12 +23,23 @@
   } from './palaceNav.js';
   // #6372: which of the three ways a row's counts were obtained decides how it
   // renders. The decision is a tested pure function, not template logic.
-  import { countCell, sourceBadge, statsSource } from './palaceRows.js';
+  // #14646: the stat cards read through the same rule, so a total a partial
+  // reply left null shows as unknown rather than 0.
+  // #14646: an unfinished palace list shows PALACES_UNKNOWN, not the empty
+  // message, and a row whose usage was not read shows "unknown", not "never".
+  import {
+    countCell,
+    palaceLastUsedCell,
+    palaceLastUsedTitle,
+    palaceRoster,
+    palaceTally,
+    sourceBadge,
+    statsSource,
+    totalCell,
+  } from './palaceRows.js';
   // #6424: the Last Used column and its sort. Shared with the Search tab so
   // both rosters agree on what a missing timestamp means.
   import {
-    formatLastUsed,
-    lastUsedTitle,
     nextSortDirection,
     sortByLastUsed,
     sortIndicator,
@@ -99,14 +110,16 @@
 
   let ram = $derived(ramUsage(report?.metrics));
   let disk = $derived(diskUsage(report?.metrics));
+  let tally = $derived(palaceTally(report?.metrics));
+  let roster = $derived(palaceRoster(report?.metrics));
 
   // #6424: `null` is the daemon's own order — the only way back once a sort has
   // been applied, which is why the header cycles through it.
   let lastUsedSort = $state(null);
   let sortedPalaces = $derived(
     lastUsedSort
-      ? sortByLastUsed(report?.metrics?.palaces ?? [], lastUsedSort)
-      : (report?.metrics?.palaces ?? [])
+      ? sortByLastUsed(roster.rows ?? [], lastUsedSort)
+      : (roster.rows ?? [])
   );
 </script>
 
@@ -181,24 +194,24 @@
     <div class="stat-grid">
       <div class="stat-card">
         <span class="stat-value">
-          {report.metrics?.counted_palace_count ?? report.metrics?.cached_palace_count ?? 0}<span class="stat-value-of">/{report.metrics?.palace_count ?? 0}</span>
+          {tally.counted}<span class="stat-value-of">/{tally.total}</span>
         </span>
         <span class="stat-label">Palaces (counted/total)</span>
       </div>
       <div class="stat-card">
-        <span class="stat-value">{report.metrics?.total_drawers ?? 0}</span>
+        <span class="stat-value">{totalCell(report.metrics, 'total_drawers')}</span>
         <span class="stat-label">Total Drawers</span>
       </div>
       <div class="stat-card">
-        <span class="stat-value">{report.metrics?.total_vectors ?? 0}</span>
+        <span class="stat-value">{totalCell(report.metrics, 'total_vectors')}</span>
         <span class="stat-label">Total Vectors</span>
       </div>
       <div class="stat-card">
-        <span class="stat-value">{report.metrics?.total_rooms ?? 0}</span>
+        <span class="stat-value">{totalCell(report.metrics, 'total_rooms')}</span>
         <span class="stat-label">Total Rooms</span>
       </div>
       <div class="stat-card">
-        <span class="stat-value">{report.metrics?.total_kg_triples ?? 0}</span>
+        <span class="stat-value">{totalCell(report.metrics, 'total_kg_triples')}</span>
         <span class="stat-label">KG Triples</span>
       </div>
     </div>
@@ -208,8 +221,8 @@
          navigates must BE the link, and a link cannot wrap a `<tr>`. The
          Actions column is gone with the inline compact and delete — the row
          itself is now the one control it carries. -->
-    {#if report.metrics?.palaces?.length > 0}
-      <h3 class="sub-title">Palaces (top {report.metrics.palaces.length})</h3>
+    {#if roster.state === 'rows'}
+      <h3 class="sub-title">Palaces (top {roster.rows.length})</h3>
       <div class="list">
         <div class="row head">
           <span aria-hidden="true">ID</span>
@@ -248,7 +261,7 @@
           <span class="num">{countCell(p, 'room_count')}</span>
           <span class="num">{countCell(p, 'kg_triple_count')}</span>
           <span class="num">{palaceDiskCell(p)}</span>
-          <span class="num" title={lastUsedTitle(p)}>{formatLastUsed(p)}</span>
+          <span class="num" title={palaceLastUsedTitle(p)}>{palaceLastUsedCell(p)}</span>
         {/snippet}
 
         {#each sortedPalaces as p (p.id)}
@@ -262,7 +275,7 @@
                 id: p.id,
                 drawers: countCell(p, 'drawer_count'),
                 disk: palaceDiskCell(p),
-                lastUsed: formatLastUsed(p),
+                lastUsed: palaceLastUsedCell(p),
               })}
             >
               {@render palaceCells(p, null)}
@@ -279,7 +292,7 @@
         {/each}
       </div>
     {:else}
-      <p class="empty-hint">No palaces found.</p>
+      <p class="empty-hint">{roster.message}</p>
     {/if}
   {/if}
 </div>

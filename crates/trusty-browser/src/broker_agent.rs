@@ -32,6 +32,10 @@ use crate::wire::{WireError, read_frame, read_frame_within, write_frame};
 /// Serve one `agent.sock` connection.
 pub async fn agent(core: Arc<Core>, stream: UnixStream) {
     let checked = peer_ok(&core, &stream, "agent");
+    // #14813: no process is a session's MCP server under pid 0 or 1.
+    let pid = crate::headers_grant::peer_pid(&stream)
+        .ok()
+        .filter(|pid| *pid > 1);
     let (mut reader, mut writer) = stream.into_split();
     if let Err(r) = checked {
         let _ = write_frame(&mut writer, &relayed(&r)).await;
@@ -79,6 +83,7 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
                     journal,
                     captures: Vec::new(),
                     opened: Vec::new(),
+                    pid,
                 },
                 kill,
                 ack,
@@ -107,7 +112,25 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
                     break;
                 }
             };
-            let response = match dispatch(&core, &mut session, &request).await {
+            // #12983: names for the banner, which touch no tab, so outside the grant's checks.
+            if request.get("op").and_then(Json::as_str) == Some(crate::marks::DESCRIBE) {
+                let named = crate::marks::describe(&core, session.id, &request);
+                if write_frame(&mut writer, &named).await.is_err() {
+                    break;
+                }
+                continue;
+            }
+            // #11213: an agent that leaves during a console read stops it; the read still ends in its own order.
+            let (grant, owner) = (session.grant.clone(), session.owner.clone());
+            let gone = crate::pages_console::stop_when_gone(&core, grant, owner, &request, &reader);
+            let ran = {
+                let mut ran = std::pin::pin!(dispatch(&core, &mut session, &request));
+                tokio::select! {
+                    done = &mut ran => done,
+                    () = gone => ran.await,
+                }
+            };
+            let response = match ran {
                 Ok(reply) => reply,
                 Err(Stop::Refused(r)) => r.response(),
                 // A Python ValueError (a malformed worker origin) closes the session.
@@ -115,6 +138,7 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
             };
             // #14102: outside the journal and the audit, so a retry does not repeat it.
             let response = core.headers.tell(session.id, response);
+            let response = crate::panel_pages::marked(&request, response); // #14813: page data.
             if write_frame(&mut writer, &response).await.is_err() {
                 break;
             }
@@ -153,8 +177,17 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
             })
             .collect::<Vec<_>>()
     };
+    // #14815: a receiver that left is noted now, not later as idle. Without its browser the reason
+    // is not known yet: the next browser connection tells.
+    if held.iter().any(|(peer, _)| peer.is_some()) {
+        crate::handoffs::settle(&core);
+    }
+    let described = core.marks.forget(session.id);
     for (peer, claim) in held {
         clear(&core, peer.as_deref(), &claim).await;
+        if let Some(peer) = peer.filter(|_| described) {
+            crate::marks::clear(&core, &session.grant, &peer, claim.tab); // #12983
+        }
     }
     crate::emulation::reconcile(&core).await; // #11371: reset the session's emulated tabs.
 }
@@ -224,6 +257,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
     if !grant.active {
         return Err(gone(&grant).into());
     }
+    let attached = crate::panel_pages::on_attached(request); // #14813: its lines name no site.
     let op = request.get("op").and_then(Json::as_str);
     let name = op
         .filter(|o| pages::op_entry(o).is_some())
@@ -236,6 +270,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
     };
     // #14102: a valid page_headers call names its origin and header names, never a value.
     let (site, names) = crate::headers_op::audited(name, request);
+    let reload = crate::pages_console::audited_reload(request); // #11213
     let admitted = line(
         &grant,
         vec![
@@ -243,6 +278,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
             ("outcome", Some("admitted".into())),
             ("origin", target.or_else(|| site.clone())),
             ("headers", names.clone()),
+            ("reload", reload.clone()),
         ],
     );
     core.record("operation", &admitted)?;
@@ -284,6 +320,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
                 ("stage", click_stage(&exc)),
                 ("origin", site),
                 ("headers", names),
+                ("reload", reload),
             ];
             core.audit.best_effort("operation", &line(&after, extra));
             if !after.active && exc.code != "OutcomeUnknown" {
@@ -298,6 +335,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
             ("op", Some(name.into())),
             ("outcome", Some("grant_ended".into())),
             ("tab", tab.map(Json::Int)),
+            ("reload", reload),
         ];
         core.audit.best_effort("operation", &line(&after, extra));
         return unknown(session, name, request).ok_or_else(|| gone(&after).into());
@@ -311,9 +349,13 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
         ("op", Some(name.into())),
         ("outcome", Some(outcome)),
         ("tab", tab.map(Json::Int)),
-        ("origin", origin.map(Json::from)),
+        ("origin", origin.filter(|_| !attached).map(Json::from)),
         // #11301: the child origins a cross-origin frame read returned.
-        ("frames", crate::pages_frames::child_hosts(&reply)),
+        (
+            "frames",
+            crate::pages_frames::child_hosts(crate::pages_console::audited(&reply))
+                .filter(|_| !attached),
+        ),
         // #12446: which click ran, and on a script click the refused attach's holder.
         ("path", click_path(&reply)),
         (
@@ -321,6 +363,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
             click_path(&reply).and(reply.get("holder").cloned()),
         ),
         ("headers", names),
+        ("reload", reload),
     ];
     if core.audit.write("operation", &line(&after, extra)).is_err() {
         // The op ran but is unrecorded: end the grant and release no result.

@@ -132,6 +132,61 @@ class ChatStreamTests(ServerCase):
         self.assertIn("/api/chat/stream/", page)
 
 
+class SpokenTurnTests(ServerCase):
+    """#14811: ``spoken`` is a boolean or absent."""
+
+    def post(self, body: dict) -> tuple[int, dict]:
+        req = urllib.request.Request(self.base + "/api/chat/turn", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "Origin": self.base})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.load(e)
+
+    def assert_nothing_made(self) -> None:
+        self.assertEqual(self.srv.default.chat_log(), [])
+        self.assertEqual(self.srv.default.threads.summaries(), [])
+
+    def test_a_marked_turn_is_echoed(self) -> None:
+        status, body = self.post({"text": "hi", "spoken": True})
+        self.assertEqual((status, body.get("spoken")), (200, True), body)
+
+    def test_a_typed_turn_has_no_echo(self) -> None:
+        for extra in ({}, {"spoken": False}):
+            status, body = self.post({"text": "hi", **extra})
+            self.assertEqual(status, 200, body)
+            self.assertNotIn("spoken", body)
+
+    def test_a_non_boolean_spoken_is_400_and_makes_nothing(self) -> None:
+        for bad in ("yes", 1, None, 0, "", [], {}):
+            with self.subTest(spoken=bad):
+                status, body = self.post({"text": "hi", "spoken": bad})
+                self.assertEqual(status, 400, body)
+                self.assert_nothing_made()
+
+    def test_the_input_mark_is_echoed_and_spoken_wins(self) -> None:
+        """#14811: the receipt names the mark the server kept; no mark, no key."""
+        for extra, want in (({"input": "typed"}, "typed"), ({"input": "spoken"}, "spoken"),
+                            ({"input": "typed", "spoken": True}, "spoken"), ({}, None)):
+            with self.subTest(extra=extra):
+                status, body = self.post({"text": "hi", **extra})
+                self.assertEqual((status, body.get("input")), (200, want), body)
+
+    def test_a_malformed_input_mark_is_400_and_makes_nothing(self) -> None:
+        for bad in ("Typed", "voice", "", None, True, 1, ["typed"]):
+            with self.subTest(input=bad):
+                status, body = self.post({"text": "hi", "input": bad})
+                self.assertEqual((status, body), (400, {"error": 'input must be "typed", "spoken" or absent'}))
+                self.assert_nothing_made()
+
+    def test_the_device_path_refuses_a_bad_type(self) -> None:
+        status, body = self.post({"text": "hi", "device_inference": "bedrock-converse-v1", "spoken": "yes"})
+        self.assertEqual((status, body), (400, {"error": "spoken must be true, false or absent"}))
+        self.assert_nothing_made()
+
+
 class BindTests(unittest.TestCase):
     def test_refuses_non_loopback_host(self) -> None:
         for host in ("0.0.0.0", "::", "192.168.1.10", "localhost", ""):

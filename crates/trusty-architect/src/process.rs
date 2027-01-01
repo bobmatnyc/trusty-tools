@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 /// How often a running child is polled for exit.
 const POLL: Duration = Duration::from_millis(10);
-/// How long [`Kill::GroupAlways`] waits for the output readers after the
-/// group kill on a normal exit; the run's worst case is `timeout` plus this.
+/// The least time [`Kill::GroupAlways`] waits for the output readers after
+/// the group kill on a normal exit; the run's worst case is `timeout` plus this.
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
 
 /// Which processes a run kills, and when.
@@ -29,7 +29,8 @@ enum Kill {
     /// The child's whole group, at the deadline.
     Group,
     /// The child's whole group, at the deadline and after a normal exit; the
-    /// output readers then get [`DRAIN_GRACE`] or the run is a timeout.
+    /// output readers then get until the deadline, and at least
+    /// [`DRAIN_GRACE`], or the run is a timeout.
     GroupAlways,
 }
 
@@ -57,8 +58,8 @@ pub(crate) enum RunFailure {
 pub(crate) enum GroupFailure {
     /// The run failed as any bounded run can.
     Run(RunFailure),
-    /// #13006: the child exited, but its output was not read to EOF within
-    /// [`DRAIN_GRACE`] after the group kill.
+    /// #13006: the child exited, but its output was not read to EOF by the
+    /// deadline (at least [`DRAIN_GRACE`] after the group kill).
     Undrained,
 }
 
@@ -109,6 +110,21 @@ fn kill_and_reap(child: &mut Child, kill: Kill) {
     let _ = child.wait();
 }
 
+/// Ends a child that leads its own group: it gets `grace` to exit by itself, then
+/// the whole group is killed.
+///
+/// Postcondition: the child has been waited on, and no member of its group is
+/// left running.
+/// Test: `a_question_without_an_answer_ends_at_the_limit_and_holds`.
+// #14516: `codex app-server`.
+pub(crate) fn end_group(child: &mut Child, grace: Duration) {
+    let stop = Instant::now() + grace;
+    while matches!(child.try_wait(), Ok(None)) && Instant::now() < stop {
+        thread::sleep(POLL);
+    }
+    kill_and_reap(child, Kill::Group);
+}
+
 /// Runs `cmd` to completion or until `timeout` passes.
 ///
 /// Postcondition: when this returns, the child has been waited on (no zombie),
@@ -146,7 +162,8 @@ pub(crate) fn run_bounded_input(
 /// slack), and no member of the child's group is left running. Output not
 /// read to EOF within that bound is [`GroupFailure::Undrained`].
 /// Test: `send_proof_timeout_fails_closed_and_kills_the_child`,
-/// `send_proof_descendant_holding_stdout_is_bounded_and_killed`.
+/// `send_proof_descendant_holding_stdout_is_bounded_and_killed`,
+/// `a_short_hold_of_the_ps_pipes_outside_the_group_is_not_a_crash`.
 pub(crate) fn run_bounded_group_input(
     mut cmd: Command,
     input: Vec<u8>,
@@ -156,6 +173,22 @@ pub(crate) fn run_bounded_group_input(
     // #13006: the handoff verifier gets its claim on stdin and a group kill.
     cmd.process_group(0);
     run_inner(cmd, Some(input), timeout, Kill::GroupAlways)
+}
+
+/// [`run_bounded_group_input`] with stdin closed (null) instead of piped.
+///
+/// Why: a helper the command leaves behind must neither hold the caller's
+/// lock past the bound nor go on after the result is reported.
+/// Output not read to EOF within the bound is [`RunFailure::Timeout`].
+/// Test: `a_helper_left_behind_does_not_hold_the_wake`.
+// #14516: `codex queue`.
+pub(crate) fn run_bounded_group_closed(
+    mut cmd: Command,
+    timeout: Duration,
+) -> Result<Finished, RunFailure> {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0);
+    run_inner(cmd, None, timeout, Kill::GroupAlways).map_err(plain)
 }
 
 fn run_inner(
@@ -204,7 +237,9 @@ fn run_inner(
         // joins below with no deadline; kill the group, then bound the drain.
         // The child is already reaped, but a live member keeps its pgid in use.
         kill_group(&child);
-        let stop = Instant::now() + DRAIN_GRACE;
+        // #14595: a process outside the group (a sibling thread's child before
+        // its exec) may hold a pipe copy briefly; wait for it until the deadline.
+        let stop = deadline.max(Instant::now() + DRAIN_GRACE);
         while !(out.is_finished() && err.is_finished()) {
             if Instant::now() >= stop {
                 // The readers are detached, as on the deadline path.

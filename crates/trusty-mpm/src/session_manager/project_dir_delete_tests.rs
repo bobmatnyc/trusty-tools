@@ -115,8 +115,9 @@ fn plan(sessions: &[DirSession], root: &Path) -> Result<DirDeletePlan, DirDelete
     plan_dir_delete(input(sessions, root, &[]), &OsProbes)
 }
 
-fn yes(_: &DirDeletePlan) -> Confirmation {
-    Confirmation::Yes
+/// Answers the prompt with the right name, so a later guard decides.
+fn type_name(plan: &DirDeletePlan) -> Confirmation {
+    Confirmation::Typed(plan.confirm_name.clone())
 }
 
 /// A plain directory with one file, outside `fx.repos_root`.
@@ -148,7 +149,7 @@ fn a_path_outside_the_root_is_never_removed() {
     let err = DirDeleteCapability::acquire(
         &forged,
         input(&sessions, &fx.repos_root, &[]),
-        &Confirmation::Yes,
+        &Confirmation::Typed(forged.confirm_name.clone()),
         &FakeAuth::granted(),
         &probes,
     )
@@ -418,9 +419,9 @@ fn dry_run_removes_nothing_and_reports_the_same_plan() {
     let report = run_dir_delete(
         input(&sessions, &fx.repos_root, &[]),
         DirDeleteOptions { dry_run: true },
-        &mut |_| {
+        &mut |p| {
             asked += 1;
-            Confirmation::Yes
+            type_name(p)
         },
         &auth,
         &OsProbes,
@@ -499,7 +500,7 @@ fn acquire_refuses_without_presence() {
         let err = run_dir_delete(
             input(&sessions, &fx.repos_root, &[]),
             DirDeleteOptions::default(),
-            &mut yes,
+            &mut type_name,
             &auth,
             &OsProbes,
         )
@@ -528,7 +529,7 @@ fn acquire_rechecks_the_disk_guards_after_presence() {
     let err = run_dir_delete(
         input(&sessions, &fx.repos_root, &[]),
         DirDeleteOptions::default(),
-        &mut yes,
+        &mut type_name,
         &auth,
         &probes,
     )
@@ -551,7 +552,7 @@ fn a_confirmed_present_delete_removes_a_clean_pushed_checkout() {
     let report = run_dir_delete(
         input(&sessions, &fx.repos_root, &[]),
         DirDeleteOptions::default(),
-        &mut yes,
+        &mut type_name,
         &auth,
         &OsProbes,
     )
@@ -583,7 +584,7 @@ fn delete_with_reread(
     run_dir_delete(
         input_rereading(&sessions, &fx.repos_root, &[], &recheck),
         DirDeleteOptions::default(),
-        &mut yes,
+        &mut type_name,
         &FakeAuth::granted(),
         &OsProbes,
     )
@@ -712,9 +713,9 @@ fn a_partial_delete_says_so_and_names_the_record() {
     let err = run_dir_delete(
         input(&sessions, &fx.repos_root, &[]),
         DirDeleteOptions::default(),
-        &mut |_| {
+        &mut |p| {
             restore = Some(deny_writes(&locked));
-            Confirmation::Yes
+            type_name(p)
         },
         &FakeAuth::granted(),
         &FakeProbes::default(),
@@ -1182,7 +1183,7 @@ fn the_spawn_written_settings_backups_do_not_refuse_11218() {
     let dry = run_dir_delete(
         input(&sessions, &fx.repos_root, &[]),
         DirDeleteOptions { dry_run: true },
-        &mut |_| Confirmation::Yes,
+        &mut type_name,
         &auth,
         &OsProbes,
     )

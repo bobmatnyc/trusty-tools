@@ -26,7 +26,9 @@ globalThis.TrustyPageText = (() => {
   //   names and a link's href, never another attribute, a comment, hidden text or a secret field's content.
   // Test: tests/extension/test_replace_text.py; tests/js/pages.test.mjs
   //   `page_replace_text relays a refusal with its own fields only`.
-  async function pageReplaceText(ref, find, replace, occurrence = null) {
+  async function pageReplaceText(ref, find, replace, occurrence = null, pin) {
+    const left = () => pin !== undefined && location.href !== pin; // #14813: the page left the attached address.
+    if (left()) return {error:"DocumentChanged"};
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
     if (el.isContentEditable !== true) return {error:"NotEditable"};
@@ -279,6 +281,7 @@ globalThis.TrustyPageText = (() => {
       if (first.node.isConnected && last.node.isConnected && same(keys(seen), keys(now)) && holds(first, last)) items = now;
     }
     // The page ran since the first checks.
+    if (left()) return {error:"PageMoved"};
     if (withheld() || !items || !host.isContentEditable) return {error:"NotTypable"};
 
     const [from, to] = picked.span, old = keys(items);
@@ -296,7 +299,7 @@ globalThis.TrustyPageText = (() => {
       observer.observe(root, {childList:true, subtree:true, characterData:true, attributes:true});
       function finish() { observer.disconnect(); clearTimeout(quiet); clearTimeout(limit); done(); }
     });
-    const ready = () => !withheld() && first.node.isConnected && last.node.isConnected && holds(first, last);
+    const ready = () => !left() && !withheld() && first.node.isConnected && last.node.isConnected && holds(first, last);
     // execCommand fires no paste and no beforeinput, so a handler that owns the edit is given one, as pageKeys
     // does for fields. False when the page took the edit over or moved the selection.
     const offer = (inputType, more) => host.dispatchEvent(new view.InputEvent("beforeinput", {bubbles:true,
@@ -318,6 +321,7 @@ globalThis.TrustyPageText = (() => {
       doc.execCommand(replace ? "insertText" : "delete", false, typed);
     }
     await settled;
+    if (left()) return {error:"PageMoved"}; // #14813: what the editor holds now is another route's.
     if (!host.isConnected || !el.ownerDocument.defaultView) return {error:"EditorReplaced"};
 
     const after = scan(), got = keys(after), hide = withheld();

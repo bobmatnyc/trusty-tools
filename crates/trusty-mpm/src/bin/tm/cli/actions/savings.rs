@@ -30,7 +30,8 @@ pub(crate) enum SavingsAction {
     /// `<day>.dropped` marker exists gets its own line naming the dry-run
     /// opportunity rows dropped and their share of the day; savings totals are
     /// not affected. `--by subagent` groups by the subagent the hook event
-    /// named; older rows and `compress` rows carry no name and are `unknown`.
+    /// or the `compress` row names; a row with no name, as every older one, is
+    /// `unknown`.
     Status {
         /// How to group each day's rows.
         #[arg(long, value_enum, default_value_t = SavingsGroupArg::Tool)]

@@ -2,8 +2,8 @@
 --task), both target forms, the busy wait (--no-wait, --wait-max, its own
 give-up exit code), the over-length brief file and the --check dry run.
 
-Stubs only: `tmux` from test_relay.Stub, plus `sleep` (logs, returns at once)
-and `date` (a fixed clock) first on PATH. No tmux server, no daemon, no real
+Stubs only: `tmux` and `sleep` (logs, returns at once) from test_relay.Stub,
+plus `date` (a fixed clock) first on PATH. No tmux server, no daemon, no real
 wait. The owner name comes from a stub ARCHITECT_CONFIG file and brief files
 go to a tmp RELAY_BRIEF_DIR, so nothing touches the operator's instance."""
 import json
@@ -29,7 +29,6 @@ STAMP = "[Ada Architect 08:41Z]"
 STAMPED = f"{STAMP} {BODY}"
 SUPERVISOR = "[Ada supervisor 13:18Z] the old marker"
 
-SLEEP_STUB = '#!/bin/sh\necho "$*" >> "{dir}/sleep.log"\nexit 0\n'
 DATE_STUB = """#!/bin/sh
 case "$*" in
   *%Y-%m-%d*) echo 2026-12-09 ;;
@@ -41,14 +40,13 @@ esac
 
 
 class SendStub(Stub):
-    """test_relay.Stub plus a stub sleep, a fixed date, an owner name and a brief dir."""
+    """test_relay.Stub plus a fixed date, an owner name and a brief dir."""
 
     def __init__(self, tmp_path, captures, owner="Ada"):
         super().__init__(tmp_path, captures)
-        for name, body in (("sleep", SLEEP_STUB.format(dir=self.dir)), ("date", DATE_STUB)):
-            path = self.dir / "bin" / name
-            path.write_text(body)
-            path.chmod(0o755)
+        date = self.dir / "bin" / "date"
+        date.write_text(DATE_STUB)
+        date.chmod(0o755)
         self.config = tmp_path / "architect.json"
         self.config.write_text(json.dumps({"owner_name": owner}))
         self.briefs = tmp_path / "instance" / "local" / "briefs"   # created on demand

@@ -32,8 +32,8 @@ use crate::error::{Error, Result, WorkerFailure};
 use crate::worker::memory::MemoryWatch;
 use crate::worker::memory_limit::{MEMORY_LIMIT_ENV, MEMORY_LIMIT_EXIT};
 use crate::worker::proto::{
-    BUILD_NAME, CONVERTER_NAME, HOST_CONVERTER_NAME, HOST_MARKDOWN_CONVERTER_NAME, Hello,
-    OutputKind, Request, Response, WORKER_BIN, build_of,
+    BUILD_NAME, CONVERTER_NAME, DEPTH_LIMIT, HOST_CONVERTER_NAME, HOST_MARKDOWN_CONVERTER_NAME,
+    Hello, OutputKind, Request, Response, WORKER_BIN, build_of,
 };
 
 /// The formats the worker converts.
@@ -469,8 +469,8 @@ impl Process {
     /// Sends one document and waits for its answer.
     ///
     /// Errors: [`Error::Worker`] when the process is no longer usable
-    /// (crash, timeout, oversize or garbled answer); [`Error::Conversion`]
-    /// when the worker answered with an error and stays usable.
+    /// (crash, timeout, oversize or garbled answer); [`Error::DepthLimit`] or
+    /// [`Error::Conversion`] when the worker answered with an error and stays usable.
     fn request(&mut self, req: &Request, bytes: &[u8], timeout: Duration) -> Result<String> {
         let deadline = Instant::now() + timeout;
         let mut header = serde_json::to_vec(req).map_err(|e| Error::Worker {
@@ -536,6 +536,13 @@ impl Process {
                      a worker older than this host answers every request as plain text"
                 ),
             }),
+            // #14378: its own kind, since the caller can tell the page is at fault.
+            (Response::Error { kind, message, .. }, _) if kind == DEPTH_LIMIT => {
+                Err(Error::DepthLimit {
+                    converter: CONVERTER_NAME.into(),
+                    message,
+                })
+            }
             (Response::Error { kind, message, .. }, _) => Err(Error::Conversion {
                 converter: CONVERTER_NAME.into(),
                 message: format!("{kind}: {message}"),
@@ -817,6 +824,28 @@ mod tests {
             assert_ne!(pid_for(&converter, "two"), first);
             assert!(is_running(other.child.id() as i32));
             assert_eq!(converter.pool.lock().unwrap().live, 2);
+        }
+    }
+
+    /// #14378: in both outputs HTML past the nesting limit is its own named
+    /// error, not `conversion_failed`, and the worker that said so is kept.
+    #[cfg(unix)]
+    #[test]
+    fn a_page_over_the_depth_limit_is_a_named_error_and_the_worker_is_kept() {
+        for output in [OutputKind::Plain, OutputKind::Markdown] {
+            let mut converter = stand_in(RECYCLE_ABOVE, |_| Ok(0));
+            converter.output = output;
+            let first = pid_for(&converter, "one");
+            let error = converter
+                .convert(&ConvertInput {
+                    path: Path::new("a.html"),
+                    bytes: b"deep",
+                    format: "html",
+                })
+                .unwrap_err();
+            assert_eq!(error.kind(), "depth_limit", "{output:?}: {error}");
+            assert!(error.to_string().contains("1024 levels"), "{error}");
+            assert_eq!(pid_for(&converter, "two"), first);
         }
     }
 

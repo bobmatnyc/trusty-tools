@@ -5,9 +5,10 @@
 //! these routes; without them each answers `404`. `ta` owns that data and the
 //! console has no Cargo edge on trusty-assistants (ruling Df0), so each route
 //! runs one `ta settings` verb, as the plan routes run `ta plan`.
+//! #14068 adds the memory browser (`memory_routes`); #14066 the channels.
 //! What: [`router`] mounts `GET`/`PUT …/{id}/project`, `GET …/{id}/search-indexes`,
-//! `GET …/{id}/skills`, `GET …/{id}/sign-ins` and `GET`/`PATCH
-//! …/assistants/settings/profile`, all behind a gated listener and
+//! `GET …/{id}/skills`, `GET …/{id}/sign-ins`, `GET`/`PUT …/{id}/channels`
+//! and `GET`/`PATCH …/assistants/settings/profile`, all behind a gated listener and
 //! [`require_owner_access`] (#14320), the writes also behind
 //! [`require_plan_writer`]. An instance route first checks the id is
 //! listed ([`listed_instance`]). A refusal's message leads with its kind,
@@ -30,7 +31,7 @@ use tracing::{info, warn};
 
 use super::InstanceId;
 use super::plans::listed_instance;
-use super::plans_cli::{TaFailure, run_ta};
+use super::plans_cli::{TaFailure, run_ta, run_ta_with};
 use super::routes::error;
 use super::write_guard::{PlanWriteGuard, require_owner_access, require_plan_writer};
 use crate::routes::origin_guard::WriteOrigins;
@@ -39,6 +40,11 @@ use crate::tailnet_peer::AdmittedBy;
 
 /// Largest write body read; past it the request is `413`.
 pub const MAX_CONFIG_BODY_BYTES: usize = 16 * 1024;
+
+/// Largest channels save read (#14066): a list the get serves must save back
+/// unchanged, and the largest list `ta` validates is about 7.8 MB. `ta`
+/// reads at most the same from stdin (`settings::channels::MAX_BINDINGS_BYTES`).
+pub const MAX_CHANNELS_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 /// The profile fields a `PATCH` may change, as `ta settings profile set` flags.
 const PROFILE_FLAGS: [(&str, &str); 5] = [
@@ -88,6 +94,14 @@ pub(crate) fn router(
         .route("/api/console/assistants/{id}/skills", get(skills_get))
         .route("/api/console/assistants/{id}/sign-ins", get(sign_ins_get))
         .route(
+            "/api/console/assistants/{id}/channels",
+            get(channels_get).merge(
+                axum::routing::put(channels_put)
+                    .layer(DefaultBodyLimit::max(MAX_CHANNELS_BODY_BYTES))
+                    .route_layer(write()),
+            ),
+        )
+        .route(
             "/api/console/assistants/settings/profile",
             get(profile_get).merge(
                 axum::routing::patch(profile_patch)
@@ -96,7 +110,9 @@ pub(crate) fn router(
             ),
         )
         .merge(super::project_routes::routes(guard.clone())) // #14069
+        .merge(super::memory_routes::routes()) // #14068
         .merge(super::okg_routes::routes()) // #14392
+        .merge(super::contacts_routes::routes(guard.clone())) // #14462
         // #14320: one rule over every route above.
         .route_layer(from_fn_with_state(guard.clone(), require_owner_access))
         .route_layer(from_fn(require_gated_listener))
@@ -138,6 +154,35 @@ fn settings_args(
     args
 }
 
+/// Run one verb for a listed instance; its JSON object.
+// #14068: apart from `instance_verb`, for the memory routes' answer check.
+pub(super) async fn instance_value(
+    state: &AppState,
+    raw_id: &str,
+    family: &str,
+    verb: &str,
+    rest: &[(&str, &str)],
+) -> Result<Value, Response> {
+    instance_value_with(state, raw_id, family, verb, rest, None).await
+}
+
+/// [`instance_value`] with `input` on `ta`'s stdin (#14066).
+async fn instance_value_with(
+    state: &AppState,
+    raw_id: &str,
+    family: &str,
+    verb: &str,
+    rest: &[(&str, &str)],
+    input: Option<Bytes>,
+) -> Result<Value, Response> {
+    let (id, root) = listed_instance(state, raw_id).await?;
+    let args = settings_args(family, verb, Some(&id), rest);
+    let bin = state.assistants_ta_bin();
+    run_ta_with(bin.as_deref(), &root, &args, input)
+        .await
+        .map_err(|failure| failure_response(Some(&id), family, failure))
+}
+
 /// Run one verb for a listed instance and serve its JSON object.
 async fn instance_verb(
     state: &AppState,
@@ -146,15 +191,14 @@ async fn instance_verb(
     verb: &str,
     rest: &[(&str, &str)],
 ) -> Response {
-    let (id, root) = match listed_instance(state, raw_id).await {
-        Ok(found) => found,
-        Err(resp) => return resp,
-    };
-    let args = settings_args(family, verb, Some(&id), rest);
-    let bin = state.assistants_ta_bin();
-    match run_ta(bin.as_deref(), &root, &args).await {
+    serve(instance_value(state, raw_id, family, verb, rest).await)
+}
+
+/// A verb's JSON object, or its error response.
+fn serve(answer: Result<Value, Response>) -> Response {
+    match answer {
         Ok(value) => Json(value).into_response(),
-        Err(failure) => failure_response(Some(&id), family, failure),
+        Err(response) => response,
     }
 }
 
@@ -234,6 +278,59 @@ pub async fn sign_ins_get(
     AxumPath(raw_id): AxumPath<String>,
 ) -> Response {
     instance_verb(&state, &raw_id, "sign-ins", "get", &[]).await
+}
+
+/// `GET /api/console/assistants/{id}/channels` — `{instance, revision,
+/// entries: [{id, title, detail, enabled, send_enabled, receive_enabled}],
+/// bindings, inert_overlays}` (#14066).
+/// Test: `channels_get_and_put_run_their_ta_verbs`.
+pub async fn channels_get(
+    State(state): State<AppState>,
+    AxumPath(raw_id): AxumPath<String>,
+) -> Response {
+    instance_verb(&state, &raw_id, "channels", "get", &[]).await
+}
+
+/// The body of `PUT …/{id}/channels`: the whole list, as the get served it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChannelsBody {
+    revision: String,
+    bindings: Vec<Value>,
+}
+
+/// `PUT /api/console/assistants/{id}/channels` — replace the bindings.
+///
+/// What: the body is `{revision, bindings: [...]}`, at most
+/// [`MAX_CHANNELS_BODY_BYTES`]; a malformed one is `400` before `ta` runs.
+/// The bindings go to `ta` on stdin, never as an argument. `ta` checks each
+/// binding and the revision: `200` with
+/// the new view, `400` for a binding it refuses or the generic `assistant`,
+/// `409` for a stale revision. Nothing is sent and no grant is made.
+/// Test: `channels_get_and_put_run_their_ta_verbs`,
+/// `a_malformed_channels_put_is_400_before_ta_runs`,
+/// `a_near_limit_list_the_get_serves_saves_back`.
+pub async fn channels_put(
+    State(state): State<AppState>,
+    AxumPath(raw_id): AxumPath<String>,
+    body: Bytes,
+) -> Response {
+    let parsed: ChannelsBody = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("the body must be {{\"revision\", \"bindings\": [...]}}: {e}"),
+            );
+        }
+    };
+    let bindings = Bytes::from(Value::Array(parsed.bindings).to_string());
+    let rest = [("--revision", parsed.revision.as_str())];
+    let answer =
+        instance_value_with(&state, &raw_id, "channels", "set", &rest, Some(bindings)).await;
+    let response = serve(answer);
+    log_write(Some(raw_id.as_str()), "channels", &response);
+    response
 }
 
 /// Run one instance-free `ta settings <family>` verb; its JSON object.
@@ -333,7 +430,8 @@ fn text<'a>(fields: &'a Map<String, Value>, key: &str) -> Option<Result<&'a str,
 /// message without it.
 ///
 /// What: `stale_revision`, `claimed` and `duplicate` are `409`, `not_found` `404`,
-/// `unavailable` `503`; `invalid`, and a message with no known kind, `400`
+/// `unavailable` `503`; #14068: `palace_missing` is `404`, `palace_refused`
+/// `409`, `timeout` `504`; `invalid`, and a message with no known kind, `400`
 /// (`trusty-assistants/src/settings/mod.rs` `SettingsError`).
 /// Test: `a_stale_revision_is_409`, `a_claimed_folder_is_409`.
 fn refusal_status(message: &str) -> (StatusCode, &'static str, &str) {
@@ -344,8 +442,26 @@ fn refusal_status(message: &str) -> (StatusCode, &'static str, &str) {
         "duplicate" => (StatusCode::CONFLICT, "duplicate", rest), // #14069
         "not_found" => (StatusCode::NOT_FOUND, "not_found", rest),
         "unavailable" => (StatusCode::SERVICE_UNAVAILABLE, "unavailable", rest),
+        // #14068: the memory verbs' refusals.
+        "palace_missing" => (StatusCode::NOT_FOUND, "palace_missing", rest),
+        "palace_refused" => (StatusCode::CONFLICT, "palace_refused", rest),
+        "timeout" => (StatusCode::GATEWAY_TIMEOUT, "timeout", rest),
         "invalid" => (StatusCode::BAD_REQUEST, "invalid", rest),
         _ => (StatusCode::BAD_REQUEST, "refused", message),
+    }
+}
+
+/// What the log says of `failure`.
+///
+/// What: the memory family's exit status only (#14068): its stderr is not
+/// logged, so no memory text can be.
+/// Test: `tests::a_memory_failure_is_logged_without_its_stderr`.
+fn log_detail(family: &str, failure: &TaFailure) -> String {
+    match failure {
+        TaFailure::Failed { code, .. } if family == "memory" => {
+            format!("exit {code:?}, stderr withheld")
+        }
+        other => format!("{other:?}"),
     }
 }
 
@@ -373,7 +489,7 @@ fn failure_response(id: Option<&InstanceId>, family: &str, failure: TaFailure) -
             "ta did not finish in time".to_owned(),
         ),
         TaFailure::Spawn(_) | TaFailure::Failed { .. } | TaFailure::BadOutput(_) => {
-            warn!(instance = instance.unwrap_or("-"), family, failure = ?failure, "assistants: ta settings failed");
+            warn!(instance = instance.unwrap_or("-"), family, failure = %log_detail(family, &failure), "assistants: ta settings failed");
             (
                 StatusCode::BAD_GATEWAY,
                 "ta_failed",
@@ -396,4 +512,20 @@ pub(super) fn log_write(raw_id: Option<&str>, family: &str, response: &Response)
         status = response.status().as_u16(),
         "assistants: config write"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_memory_failure_is_logged_without_its_stderr() {
+        let failure = TaFailure::Failed {
+            code: Some(1),
+            stderr: "remembered text".into(),
+        };
+        let logged = log_detail("memory", &failure);
+        assert!(!logged.contains("remembered"), "{logged}");
+        assert!(log_detail("skills", &failure).contains("remembered"));
+    }
 }

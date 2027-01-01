@@ -13,6 +13,8 @@
 #                GITHUB_TOKEN, OPENROUTER_API_KEY and SLACK_BOT_TOKEN never do
 #     usage-log  an exported TA_ASK_USAGE_LOG reaches the stub; unexported,
 #                the allowlist case proves it does not
+#     fixture    exported TA_ASK_NOW and TA_ASK_TOOL_FIXTURE reach the stub
+#                beside TRUSTY_SANDBOX=1; unexported, they do not (#14169)
 #     argv-cwd   exactly `ask <instance> <question>`, run from <dir>/home
 #     role       `--role cto` seeds instructions.md from the cto template;
 #                no `--role` and no instructions.md refuses
@@ -21,6 +23,9 @@
 #                socket, makes the launcher exit 1 and TERM that pid
 #     refusals   a --dir resolving to the real home, an ancestor `.env.local`,
 #                and an instance id with a `/` each refuse
+#     aws-files  `--aws-config`/`--aws-credentials` pass exactly those files
+#                and no real ~/.aws path; a config with [default] refuses
+#                (#14745)
 #     mcp-stubs  `--mcp-stubs` with TCODE_MOCK_LLM=record sets the record log
 #                and writes servers.toml naming three allowlisted stubs, no
 #                Slack; the copied stub answers tools/list (#12655)
@@ -63,7 +68,7 @@ LAUNCHER="$SCRIPT_DIR/sandbox_assistants_ask.sh"
 WORK="$(mktemp -d /tmp/tasb.XXXXXX)"
 WORK="$(cd "$WORK" && pwd -P)"
 DAEMON=""
-USAGE_LOG=""
+USAGE_LOG="" ASK_NOW="" TOOL_FIXTURE=""
 cleanup() {
   if [ -n "$DAEMON" ]; then kill "$DAEMON" 2>/dev/null || true; fi
   # See #12453 R2: a memory stub the launcher failed to stop.
@@ -140,9 +145,10 @@ run() {
   shift
   RC=0
   # The optional forwarded names are unset so the allowlist is exact.
-  env -u LANG -u LC_ALL -u RUST_LOG -u TMPDIR -u TA_ASK_USAGE_LOG \
+  env -u LANG -u LC_ALL -u RUST_LOG -u TMPDIR -u TA_ASK_USAGE_LOG -u TA_ASK_NOW -u TA_ASK_TOOL_FIXTURE \
     -u TCODE_OPENROUTER_BASE_URL -u OPENROUTER_API_KEY \
     ${USAGE_LOG:+"TA_ASK_USAGE_LOG=$USAGE_LOG"} \
+    ${ASK_NOW:+"TA_ASK_NOW=$ASK_NOW"} ${TOOL_FIXTURE:+"TA_ASK_TOOL_FIXTURE=$TOOL_FIXTURE"} \
     GITHUB_TOKEN=ghp_fake SLACK_BOT_TOKEN=xoxb-fake \
     ${OR_KEY:+"OPENROUTER_API_KEY=$OR_KEY"} ${OR_URL:+"TCODE_OPENROUTER_BASE_URL=$OR_URL"} \
     TCODE_MOCK_LLM="${MOCK:-echo}" SANDBOX_IDLE_WAIT_SECS=2 \
@@ -222,6 +228,21 @@ if [ "$RC" -ne 1 ] || ! grep -q '.env.local' "$WORK/envl.out"; then fail "refusa
 run slash --dir "$WORK/s1" --dry-run "a/b" hi
 [ "$RC" -eq 1 ] || fail "refusals: instance id with / exit $RC, want 1"
 
+# --- aws-files (#14745) -------------------------------------------------
+printf '[profile sandbox-bedrock]\nregion = us-east-1\n' > "$WORK/aws.config"
+printf '[sandbox-bedrock]\naws_access_key_id = AKIAFAKE\n' > "$WORK/aws.creds"
+run awsok --dir "$WORK/s1" --dry-run --aws-config "$WORK/aws.config" \
+  --aws-credentials "$WORK/aws.creds" personal hi
+{ [ "$RC" -eq 0 ] && grep -qx "  AWS_CONFIG_FILE=$WORK/aws.config" "$WORK/awsok.out" \
+  && grep -qx "  AWS_SHARED_CREDENTIALS_FILE=$WORK/aws.creds" "$WORK/awsok.out"; } \
+  || fail "aws-files: exit $RC, the given files not passed: $(cat "$WORK/awsok.out")"
+grep -q "$REAL_HOME/.aws" "$WORK/awsok.out" && fail "aws-files: a real ~/.aws path was passed"
+printf '[default]\nregion = us-east-1\n' >> "$WORK/aws.config"
+run awsdef --dir "$WORK/s1" --dry-run --aws-config "$WORK/aws.config" \
+  --aws-credentials "$WORK/aws.creds" personal hi
+{ [ "$RC" -eq 1 ] && grep -q 'has a \[default\] section' "$WORK/awsdef.out"; } \
+  || fail "aws-files: a [default] config exit $RC, want 1: $(cat "$WORK/awsdef.out")"
+
 # --- usage-log (#12453) ------------------------------------------------
 dir="$WORK/s5"
 mkdir -p "$dir"
@@ -232,6 +253,20 @@ USAGE_LOG=""
 grep -qx "TA_ASK_USAGE_LOG=$dir/usage.jsonl" "$dir/stub.env" \
   || fail "usage-log: exported TA_ASK_USAGE_LOG did not reach the stub"
 grep -q 'OPENROUTER_API_KEY' "$dir/stub.env" && fail "usage-log: OPENROUTER_API_KEY leaked"
+
+# --- fixture clock and tools (#14169) ------------------------------------
+dir="$WORK/s5b"
+mkdir -p "$dir"
+ASK_NOW="2025-03-05T12:00:00Z" TOOL_FIXTURE="$dir/fixture.json"
+run s5b --dir "$dir" --role personal personal hi
+ASK_NOW="" TOOL_FIXTURE=""
+[ "$RC" -eq 0 ] || fail "fixture: exit $RC: $(cat "$WORK/s5b.out")"
+grep -qx "TA_ASK_NOW=2025-03-05T12:00:00Z" "$dir/stub.env" \
+  || fail "fixture: exported TA_ASK_NOW did not reach the stub"
+grep -qx "TA_ASK_TOOL_FIXTURE=$dir/fixture.json" "$dir/stub.env" \
+  || fail "fixture: exported TA_ASK_TOOL_FIXTURE did not reach the stub"
+grep -qx "TRUSTY_SANDBOX=1" "$dir/stub.env" || fail "fixture: TRUSTY_SANDBOX=1 missing"
+grep -q '^TA_ASK_NOW=' "$WORK/s1/stub.env" && fail "fixture: unexported TA_ASK_NOW reached the stub"
 
 # --- record + mcp-stubs (#12655) ----------------------------------------
 dir="$WORK/s6"

@@ -309,11 +309,20 @@ def apply_feed(feed, store_root=ds.DEFAULT_ROOT):
 
 
 def write_feed(feed, out):
+    """Write `feed` as JSON to `out` through out.tmp and os.replace; on any error the .tmp is removed and the error raised.
+    Test: test_write_feed_leaves_no_tmp_and_the_old_file_on_a_dump_error, test_a_dashboard_write_failure_is_logged_not_swallowed"""
     os.makedirs(os.path.dirname(out), exist_ok=True)
     tmp = out + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(feed, f, indent=1, sort_keys=True)
-    os.replace(tmp, out)
+    try:
+        with open(tmp, "w") as f:
+            json.dump(feed, f, indent=1, sort_keys=True)
+        os.replace(tmp, out)
+    except BaseException:
+        try:   # #13273: a failed dump or replace leaves no .tmp behind; the caller still gets the error
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def main(argv=None):

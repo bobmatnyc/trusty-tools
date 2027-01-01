@@ -36,9 +36,16 @@ SUMMARY_KEYS = ["ok", "path", "entries", "bytes", "truncated", "redactions"]
 MASK = "[REDACTED]"
 # Name rules of src/pages_netcap_names.rs (DOC-97 4.8.1): strong parts match anywhere in the normalised name.
 PARTS = ("token secret passw passphrase auth session sessid connectsid csrf xsrf cookie apikey credential privatekey "
-         "jwt signature ticket saml relaystate bearer totp hmac pswd pword codeverifier assertion").split()
-SHORT = "pw pin sid otp psk tkn pass pwd sess mfa sig sso refresh".split()
+         "jwt signature ticket saml relaystate bearer totp hmac pswd pword codeverifier assertion securitycode verificationvalue").split()
+SHORT = "pw pin sid otp psk tkn pass pwd sess mfa sig sso refresh cvc cvc2 cvv cvv2 csc".split()
 WEAK = ["key", "code", "access"]
+WHOLE = ["pan", "primaryaccountnumber"]
+CARD = ("card", "cards", "cc", "creditcard", "debitcard", "bankcard", "paymentcard")
+CARD_FIELDS = ("number no num pan cvc cvc2 cvv cvv2 csc validthru exp expdate expmonth expyear expmm expyy expire "
+               "expiredate expires expiry expirydate expirymonth expiryyear expiration expirationdate expirationmonth "
+               "expirationyear").split()
+CARD_HOLDS = ["", "s", "detail", "details", "info", "data"]
+CARD_CODES = "cvc cvc2 cvv cvv2 csc securitycode verificationvalue".split()
 HEADER_DENIED = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "sec-websocket-protocol"}
 URL_HEADERS = {"referer", "location", "content-location", "origin", ":path"}
 JWT = re.compile(r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}")
@@ -73,12 +80,20 @@ def short_match(name, norm, names):
     return norm in names or (bool(segs) and (segs[0] in names or segs[-1] in names))
 
 
-def name_class(name):
-    """'strong', 'weak' or None, as `pages_netcap_names::class`."""
+def card_tail(name, names):
+    """The last segments (at most 3, digits-only ones left out) join to a CARD word followed by one of `names` (#14496)."""
+    segs = [s for s in segments(name) if not s.isdigit()][-3:]
+    tails = ["".join(segs[i:]) for i in range(len(segs))]
+    return any(t.startswith(c) and t[len(c):] in names for t in tails for c in CARD)
+
+
+def name_class(name, card=False):
+    """'strong', 'weak' or None, as `pages_netcap_names::class_in`; `card`: directly in a card object."""
     norm = normalize(name)
     if not norm:
         return None
-    if any(p in norm for p in PARTS) or short_match(name, norm, SHORT):
+    if any(p in norm for p in PARTS) or short_match(name, norm, SHORT) or norm in WHOLE or \
+            card_tail(name, CARD_FIELDS) or (card and norm in CARD_FIELDS):
         return "strong"
     return "weak" if short_match(name, norm, WEAK) else None
 
@@ -153,24 +168,25 @@ def text_leaks(text):
     return found
 
 
-def _walk(node, secret, found, headers=False):
-    """`secret`: this value sits under a secret name, so anything but the mask is a leak."""
+def _walk(node, secret, found, headers=False, card=False):
+    """`secret`: this value sits under a secret name, so anything but the mask is a leak; `card`: in a card object."""
     if isinstance(node, dict):
+        card = card or any(normalize(key) in CARD_CODES for key in node)
         for key, val in node.items():
             if headers:
                 hit = header_denied(key)
-            elif name_class(key) == "strong":
+            elif name_class(key, card) == "strong":
                 hit = True
             else:  # a weak name masks only a non-plain string; a number or container under it is kept
                 hit = isinstance(val, str) and masks_text(key, val)
             denied = secret or hit
             if headers and key.lower() in URL_HEADERS and isinstance(val, str):
                 found |= url_leaks(val)
-            _walk(val, denied, found)
+            _walk(val, denied, found, card=card_tail(key, CARD_HOLDS))
     elif isinstance(node, list):
         secret_second = len(node) == 2 and isinstance(node[0], str) and masks_text(node[0], str(node[1]))
         for i, val in enumerate(node):
-            _walk(val, secret or (secret_second and i == 1), found)
+            _walk(val, secret or (secret_second and i == 1), found, card=card)
     elif isinstance(node, str):
         if secret and node != MASK:
             found.add("a secret-named value survived")
@@ -275,6 +291,16 @@ def test_a_correct_capture_passes_the_leak_check():
     capture = _jsonl(url, {"authorization": MASK, "accept": "application/json"},
                      {"price": 129.5, "currency": "USD", "key": "public", "password": MASK})
     assert find_leaks(capture) == []
+
+
+def test_the_shared_name_table_gives_the_listed_answers():
+    """#14496: the leak check reads names as the two passes do."""
+    table = json.loads((Path(__file__).parent.parent / "fixtures/capture_names.json").read_text())
+    for name, parent, cls in table["names"]:
+        body = {name: 12} if parent is None else {parent: {name: 12}}
+        assert bool(find_leaks(_jsonl("https://x.example/a", body=body))) == (cls == "strong"), (parent, name)
+        if parent is None:
+            assert name_class(name) == cls, name
 
 
 def test_a_surviving_secret_is_found():

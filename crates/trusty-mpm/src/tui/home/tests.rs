@@ -175,6 +175,7 @@ fn q_quits_from_any_view() {
         View::Home,
         View::Service(ServiceId::Memory),
         View::Architect,
+        View::Savings,
     ] {
         let mut state = HomeState {
             view,
@@ -525,6 +526,7 @@ fn home_header_shows_tm_version_at_80_columns() {
         View::Home,
         View::Service(ServiceId::Search),
         View::Architect,
+        View::Savings,
     ] {
         state.view = view;
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("test backend");
@@ -538,7 +540,9 @@ fn home_header_shows_tm_version_at_80_columns() {
         );
         let title = match view {
             // #10966: the console's own header.
-            View::Home | View::Architect => "TRUSTY CONSOLE  UNIT-05 · SERVICE CONSOLE".to_string(),
+            View::Home | View::Architect | View::Savings => {
+                "TRUSTY CONSOLE  UNIT-05 · SERVICE CONSOLE".to_string()
+            }
             View::Service(id) => format!("trusty console › {}", id.id()),
         };
         assert!(top.starts_with(&title), "{view:?} title displaced: {top:?}");

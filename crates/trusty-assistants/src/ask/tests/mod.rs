@@ -8,6 +8,8 @@
 
 // #12945: the read-only `about_me` tool and the display-only client surface.
 mod about_me_tests;
+// #14492: messages to the Architect on the owner's request.
+mod architect_messages_tests;
 // #12841: no unbacked creation claim, no source file as an artifact.
 mod artifact_claims_tests;
 // #12453 M48: timing spans for cold-start measurement.
@@ -28,6 +30,8 @@ mod clock_offset_tests;
 mod config_tests;
 // #12881: a coverage total must be stated by a source read in the ask.
 mod coverage_totals_tests;
+// #13773: a tool that reads nothing backs no claim in any answer guard.
+mod reads_nothing_tests;
 // #12453 M39: an instance-scoped connector (`trusty-things`).
 mod connector_scope_tests;
 // #13350: the owner's chat reply that declines a handoff proposal.
@@ -35,6 +39,12 @@ mod decline_reply_tests;
 mod engine_tests;
 // #13526: the printed answer is the final message; notices only when due.
 mod final_message_tests;
+// #14169: call markup the model wrote as text never reaches the answer.
+mod tool_markup_tests;
+// #14169: the sandbox-only fixed clock behind the date line.
+mod prompt_clock_tests;
+// #14169: the sandbox-only fixture tool layer.
+mod fixture_tools_tests;
 // #12453 M24: event and unknown-origin turns get a read-only registry.
 mod event_turn_tools_tests;
 // #13317: Google writes behind the approved-write wrapper, per-call classes.
@@ -43,8 +53,12 @@ mod google_writes_tests;
 mod gw_scope_tests;
 // #12797: an owner turn reads a keyed handoff's state without dispatching.
 mod handoff_status_tool_tests;
+// #14745: the declared AWS profile and region of an assistant.
+mod declared_aws_tests;
 // #12453 M1.4: `lemonade/` models over a loopback Lemonade stub.
 mod lemonade_tests;
+// #14751: `[ask] local_only`, over a loopback stub runtime.
+mod local_only_tests;
 // #12830: live-state answers after replayed turns.
 mod live_state_tests;
 mod live_state_unit_tests;
@@ -54,10 +68,21 @@ mod mail_tests;
 mod memory_read_tests;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 mod memory_write_tests;
+// #12453 G3: the manifest's memory scopes and allow list on the ask path.
+mod memory_permissions_tests;
+// #13600: a memory change waits for the owner's yes, and the engine runs it.
+mod memory_change_tests;
+// #13600: only the owner's typed words are saved without his yes.
+mod memory_source_tests;
 // #13152: a forget matching several drawers asks first.
 mod memory_forget_tests;
+// #13892: a save, a list and a forget reach the palace that was checked.
+mod memory_hold_tests;
 // #14051: the write-only prompts room is never listed on the ask's reads.
 mod prompts_room_tests;
+// #14324: the daemon leaves that room out, over the real MCP client.
+#[cfg(unix)]
+mod exclude_room_tests;
 // #13178: no save claim stands without a successful write tool call.
 mod store_claims_tests;
 // #12453: the instance's `[mcp]` table in an ask.
@@ -95,8 +120,14 @@ mod save_markdown_tests;
 mod search_scope_tests;
 // #13461: a non-owner console (`chat`) turn reads only.
 mod chat_read_only_tests;
+// The line the presence dialog shows for each kind of write action.
+mod approval_prompt_tests;
+// The present title of an event or task that a proposed write names by its id.
+mod approval_item_tests;
 // #12975: an owner chat turn and the write-approval gate (2b slice A).
 pub(crate) mod chat_owner_presence_tests;
+// #13321: a chat yes after unlock grants the PR-1 kinds with no prompt.
+mod chat_yes_tests;
 // #12795: `save_markdown` with `replace` revises a saved file in place.
 mod revise_saved_tests;
 // #12795: approval-gated category saves and revision restores.
@@ -150,6 +181,10 @@ mod turn_log_tests;
 mod source_calls_tests;
 // #13309: the 2026-12-21 false-match and restated-count cases.
 mod unbacked_claim_cases_tests;
+// #14561: a typed decline with the chat window's notes, and its lookalikes.
+mod window_decline_tests;
+// #14560: a typed yes with the chat window's notes, and its lookalikes.
+mod window_yes_tests;
 // #12453: the read-only web search, HTTP stubbed on loopback.
 mod web_search_tests;
 // #12832: the writing flow: search by title, multi-word search, handoff replies.

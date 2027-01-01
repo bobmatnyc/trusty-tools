@@ -58,6 +58,9 @@ pub mod handoff_status_tool;
 // #13633: trusty-search reads held to the pinned index; same reason.
 #[path = "search_scope.rs"]
 pub mod search_scope;
+// #12453 G3: the manifest's memory scopes and allow list; same reason.
+#[path = "memory_permissions.rs"]
+pub(crate) mod memory_permissions;
 
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
@@ -67,6 +70,7 @@ use self::google_create::{GMAIL_DRAFT_TOOL_NAME, register_google_creates};
 use self::handoff_status_tool::HandoffStatusTool;
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
 use super::agenda_tool::register_agenda;
+use super::architect_messages;
 use super::archive_eligibility::facts_records::facts_for;
 use super::availability_tool::register_availability;
 use super::bound_account::forced_account;
@@ -90,6 +94,7 @@ use super::slack_channels::SlackReadScope;
 use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use super::tasks::{TASKS_TOOL_NAME, register_tasks};
 use super::threads::Origin;
+use super::time_overlap::register_time_overlap;
 use super::web_search::WebSearchTool;
 use super::workspace_edit::{WORKSPACE_EDIT_TOOL_NAME, register_workspace_edit_approved};
 use super::write_grants::WriteGrants;
@@ -428,8 +433,11 @@ pub fn build_registry(
 /// that read-only scope the three store tools are never registered.
 /// #12453 M47: an owner-channel turn ([`memory_write::owner_may_write`])
 /// also gets the own-palace memory writes; #13539: a digest turn gets only
-/// `memory_list` ([`memory_write::tools_for`]).
+/// `memory_list` ([`memory_write::tools_for`]). #12453 G3: every memory
+/// tool, read or write, is then offered only where the manifest grants it
+/// ([`memory_permissions::MemoryGrants`]).
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
+/// `super::tests::memory_permissions_tests::an_owner_turn_without_memory_write_gets_no_write_tool`,
 /// `super::tests::event_turn_tools_tests::an_unknown_origin_gets_the_read_only_set`,
 /// `super::tests::chat_read_only_tests::a_chat_turn_is_offered_none_of_the_store_tools`,
 /// `super::tests::chat_read_only_tests::a_cli_turn_keeps_the_store_tools_and_still_saves`,
@@ -487,6 +495,10 @@ pub(crate) fn build_registry_with(
     // #13461: a read-only turn is never offered the store tools at all.
     let store_tools = scope == ToolScope::Full;
     let mut loaded = diagnostics.tools.clone();
+    // #12453 G3: read once per ask; a memory read it refuses is never offered.
+    // Its own name: the `[grants]` table below is `grants` (WriteGrants).
+    let memory_grants = memory_permissions::MemoryGrants::for_home(home);
+    loaded.retain(|name| !memory_permissions::is_mcp_read(name) || memory_grants.allows(name));
     if store_tools {
         // #12832 crit 7: `save_markdown` sees which documents this ask read.
         scratch.register(Arc::new(
@@ -500,7 +512,7 @@ pub(crate) fn build_registry_with(
     // #12945: `about_me` names the palace the memory reads are held to.
     let palace = own.as_ref().ok().map(|own| own.name.clone());
     // #12453 M47: the memory writes use the palace the reads are held to.
-    let own_for_writes = own.clone().map(|own| own.name);
+    let own_for_writes = own.clone(); // #13892: with the checked id.
     // #13538: the instance's `[slack_read]` channel list holds the Slack reads.
     let slack = SlackReadScope::for_home(home);
     let (mut registry, excluded) = read_only_view_with_slack(
@@ -526,6 +538,8 @@ pub(crate) fn build_registry_with(
         registry.register(Arc::new(ProposeHandoffTool::new(home.clone(), user_home)));
         // #12797: reads a keyed handoff's state; owner turns only, like the proposal.
         registry.register(Arc::new(HandoffStatusTool::new(home.clone())));
+        // #14492: only in a home that switched them on, on the owner's own ask.
+        architect_messages::register(&mut registry, home, turn.architect.as_ref());
     }
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
     // #12453 F2: unlisted in the class table, so `reads_only` cuts it.
@@ -534,6 +548,8 @@ pub(crate) fn build_registry_with(
     register_conflicts(&mut registry, home);
     // #13773: the free-slot read; unconditional, never behind `grants.allows`.
     register_availability(&mut registry, home);
+    // #13773: overlap and duration of typed times; pure, so unconditional.
+    register_time_overlap(&mut registry);
     // #12974: `meeting_invite_find` and the approval-gated private copy.
     register_invite_tools(&mut registry, home);
     // #12921: the own-write tools only where this instance's `[grants]` opts in.
@@ -557,11 +573,16 @@ pub(crate) fn build_registry_with(
     super::skills::register_skills(&mut registry, home); // #12981: this home's own skills.
     // #12453 M47: own-palace remember/list/forget, owner-channel turns only.
     // #13539: a digest turn gets `memory_list` alone, never a memory write.
-    let memory_tools = memory_write::tools_for(&turn);
+    // #12453 G3: the manifest narrows the origin rule, never widens it.
+    let memory_tools: Vec<&str> = memory_write::tools_for(&turn)
+        .iter()
+        .copied()
+        .filter(|tool| memory_grants.allows(tool))
+        .collect();
     if !memory_tools.is_empty() {
         // #12453 M47: refused when another instance claims the palace.
         let own_for_writes = memory_write::write_palace(home, own_for_writes);
-        memory_write::register(&mut registry, home, own_for_writes, memory_tools);
+        memory_write::register(&mut registry, home, own_for_writes, &memory_tools);
     }
     // #13317: the other Google writes, only where the class table names them.
     register_google_writes(
@@ -574,7 +595,9 @@ pub(crate) fn build_registry_with(
     if gate_writes {
         // #13772: provider-read facts where an account is bound, else Review.
         let facts = facts_for(&scratch, Arc::clone(&binding), assistant);
-        registry = approved_write::wrap_with_facts(registry, home, session, binding, facts);
+        // The title of an event or task that a proposed write names by its id.
+        let items = Some(Arc::new(approved_write::ItemReader::live(home)));
+        registry = approved_write::wrap_with_items(registry, home, session, binding, facts, items);
     }
     // #12453 M24: before the two listings, so each lists only what stays.
     // #12453 F3: an `event` thread is read-only whatever the request origin.

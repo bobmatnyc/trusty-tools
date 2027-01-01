@@ -6,8 +6,8 @@
 //! (ruling Df0), so it runs `ta settings …` as a subprocess, as it does for
 //! `ta plan`, and serves the one JSON object the verb prints.
 //! What: one file per family: [`project`], [`profile`], [`indexes`],
-//! [`skills`] and [`sign_ins`], and [`projects`] for the owner-made project
-//! list (#14069); [`cli`] parses the command line. A refused
+//! [`skills`], [`sign_ins`] and [`memory`] (#14068), [`projects`] for the
+//! owner-made project list (#14069), and [`channels`] (#14066); [`cli`] parses the command line. A refused
 //! request is a [`SettingsError`] whose message starts with its
 //! [`SettingsError::kind`], and exits [`EXIT_REFUSED`]; the console maps the
 //! kind to a status. A failure that a retry may fix exits 1. No error path
@@ -15,8 +15,12 @@
 //! Test: `tests` — the whole module; `tests/assistants_config.rs` in
 //! trusty-console drives the routes over a fake `ta`.
 
+// #14066: one assistant's channel bindings, read and saved.
+pub mod channels;
 pub mod cli;
 pub mod indexes;
+// #14068: the drawers of the assistant's own palace, read only.
+pub mod memory;
 pub mod profile;
 pub mod project;
 // #14069: the owner-made project list.
@@ -71,6 +75,15 @@ pub enum SettingsError {
     /// A service the read needs (trusty-search) did not answer.
     #[error("unavailable: {0}")]
     Unavailable(String),
+    /// #14068: the assistant's memory palace does not exist.
+    #[error("palace_missing: {0}")]
+    PalaceMissing(&'static str),
+    /// #14068: the palace is, or may be, another reader's; nothing was read.
+    #[error("palace_refused: {0}")]
+    PalaceRefused(&'static str),
+    /// #14068: the named service did not answer in time.
+    #[error("timeout: {0} did not answer in time")]
+    Timeout(&'static str),
     /// A file or a store could not be read or written; exit 1.
     #[error("{0}")]
     Failed(String),
@@ -87,6 +100,9 @@ impl SettingsError {
             Self::Claimed(_) => Some("claimed"),
             Self::Duplicate(_) => Some("duplicate"),
             Self::Unavailable(_) => Some("unavailable"),
+            Self::PalaceMissing(_) => Some("palace_missing"),
+            Self::PalaceRefused(_) => Some("palace_refused"),
+            Self::Timeout(_) => Some("timeout"),
             Self::Failed(_) => None,
         }
     }

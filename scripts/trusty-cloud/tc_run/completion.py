@@ -8,8 +8,10 @@ through `stops.end_run` with the cause `completion`. One lock decides between a 
 either served before the run ends, or refused. A stop, the deadline or a dead node still ends a claimed run: the gate
 cuts the test step, and that stop is the recorded cause.
 While the patch cannot be saved, the node holds the only copy, so nothing is removed: `save_patch` tries again until it
-is saved, or a stop or the deadline comes. A signer that ends while no task runs (`signer_ended`) does not fail the run:
-the link is cut, a request that needs a model call is refused, and the run completes as usual.
+is saved, or a stop or the deadline comes. One try may take all the time until the deadline's stop (#14472,
+`stops.save_limit_s`); it holds no lock, and every stop cuts it.
+A signer that ends while no task runs (`signer_ended`) does not fail the run: the link is cut, a request that needs a
+model call is refused, and the run completes as usual.
 Test: `tests.test_completion`.
 """
 # #14187: completion.
@@ -21,9 +23,10 @@ import threading
 import time
 from typing import TYPE_CHECKING, Iterator
 
-from . import ops, stops
+from . import ops, recovery, stops
 from .gate import RunEnding
 from .nodes import driver_lead_s
+from .rundir import now_iso
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -126,16 +129,18 @@ class Completion:
 
     def save_patch(self) -> bool:
         """Whether the patch is on this host's disk now."""
-        why = ""
+        why, first = "", self.unsaved is None
+        # #14472: before the try, as it can be slow: `status` says so, and so does a stop that cuts it and saves nothing.
+        self.unsaved = self.unsaved or f"the save that began at {now_iso()} has not ended"
         try:
             self.patch_saved = stops.save_patch(self.agent, strict=True)
         except RunEnding:
             return False                        # the stop makes the last try
         except Exception as exc:  # noqa: BLE001 - e.g. a full disk here
-            why = f"{type(exc).__name__}: {exc}"
-        if not self.patch_saved and self.unsaved is None:
+            why = recovery.reason(exc)
+        if not self.patch_saved and first:
             self.agent.log(f"the run is not ended: the patch is not saved: {why}")
-        self.unsaved = None if self.patch_saved else " ".join(why.split())[:300]
+        self.unsaved = None if self.patch_saved else why
         return self.patch_saved
 
     def held(self) -> str | None:
@@ -145,16 +150,19 @@ class Completion:
         state = self.agent.state
         left = max(0, ops.remaining_s(state) - driver_lead_s(state)) // 60
         return (f"NOT SAVED ({why}). The last task has ended and the model link is cut; container "
-                f"{state['container']} on node {state['node']} has the only copy. Remove the cause (there, or free disk "
-                f"space here): the agent tries again every {PATCH_RETRY_S:g} s and then ends the run. At the deadline, in "
-                f"{left} min, and at `tc-run stop` it tries once more and removes the container in any case")
+                f"{state['container']} on node {state['node']} has the only copy. A slow save may go on until the "
+                "deadline. After one that failed, remove the cause (there, or free disk space here): the agent tries again "
+                f"every {PATCH_RETRY_S:g} s and then ends the run. At the deadline, in {left} min, and at "
+                "`tc-run stop` it tries once more and removes the container in any case; a run whose patch is then not saved "
+                "is failed, with only the last copy (recovered.diff) left")
 
     def finalize(self) -> None:
         agent = self.agent
         with agent.lock:
             ops.finalize(agent.state, agent.rd, agent.node, agent.pipe, patch_kept=True)
             if (agent.state.get("test_run") or {}).get("exit_code") is None:
-                self.note("the test step gave no exit code; see test.log, and run `tc-run finalize`")
+                self.note("the test step gave no exit code; see test.log. Until the run's deadline `tc-run finalize` runs the test "
+                          "again; after it, test patch.diff by hand (README.md, 'Test a saved patch by hand')")
             agent.save()
 
     def note(self, problem: str) -> None:

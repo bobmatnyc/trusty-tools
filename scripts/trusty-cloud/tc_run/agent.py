@@ -1,27 +1,21 @@
 """The per-run background process that holds the node's stdio pipe (#14140).
 
-Why: `tcode serve --stdio` is one long-lived connection, so one process
-must own it for the run's whole life while short-lived verbs come and go.
-What: `Agent.main` listens on `ctl.sock`, starts the node, waits for
-`ping`, checks the repo out, runs the first `task.run` (micro coder, PM and
-coder model pinned) and `session.attach`es. Every `session.event`
-notification is appended to `events.jsonl` once, by rising `seq`. A thread
-samples the container every 5 s; another enforces the deadline, also during boot: `driver_lead_s` before `deadline_s`
-it cancels the session, saves the patch and removes the container; the
-container's own `timeout` (start.sh) ends it at `deadline_s` regardless. The main loop rewrites `metrics.json`
-every 5 min. If the pipe drops without a shutdown, `node_status` becomes `failed` with the reason.
-Live on the node it also opens the signer link first (the Studio-side `ssh -R`
-tunnel, which it starts and watches by pid) and starts the forwarder sidecar
-once the coding container answers. Every process starts through the node's `gate.Gate`. A run whose work is done ends itself (`completion`). Every stop, automatic or
-`tc-run stop`, goes through `stops.end_run`, then `finish` on the main thread; #14192: so does a signal to the agent, a `task.run` whose reply does not
-come within `TASK_REPLY_LIMIT_S` or does not confirm the micro coder, and an error on the thread that reads or
-records events (`lose_events`).
-Stdio is the transport here, so the live stream is `session.attach`'s
-notifications, not the socket-only `session.events`; resume-by-seq is
-served from `events.jsonl` by `tc-run watch`.
-Test: `tests.test_flow.FlowTest.test_full_rehearsal_flow`,
-`tests.test_flow.FlowTest.test_pipe_drop_marks_node_failed`, `tests.test_stops`,
-`tests.test_no_reply`, `tests.test_event_loss`, `tests.test_stop_paths`.
+Why: `tcode serve --stdio` is one long-lived connection, so one process must own it for the run's whole life while
+short-lived verbs come and go.
+What: `Agent.main` listens on `ctl.sock`, starts the node, waits for `ping`, checks the repo out, runs the first `task.run`
+(micro coder, PM and coder model pinned) and `session.attach`es. Every `session.event` notification is appended to
+`events.jsonl` once, by rising `seq`. A thread samples the container every 5 s; another enforces the deadline, also during boot: `driver_lead_s` before `deadline_s`
+it cancels the session, saves the patch and removes the container; the container's own `timeout` (start.sh) ends it at
+`deadline_s` regardless. The main loop rewrites `metrics.json` every 5 min. If the pipe drops without a shutdown, `node_status` becomes `failed` with the reason.
+Live on the node it also opens the signer link first (the Studio-side `ssh -R` tunnel, which it starts and watches by pid)
+and starts the forwarder sidecar once the coding container answers. Every process starts through the node's `gate.Gate`. A run
+whose work is done ends itself (`completion`). Every stop, automatic or `tc-run stop`, goes through `stops.end_run`, then `finish` on the main thread; #14192: so does a signal to the agent, a
+`task.run` whose reply does not come within `TASK_REPLY_LIMIT_S` or does not confirm the micro coder, and an error on the
+thread that reads or records events (`lose_events`).
+Stdio is the transport here, so the live stream is `session.attach`'s notifications, not the socket-only
+`session.events`; resume-by-seq is served from `events.jsonl` by `tc-run watch`.
+Test: `tests.test_flow.FlowTest.test_full_rehearsal_flow`, `tests.test_flow.FlowTest.test_pipe_drop_marks_node_failed`,
+`tests.test_stops`, `tests.test_no_reply`, `tests.test_event_loss`, `tests.test_stop_paths`.
 """
 # #14140: background run agent.
 
@@ -37,7 +31,7 @@ import time
 import traceback
 from typing import Any, Callable
 
-from . import ctl, metrics, ops, records, stops
+from . import ctl, metrics, ops, records, recovery, signer_end, stops
 from .completion import Completion
 from .gate import LINKS, Gate, RunEnding
 from .guard import CODER_MODE, mode_problem
@@ -244,18 +238,17 @@ class Agent:
             return
         what = {4: " (tunnel down)", 5: " (idle timeout: a silent call was cut)"}.get(code, "") \
             if name == "forwarder" else ""
-        pid = (self.tunnel if name == "tunnel" else self.forwarder).pid
-        self.auto_stop(name, f"{name} ssh (pid {pid}) exited with code {code}{what}")
+        self.auto_stop(name, f"{name} ssh (pid {self.gate.procs[name].pid}) exited with code {code}{what}")
 
     def watch_signer(self) -> None:
         """The signer (same host, its JSON log) stops, refuses on budget/deadline, or dies: the end of a running task."""
         if self.state.get("signer_log"):
             watch = stops.SignerWatch(self.state["signer_log"], lambda r: self.completion.signer_ended(r, watch.at),
-                                      self.stop, expect_fake=self.state.get("upstream") == "fake")
+                                      self.stop, self.state.get("upstream") == "fake", self.state.get("signer_checked"))
             watch.start()
 
     def open_link(self) -> None:
-        """Clear this run's stale socket, start the tunnel, wait for the bind, watch the tunnel by pid."""
+        """Clear this run's stale socket, start the tunnel, wait for the bind, watch it by pid."""
         self.node.prepare_link()
         self.gate.spawn("tunnel", self.node.spawn_tunnel)
         with self.lock:
@@ -279,7 +272,9 @@ class Agent:
         self.gate.end(*LINKS)
 
     def boot(self) -> None:
-        """Start the node, check out, run the first task, attach."""
+        """Hold the signer, start the node, check out, run the first task, attach."""
+        # #14692: held before a clone that can take long, and for the life of this process: its end ends the signer.
+        self.held_signer = signer_end.claim(self.state, self.save) if self.node.has_link() else None
         with self.lock:
             ops.prepare_source(self.state, self.rd, self.gate)
             self.save()
@@ -321,8 +316,8 @@ class Agent:
     def start_task(self, text: str) -> dict[str, Any]:
         """`task.run`: the first task mints the session, a follow-up reuses it.
 
-        No reply, or one that does not confirm the micro coder, ends the run (#14192). A JSON-RPC error does not: tcode refused the task before starting it.
-        A closed pipe ends it in `on_eof`.
+        No reply, or one that does not confirm the micro coder, ends the run (#14192). A JSON-RPC error does not: tcode
+        refused the task before starting it. A closed pipe ends it in `on_eof`.
         """
         assert self.pipe is not None
         with self.lock:
@@ -351,11 +346,11 @@ class Agent:
                 self.attempt("save run.json", self.save)
             self.write_metrics()                # the stop may have written its own before this
             raise
-        if self.ending:
-            raise RpcError("the run ended before the reply to task.run came")
-        if problem := mode_problem(result):
+        if problem := mode_problem(result):     # #14479: also while another stop runs, so that the record has it
             self.end_failed("mode-check", problem, task, (result or {}).get("session_id"))
             raise RpcError(problem)
+        if self.ending:
+            raise RpcError("the run ended before the reply to task.run came")
         if not self.state.get("session_id"):
             with self.lock:
                 self.state["session_id"] = result["session_id"]
@@ -374,7 +369,12 @@ class Agent:
                 task.pop("ended_as", None)
                 self.fail_node(problem)
 
-        stops.end_run(self, by, problem, on_cut=record)
+        if stops.end_run(self, by, problem, on_cut=record)["by"] != by:
+            with self.lock:                     # #14479: another stop came first and stays the cause; this was found too
+                task.update(status="failed", ended=task.get("ended") or now_iso())      # tcode: `cancelled`, by the stop
+                self.completion.note(problem)
+                self.write_metrics()
+                self.attempt("save run.json", self.save)
 
     # -- control socket ------------------------------------------------------
     def handle(self, req: dict[str, Any]) -> dict[str, Any]:
@@ -436,11 +436,12 @@ class Agent:
     def finish(self) -> None:
         """#14192: the agent's last steps, on the main thread, after the stop and boot have ended.
 
-        End tcode's pipe, record what it still sent, wait for the workers. The stop listed the containers while a
+        End the signer and tcode's pipe, record what it still sent, wait for the workers. The stop listed the containers while a
         command it cut, or a worker, may still have been making one: then remove and list again.
         Test: `tests.test_stop_paths.BootStopTest`.
         """
         self.gate.close()                       # closed already; from here this thread may use the node
+        signer = signer_end.start(self)         # #14626: the work is saved and the node is clean
         if self.pipe is not None:
             self.pipe.end(FINISH_WAIT_S)
         self.gate.end("serve")
@@ -455,6 +456,7 @@ class Agent:
         proved = (self.state.get("cleanup") or {}).get("result") != "unproven"      # else the node does not answer
         if proved and (busy or self.gate.killed or not self.booted):
             self.attempt("remove the containers again", lambda: stops.settle(self, *stops.remove_all(self)))
+        signer.join()                           # bounded by itself; the last save has its end and its final account
         self.seal(busy)
 
     def seal(self, busy: bool) -> None:
@@ -532,6 +534,7 @@ class Agent:
             self.save()
         threading.Thread(target=self.serve_ctl, args=(sock,), daemon=True).start()
         self.work(self.sample_loop)
+        self.work(recovery.Copier(self).loop)
         self.events_thread.start()
         threading.Thread(target=self.watch_deadline, daemon=True).start()
         self.watch_signer()
@@ -550,8 +553,7 @@ class Agent:
                 last_write = time.monotonic()
         self.finish()
         sock.close()
-        if self.rd.ctl_sock.exists():
-            self.rd.ctl_sock.unlink()
+        self.rd.ctl_sock.unlink(missing_ok=True)
         return 0
 
 

@@ -98,6 +98,11 @@ pub struct SessionSummary {
     /// landed yet, or for legacy records predating the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_session_id: Option<String>,
+    /// #14511: why the last relaunch started a new conversation instead of
+    /// resuming the earlier one; omitted when it did not.
+    /// Test: `a_relaunch_without_a_stored_id_says_so_14511`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_lost: Option<String>,
     /// The Deliverable this session is working on, if bound (DOC-35 §10.6,
     /// #2379; additive — absent for legacy records and sessions with no link).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,6 +118,11 @@ pub struct SessionSummary {
     /// or process-env-var match alone is provably insufficient).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane_id: Option<String>,
+    /// The socket of the tmux server this session runs on (#14104); mirrors
+    /// `SessionRecord::tmux_socket`. `null` is the default server. Never
+    /// skipped, so a client can tell it from an older daemon's missing key.
+    /// Test: `a_managed_summary_names_its_tmux_server_14104` in `super::tests`.
+    pub tmux_socket: Option<std::path::PathBuf>,
     /// Delivery status of the turnkey `--task` pane injection, if injection
     /// was ever attempted for this session (additive; #2364).
     ///

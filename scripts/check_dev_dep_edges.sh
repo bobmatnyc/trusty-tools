@@ -86,6 +86,7 @@ esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+bash "$SCRIPT_DIR/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 ALLOWLIST="${DEV_DEP_ALLOWLIST:-${REPO_ROOT}/.dev-dep-edge-allowlist.tsv}"
 MIN_CRATES="${DEV_DEP_MIN_CRATES:-20}"
 

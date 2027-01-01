@@ -10,7 +10,8 @@
 //! sync retries after 5 minutes; it never pushes. [`inject_block`] is the
 //! hook text: the wake-failure line, every unreplied MCP message first, then
 //! PM messages up to 10 lines in all (`+N more` counts the PM lines left
-//! out), and the PUSH DUE line. [`DbCommandSync`] is the script's
+//! out), the PUSH DUE line, and the replies owed to Codex threads (#14516,
+//! `mcp::owed`), the replies the hook of Codex refused (`mcp::refused`) and the missed scheduled runs (`mcp::missed`), which show with nothing unread too. [`DbCommandSync`] is the script's
 //! `_dashboard_sync` over a dashboard-db command line.
 //! Test: `inbox_cursor_matches_python_goldens` (the `escalate-*` and
 //! `inject-*` cases), `summary_doc_matches_python_goldens`,
@@ -18,6 +19,9 @@
 
 use super::cursor::{Inbox, Message, line, load_dict, save};
 use crate::classify::alerts::iso;
+use crate::mcp::missed::missed_lines;
+use crate::mcp::owed::owed_lines;
+use crate::mcp::refused::refused_lines;
 use crate::poller::wake_render::render_session;
 use crate::profiles::odict::{dict, get, pairs, text};
 use crate::profiles::{RunReply, Runner};
@@ -203,8 +207,9 @@ impl EscalationState {
 }
 
 /// Why: `inject_block()`; the prompt hook shows unread wake messages on every call (no dedupe).
-/// What: as the module doc says; `None` when no wake message is unread.
-/// Test: the `inject-*` golden cases.
+/// What: as the module doc says; `None` when no wake message is unread, no
+/// reply is owed or refused and no missed run is open.
+/// Test: the `inject-*` golden cases, `an_outcome_is_owed_until_a_later_reply_also_after_the_ack`.
 ///
 /// # Errors
 /// An I/O error from [`escalate`].
@@ -227,12 +232,27 @@ pub fn inject_block_at(
     sync: &dyn SummarySync,
     state: &EscalationState,
 ) -> std::io::Result<Option<String>> {
-    let wake = inbox.unread(true);
+    let queue = inbox.read_messages();
+    // #14516: an acked PM report can still be owed to a Codex thread.
+    let owed = owed_lines(inbox, &queue);
+    let msgs = queue.map_or_else(|_| Vec::new(), |q| q.messages);
+    let wake = inbox.unread_in(msgs, true);
     let esc = escalate(&wake, now, sync, state)?;
-    if wake.is_empty() {
-        return Ok(None);
-    }
+    let mut lines = unread_lines(inbox, &wake, &esc);
+    lines.extend(owed);
+    // #14516: a reply refused at the delivery is a request without an answer.
+    lines.extend(refused_lines(inbox, now));
+    lines.extend(missed_lines(inbox));
+    Ok((!lines.is_empty()).then(|| lines.join("\n")))
+}
+
+/// The unread part of [`inject_block_at`]; no lines when no wake message is unread.
+/// Test: the `inject-*` golden cases.
+fn unread_lines(inbox: &Inbox, wake: &[Message], esc: &PyValue) -> Vec<String> {
     let mut lines = Vec::new();
+    if wake.is_empty() {
+        return lines;
+    }
     let alert = load_dict(&inbox.path("pm-wake-alert.json"));
     if truthy(&alert) {
         let first = get(&alert, "first_ts").map_or_else(|| "None".to_owned(), py_str);
@@ -262,7 +282,7 @@ pub fn inject_block_at(
     if pm.len() > shown_pm.len() {
         lines.push(format!("+{} more", pm.len() - shown_pm.len()));
     }
-    let ids: Vec<String> = get(&esc, "push_due")
+    let ids: Vec<String> = get(esc, "push_due")
         .and_then(pairs)
         .unwrap_or(&[])
         .iter()
@@ -273,7 +293,7 @@ pub fn inject_block_at(
         // #13477: name the Rust binary.
         lines.push(format!("PUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `trusty-architect-inbox push-due --mark`): {}", ids.join(" ")));
     }
-    Ok(Some(lines.join("\n")))
+    lines
 }
 
 /// The summary action's body (`_dashboard_sync`'s `data`); `architect` is the session a message without one is filed under.

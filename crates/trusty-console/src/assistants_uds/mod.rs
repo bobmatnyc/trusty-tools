@@ -22,7 +22,12 @@
 //!   that run `ta settings` (#14063);
 //! - `project_routes`, the owner-made project list routes that run
 //!   `ta settings projects` (#14069);
-//! - `routes`, the two `GET /api/console/assistants…` handlers.
+//! - `memory_routes`, the memory browser that runs `ta settings memory`
+//!   (#14068);
+//! - `contacts_routes`, the contacts of this Mac, handed to `ta okg
+//!   import-contacts` (#14462);
+//! - `routes`, the two `GET /api/console/assistants…` handlers;
+//! - `status_route`, one daemon's status and features (#14811).
 //!
 //! Test: `tests.rs` (rules and contract) and `tests/assistants_routes.rs`
 //! (the routes through the real router).
@@ -35,10 +40,16 @@ pub mod ask_progress;
 pub mod ask_route;
 // #12800: the routine checks and their failures, from the plan store.
 pub(crate) mod check_runs;
+// #14492: the Architect's answers, as turns of the chat they belong to.
+pub mod architect_answers;
 // #14063: the configuration routes the native app calls, run through `ta settings`.
 pub mod config_routes;
+// #14462: the routes of the "Sync contacts" button, run through `ta okg`.
+mod contacts_routes;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
 pub mod handoffs;
+// #14068: the memory browser routes, mounted by `config_routes::router`.
+pub mod memory_routes;
 // #14392: the read routes over one assistant's knowledge tree, run through `ta okg`.
 pub mod okg_routes;
 // #13070: the owner login and owner token file, from config.yaml.
@@ -53,6 +64,8 @@ pub mod project_routes;
 pub mod routes;
 // #13112: finished `ta plan` runs, read from their thread files.
 pub mod scheduled;
+// #14811: `GET /api/console/assistants/{id}/status`, the daemon's features.
+pub mod status_route;
 // #13414: the startup report on the ask-socket directory.
 pub(crate) mod socket_dir_report;
 pub mod turns;
@@ -66,6 +79,9 @@ mod ask_tests;
 // #14320: the owner rule on every configuration and history route.
 #[cfg(all(test, unix))]
 mod config_access_tests;
+// #14462: who reaches the contacts routes, and what `ta` is given.
+#[cfg(all(test, unix))]
+mod contacts_routes_tests;
 #[cfg(all(test, unix))]
 mod gate_tests;
 // #14392: what the okg read routes leave in the log.
@@ -145,6 +161,24 @@ pub fn attachments_protocol(attachments: &[String]) -> u32 {
         MIN_PROTOCOL_VERSION
     } else {
         ATTACHMENTS_PROTOCOL_VERSION
+    }
+}
+
+/// The version a spoken request is sent at
+/// (`ask/daemon/mod.rs` `SPOKEN_PROTOCOL_VERSION`, #14811). A daemon that
+/// would drop `spoken` and run the turn as the owner's refuses it instead.
+/// Test: `tests::the_mirrored_constants_match_the_source`.
+pub const SPOKEN_PROTOCOL_VERSION: u32 = 9;
+
+/// [`SPOKEN_PROTOCOL_VERSION`] for a marked ask, typed or spoken, else no
+/// floor (#14811). A daemon older than 9 would drop the mark, so it refuses.
+/// Test: `ask_forwards_spoken_at_protocol_9`,
+/// `ask_forwards_the_input_mark_at_protocol_9` (`tests/assistants_ask.rs`).
+pub fn spoken_protocol(marked: bool) -> u32 {
+    if marked {
+        SPOKEN_PROTOCOL_VERSION
+    } else {
+        MIN_PROTOCOL_VERSION
     }
 }
 
@@ -394,6 +428,33 @@ pub struct AskRequest {
     /// `tests::a_request_without_a_usage_log_keeps_the_old_wire_shape`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
+    /// #14811: `Some(true)` only for a turn the caller marked spoken, sent at
+    /// [`SPOKEN_PROTOCOL_VERSION`]; the daemon runs it as `chat`, so it never
+    /// approves. `None` is omitted from the wire, so a typed ask keeps its
+    /// bytes.
+    /// Test: `tests::the_wire_shapes_are_pinned`,
+    /// `a_typed_ask_carries_no_spoken_key` (`tests/assistants_ask.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken: Option<bool>,
+    /// #14811: how the owner gave the turn, sent at
+    /// [`SPOKEN_PROTOCOL_VERSION`]; only `typed` lets the daemon grant an
+    /// owner chat yes with no Touch ID. `None` is omitted from the wire.
+    /// Test: `tests::the_wire_shapes_are_pinned`,
+    /// `ask_forwards_the_input_mark_at_protocol_9` (`tests/assistants_ask.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<TurnInput>,
+}
+
+/// How the owner gave a turn (#14811); mirror of trusty-assistants'
+/// `ask/spoken.rs` `TurnInput`.
+/// Test: `tests::the_mirrored_constants_match_the_source`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnInput {
+    /// The owner typed the turn.
+    Typed,
+    /// The owner spoke the turn.
+    Spoken,
 }
 
 /// The daemon's one reply on a connection.

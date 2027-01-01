@@ -30,11 +30,16 @@ pub mod chrome_signature;
 pub mod cli;
 pub mod cli_operator;
 pub mod codesign;
+// #11213: what the console read hides in page text; its tool follows.
+mod console_text;
+mod console_text_secrets;
+mod console_text_urls;
 mod emulation;
 pub mod entropy;
 pub mod frame;
 pub mod grant_store;
 pub mod grants;
+mod handoffs; // #14815
 // #14102: extra request headers of one tab and origin, and their vault values.
 mod headers;
 mod headers_grant;
@@ -45,6 +50,7 @@ pub mod keychain_migrate;
 pub mod launchd;
 pub mod leases;
 mod legacy;
+mod marks; // #12983
 pub mod mcp_args;
 pub mod mcp_cli;
 mod mcp_headers;
@@ -57,6 +63,10 @@ pub mod native_host;
 pub mod pages;
 mod pages_args;
 pub mod pages_capture;
+// #11213: the console read page_console_read.
+mod pages_console;
+// #14814: page_dom, the full DOM of an attached page.
+mod pages_dom;
 mod pages_frames;
 // #13580: page_capture_network, its redaction pass and its capture file.
 mod pages_netcap;
@@ -76,7 +86,9 @@ mod pages_timing;
 pub mod pages_url;
 pub mod pairing;
 mod panel;
+mod panel_open; // #14813
 mod panel_owner;
+mod panel_pages; // #14813
 mod panel_replies;
 mod panel_send;
 mod panel_state;
@@ -89,6 +101,10 @@ pub mod proof;
 pub mod pyjson;
 pub mod refusal;
 pub mod registry;
+// #13580: the values of secret names, and the secret shapes, masked in free text.
+mod secret_edits;
+mod secret_names;
+mod secret_text;
 // #13767: `serve` rotates its own launchd stderr log.
 pub mod stderr_rotation;
 pub mod vault;

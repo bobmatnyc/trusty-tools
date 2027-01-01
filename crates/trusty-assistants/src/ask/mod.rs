@@ -108,12 +108,16 @@ mod check_turn;
 // #12800: how an answer proposes a routine check.
 mod check_proposal;
 mod code_command;
+// #14492: messages to the Architect on the owner's request, and their state.
+pub mod architect_messages;
 pub mod config;
 pub mod conflicts;
 // #12881: a coverage total ("3 of 3 sources") stands only when a source states it.
 pub mod coverage_totals;
 // #11650: slice 3b, the per-instance daemon and the `ta ask` client.
 pub mod daemon;
+// #14745: an assistant's declared `[llm] aws_profile` / `aws_region`.
+pub(crate) mod declared_aws;
 pub mod error;
 pub mod gw_backend;
 // #12453: the gworkspace read tools, forced onto the bound account.
@@ -122,6 +126,8 @@ pub mod gw_scope;
 pub mod lemonade;
 // #12832: handoff claims checked against the approvals ledger.
 pub mod handoff_claims;
+// #14751: `[ask] local_only`, answered by a model on this machine only.
+pub mod local_only;
 // #12830: tool-call logging and the live-state answer check.
 pub mod live_state;
 // #12850: natural live-state task questions get the engine read too.
@@ -158,7 +164,9 @@ pub mod memory_read;
 pub(crate) mod own_hits;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
-// #13152: forget queued per turn; several drawers ask first.
+// #13600: a memory change the owner has read and said yes to.
+mod memory_change;
+// #13152: forget queued per turn; the owner is asked at its end.
 mod memory_forget;
 // #12881: a relayed task's status comes only from the source.
 pub mod relayed_status;
@@ -168,6 +176,10 @@ pub mod reply_drafts;
 pub mod request_usage;
 // #12453 M24: the system prompt names only the turn's registered tools.
 mod prompt;
+// #14169: the sandbox-only fixed clock behind the date line.
+pub mod prompt_clock;
+// #14169: the sandbox-only tool layer that replays recorded results.
+pub mod fixture_tools;
 // #12832 crit 7: the read of a saved file, and the engine's reread of an edited article.
 pub mod read_saved;
 // #12832 crit 9: save claims naming an artifact rather than a file.
@@ -193,6 +205,8 @@ mod shared_mcp;
 pub mod skills;
 // #12841: a request built on a named document searches the OKG first.
 pub mod source_lookup;
+// #14811: a spoken turn never approves; its yes gets a fixed reply.
+pub mod spoken;
 // #12860: a source label naming no document is credited to the conversation.
 pub mod source_labels;
 // #13419: per-step timing of a thread ask; one line for a slow one.
@@ -200,8 +214,12 @@ mod step_timing;
 pub mod tasks;
 // #12453 M23: origin-labelled threads.
 pub mod threads;
+// #13773: overlap and duration minutes for typed times; pure, reads nothing.
+pub mod time_overlap;
 // #13322: outside tool results reach the model inside the untrusted fence.
 pub mod tool_fence;
+// #14169: model call text is removed from the answer.
+pub mod tool_markup;
 pub mod tools;
 pub mod turn_log;
 // #12832: split out to keep this file under the SLOC cap.
@@ -252,6 +270,7 @@ pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
 pub use reply_drafts::{AskOutcome, ReplyDraft}; // #13525: the reply's drafts.
 pub use save_markdown::{FilesSession, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool};
+use shared_mcp::McpSource; // #13773: moved for the SLOC cap.
 pub use shared_mcp::SharedMcp;
 pub use threads::{Origin, ThreadRef, ThreadStore};
 pub use tools::{
@@ -289,15 +308,6 @@ pub async fn ask(
         .await
 }
 
-/// Where the MCP server list comes from.
-#[derive(Debug, Clone)]
-enum McpSource {
-    /// The operator's `servers.toml`; loads nothing under a test harness.
-    Live,
-    /// An explicit `servers.toml`, for tests.
-    At(PathBuf),
-}
-
 /// One instance's ask engine.
 ///
 /// Why: the injectable form of [`ask`]; tests pass a scripted adapter and a
@@ -332,10 +342,14 @@ pub struct AskEngine {
     origin: Option<AskOrigin>,
     /// #12945: the client-reported surface; display only, read by `about_me`.
     client_surface: Option<ClientSurface>,
+    /// #14811: how the owner gave this ask, when the client marked it; see [`spoken`].
+    input: Option<spoken::TurnInput>,
     /// See #12453: the gworkspace binding; `None` is the home's `config.toml`.
     account_binding: Option<gw_scope::SharedBinding>,
     /// #12453 M1.4: route `lemonade/` asks to `[ask] base_url` (real client only).
     lemonade: bool,
+    /// #14492: the way to the Architect; `None` is the real one.
+    architect: Option<Arc<crate::handoff::architect_requests::ArchitectPort>>,
     /// #12518: the usage log path, so a per-ask adapter is logged too.
     usage_log: Option<PathBuf>,
 }
@@ -357,8 +371,10 @@ impl AskEngine {
             attachments: Vec::new(),
             origin: None,
             client_surface: None,
+            input: None,
             account_binding: None,
             lemonade: false,
+            architect: None,
             usage_log: None,
         }
     }
@@ -401,15 +417,19 @@ impl AskEngine {
 
     /// An engine with the production inference client and MCP config.
     ///
-    /// What: `trusty_code::task::mock_llm::build_llm_client`, which touches no
-    /// credential at construction and honours `TCODE_MOCK_LLM` for offline
+    /// What: `trusty_code::task::mock_llm::build_llm_client_for_bedrock` on the
+    /// assistant's declared `[llm] aws_region` / `aws_profile`
+    /// (`declared_aws::production_client`, #14745), which
+    /// touches no credential at construction, refuses an undefined declared
+    /// profile when an `[ask]` model routes to Bedrock, and honours
+    /// `TCODE_MOCK_LLM` for offline
     /// runs. #11650: the daemon builds one per ask. #12453 M1.4: the real
     /// client also routes `lemonade/` asks ([`lemonade`]); a mock wins.
     /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle` (`tests/ask_daemon.rs`),
     /// `tests::lemonade_tests::production_routes_lemonade_unless_a_mock_is_set`.
     pub fn production(home: AssistantHome) -> Result<Self, AskError> {
-        let llm = trusty_code::task::mock_llm::build_llm_client()
-            .map_err(|e| AskError::Client(e.to_string()))?;
+        // #14745: the client carries the declared AWS profile and region.
+        let llm = declared_aws::production_client(&home)?;
         Ok(Self::with_production_client(home, llm))
     }
 
@@ -463,19 +483,7 @@ impl AskEngine {
         self
     }
 
-    /// The entry point this engine's asks came through (#12453); `None`, the
-    /// default, and any origin but [`AskOrigin::Cli`] and (#12975)
-    /// [`AskOrigin::ChatOwner`] are not the owner's channel
-    /// ([`AskOrigin::is_owner_channel`]): such a turn's tools can neither
-    /// propose nor grant a write action. #12975: `None` also gets only the
-    /// read-only tool set.
-    /// Test: `daemon::tests::origin_tests::an_mcp_origin_yes_never_grants_a_pending_action`,
-    /// `daemon::tests::origin_tests::a_cli_origin_yes_grants_the_pending_action`.
-    #[must_use]
-    pub fn with_origin(mut self, origin: Option<AskOrigin>) -> Self {
-        self.origin = origin;
-        self
-    }
+    // #14811: `with_origin` moved to `spoken`, to keep this file under the SLOC cap.
 
     // #12453 M23: crate-only, so no library caller can claim the lock.
     /// Mark this engine as running under the daemon's ask lock: an `open`
@@ -501,7 +509,8 @@ impl AskEngine {
     /// reset, so one cancel failed every later ask on a long-lived engine.
     ///
     /// What, in order: refuse a stopped instance ([`AskError::Stopped`],
-    /// #12453) before anything else; refuse an empty question; read `instructions.md`
+    /// #12453) before anything else; refuse an empty question; refuse an
+    /// unusable sandbox clock ([`AskError::SandboxClock`], #14169); read `instructions.md`
     /// ([`AskError::Instructions`]); read `config.toml` and resolve `[ask]`
     /// for this engine's [`AskKind`], logging [`ask_log_line`];
     /// load the turn log ([`TurnLog::load`]); read the saved state
@@ -535,7 +544,8 @@ impl AskEngine {
     /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`,
     /// `tests::state_tests::a_stopped_engine_refuses_before_the_model`,
     /// `tests::state_tests::a_relay_only_engine_refuses_before_the_model`,
-    /// `tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`.
+    /// `tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`,
+    /// `tests::prompt_clock_tests::an_ask_with_an_unparsable_instant_is_refused`.
     pub async fn ask_with_cancel(
         &self,
         question: &str,
@@ -566,14 +576,12 @@ impl AskEngine {
         if let Some(reason) = crate::lifecycle::refusal(&self.home) {
             return Err(AskError::Stopped(reason));
         }
-        let question = question.trim();
-        if question.is_empty() {
-            return Err(AskError::EmptyQuestion);
-        }
+        // #14169: an empty question, then an unusable sandbox clock, refuses here.
+        let question = prompt_clock::askable(question)?;
         // #12453: checked before any read, so a bad key changes nothing.
         check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
-        // #13350: an owner's `decline <key>` reply is recorded; no model runs.
-        if let Some(r) = crate::handoff::decline_reply(&self.home, self.origin, question).await {
+        // #13350, #13600: a typed decline, or a yes to a memory change; no model runs.
+        if let Some(r) = self.answered_without_model(question, &asked_at).await {
             // #14330: no model ran, so no attached file was read.
             let files = !self.attachments.is_empty();
             return r.map(|answer| (attachments_input::unread(answer, files), vec![], vec![]));
@@ -610,7 +618,7 @@ impl AskEngine {
         }
         // #12453: loaded (once per engine) before the prompt, which names an
         // MCP tool only when this set loaded it (M24).
-        let loaded = self.loaded_mcp(&project_root).await?;
+        let loaded = self.loaded_mcp(&project_root, limits.local_only).await?; // #14751
         // #12453 M48: the turn-log load and recall are the pre-model memory read.
         clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=turn_log");
         let recall_started = clock.elapsed_ms();
@@ -673,7 +681,8 @@ impl AskEngine {
         }
         // #12453: tools see this thread and the not-yet-logged question.
         let key = self.thread_key.as_deref();
-        let ask_turn = turn_for(self.home.id(), None, key, question, self.origin);
+        // #14811: the turn carries the client's typed or spoken mark.
+        let ask_turn = self.turn_of(None, key, question);
         let pending_turn = ask_turn.clone();
         let run = self.run_turns(
             &system,
@@ -740,11 +749,13 @@ impl AskEngine {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
         // #12453 M39: an unresolvable MCP scope refuses the ask here.
-        let mcp = step_timing::timed("mcp_load", self.mcp_tools(project_root)).await?;
+        // #14751: the mode from this ask's one `config.toml` read, never a second.
+        let mcp = self.mcp_tools_for(project_root, limits.local_only);
+        let mcp = step_timing::timed("mcp_load", mcp).await?;
         // See #12453: every gworkspace call runs as the bound account.
         // #12945: through the gate, with this ask's facts for `about_me`.
         // #12832: `save_markdown` writes into this thread's own file store.
-        let tools = self.ask_tools(&mcp, &limits);
+        let tools = self.ask_tools(&mcp, &limits, question);
         // #11650: a dead or broken MCP server must not be silent.
         // See #12453: moved into `AskTools::log` for the SLOC cap.
         tools.log(self.home.id());
@@ -760,7 +771,7 @@ impl AskEngine {
         // #13322: fenced outside the call log, so recorded call text stays raw.
         let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
         // #14330: outermost, so a withheld write is no call of the turn.
-        let registry = attachments_writes::withheld(registry, &self.home, attached);
+        let registry = self.guard_writes(registry, question, attached);
         // See #12453: `/code`, `/code-status` and (#14110) a clock offset need no model.
         if let Some(done) =
             code_command::turn(self, question, window, &registry, &calls, slack_offered).await
@@ -876,9 +887,11 @@ impl AskEngine {
         tracing::info!("ask: tool calls={}", calls.len());
         // #13419: the post-model checks, moved out for the SLOC cap; each is timed.
         let summary = output.summary.is_some();
+        // #14169: call markup the model wrote as text never reaches the answer.
         let content = final_message(&transcript, text_mark, &output.content, summary);
+        let content = tool_markup::stripped(content.trim());
         let answer = self
-            .checked_answer(content.trim(), question, window, &lookup, &calls, attached)
+            .checked_answer(&content, question, window, &lookup, &calls, attached)
             .await?;
         let turn = live_state::Turn {
             engine_read,
@@ -887,11 +900,5 @@ impl AskEngine {
             file: attached.and_then(|a| a.read()),
         };
         Ok((answer, turn))
-    }
-
-    /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].
-    fn project_root(&self) -> Result<PathBuf, AskError> {
-        let config = read_home_config(&self.home).map_err(AskError::Config)?;
-        Ok(project_root_of(&self.home, config.as_ref()))
     }
 }

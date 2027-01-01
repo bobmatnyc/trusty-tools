@@ -283,10 +283,12 @@ pub enum StopCause {
     /// SUCCEEDING resume that restores nothing is not a transient failure, so it
     /// needs a cause of its own rather than a retry budget layered onto
     /// `Unexpected`.
-    /// What: written only by
-    /// [`super::SessionManager::mark_runtime_exited_stopped`], only when
+    /// What: written by
+    /// [`super::SessionManager::mark_runtime_exited_stopped`] when
     /// [`super::resume_breaker::evaluate`] returns
-    /// [`super::resume_breaker::BreakerVerdict::Park`]. Read back by
+    /// [`super::resume_breaker::BreakerVerdict::Park`], and (#14317) when a
+    /// session has used its total of automatic resumes in 24 hours — at its
+    /// next death, or by `SessionManager::resume_auto` refusing. Read back by
     /// [`SessionRecord::is_auto_resumable`] (false) and
     /// [`SessionRecord::auto_resume_park_reason`] (the operator-facing string).
     /// An operator's own `tm session resume` clears it like any other cause.
@@ -477,6 +479,15 @@ pub struct SessionRecord {
     /// correct: legacy sessions have no captured id and fall back gracefully.
     #[serde(default)]
     pub claude_session_id: Option<String>,
+
+    /// #14511: whether that conversation ended, and why the last relaunch did
+    /// not resume it. An older record loads unmarked.
+    /// Test: `a_record_without_conversation_marks_still_loads_14511`.
+    #[serde(
+        default,
+        skip_serializing_if = "super::conversation::ConversationMarks::is_unmarked"
+    )]
+    pub conversation: super::conversation::ConversationMarks,
 
     /// Path to the scrollback snapshot captured just before the session was stopped.
     ///
@@ -803,7 +814,10 @@ impl SessionRecord {
             // leaked pane, reconcile re-adopts it, and the loop sustains itself
             // (observed three times in one day's daemon log).
             && !self.is_leaked_test_adoption()
-            // #8942: the Architect is relaunched only by `tm fleet init`.
+            // #8942, #14511: a resume never starts the Architect; `tm fleet
+            // init|relaunch` do. After a lost tmux server the daemon runs that
+            // relaunch itself, under this same switch
+            // (`daemon::auto_resume_loop::architect_restart`).
             && !self.kind.is_protected()
             // #13775: a micro run is one-shot; a stopped one may be finished.
             // Plain `tcode` keeps its automatic resume.
@@ -820,14 +834,17 @@ impl SessionRecord {
     /// [`StopCause::ResumeFlapping`]; `None` for every other record, including a
     /// deliberately stopped one — that is an operator's own decision, not a
     /// circuit-breaker trip.
-    /// Test: `park_reason_is_set_only_for_a_flapping_record` in
+    /// Test: `a_slow_death_park_reason_names_the_total_limit`,
+    /// `park_reason_is_set_only_for_a_flapping_record` in
     /// `resume_breaker_tests.rs`.
     pub fn auto_resume_park_reason(&self) -> Option<&'static str> {
         match self.stop_cause {
+            // #14317: one cause covers both parks, so the text names both.
             Some(StopCause::ResumeFlapping) => Some(
-                "auto-resume parked: the runtime kept exiting within seconds of \
-                 each auto-resume (#6568). Resume it by hand once the cause is \
-                 fixed — `tm session resume <id>` clears the park.",
+                "auto-resume parked: the runtime kept exiting after auto-resume — \
+                 within seconds of each of several auto-resumes in a row (#6568), \
+                 or after 5 automatic resumes in 24 h (#14317). Resume it by hand \
+                 once the cause is fixed — `tm session resume <id>` clears the park.",
             ),
             _ => None,
         }

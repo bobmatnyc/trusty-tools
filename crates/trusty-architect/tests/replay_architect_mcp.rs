@@ -7,8 +7,13 @@
 //! and `reply-identical` from `ed5ef9b910`, where a second reply became a
 //! follow-up (#13503). `list-all`, `list-unread` and `show-queue-fallback`
 //! carry `?` for the bad ts, as `architect-mcp.py` at `68c0cfcddf` prints it
-//! (#13300). `examples/replay_port.rs architect_mcp` mirrors the
-//! driver. `serve-*` are
+//! (#13300). The `writes` of `serve-get-reply` were added by hand: the port
+//! records each read reply in `codex-acks.jsonl` (#14516). `--done`,
+//! `--task`, `--pointer` and `--send-held` in `help-reply` and `bad-arg-reply-text-missing`,
+//! `ack`, who gets a reply, what an event is and the three owner tools in `serve-handshake`, and
+//! the port's own commands in `help` and five `bad-arg-*`, and `help-forward` (#14516), were added by hand too,
+//! as was the `codex wake:` line of `reply-ok-plain`.
+//! `examples/replay_port.rs architect_mcp` mirrors the driver. `serve-*` are
 //! JSON-RPC sessions on stdin; `serve-malformed` is the malformed-request
 //! recording. Every inbox is the synthetic one `seeds.py` builds.
 
@@ -23,7 +28,7 @@ mod replay_support;
 const DIR: &str = "tests/fixtures/replay/architect_mcp";
 
 /// Every recording, sorted; a new one must be added here on purpose.
-const RECORDINGS: [&str; 53] = [
+const RECORDINGS: [&str; 54] = [
     "ack-bad-id.json",
     "ack-ok.json",
     "ack-unknown.json",
@@ -39,6 +44,7 @@ const RECORDINGS: [&str; 53] = [
     "bad-arg-serve-extra.json",
     "bad-arg-unknown-option.json",
     "help-ack.json",
+    "help-forward.json",
     "help-list.json",
     "help-reply.json",
     "help-serve.json",

@@ -140,6 +140,7 @@ if [ -z "$REPO_ROOT" ]; then
   REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
 fi
 REPO_ROOT="$(cd "$REPO_ROOT" && pwd)"
+bash "$SCRIPT_DIR/lib/require_full.sh" "$REPO_ROOT" || exit 2 # #14249
 
 # The working tree is the only place the manifest is read from, even under
 # --rev: auditing a commit that predates the manifest is the whole point of

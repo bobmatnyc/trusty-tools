@@ -19,6 +19,7 @@ use crate::leases::{JOURNAL_LIMIT, Journal, TTL};
 use crate::pages::{self, HISTORY, Shape, Stop};
 use crate::pages_capture::{self as capture, Capture};
 use crate::pages_url::host;
+use crate::panel_pages::Pin;
 use crate::peer_conn::Peer;
 use crate::pyjson::Json;
 use crate::refusal::{MUTATING, Refusal, request_string};
@@ -38,6 +39,8 @@ pub struct Session {
     /// Tabs this session opened with `open_tab`, by `pages_capture::opener_key`; only these
     /// close (#11208, #13361).
     pub opened: Vec<(String, i64)>,
+    /// #14813: the connected process, for `panel_page`'s caller check.
+    pub pid: Option<i32>,
 }
 
 /// A reply, the operated tab and the result host.
@@ -85,6 +88,16 @@ const KEEP_LEASE: &[&str] = &[
     "TextDamaged",
     // #12440: a hidden tab's read that forced no frame changed nothing.
     crate::pages_frames::NOT_PAINTED,
+    // #12983: the tab the user cancelled stays leased, so each op names that until a new select.
+    crate::refusal::TAB_CANCELLED,
+    // #14814: refused before anything ran; the page is still the attached one.
+    crate::pages_dom::READ_ENDED,
+    // #14813: nothing ran.
+    crate::panel_pages::NOT_ALLOWED,
+    // #14546: a refused reload keeps the page.
+    "ReloadRefused",
+    // #11213: refused before anything ran.
+    crate::pages_console::TOO_OLD,
     // #14340: a refused value changed nothing.
     "InvalidValue",
 ];
@@ -100,11 +113,38 @@ pub(crate) struct Leased {
     pub(crate) document: Option<String>,
     pub(crate) origin: Option<String>,
     pub(crate) peer: Arc<Peer>,
+    /// #14813: the page the owner attached, which this lease is fixed to.
+    pub(crate) pin: Option<Pin>,
 }
 
 impl Leased {
-    pub(crate) fn key(&self) -> Option<(String, i64)> {
-        Some((self.peer.generation.clone(), self.tab))
+    pub(crate) fn key(&self) -> Option<Held> {
+        Some(Held {
+            generation: self.peer.generation.clone(),
+            tab: self.tab,
+            pin: self.pin.clone(),
+        })
+    }
+}
+
+/// The leased tab a worker command runs on.
+///
+/// Why: the pin of a lease on an attached page (#14813) goes with the lease into
+/// [`send`], so no op can reach the worker without it.
+pub(crate) struct Held {
+    pub(crate) generation: String,
+    pub(crate) tab: i64,
+    pub(crate) pin: Option<Pin>,
+}
+
+impl Held {
+    /// A tab under an ordinary lease.
+    pub(crate) fn of(generation: &str, tab: i64) -> Held {
+        Held {
+            generation: generation.to_owned(),
+            tab,
+            pin: None,
+        }
     }
 }
 
@@ -116,17 +156,23 @@ pub(crate) fn peer_of(core: &Core, grant: &Grant) -> Result<Arc<Peer>, Refusal> 
 
 /// One page command with the contract's grant and lease fate on refusal (`Pages.send`).
 ///
+/// #14813: under a lease on an attached page the command carries the pin, and
+/// what the worker refuses is noted on the message it came from.
+///
 /// Test: `an_unknown_click_naming_its_reason_keeps_the_lease`,
 /// `an_unknown_navigate_naming_its_reason_drops_the_lease`,
 /// `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link` in `tests/parity_pages.rs`.
 pub(crate) async fn send(
     core: &Core,
     grant: &Grant,
-    claim: Option<(String, i64)>,
+    claim: Option<Held>,
     peer: &Arc<Peer>,
     op: &str,
-    args: Vec<(&str, Json)>,
+    mut args: Vec<(&str, Json)>,
 ) -> Result<Json, Refusal> {
+    let pin = claim.as_ref().and_then(|c| c.pin.clone());
+    args.extend(pin.as_ref().map(Pin::arg));
+    let claim = claim.map(|c| (c.generation, c.tab));
     let set_busy = |busy: bool| {
         if let Some((generation, tab)) = &claim {
             let mut inner = core.lock();
@@ -139,12 +185,24 @@ pub(crate) async fn send(
             }
         }
     };
+    if let (Some((generation, tab)), Some(pin)) = (&claim, &pin) {
+        crate::handoffs::begin(core, generation, *tab, pin)?; // #14815
+    }
     set_busy(true);
     let result = peer.page(&*core.entropy, op, &grant.ident, args).await;
     set_busy(false);
-    let Err(exc) = result else {
+    let Err(mut exc) = result else {
         return result;
     };
+    let mut ended = false;
+    if let Some(pin) = &pin {
+        ended = core.pages.saw(&pin.row_id, &exc, core.wall_clock.now());
+        exc = crate::panel_pages::not_allowed(exc);
+    }
+    if let Some(pin) = pin.as_ref().filter(|_| ended) {
+        exc = crate::panel_open::with_next(exc);
+        crate::handoffs::let_go(core, &pin.row_id); // #14815
+    }
     if KEEP_LEASE.contains(&exc.code.as_str()) {
         return Err(exc);
     }
@@ -153,7 +211,8 @@ pub(crate) async fn send(
     // #12660: a click the worker answered OutcomeUnknown itself (it names a `reason`) ended
     // before the reply, and a read the broker stopped waiting for changed nothing, so the
     // lease stays usable. Any other op, or a lost reply (no `reason`), still drops it.
-    let answered = crate::refusal::unfinished_keeps_lease(op, &exc);
+    // #14813: a lease whose attached page is gone stays, so each later op names what ended it.
+    let answered = ended || crate::refusal::unfinished_keeps_lease(op, &exc);
     if let Some((generation, tab)) = claim.as_ref().filter(|_| !answered) {
         inner
             .claims
@@ -184,7 +243,10 @@ pub(crate) fn leased(
     request: &Json,
 ) -> Result<Leased, Refusal> {
     let token = request_string(request, "lease")?;
-    let stale = || Refusal::new("StaleLease");
+    crate::handoffs::settle(core); // #14815: a handed-over lease that idled out is over.
+    let wall = core.wall_clock.now();
+    let idled = || core.pages.idled(token, wall);
+    let stale = || idled().unwrap_or_else(|| Refusal::new("StaleLease"));
     let now = core.lease_clock.now();
     let mut inner = core.lock();
     let Some(claim) = inner
@@ -212,12 +274,15 @@ pub(crate) fn leased(
         inner.drop_claim(&claim.token);
         return Err(Refusal::new("OutOfScope").with("tab", claim.tab));
     }
+    drop(inner);
+    let pin = core.pages.admit(&claim.token, claim.tab, request, wall)?; // #14813
     Ok(Leased {
         token: claim.token,
         tab: claim.tab,
         document: claim.document,
         origin: claim.origin,
         peer,
+        pin,
     })
 }
 
@@ -254,7 +319,17 @@ pub async fn run(
         let Some(Json::Int(tab)) = request.get("tab").cloned() else {
             return Err(Refusal::new("InvalidRequest").into());
         };
-        return crate::pages_select::select(core, session, grant, tab).await;
+        let ran = crate::pages_select::select(core, session, grant, tab).await?;
+        if let Ok(peer) = peer_of(core, grant) {
+            crate::marks::show(core, session, &peer, tab); // #12983
+        }
+        return Ok(ran);
+    }
+    if op == crate::panel_open::OP {
+        return crate::panel_open::open(core, session, grant, request).await; // #14813
+    }
+    if let Some(ran) = crate::handoffs::route(core, session, grant, op, request).await {
+        return ran; // #14815
     }
     if MUTATING.contains(&op) {
         let rid = request_string(request, "request_id")?;
@@ -276,8 +351,10 @@ pub async fn run(
     let tab = claim.tab;
     match op {
         "release" => {
+            crate::handoffs::released(core, claim.pin.as_ref()); // #14815
             core.lock().drop_claim(&claim.token);
             crate::emulation::reconcile(core).await; // #11371: reset on release.
+            crate::marks::released(core, session, &claim.peer, tab); // #12983
             return Ok((Json::object([("ok", Json::Bool(true))]), Some(tab), None));
         }
         "switch" => return switch(core, grant, &claim).await,
@@ -361,9 +438,15 @@ pub async fn run(
     Ok((reply, Some(tab), where_))
 }
 
+/// The lease was used: it lives on for its idle time, and never shorter than it did.
+/// #14815: one that was handed over and whose link ended does not.
 pub(crate) fn renew(core: &Core, token: &str) {
-    let deadline = core.lease_clock.now() + TTL;
-    core.lock().with_claim(token, |c| c.deadline = deadline);
+    let pin = core.pages.pin_of(token);
+    let mut inner = core.lock();
+    if let Ok(idle) = core.pages.used(pin.as_ref(), core.wall_clock.now()) {
+        let deadline = core.lease_clock.now() + idle;
+        inner.with_claim(token, |c| c.deadline = c.deadline.max(deadline));
+    }
 }
 
 async fn tabs(core: &Core, grant: &Grant) -> Result<Ran, Refusal> {
@@ -396,7 +479,12 @@ async fn query(
     let document = claim.document.clone().map_or(Json::Null, Json::from);
     let mut args = vec![("tab", Json::Int(claim.tab)), ("document", document)];
     args.extend(pages::controls(request)?);
-    let raw = send(core, grant, claim.key(), &claim.peer, op, args).await?;
+    // #12777: an older extension refuses the key, so it is sent only when true.
+    let asked = args.contains(&("attributes", Json::Bool(true)));
+    args.retain(|(k, _)| asked || *k != "attributes");
+    let raw = send(core, grant, claim.key(), &claim.peer, op, args)
+        .await
+        .map_err(|exc| crate::refusal::with_attributes_next(asked, exc))?;
     let shape = if op == "page_read" {
         pages::READ
     } else {
@@ -404,18 +492,29 @@ async fn query(
     };
     // #12440: an older extension's read of a hidden tab that forced no frame is refused, never answered ok.
     let raw = crate::pages_frames::painted(&raw, op == "page_read")?;
+    // #14810, #14812: a read's optional counts of the text it did not collect, and its marker value.
+    let (raw, text_fields) = crate::pages_frames::text_fields(&raw, op == "page_read")?;
     // #11301: the optional `frames` and `denied_frames` of a cross-origin child-frame read.
     let result = crate::pages_frames::framed(&raw, shape)?;
     let document = opt_str(result.get("document"));
     let origin = opt_str(result.get("origin"));
     let changed = document != claim.document;
-    let deadline = core.lease_clock.now() + TTL;
+    // #14813: a fixed lease never moves to another document, whatever a worker answers.
+    if changed && let Some(pin) = &claim.pin {
+        let moved = Refusal::new(crate::panel_pages::CHANGED).with("tab", claim.tab);
+        core.pages.saw(&pin.row_id, &moved, core.wall_clock.now());
+        crate::handoffs::let_go(core, &pin.row_id); // #14815
+        return Err(crate::panel_open::with_next(moved).into());
+    }
     core.lock().with_claim(&claim.token, |c| {
         c.document.clone_from(&document);
         c.origin.clone_from(&origin);
-        c.deadline = deadline;
     });
+    renew(core, &claim.token);
     let mut reply = reply_with(ok_tab(claim.tab), result);
+    for (key, value) in text_fields {
+        reply.insert(key, value);
+    }
     reply.insert("document_changed", Json::Bool(changed));
     Ok((reply, Some(claim.tab), hosted(origin.as_deref())?))
 }

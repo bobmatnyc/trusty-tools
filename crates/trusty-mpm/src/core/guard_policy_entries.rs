@@ -87,7 +87,8 @@ pub static UNCLASSIFIABLE_COMMAND: GuardPolicy = policy(
 pub static DESTRUCTIVE_DELETE: GuardPolicy = policy(
     "GP-005",
     "destructive-delete",
-    "No delete of a filesystem root, home, the repo root, a .git directory or a worktree root.",
+    // #13814: only the wildcard check also runs in the always-on guard.
+    "No delete of a filesystem root, home, the repo root, a .git directory or a worktree root, and no `rm` with a wildcard directly under a shared temp root (`/tmp` or `/var/folders/<x>/<y>/T`, #13814). `tm hook --pm-guard` refuses all of them; `tm hook --pm-guard-shadow` refuses only the shared-temp wildcard. The Absolute column does not cover the shared-temp wildcard check: `TRUSTY_MPM_DISABLE_HOOKS`, `TRUSTY_MPM_DIVERT_WORKER` and `TRUSTY_MPM_PM_UNRESTRICTED=1` lift it in both guards.",
     "#4031",
     ALL,
     true,
@@ -443,11 +444,13 @@ pub static GUARD_TIMEOUT: GuardPolicy = policy(
 );
 
 /// #10665: an inherited `$TMUX` beats `TMUX_TMPDIR`; `-L` and `-S` override it.
-/// Owner ruling Dac: only the fleet-kill row enforces.
+/// Owner ruling Dac: only the fleet-kill row enforces. #14510: a script shown
+/// to end the fleet server, or all its other sessions, refuses too, also with
+/// pm-guard off.
 pub static TMUX_KILL_SERVER: GuardPolicy = policy(
     "GP-050",
     "tmux-kill-server",
-    "No tmux kill-server or kill-session -a on the fleet server (default, $TMUX, -L default, a tm- server, case folded), and no kill-session there unless it names a literal non-tm- session; a scratch -S or -L is allowed. Other findings are log-only.",
+    "No tmux kill-server or kill-session -a on the fleet server (default, $TMUX, -L default, a tm- server, case folded), and no kill-session there unless it names a literal non-tm- session; a scratch -S or -L is allowed. A script the call runs that is shown to do either is refused too. With `[pm_guard] enabled = false` the egress guard still refuses both, typed or in a script, but no kill of one session (#14510). Other findings are log-only.",
     "#10665",
     ALL,
     true,

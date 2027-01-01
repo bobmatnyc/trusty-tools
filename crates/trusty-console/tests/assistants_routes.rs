@@ -8,6 +8,10 @@
 //! `AppState::with_assistants_root`, served behind the loopback guard.
 //! Test: this file IS the test.
 
+// #14582: own HOME and PATH, set before any test runs.
+#[path = "support/isolation.rs"]
+mod isolation;
+
 use std::path::Path;
 
 use axum::body::Body;
@@ -469,6 +473,47 @@ fn write_plans(root: &Path, id: &str, lines: &[Value]) {
     std::fs::write(stores.join("plans.jsonl"), text).expect("write");
 }
 
+/// #14492: an answer of the Architect is served as it is recorded, with the
+/// key of the chat that asked; no other line of the request file is served.
+#[tokio::test]
+async fn turns_serves_an_answer_of_the_architect_with_its_chat() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    write_log(dir.path(), "izzie", &format!("{}\n", turn(1)));
+    let line = |kind: &str, thread: &str, text: &str| {
+        json!({"kind": kind, "v": 1, "at": "2026-11-23T00:01:00+00:00", "key": "k", "thread": thread,
+               "id": "arch-1", "ts": "t", "text": text})
+    };
+    let lines = [
+        line("intent", "ta-ask:izzie:thr_a", "Task: new\nx"),
+        line("answer", "ta-ask:izzie:thr_a", "Yes.\n**Merge** it."),
+        line("answer", "ta-ask:izzie", "asked outside a chat"),
+    ];
+    let mut text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    text.push_str("not json\n");
+    let path = dir.path().join("izzie/stores/architect-requests.jsonl");
+    std::fs::write(path, text).expect("write");
+
+    let (status, body) = get(dir.path(), "/api/console/assistants/izzie/turns").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["total"].clone(), body["skipped"].clone()),
+        (json!(3), json!(1))
+    );
+    let question = "Message arch-1 to the Architect";
+    let at = "2026-11-23T00:01:00+00:00";
+    assert_eq!(
+        body["turns"],
+        json!([
+            {"at": "2026-11-23T00:00:01Z", "question": "q1", "answer": "a1"},
+            {"at": at, "question": question, "answer": "Yes.\n**Merge** it.",
+             "origin": "architect", "thread_key": "thr_a"},
+            {"at": at, "question": question, "answer": "asked outside a chat",
+             "origin": "architect"},
+        ])
+    );
+}
+
 /// #12800: the result of a routine check is served with the check's name; the
 /// messages its turn carried are not. Every other event thread stays out,
 /// also one whose key looks like a plan's.
@@ -660,4 +705,169 @@ async fn turns_refuses_a_thread_symlink_outside_the_stores() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["turns"], json!([]));
     assert_eq!(body["skipped"], 1);
+}
+
+// ─── #14811: GET /api/console/assistants/{id}/status ─────────────────────────
+
+/// A root holding `izzie` and a `0700` data dir for its socket.
+struct StatusRig {
+    root: tempfile::TempDir,
+    data: tempfile::TempDir,
+}
+
+impl StatusRig {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().expect("tempdir");
+        instance(root.path(), "izzie");
+        let data = tempfile::tempdir().expect("tempdir");
+        std::fs::set_permissions(data.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("chmod");
+        Self { root, data }
+    }
+
+    /// A `0600` daemon socket for `izzie` that answers one connection with
+    /// `reply` and returns the request line it read.
+    fn daemon(&self, reply: &str) -> tokio::task::JoinHandle<String> {
+        use std::os::unix::fs::PermissionsExt;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let path = self.data.path().join("trusty-agents-izzie.sock");
+        let listener = tokio::net::UnixListener::bind(&path).expect("bind");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+        let reply = format!("{reply}\n");
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let (read, mut write) = stream.into_split();
+            let mut line = String::new();
+            BufReader::new(read)
+                .read_line(&mut line)
+                .await
+                .expect("read");
+            write.write_all(reply.as_bytes()).await.expect("write");
+            line
+        })
+    }
+
+    /// GET `uri`, with the page's read header when `page` is set.
+    async fn get(&self, uri: &str, page: bool) -> (StatusCode, Value) {
+        let state = AppState::new(vec![])
+            .with_assistants_root(self.root.path().to_path_buf())
+            .with_assistants_data_dir(self.data.path().to_path_buf());
+        let (router, host) = on_loopback(build_router(state)).await;
+        let mut req = Request::builder().uri(uri).header("host", host);
+        if page {
+            req = req.header("x-ta-console-read", "1");
+        }
+        let resp = router
+            .oneshot(req.body(Body::empty()).expect("request"))
+            .await
+            .expect("router response");
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.expect("body").to_bytes();
+        let body = serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            panic!("{uri}: not JSON ({e}): {}", String::from_utf8_lossy(&bytes))
+        });
+        (status, body)
+    }
+}
+
+const STATUS_URI: &str = "/api/console/assistants/izzie/status";
+
+/// A current daemon's status reply, with `features` as given (`None`: no key).
+fn status_reply(features: Option<Value>) -> String {
+    let mut reply = json!({
+        "instance": "izzie", "version": "0.9.0", "commit": "abc1234",
+        "commit_full": "abc1234abc1234abc1234abc1234abc1234abcde",
+        "commit_date": "2026-12-22T06:00:00-05:00", "dirty": false, "pid": 77
+    });
+    if let Some(features) = features {
+        reply["features"] = features;
+    }
+    reply.to_string()
+}
+
+/// #14811: the daemon's list passes through unchanged, unknown strings and
+/// order included; the console adds and drops nothing. The route sends the
+/// status request, and needs the owner rule of `/turns`.
+#[tokio::test]
+async fn status_passes_the_daemons_features_verbatim() {
+    let rig = StatusRig::new();
+    let features = json!(["later_feature", "spoken_turn_v1", "zz-unknown"]);
+    let daemon = rig.daemon(&status_reply(Some(features.clone())));
+    let (status, body) = rig.get(STATUS_URI, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({ "instance": "izzie", "running": true, "features": features })
+    );
+    let sent = daemon.await.expect("daemon");
+    assert_eq!(sent, "{\"protocol\":6,\"op\":\"status\"}\n");
+
+    // A list without the feature passes through as it is, so it reads as no.
+    let rig = StatusRig::new();
+    let _daemon = rig.daemon(&status_reply(Some(json!(["other"]))));
+    let (_, body) = rig.get(STATUS_URI, true).await;
+    assert_eq!(body["features"], json!(["other"]), "{body}");
+
+    // The owner guard: no page header and no Origin is refused before any dial.
+    let rig = StatusRig::new();
+    let (status, body) = rig.get(STATUS_URI, false).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+/// #14811: a daemon with no `features` key (#13064 up to #14811), one built
+/// before the status op (its `protocol_mismatch` refusal), and an unreadable
+/// or malformed reply all have no features.
+#[tokio::test]
+async fn status_of_an_older_daemon_has_no_features() {
+    let mismatch = json!({"protocol": 4, "daemon_pid": 9, "outcome": "error",
+        "kind": "protocol_mismatch", "message": "this daemon speaks 1 to 5"})
+    .to_string();
+    for (reply, running) in [
+        (status_reply(None), true),
+        (mismatch, false),
+        ("not json".to_string(), false),
+        (status_reply(Some(json!("spoken_turn_v1"))), false),
+        (status_reply(Some(json!([1, "spoken_turn_v1"]))), false),
+    ] {
+        let rig = StatusRig::new();
+        let _daemon = rig.daemon(&reply);
+        let (status, body) = rig.get(STATUS_URI, true).await;
+        assert_eq!(status, StatusCode::OK, "{reply}: {body}");
+        assert_eq!(
+            body,
+            json!({ "instance": "izzie", "running": running, "features": [] }),
+            "{reply}"
+        );
+    }
+}
+
+/// #14811: no socket, or one nobody serves, is not running with no features.
+#[tokio::test]
+async fn status_with_no_daemon_is_not_running_and_has_no_features() {
+    let rig = StatusRig::new();
+    let (status, body) = rig.get(STATUS_URI, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({ "instance": "izzie", "running": false, "features": [] })
+    );
+    let path = rig.data.path().join("trusty-agents-izzie.sock");
+    drop(std::os::unix::net::UnixListener::bind(&path).expect("bind"));
+    let (status, body) = rig.get(STATUS_URI, true).await;
+    assert_eq!(
+        (status, body["running"].clone()),
+        (StatusCode::OK, json!(false))
+    );
+}
+
+/// #14811: an unknown id is `404` with the names, and a bad id `400`.
+#[tokio::test]
+async fn status_for_an_unknown_id_is_404() {
+    let rig = StatusRig::new();
+    let (status, body) = rig.get("/api/console/assistants/ghost/status", true).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["available"], json!(["izzie"]));
+    let (status, body) = rig.get("/api/console/assistants/..%2Fx/status", true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }

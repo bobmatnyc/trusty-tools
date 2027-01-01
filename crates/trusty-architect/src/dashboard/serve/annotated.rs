@@ -19,7 +19,9 @@
 //! #13508: [`load_ledger`] opens the transcript token ledger the Python
 //! server builds (`task_tokens.TokenLedger(TRANSCRIPT_BASE)`) and
 //! [`Refresher`] is its `_token_loop`, stopped and joined on drop;
-//! `movement.tokens` reads it.
+//! `movement.tokens` reads it. [`load_ledger_at`] keeps its
+//! state across restarts in the dashboard's own store (never the Python
+//! ledger's file), seeded once from the Python state.
 // #12717: step 4, the production `Views` implementation and store-backed readers.
 
 use std::io;
@@ -41,6 +43,10 @@ use crate::pyjson_load::PyValue;
 use crate::pyval::dumps;
 use crate::tasks::track::annotate::Movement;
 use crate::tasks::track::token_ledger::TokenLedger;
+use crate::tasks::track::token_store::{
+    JsonFileStore, TokenStore as _, TokenStoreError, dashboard_state_path, import_python,
+    python_state_path, refuse_python_path,
+};
 
 /// The token ledger, shared by the views and its refresher thread.
 pub type SharedLedger = Arc<Mutex<TokenLedger>>;
@@ -112,6 +118,27 @@ pub fn load_ledger(
     env: &dyn Fn(&str) -> Option<String>,
     clock: Arc<dyn Clock + Send + Sync>,
 ) -> Option<(SharedLedger, PathBuf)> {
+    load_ledger_at(env, clock, None)
+}
+
+/// A boxed `clock.now_unix()`, as the ledger takes its clock.
+type Tick = Box<dyn Fn() -> f64 + Send + Sync>;
+
+/// Why: a restarted dashboard must not reread every transcript, and its
+/// state must never replace a file it could not read.
+/// What: [`load_ledger`]; with `checkout`, the ledger's state is the
+/// exclusive store at [`dashboard_state_path`] (seeded once from the
+/// Python state when it has none). A store that is held, refused or
+/// unreadable, or a Python state that does not import, leaves the ledger in
+/// memory (counted from the transcripts, saved nowhere) with a warn line;
+/// no file is written, so the next start opens or imports again.
+/// Test: `dashboard_keeps_its_ledger_across_restarts`,
+/// `a_failed_import_writes_nothing_and_retries` (tests/token_state_migration.rs).
+pub fn load_ledger_at(
+    env: &dyn Fn(&str) -> Option<String>,
+    clock: Arc<dyn Clock + Send + Sync>,
+    checkout: Option<&Path>,
+) -> Option<(SharedLedger, PathBuf)> {
     let base = match transcript_base(env) {
         Ok(b) => b?,
         Err(e) => {
@@ -123,8 +150,41 @@ pub fn load_ledger(
     if let Some(line) = tree_problem(&base) {
         tracing::warn!("{line}");
     }
-    let led = TokenLedger::new(&base, None, Box::new(move || clock.now_unix()));
+    let tick = || -> Tick {
+        let c = Arc::clone(&clock);
+        Box::new(move || c.now_unix())
+    };
+    let led = match checkout {
+        None => TokenLedger::new(&base, None, tick()),
+        Some(co) => persisted(&base, co, env, &tick).unwrap_or_else(|e| {
+            tracing::warn!("dashboard-serve: token ledger state: {e}; kept in memory only");
+            TokenLedger::new(&base, None, tick())
+        }),
+    };
     Some((Arc::new(Mutex::new(led)), base))
+}
+
+/// The ledger over `base` with its state in the dashboard's own store; a
+/// missing state is first imported from the Python ledger's (read only),
+/// and an import that fails is an error, the Rust state still absent.
+fn persisted(
+    base: &Path,
+    checkout: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+    tick: &dyn Fn() -> Tick,
+) -> Result<TokenLedger, TokenStoreError> {
+    let (path, python) = (
+        dashboard_state_path(checkout),
+        python_state_path(checkout, env),
+    );
+    refuse_python_path(&path, &python)?;
+    let mut store = JsonFileStore::exclusive(path)?;
+    // A failed import is the caller's error, so no empty state
+    // takes the import's place and the next start tries it again.
+    if !store.location().exists() && python.is_file() {
+        import_python(&python, &mut store)?;
+    }
+    TokenLedger::open(base, Box::new(store), tick())
 }
 
 /// The refresher's stop flag and the condvar its pause waits on.

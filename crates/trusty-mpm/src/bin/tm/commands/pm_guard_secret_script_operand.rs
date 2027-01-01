@@ -197,7 +197,7 @@ fn assigned_literal(text: &str, segment: &str, name: &str, unplaced: &mut bool) 
 /// survives this.
 /// Test: `plain_literal_refuses_every_shell_expansion_10672`,
 /// `an_untracked_variable_script_refuses_10672`.
-fn plain_literal(value: &str) -> bool {
+pub(super) fn plain_literal(value: &str) -> bool {
     // #10548: whitespace is refused — an unquoted `$S` word-splits on it, so
     // the shell would run a different path than the one judged.
     !value.is_empty()

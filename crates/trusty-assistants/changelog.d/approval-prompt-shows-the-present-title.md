@@ -1,0 +1,3 @@
+Added
+
+- When the delete of an event or a task, or the change of an event, is proposed, the assistant's own code reads the present title (for an event also its present time, and for a delete its guests) with the bound account. The approval prompt, the review and the chat show that title; the id shows only when there is no title, and an action on a whole series says so directly after the action. The title is stored with the waiting action and the approval covers it. When the read fails or takes longer than 5 seconds, the action can still be proposed and the prompt says that the title could not be read. The title is for display only: the approved call runs with exactly the proposed arguments.

@@ -103,6 +103,8 @@ mod tm_architect_verbs;
 mod tm_architect_drift_11773;
 // #8436: `tm fleet init|status` through the binary.
 mod tm_fleet;
+// #14511: the Architect comes back after its tmux server is lost.
+mod tm_fleet_architect_restart_14511;
 mod tm_guided_default_explicit_url;
 mod tm_hook_delegation_payload;
 // #11821 P6b: `tm paths set` refuses a Claude Code session; `show` on a broken file.
@@ -183,7 +185,9 @@ mod tm_hook_pm_guard_stdin_7975;
 mod tm_hook_pm_guard_tmux_kill_server_10665;
 mod tm_hook_pm_guard_tmux_target_9001;
 mod tm_hook_pm_guard_trust_anchor_8878;
+// #14510: a shared tmux server kill, typed and in a script, guard on and off.
 mod tm_hook_pm_guard_unquoted_heredoc_expansion;
+mod tm_hook_tmux_kill_server_14510;
 // #13758: a PM or agent session's unreadable payload runs, logged.
 mod tm_hook_pm_guard_unreadable_allow_13758;
 mod tm_hook_work_budget;
@@ -191,6 +195,10 @@ mod tm_hook_work_budget;
 mod tm_hook_opportunity_10973;
 mod tm_hook_pretooluse_rewrite;
 mod tm_savings_breakdown_10973;
+// #11038: the `savings_trend` tool equals `tm savings status`.
+mod tm_savings_trend_11038;
+// #10973: the savings sign of the status line links to the savings view.
+mod tm_statusline_savings_link_10973;
 // #7684: the project-rules carrier under each bypass and with pm-guard off.
 mod tm_hook_rules_carrier_7684;
 // #11536: the divert worker's narrower variable keeps the rules carrier.

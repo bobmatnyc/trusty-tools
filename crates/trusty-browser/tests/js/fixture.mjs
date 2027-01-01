@@ -16,13 +16,28 @@ const framesSource = await readFile(new URL("../../extension/pages_frames.js",im
 const indicatorSource = await readFile(new URL("../../extension/indicator.js",import.meta.url),"utf8");
 // #13486: the rendering timing observer pages.js loads.
 const timingSource = await readFile(new URL("../../extension/timing.js",import.meta.url),"utf8");
+// #14546, #11213: the checked reload pages.js loads before the capture and the console read.
+const gateSource = await readFile(new URL("../../extension/reload_gate.js",import.meta.url),"utf8");
 // #13580: the network capture pages.js loads.
 const netcapSource = await readFile(new URL("../../extension/netcapture.js",import.meta.url),"utf8");
+// #13580: the secret shapes netcapture.js masks in text.
+const secretTextSource = await readFile(new URL("../../extension/secret_text.js",import.meta.url),"utf8");
+// #11213: the console read and its text rules pages.js loads.
+const consoleTextSource = await readFile(new URL("../../extension/console_text.js",import.meta.url),"utf8");
+const consoleReadSource = await readFile(new URL("../../extension/console_read.js",import.meta.url),"utf8");
 // #14102: the extra request headers and the capture masks pages.js loads.
 const masksSource = await readFile(new URL("../../extension/header_masks.js",import.meta.url),"utf8");
 const headersSource = await readFile(new URL("../../extension/headers.js",import.meta.url),"utf8");
 // #14053: the range replacement pages.js loads.
 const textSource = await readFile(new URL("../../extension/pages_text.js",import.meta.url),"utf8");
+// #12983: the user's Cancel pages.js loads.
+const cancelSource = await readFile(new URL("../../extension/cancel.js",import.meta.url),"utf8");
+// #14813: the checks of a lease on an attached page, which pages.js loads.
+const pinSource = await readFile(new URL("../../extension/pages_pin.js",import.meta.url),"utf8");
+// #14814: the full DOM of an attached page, which pages.js loads.
+const domSource = await readFile(new URL("../../extension/pages_dom.js",import.meta.url),"utf8");
+// #14813: the page the panel attaches to a message.
+const panelPageSource = await readFile(new URL("../../extension/panel_page.js",import.meta.url),"utf8");
 // #13300: the Architect side panel's link to the broker.
 const panelSource = await readFile(new URL("../../extension/panel_link.js",import.meta.url),"utf8");
 // #12437: getManifest answers the real manifest, so the worker keeps exactly the host patterns it declares.
@@ -31,9 +46,11 @@ const manifest = JSON.parse(await readFile(new URL("../../extension/manifest.jso
 // itself (#11355); #12983: indicator.js is the real one.
 const scripts = {"pages.js":pagesSource, "pages_read.js":readSource, "emulation.js":emulationSource,
   "pages_frames.js":framesSource, "codes.js":codesSource, "indicator.js":indicatorSource,
-  "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource,
-  "header_masks.js":masksSource, "headers.js":headersSource, "pages_text.js":textSource};
-const loader = ctx => (...files) => { for (const file of files) vm.runInContext(scripts[file], ctx); };
+  "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource, "secret_text.js":secretTextSource,
+  "cancel.js":cancelSource, "header_masks.js":masksSource, "headers.js":headersSource, "pages_text.js":textSource,
+  "console_text.js":consoleTextSource, "console_read.js":consoleReadSource, "reload_gate.js":gateSource,
+  "pages_pin.js":pinSource, "panel_page.js":panelPageSource, "pages_dom.js":domSource};
+const loader = (ctx, patch) => (...files) => { for (const file of files) vm.runInContext(patch(file, scripts[file]), ctx); };
 const id = "jabfhcolknbbdajilgpficniedhcfahc";
 // #11356: every page_read frame carries its read controls.
 const READ = {scope_ref:null, max_chars:50000, viewport_only:false, include_text:false};
@@ -59,10 +76,12 @@ const ENROLLED = {enrollment:{profile, key:secret, email, workflow:"w", url:rout
 const PAIRED = {pairing:{profile:"5f0c6b1e-2d4a-4c8e-9b7a-1e2f3a4b5c6d", email, key:"b".repeat(64)}};
 
 // A browser with explicit tabs, a fake broker behind both native hosts, and the real worker table.
+// `patch(file, text)` edits a source, to show what a test does without a guard, or a switch's other setting (#12983).
 // #12437: `origins` are per-site host permissions an earlier build acquired, `refuse` the ones whose removal
 //   Chrome rejects, `scripts` the registered content script ids; `logs` collects console.error calls.
 async function codeFixture({session:seed = {}, held = false, tabs:layout, live = [], local:localSeed = ENROLLED,
-  ack, stamp:manifestStamp = null, incarnation:life = "epoch-1", origins:granted = [], refuse = [], scripts:registered = []} = {}) {
+  ack, stamp:manifestStamp = null, incarnation:life = "epoch-1", origins:granted = [], refuse = [], scripts:registered = [],
+  patch = (_, text) => text} = {}) {
   const logs = [], sent = [], ran = [], queries = [], updates = [], brokerCalls = [], alarms = [], badge = [], cdp = [], switches = [], focused = [];
   // #12983: tab groups by id ({id, windowId, title, color}); a tab's `group` is its groupId (-1 when none).
   const groups = new Map(); let groupSerial = 100;
@@ -150,7 +169,8 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
     identity:{getProfileUserInfo:async()=>({email}), onSignInChanged:event()},
     permissions:{
       request:async()=>{ perms.requested++; perms.held = true; return true; },
-      contains:async()=>perms.held,
+      // #14813: `perms.closed` are origins without a grant although every other one has it.
+      contains:async query=>perms.held && !(perms.closed ?? []).some(o => query?.origins?.includes(o + "/*")),
       getAll:async()=>({permissions:[], origins:[...(perms.held ? ["https://*/*"] : []), ...perms.origins]}),
       remove:async({origins:drop = []} = {})=>{
         if (drop.some(o => refuse.includes(o))) throw new Error("You cannot remove required permissions.");
@@ -183,7 +203,10 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
         for (const t of moved) t.group = id;
         return id;
       },
-      query:async q => { queries.push(q); return [...tabs].map(([tid, t], index) => ({id:tid, windowId:1, index, active:t.active})); },
+      query:async q => { queries.push(q); return [...tabs]
+        .map(([tid, t], index) => ({id:tid, windowId:t.window ?? 1, index, active:t.active, status:t.status || "complete"}))
+        // #14813: the panel asks for the active tab of one window.
+        .filter(t => q?.windowId === undefined || (t.windowId === q.windowId && (q.active === undefined || t.active === q.active))); },
       update:async (tab, {url, active}) => {
         const t = tabs.get(tab);
         if (!t) throw new Error("No tab");
@@ -204,7 +227,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
         t.past.push(t.origin); return go(tab, t, t.ahead.pop()); },
       reload:async (tab, props) => { const t = tabs.get(tab); if (!t) throw new Error("No tab"); t.reloads = [...(t.reloads || []), props];
         return go(tab, t, t.origin); },
-      onUpdated:{addListener(l){listeners.add(l);}, removeListener(l){listeners.delete(l);}},
+      onRemoved:event(), onUpdated:{addListener(l){listeners.add(l);}, removeListener(l){listeners.delete(l);}},
       // #12983: only the document the content script was injected into answers; `marks` records what it got.
       sendMessage:async (tab, message, {documentId} = {}) => {
         const t = tabs.get(tab);
@@ -223,7 +246,15 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       if (files) { t.content = t.doc; injected.push({tab:target.tabId, files}); return [{frameId:0, documentId:t.doc}]; }
       if (func.name !== "pageProbe") ran.push({tab:target.tabId, func:func.name, args});
       // #12440: `t.visibility` is the document.visibilityState pageProbe reports (undefined when unset).
-      const result = func.name === "pageProbe" ? [t.origin, t.title, undefined, t.visibility]
+      // #14813: `t.url` is the address the pin checks compare; the in-page guard answers `t.guard`.
+      const result = func.name === "pagePin" ? {ok:t.url === args[0]}
+        : func.name === "pageGuard" ? {ok:true, ...(args[0] === null ? {passed:t.passed ?? 3, stopped:0} : {}), ...t.guard?.(args[0])}
+        // #14813: `t.children` are the origins of the page's cross-origin frames, none of which answers.
+        : func.name === "pageFrames" ? {origin:t.origin, url:t.url ?? t.origin + "/", root:true, children:t.children ?? [], place:"",
+          frames:(t.children ?? []).map((origin, i) => ({place:String(i), boxed:true, shown:true, origin, unread:true}))}
+        // #14960: `t.ready` is the document's readyState, which a loading frame leaves at "complete".
+        : func.name === "pageCard" ? [t.url ?? t.origin + "/", t.origin, t.title, t.ready ?? t.status ?? "complete"]
+        : func.name === "pageProbe" ? [t.origin, t.title, undefined, t.visibility]
         : func.name === "pageInspect" ? t.readResult ?? {origin:t.origin, url:t.origin + "/secret-path?q=1", title:t.title,
           text:"private page text", elements:[{ref:"1.0", tag:"button", role:"button", name:"Go"}], truncated:false}
         // #12246: `t.byFunc` answers one injected function by name (pageFocus after a coordinate click); a
@@ -250,12 +281,14 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       sendCommand:async ({tabId}, method, params) => {
         cdp.push({tab:tabId, method, params});
         const t = tabs.get(tabId);
-        if (t.hang === method) return new Promise(done => { t.release = () => done({}); });
+        // #14546: the top frame, which a capture asks for before it reloads.
+        const answer = method === "Page.getFrameTree" ? {frameTree:{frame:{id:"F1"}}} : {};
+        if (t.hang === method) return new Promise(done => { const before = t.release; t.release = () => { before?.(); done(answer); }; });
         if (t.dialogFails && method === "Page.handleJavaScriptDialog") throw new Error("No dialog is showing");
         if (t.dialog && method === "Input.dispatchMouseEvent" && params.type === "mousePressed")
           await chrome.debugger.onEvent.fire({tabId}, "Page.javascriptDialogOpening", t.dialog);
         if (t.moveAt && params?.type === t.moveAt) Object.assign(t, t.move);
-        return {};
+        return answer;
       }},
   };
   const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL, console:{error:(...a) => logs.push(a.join(" "))},
@@ -265,7 +298,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       if (ms === VIEW_STEP && !clock.manual) setImmediate(() => { if (timers.delete(id)) fn(); });
       return id;
     }, clearTimeout:t => timers.delete(t)});
-  ctx.importScripts = loader(ctx);
+  ctx.importScripts = loader(ctx, patch);
   vm.runInContext(source, ctx);
   await settle();
   // The broker's pairing acknowledgement; `liveIds` defaults to everything the fake broker lists.
@@ -297,9 +330,11 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
     return plain(reply);
   });
   const table = () => plain(sessionStore.grants || {});
-  return {chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, clock, tabs, perms, failures, groups, injected, marks,
+  return {ctx, chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, clock, tabs, perms, failures, groups, injected, marks,
     sessionStore, localStore, command, popup, table, handshake, live:ok, fakeBroker, reloads:() => reloads,
     setBroker(fn){ broker = fn; },
+    // #14813: a tabs.onUpdated event.
+    updated:(tab, info) => { for (const l of [...listeners]) l(tab, info); }, watchers:() => listeners.size,
     end:(grant, last, reason = "closed") => command("grant_end", {grant, reason, last}),
     // The broker's own end: it drops the grant from its list, then sends grant_end with `last`.
     brokerEnds(grant, reason = "revoked") {

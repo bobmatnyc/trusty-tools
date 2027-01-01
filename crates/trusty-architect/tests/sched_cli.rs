@@ -52,6 +52,7 @@ fn deps<'a>(
         home: dir.to_owned(),
         cwd: PathBuf::from("/nonexistent-cwd"),
         scratch: dir.join("scratch"),
+        core_activity: None,
     }
 }
 

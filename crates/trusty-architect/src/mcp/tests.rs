@@ -223,8 +223,39 @@ fn get_reply_waits_then_reports_pending() {
     let d = deps(Some(dir.path()), &clock, Vec::new());
     let inbox = d.inbox().unwrap();
     let args = loads(r#"{"id": "0123456789ab", "wait_seconds": 5}"#).unwrap();
-    assert_eq!(get_reply(&args, &d, &inbox), Ok("pending".to_owned()));
+    assert_eq!(
+        get_reply(&args, None, &d, &inbox),
+        Ok(("pending".to_owned(), None))
+    );
     assert_eq!(clock.sleeps(), vec![Duration::from_secs(2); 3]);
+}
+
+/// #14516: an ack is answered at once, whatever `wait_seconds` says; a bad
+/// `wait_seconds` is refused as without it, and records no ack.
+#[test]
+fn an_ack_never_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox_dir = dir.path().join("inbox");
+    std::fs::create_dir_all(&inbox_dir).unwrap();
+    let row = r#"{"id": "0123456789ab", "text": "the answer"}"#;
+    std::fs::write(inbox_dir.join("mcp-replies.jsonl"), format!("{row}\n")).unwrap();
+    let clock = FakeClock::new(NOW);
+    let d = deps(Some(dir.path()), &clock, Vec::new());
+    let inbox = d.inbox().unwrap();
+    let call = |ack: &str, wait: &str| {
+        let args = format!(r#"{{"id": "0123456789ab", "ack": "{ack}", "wait_seconds": {wait}}}"#);
+        get_reply(&loads(&args).unwrap(), None, &d, &inbox)
+    };
+    let acks = || std::fs::read_to_string(inbox_dir.join("codex-acks.jsonl")).unwrap_or_default();
+    assert!(call("0123456789ab-1", "-1").is_err());
+    assert!(call("0123456789ab-2", "120").is_err());
+    assert_eq!(acks(), "");
+    assert_eq!(
+        call("0123456789ab-1", "120"),
+        Ok(("acknowledged 0123456789ab-1".to_owned(), None))
+    );
+    assert_eq!(acks().lines().count(), 1);
+    assert!(clock.sleeps().is_empty());
 }
 
 #[test]

@@ -1444,3 +1444,47 @@ async fn absent_palace_stays_not_found_at_the_service_when_listing_fails() {
         "ghost-palace",
     );
 }
+
+/// Why (#14581): a delete removes the palace's folder with all it holds, so
+/// it is refused, `force` included, while other palaces lie inside.
+/// Test: itself.
+#[tokio::test]
+async fn delete_palace_refuses_while_other_palaces_lie_inside() {
+    let (svc, state) = service();
+    svc.create_palace(palace_body("outer"), ActivitySource::Http)
+        .await
+        .expect("create");
+    let inner = state.data_root.join("outer/inner/palace.json");
+    std::fs::create_dir_all(inner.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&inner, b"{}").expect("write");
+    for force in [false, true] {
+        match svc.delete_palace("outer", force).await {
+            Err(ServiceError::Conflict(m)) => assert!(m.contains("inner"), "{m}"),
+            other => panic!("force={force}: expected Conflict, got {other:?}"),
+        }
+        assert!(inner.exists(), "force={force}");
+    }
+}
+
+/// Why (#14581): a folder that cannot be listed may hold palaces.
+/// What: a folder inside whose `palace.json` link points at itself makes the
+/// listing fail for every user, root included (a mode bit does not stop root).
+/// Test: itself.
+#[cfg(unix)]
+#[tokio::test]
+async fn delete_palace_refuses_a_folder_it_cannot_list() {
+    let (svc, state) = service();
+    svc.create_palace(palace_body("unlisted"), ActivitySource::Http)
+        .await
+        .expect("create");
+    let dir = state.data_root.join("unlisted");
+    let looped = dir.join("looped");
+    std::fs::create_dir(&looped).expect("mkdir");
+    std::os::unix::fs::symlink("palace.json", looped.join("palace.json")).expect("symlink");
+    let result = svc.delete_palace("unlisted", true).await;
+    assert!(
+        matches!(result, Err(ServiceError::Internal(_))),
+        "{result:?}"
+    );
+    assert!(dir.join("palace.json").exists());
+}

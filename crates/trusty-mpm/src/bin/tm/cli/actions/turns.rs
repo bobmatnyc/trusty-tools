@@ -14,7 +14,8 @@ pub(crate) struct TurnsArgs {
     /// Print the listing as JSON.
     #[arg(long)]
     pub(crate) json: bool,
-    /// Show at most this many rows, newest kept; 0 shows all.
+    /// Show at most this many turns, newest kept, each with all its rows; 0 shows all.
+    // #14808: a turn is several request rows; the limit counts turns.
     #[arg(long, default_value_t = 50)]
     pub(crate) limit: usize,
 }

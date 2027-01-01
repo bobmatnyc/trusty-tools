@@ -222,10 +222,43 @@ pub fn run_loop_with(
     max_ticks: Option<u64>,
     stop_wait: Duration,
 ) -> Result<(), SchedError> {
+    run_loop_sampling(
+        engine,
+        reload,
+        clock,
+        stop,
+        max_ticks,
+        stop_wait,
+        &mut || {},
+    )
+}
+
+/// [`run_loop_with`] that calls `sample` once per tick, after the jobs ran.
+///
+/// Why: the daemon sends the core activity signal
+/// ([`crate::core_activity`]) on its own beat; the other loops send nothing.
+/// What: `sample` must not block or fail; the daemon passes a
+/// `CoreActivity::sample` that never does.
+/// Test: `run_loop_sampling_calls_the_sampler_once_per_tick` (once per tick);
+/// `a_sample_sends_one_byte_below_the_cpu_count` (the sender).
+///
+/// # Errors
+/// As [`run_loop`].
+pub fn run_loop_sampling(
+    engine: &mut Engine<'_>,
+    reload: &mut Reload,
+    clock: &dyn Clock,
+    stop: &AtomicBool,
+    max_ticks: Option<u64>,
+    stop_wait: Duration,
+    sample: &mut dyn FnMut(),
+) -> Result<(), SchedError> {
     let mut ticks = 0;
     while !stop.load(Ordering::SeqCst) && max_ticks.is_none_or(|m| ticks < m) {
         reload.poll(engine, clock);
         engine.tick()?;
+        // #14894: one core activity byte per tick of real work; never blocks.
+        sample();
         let mode = read_mode(&engine.layout).unwrap_or(Mode::Shadow);
         let now = engine.now();
         if let Err(e) = write_alive(

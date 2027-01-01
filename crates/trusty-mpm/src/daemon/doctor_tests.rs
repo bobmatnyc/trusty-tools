@@ -438,7 +438,7 @@ fn an_absent_path_still_matches_the_recorded_spelling_of_itself() {
 // #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
 #[serial_test::serial]
 #[serial_test::serial(search_socket)]
-async fn run_doctor_produces_eighty_eight_checks() {
+async fn run_doctor_produces_ninety_checks() {
     let _env = super::hang_tests::HermeticDoctorEnv::enter();
     // Issue #2158 added the `deployment` probe (nine → ten); issue #2246
     // adds `oauth_token` (ten → eleven); issue #2876 adds `skill_staleness`
@@ -504,6 +504,8 @@ async fn run_doctor_produces_eighty_eight_checks() {
     // #10184 adds skill_sources (eighty-four → eighty-five).
     // #12849 adds console_launchd (eighty-five → eighty-six).
     // #10973 adds savings_by_tool and savings_by_subagent (eighty-six → eighty-eight).
+    // #13141 adds plan_runner (eighty-eight → eighty-nine).
+    // #14317 adds resume_breaker (eighty-nine → ninety).
     //
     // The test NAME had drifted four additions behind the tally above by the
     // time #6586 landed — it still read `thirty_two`. Renaming it is part of
@@ -627,6 +629,8 @@ async fn run_doctor_produces_eighty_eight_checks() {
         "content_requires",
         // #5007: `sessions.json` integrity — a corrupt store blocks every write.
         "session_store",
+        // #14317: a counter the daemon cannot read or write stops auto-resume.
+        "resume_breaker",
         // #8980: an untrusted `session-claudes.json` seals the registry.
         "session_claudes",
         // #6556: undelivered SubagentStop records waiting on disk, or a spool
@@ -647,6 +651,8 @@ async fn run_doctor_produces_eighty_eight_checks() {
         "tcp_listeners",
         // #12849: the trusty-console launchd job.
         "console_launchd",
+        // #13141: the assistants' plan runner launchd job.
+        "plan_runner",
         // #6529: pseudo-terminal headroom — a session leak exhausts it and the
         // next spawn fails with a bare ENXIO.
         "pty_headroom",
@@ -1161,6 +1167,23 @@ fn live_workspace_paths_drops_only_claims_a_probe_found_gone() {
         WorkspaceClaim::with_liveness("tm-still-here", &still_here, ClaimLiveness::Live),
     ]);
     assert_eq!(live_workspace_paths(&claims), vec![still_here]);
+}
+
+/// #12224: a cwd claim and a fail-closed claim name no provisioned workspace,
+/// so the doctor's workspace list keeps only `workspace_path` claims.
+#[test]
+fn live_workspace_paths_keeps_only_workspace_claims_12224() {
+    let workspace = PathBuf::from("/srv/projects/acme");
+    let claims = LiveClaims::foreign(vec![
+        WorkspaceClaim::with_liveness("tm-ws", &workspace, ClaimLiveness::Live),
+        WorkspaceClaim::cwd(
+            "tm-cwd",
+            "/srv/projects/acme/.worktrees/a",
+            ClaimLiveness::Live,
+        ),
+        WorkspaceClaim::unverifiable("<unverifiable>"),
+    ]);
+    assert_eq!(live_workspace_paths(&claims), vec![workspace]);
 }
 
 /// See #6868: the report carries the `rust_build_env` row, and the row is

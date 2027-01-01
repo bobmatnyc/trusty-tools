@@ -687,6 +687,7 @@ async fn apply_delta_total_failure_does_not_stamp() {
     // Each entry goes to the `remove_file` branch (file absent → delete path),
     // which returns Ok(0) (file not in index) → counted as skipped, not failed.
     // With failed==0 the guard must NOT suppress stamping.
+    // #14328: the root still exists, so the absence is proven and stamping is right.
     let files = vec!["does_not_exist_guard_test.rs".to_owned()];
     apply_delta(&handle, "ts-guard", &files, "new_sha_guard").await;
 
@@ -1591,5 +1592,201 @@ async fn boot_reconcile_delta_indexes_a_windows_1252_pascal_source() {
     assert!(
         idx.chunk_ids_for_file("src/other.rs").await.is_empty(),
         "a non-UTF-8 .rs is still skipped"
+    );
+}
+
+/// #14864: a minified JS file in the boot-reconcile delta is skipped, as the
+/// full reindex skips it, and the SHA is still stamped. A readable JS file in
+/// the same delta is indexed. Fails with `apply_delta` indexing minified content.
+#[tokio::test]
+#[serial_test::parallel]
+async fn boot_reconcile_delta_skips_minified_content() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonical root");
+    std::fs::create_dir_all(root.join("src")).expect("mkdir");
+    let minified: String = (0..40)
+        .map(|i| format!("function m{i}(a){{return a+{i}}}"))
+        .collect();
+    std::fs::write(root.join("src/packed.js"), minified).expect("write minified");
+    let app = "function app(a) {\n  return a;\n}\n";
+    std::fs::write(root.join("src/app.js"), app).expect("write js");
+    let indexer = Arc::new(RwLock::new(crate::core::CodeIndexer::new(
+        "min-14864",
+        &root,
+    )));
+    let handle = Arc::new(crate::core::registry::IndexHandle::bare(
+        crate::core::registry::IndexId::new("min-14864"),
+        Arc::clone(&indexer),
+        root.clone(),
+    ));
+
+    let delta = vec!["src/packed.js".to_string(), "src/app.js".to_string()];
+    assert!(apply_delta(&handle, "min-14864", &delta, "sha-14864").await);
+    let idx = indexer.read().await;
+    assert!(
+        !idx.chunk_ids_for_file("src/app.js").await.is_empty(),
+        "a readable .js must be indexed"
+    );
+    assert!(
+        idx.chunk_ids_for_file("src/packed.js").await.is_empty(),
+        "a minified .js must be skipped"
+    );
+}
+
+// ── #14328: catch-up never stamps over unindexed files ───────────────────────
+
+/// A bare handle over `root` with its own indexer, for the #14328 tests.
+fn bare_handle_14328(
+    id: &str,
+    root: &std::path::Path,
+) -> (
+    Arc<crate::core::registry::IndexHandle>,
+    Arc<RwLock<crate::core::CodeIndexer>>,
+) {
+    let indexer = Arc::new(RwLock::new(crate::core::CodeIndexer::new(id, root)));
+    let handle = Arc::new(crate::core::registry::IndexHandle::bare(
+        crate::core::registry::IndexId::new(id),
+        Arc::clone(&indexer),
+        root.to_path_buf(),
+    ));
+    (handle, indexer)
+}
+
+/// #14328 (criterion 2): a new file the delta cannot read counts as failed,
+/// so HEAD is not stamped. Fails on the pre-fix code, which skipped the read
+/// error with a debug log and stamped `sha-14328-read`.
+#[cfg(unix)]
+#[tokio::test]
+#[serial_test::parallel]
+async fn apply_delta_does_not_stamp_over_an_unreadable_file() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonical root");
+    let file = root.join("locked.rs");
+    std::fs::write(&file, "fn locked() {}\n").expect("write file");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
+    if std::fs::read(&file).is_ok() {
+        // A superuser reads a mode-000 file, so there is no read error to test.
+        eprintln!("skipped: mode 000 file is readable (running as root)");
+        return;
+    }
+    let (handle, indexer) = bare_handle_14328("read-14328", &root);
+
+    let stamped = apply_delta(
+        &handle,
+        "read-14328",
+        &["locked.rs".to_owned()],
+        "sha-14328-read",
+    )
+    .await;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod 644");
+
+    assert!(!stamped, "a read error must count as failed");
+    assert_ne!(
+        handle.indexed_head_sha.read().await.clone(),
+        Some("sha-14328-read".to_owned()),
+        "HEAD must not be stamped while locked.rs is unindexed"
+    );
+    assert!(indexer
+        .read()
+        .await
+        .chunk_ids_for_file("locked.rs")
+        .await
+        .is_empty());
+}
+
+/// #14328 (criterion 1): a root lost after `git diff` is no proof that a
+/// changed file is gone, so its chunks stay and HEAD is not stamped. Fails on
+/// the pre-fix code, which purged `src/a.rs` as deleted and stamped.
+#[tokio::test]
+#[serial_test::parallel]
+async fn apply_delta_keeps_chunks_when_the_root_is_lost_after_the_diff() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let base = dir.path().canonicalize().expect("canonical base");
+    let root = base.join("root");
+    std::fs::create_dir_all(root.join("src")).expect("mkdir");
+    let body = "fn kept() {\n    let x = 1;\n}\n";
+    std::fs::write(root.join("src/a.rs"), body).expect("write a.rs");
+    let (handle, indexer) = bare_handle_14328("root-14328", &root);
+    indexer
+        .read()
+        .await
+        .index_file("src/a.rs", body)
+        .await
+        .expect("seed index_file");
+    let before = indexer
+        .read()
+        .await
+        .chunk_ids_for_file("src/a.rs")
+        .await
+        .len();
+    assert!(before > 0, "seed must index src/a.rs");
+
+    // The volume goes away between the diff and the purge.
+    std::fs::rename(&root, base.join("gone")).expect("move root away");
+    let stamped = apply_delta(
+        &handle,
+        "root-14328",
+        &["src/a.rs".to_owned()],
+        "sha-14328-root",
+    )
+    .await;
+
+    assert!(!stamped, "a purge without proof must count as failed");
+    assert_ne!(
+        handle.indexed_head_sha.read().await.clone(),
+        Some("sha-14328-root".to_owned()),
+        "HEAD must not be stamped after an unproven purge"
+    );
+    assert_eq!(
+        indexer
+            .read()
+            .await
+            .chunk_ids_for_file("src/a.rs")
+            .await
+            .len(),
+        before,
+        "the chunks of src/a.rs must stay"
+    );
+}
+
+/// #14328 (criterion 3): an index rooted in a repository subfolder gets the
+/// delta under that folder, as root-relative paths. Fails on the pre-fix code:
+/// `git diff` without `--relative` answered `sub/a.rs`, which `apply_delta`
+/// joined onto the subfolder root, found missing, skipped, and stamped.
+#[tokio::test]
+#[serial_test::parallel]
+async fn subfolder_root_delta_indexes_the_changed_file() {
+    let (_dir, _sha0, repo) = init_git_repo_with_file("other.rs", "fn other() {}\n");
+    std::fs::create_dir_all(repo.join("sub")).expect("mkdir sub");
+    let old_sha = add_commit(&repo, "sub/a.rs", "fn a() {}\n");
+    add_commit(
+        &repo,
+        "sub/a.rs",
+        "fn a() {}\n\nfn b() {\n    let y = 2;\n}\n",
+    );
+    add_commit(&repo, "other.rs", "fn other() {}\nfn more() {}\n");
+    let root = repo.join("sub").canonicalize().expect("canonical sub");
+
+    let files = changed_files_between(&root, &old_sha)
+        .await
+        .expect("a valid repo answers a diff");
+    assert_eq!(
+        files,
+        vec!["a.rs".to_owned()],
+        "paths relative to the subfolder root"
+    );
+
+    let (handle, indexer) = bare_handle_14328("sub-14328", &root);
+    assert!(apply_delta(&handle, "sub-14328", &files, "sha-14328-sub").await);
+    assert!(
+        !indexer
+            .read()
+            .await
+            .chunk_ids_for_file("a.rs")
+            .await
+            .is_empty(),
+        "the changed a.rs must be indexed"
     );
 }

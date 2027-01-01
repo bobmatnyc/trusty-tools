@@ -1226,3 +1226,101 @@ async fn parity_sessions_rename_invalid_name_agrees_across_transports() {
     assert_eq!(error["message"], body["error"], "{error}");
     assert_eq!(state.session(id).expect("kept").tmux_name, before);
 }
+
+// ── A name several project sessions share (#14104) ───────────────────────────
+
+/// Register one session named `name` with `status`. Every caller passes a fresh
+/// UUID name, so the tmux kill behind a delete meets no real session.
+fn register_named(state: &Arc<DaemonState>, name: &str, status: SessionStatus) -> SessionId {
+    let id = SessionId::new();
+    let mut session = Session::new(id, "/tmp/p", ControlModel::Tmux, None);
+    session.tmux_name = name.to_owned();
+    session.status = status;
+    state.register_session(session);
+    id
+}
+
+fn fresh_name() -> String {
+    format!("tm-14104-{}", uuid::Uuid::new_v4())
+}
+
+/// Why twelve rounds: the registry order is arbitrary, so one round passes by
+/// luck half the time on code that takes the first row.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn delete_by_shared_name_removes_the_live_session_on_both_transports_14104() {
+    let (state, _dir) = hermetic();
+    let router = rpc_router(&state);
+    for round in 0..12 {
+        let name = fresh_name();
+        let dead = register_named(&state, &name, SessionStatus::Stopped);
+        let live = register_named(&state, &name, SessionStatus::Active);
+        if round % 2 == 0 {
+            let (status, body) = http(&state, "DELETE", &format!("/sessions/{name}"), None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        } else {
+            rpc_ok(&router, "mpm.sessions.delete", json!({"id": name})).await;
+        }
+        assert!(state.session(live).is_none(), "round {round}: live kept");
+        assert!(state.session(dead).is_some(), "round {round}: dead removed");
+    }
+}
+
+/// Two live sessions share the name: both transports refuse, list both full
+/// ids without the stopped one, and remove nothing.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn delete_by_a_name_two_live_sessions_share_is_refused_on_both_transports_14104() {
+    let (state, _dir) = hermetic();
+    let name = fresh_name();
+    let dead = register_named(&state, &name, SessionStatus::Stopped);
+    let live = register_named(&state, &name, SessionStatus::Active);
+    let paused = register_named(&state, &name, SessionStatus::Paused);
+
+    let (status, body) = http(&state, "DELETE", &format!("/sessions/{name}"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let error = rpc_err(
+        &rpc_router(&state),
+        "mpm.sessions.delete",
+        json!({"id": name}),
+    )
+    .await;
+    assert_eq!(
+        error["code"],
+        json!(crate::daemon::error::CODE_UNPROCESSABLE),
+        "{error}"
+    );
+    assert_eq!(body["error"], error["message"]);
+    let why = error["message"].as_str().expect("message");
+    for id in [live, paused] {
+        assert!(why.contains(&id.0.to_string()), "{why}");
+    }
+    assert!(!why.contains(&dead.0.to_string()), "{why}");
+    assert_eq!(state.list_sessions().len(), 3, "nothing may be removed");
+}
+
+/// Kept as before: a name prefix reaches nothing, and an exact id removes that
+/// session whatever its state and however many share its name.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn delete_takes_no_prefix_and_an_exact_id_as_before_14104() {
+    let (state, _dir) = hermetic();
+    let name = fresh_name();
+    let dead = register_named(&state, &name, SessionStatus::Stopped);
+    let live = register_named(&state, &name, SessionStatus::Active);
+    let other = register_named(&state, &name, SessionStatus::Active);
+    let only = format!("{}-only", fresh_name());
+    register_named(&state, &only, SessionStatus::Active);
+
+    let prefix = only.trim_end_matches("-only");
+    let (status, _) = http(&state, "DELETE", &format!("/sessions/{prefix}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(state.list_sessions().len(), 4);
+
+    for id in [dead, live] {
+        let (status, _) = http(&state, "DELETE", &format!("/sessions/{}", id.0), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(state.session(id).is_none());
+    }
+    assert!(state.session(other).is_some(), "the third must stay");
+}

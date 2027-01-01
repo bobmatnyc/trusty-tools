@@ -66,3 +66,12 @@ def test_build_feed_without_token_watch_names_the_missing_file(monkeypatch, tmp_
     assert df.main(["--out", str(out), "--ledger", str(tmp_path / "none.jsonl"),
                     "--store-root", str(tmp_path / "store")]) == 2
     assert "usage watcher module" in capsys.readouterr().err and not out.exists()
+
+
+def test_write_feed_leaves_no_tmp_and_the_old_file_on_a_dump_error(tmp_path):
+    # #13273: a dump that fails part-way leaves neither a .tmp nor a changed target.
+    out = tmp_path / "dashboard-feed.json"
+    out.write_text('{"sessions": {}}')
+    with pytest.raises(TypeError):
+        df.write_feed({"sessions": {"tm-a": object()}}, str(out))
+    assert sorted(os.listdir(tmp_path)) == ["dashboard-feed.json"] and out.read_text() == '{"sessions": {}}'

@@ -26,7 +26,9 @@ use tokio::task::JoinHandle;
 
 use crate::core::file_events::FileEventKind;
 use crate::service::indexed_files::IndexedFiles;
-use crate::service::walker::{rel_path_is_credential, should_skip_path_with_caps};
+use crate::service::walker::{
+    rel_path_is_credential, should_skip_path_with_caps, skip_minified_content,
+};
 use crate::service::watch_rescan::{RescanError, RescanFollowUp};
 // #7434: which root a watch covers, and its slot in the index's root table.
 use crate::service::watch_roots::WatchedRoot;
@@ -604,6 +606,10 @@ pub async fn handle_modified_in_root(
         // #13137: the caller settles it by kind (rescan or warn-and-skip).
         Err(err) => return Some(err),
     };
+    // #14864: minified content is skipped, as the full reindex skips it.
+    if skip_minified_content("watcher", path, &content) {
+        return None;
+    }
 
     // Issue #402 — normalize to repo-root-relative path before indexing.
     // The reindex pipeline strips `root_path` from every walked file so the

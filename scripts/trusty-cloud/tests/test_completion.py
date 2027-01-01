@@ -8,22 +8,22 @@ Test: this file.
 """
 # #14187: completion.
 
+import datetime
 import errno
 import json
 import os
 import shutil
 import signal
-import subprocess
 import threading
 import time
 import types
 import unittest
 from unittest import mock
 
-from tc_run import cli, completion, ctl, ops, stops
+from tc_run import cli, completion, ctl, nodes, ops, signer_end, stops
 from tc_run.agent import Agent
 from tc_run.gate import RunEnding
-from tc_run.rundir import now_iso
+from tc_run.rundir import now_iso, now_utc, parse_iso
 from tests import test_stop_paths
 from tests.test_signer_state import RealSigner
 from tests.test_stop_paths import NodeCase, RealAgentCase, setUpModule, wait_until  # noqa: F401 - the known_hosts
@@ -138,6 +138,25 @@ class CompletionCase(NodeCase):
         with open(self.tmp / "signer.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps({"time": now_iso().replace("Z", "+00:00"), **line}) + "\n")
 
+    def leave(self, seconds):
+        """`seconds` are left of a 120 s deadline, whose stop comes 12 s before it."""
+        begun = (now_utc() - datetime.timedelta(seconds=120 - seconds)).isoformat()
+        with self.agent.lock:
+            self.agent.state["times"]["started"], self.agent.state["deadline_s"] = begun, 120
+
+    def used(self, state):
+        """Seconds from the start to the record of the last proof that the node is empty; later than `ended`."""
+        return (parse_iso(state["cleanup"]["at"]) - parse_iso(state["times"]["started"])).total_seconds()
+
+    def ended(self, state):
+        """Seconds from the start to the end of the run's last container, by the node's own log (#14479)."""
+        lines = [line.split() for line in (self.evo / "gone").read_text().splitlines()]
+        at = {name: float(when) for when, name in lines if name.startswith(state["container"])}
+        self.assertEqual(set(at), {state["container"], state["container"] + "-fwd"})
+        self.assertGreaterEqual(self.used(state), max(at.values()) - parse_iso(state["times"]["started"]).timestamp(),
+                                "the proof is older than the removal")
+        return max(at.values()) - parse_iso(state["times"]["started"]).timestamp()
+
     def signer_gone(self):
         self.assertTrue(wait_until(lambda: self.agent.completion.signer_gone or self.agent.ending, LIMIT_S))
         self.assertFalse(self.agent.ending, "the signer's end failed the run")
@@ -175,7 +194,7 @@ class FinishedRunTest(CompletionCase):
                 doc = json.loads(self.rd.metrics.read_text())
                 self.assertEqual((doc["teardown"], doc["run"]["node"]["status"], doc["run"]["work_status"]),
                                  ({"result": "clean", "leftover": []}, "decommissioned", status))
-                self.assertIs(doc["cost"]["is_final"], False, "its signer has not stopped")
+                self.assertIs(doc["cost"]["is_final"], True, "#14626: its signer has ended with no call in flight")
                 before = self.rd.metrics.read_bytes()
                 for verb, want in (("stop", "stopped:completion"), ("finalize", "already finalized"),
                                    ("teardown", "clean (already torn down")):
@@ -302,6 +321,8 @@ class FailureTest(CompletionCase):
             with self.subTest(fail=fail):
                 self.launch()
                 (self.evo / "fail").write_text(fail)
+                if fail == "rmdir":
+                    (self.evo / "keeps").touch()        # #14692: else the tunnel's own text removes the folder
                 self.thread.start()
                 self.join()
                 state = self.assert_completed(["done"], cleanup=want)
@@ -443,7 +464,7 @@ class UnsavedPatchTest(CompletionCase):
             with self.subTest(verb=verb):
                 self.hold()
                 code, out, err = self.verb(verb, self.rd.path.name)
-                self.assertEqual((code, "clean" in out), (0, True), out + err)
+                self.assertEqual((code, ":clean" in out, "work=FAILED: " in out), (1, True, True), out + err)
                 self.join()
                 state = self.rd.load()
                 self.assertEqual((state["stop"]["by"], state["stop"]["patch_saved"]), ("operator", False))
@@ -453,7 +474,6 @@ class UnsavedPatchTest(CompletionCase):
     def test_a_signer_that_ends_before_or_during_the_hold_changes_nothing(self):
         for when in ("before", "during"):
             with self.subTest(when=when):
-                (self.tmp / "signer.jsonl").write_text(json.dumps({"event": "start", "upstream_fake": True}) + "\n")
                 self.launch(wait_s=3 if when == "before" else 0.2)
                 (self.evo / "fail").write_text("git diff")
                 self.thread.start()
@@ -472,6 +492,120 @@ class UnsavedPatchTest(CompletionCase):
                                  (True, 0, None))
 
 
+class SlowPatchTest(CompletionCase):
+    """A patch command that takes longer than one node command may (#14472)."""
+
+    def saving(self):
+        """The automatic end is in its first try to save the patch; with a `hold`, that try has taken it.
+
+        #14692: the node notes a step before it takes the hold. A stop between the two left the hold to the second try.
+        """
+        self.thread.start()
+        if (self.evo / "hold").exists():
+            self.assertTrue(wait_until((self.evo / "held").exists, LIMIT_S), "no try to save the patch took the hold")
+        steps = self.evo / "steps"
+        self.assertTrue(wait_until(lambda: steps.exists() and "git diff" in steps.read_text(), LIMIT_S))
+
+    def assert_not_saved_yet(self):
+        said = self.status()
+        self.assertRegex(said.get("patch", ""), r"^NOT SAVED \(the save that began at \S+ has not ended\)")
+        self.assertEqual(said["cleanup"], "not started (the patch is not saved)")
+        self.assertNotIn("stop.by", said)
+        self.assertIsNotNone(self.agent.tunnel.poll(), "the model link is cut before the save")
+        self.assertIsNotNone(self.agent.forwarder.poll())
+
+    def test_a_patch_slower_than_one_node_command_is_saved_and_the_run_ends_as_usual(self):
+        self.launch()
+        self.agent.state["deadline_s"] = 40
+        (self.evo / "slow").write_text("5 git diff")
+        with mock.patch.object(nodes, "NODE_CMD_TIMEOUT_S", 3.0):
+            self.saving()
+            self.join()
+        state = self.assert_completed(["done"])
+        self.assertEqual((state["stop"]["patch_saved"], state["stop"]["errors"], state["test_run"]["exit_code"]),
+                         (True, [], 0))
+        self.assertTrue(self.rd.patch.read_bytes())
+        self.assertEqual((self.evo / "steps").read_text().count("git diff"), 1, "the first try had the time it needs")
+        self.assert_nothing_left()
+
+    def test_status_says_during_a_slow_save_that_the_patch_is_not_saved(self):
+        self.launch()
+        (self.evo / "hold").write_text("before git diff")
+        self.saving()
+        self.assert_not_saved_yet()
+        self.assertIn("NOT SAVED (", self.ask("send", text="x")["error"])
+        (self.evo / "go").touch()
+        self.join()
+        self.assertNotIn("patch", self.status())
+        self.assertIs(self.assert_completed(["done"])["stop"]["patch_saved"], True)
+
+    def test_a_patch_command_that_never_returns_is_lost_at_the_deadline_and_the_node_is_empty_before_it(self):
+        self.launch()
+        (self.evo / "slow").write_text("600 git diff")
+        self.saving()
+        self.assert_not_saved_yet()
+        self.leave(14)
+        self.join()
+        state = self.rd.load()
+        self.assertEqual((state["stop"]["by"], state["stop"]["patch_saved"], state["node_status"],
+                          state["cleanup"]["result"]), ("deadline", False, "failed", "clean"))
+        self.assertIn("the patch was never saved (", self.status()["stop.error"])
+        self.assertLess(self.ended(state), 120, "the last try left no time for the removal")
+        self.assertGreater(self.ended(state), 116, "the last try gave up more time than the removal needs")
+        self.assert_nothing_left()
+
+    def test_a_save_that_the_deadlines_stop_cuts_is_made_again_when_it_fits_before_the_removal(self):
+        """A 40 s patch whose save starts 75 s before a 30 min deadline, at a fifth of the time."""
+        self.launch()
+        (self.evo / "slow").write_text("8 git diff")
+        self.saving()
+        self.leave(15)
+        self.join()
+        state = self.rd.load()
+        self.assertEqual((state["stop"]["by"], state["stop"]["patch_saved"], state["stop"]["errors"],
+                          state["cleanup"]["result"]), ("deadline", True, [], "clean"))
+        self.assertEqual((self.evo / "steps").read_text().count("git diff"), 2, "the first try was cut")
+        self.assertTrue(self.rd.patch.read_bytes())
+        self.assertLess(self.ended(state), 120)
+        self.assert_nothing_left()
+
+    def test_every_stop_cuts_a_slow_save_and_tries_once_more(self):
+        for by, fire in (("operator", lambda: self.verb("stop", self.rd.path.name)),
+                         ("operator", lambda: self.verb("teardown", self.rd.path.name)),
+                         ("operator", lambda: self.verb("cleanup", self.rd.path.name)),
+                         ("deadline", lambda: self.agent.enforce_deadline()),
+                         ("signal", lambda: self.agent.on_signal(signal.SIGTERM, None)),
+                         ("node", lambda: self.agent.on_eof(3))):
+            with self.subTest(by=by):
+                self.launch()
+                (self.evo / "hold").write_text("before git diff")       # the first try only
+                self.saving()
+                begun = time.monotonic()
+                self.assertTrue(self.agent.lock.acquire(timeout=5), "a slow save holds the agent's lock")
+                self.agent.lock.release()
+                fire()
+                self.join()
+                self.assertLess(time.monotonic() - begun, 30, "the stop waited for the save")
+                state = self.rd.load()
+                self.assertEqual((state["stop"]["by"], state["stop"]["patch_saved"], state["stop"]["errors"],
+                                  state["cleanup"]["result"]), (by, True, [], "clean"))
+                self.assertTrue(self.rd.patch.read_bytes())
+                self.assert_nothing_left()
+
+    def test_which_limit_a_save_has(self):
+        """The automatic end: until the deadline's stop. A stop: 60 s, less near the deadline."""
+        for deadline, claimed, strict, left, want in (
+                (1800, True, True, 1000, 940), (1800, True, True, 61, 1), (1800, True, False, 1000, 60),
+                (1800, True, False, 70, 60), (1800, True, False, 60, 50), (1800, True, False, 5, 1),
+                (300, True, False, 30, 25), (60, True, False, 6, 5), (1800, False, False, 1000, 60),
+                (1800, False, False, 60, 50)):
+            with self.subTest(deadline=deadline, claimed=claimed, strict=strict, left=left), \
+                    mock.patch.object(stops, "remaining_s", lambda _, left=left: left):
+                agent = types.SimpleNamespace(state={"deadline_s": deadline},
+                                              completion=types.SimpleNamespace(claimed=claimed))
+                self.assertEqual(stops.save_limit_s(agent, strict), want)
+
+
 class IdleSignerTest(CompletionCase):
     """A signer that ends fails the run only while a task runs."""
 
@@ -479,12 +613,7 @@ class IdleSignerTest(CompletionCase):
             "budget": {"event": "refused", "refused": "budget_exhausted"},
             "deadline": {"event": "refused", "refused": "deadline_passed"}}
 
-    def setUp(self):
-        super().setUp()
-        self.start_line = (self.tmp / "signer.jsonl").read_text()
-
     def begin(self, wait_s=4, **fake):
-        (self.tmp / "signer.jsonl").write_text(self.start_line)
         self.launch(wait_s=wait_s, **fake)
         self.thread.start()
 
@@ -513,7 +642,6 @@ class IdleSignerTest(CompletionCase):
                 self.assert_nothing_left()
 
     def test_an_operators_finalize_goes_on_without_the_signer(self):
-        (self.tmp / "signer.jsonl").write_text(self.start_line)
         self.launch(wait_s=3, test=self.in_test_step())
         self.thread.start()
         self.assertTrue(wait_until(self.done, LIMIT_S))
@@ -530,15 +658,11 @@ class IdleSignerTest(CompletionCase):
         self.assertEqual(self.assert_completed(["done"])["test_run"]["exit_code"], 0)
 
     def test_a_signer_that_dies_in_the_wait_does_not_fail_the_run(self):
-        signer = subprocess.Popen(["sleep", "600"])
-        self.addCleanup(signer.wait)
-        self.addCleanup(signer.kill)
-        self.start_line = json.dumps({"event": "start", "upstream_fake": True, "pid": signer.pid}) + "\n"
         self.begin()
         self.assertTrue(wait_until(self.done, LIMIT_S))
         time.sleep(1.2)                                 # two looks at the living signer
-        signer.kill()
-        signer.wait()
+        self.signer_made.kill()
+        self.signer_made.wait()
         self.signer_gone()
         self.join()
         self.assertEqual(self.assert_completed(["done"])["test_run"]["exit_code"], 0)
@@ -572,12 +696,17 @@ class IdleSignerTest(CompletionCase):
 
 
 class SignerEndTest(RealSigner, CompletionCase):
-    def test_a_completed_run_names_a_signer_that_lives_and_later_its_end(self):
-        """tc-run never ends the signer; the operator or its own deadline does. `status` says which it is."""
+    def test_a_completed_run_names_a_signer_that_it_could_not_end_and_later_its_end(self):
+        """#14626: the signals have no effect here. The operator or the signer's own deadline ends it then."""
         log = self.tmp / "signer.jsonl"
-        log.unlink()
+        for name in ("TERM_WAIT_S", "KILL_WAIT_S"):
+            short = mock.patch.object(signer_end, name, 0.2)
+            short.start()
+            self.addCleanup(short.stop)
+        kill = mock.patch.object(signer_end.os, "kill", lambda pid, sig, real=os.kill: real(pid, 0) if pid == proc.pid else real(pid, sig))
         proc = self.start_signer(log)
-        self.run_to_its_end()
+        with kill:
+            self.run_to_its_end()
         self.assert_completed(["done"])
         said = self.status()
         self.assertIn(f"alive (pid {proc.pid}", said["signer"])
