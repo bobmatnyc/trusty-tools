@@ -147,6 +147,37 @@ if libc.renamex_np(os.fsencode(paths[0]), os.fsencode(paths[1]), flag) != 0:
 PYTHON
 }
 
+# Why: the new app must use the keys of the installed one. #14939: enroll.swift
+#   wrote its fields in any order, so the same keys differed byte for byte.
+# What: reads <file> in both bundles as a JSON object and compares publicKey,
+#   user and uid by value. Non-zero, with the reason on stderr, when a value
+#   differs, a field is missing or a file is not a JSON object. Prints no value.
+# Test: scripts/install_ta_mac_app_selftest.sh, cases other-enrollment to
+#   enrollment-unparsable.
+same_keys() { # <file name> <new app> <installed app>
+  python3 -I - "$1" "$2/Contents/Resources/$1" "$3/Contents/Resources/$1" <<'PYTHON'
+import json
+import sys
+
+name, new_path, old_path = sys.argv[1:]
+apps = {}
+for side, path in (("new", new_path), ("installed", old_path)):
+    try:
+        with open(path, encoding="utf-8") as f:
+            apps[side] = json.load(f)
+    except (OSError, ValueError):
+        apps[side] = None
+    if not isinstance(apps[side], dict):
+        sys.exit(f"{name} of the {side} app is not a JSON object.")
+for field in ("publicKey", "user", "uid"):
+    for side in ("new", "installed"):
+        if field not in apps[side]:
+            sys.exit(f"{name} of the {side} app has no {field}.")
+    if apps["new"][field] != apps["installed"][field]:
+        sys.exit(f"{name} differs from the installed one in {field}, so this app would use other keys.")
+PYTHON
+}
+
 plist_value() { # <bundle> <key>: the value, or nothing
   local value
   value="$(plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2> /dev/null)" || value=""
@@ -370,8 +401,8 @@ if [ "$old_valid" = 1 ]; then
     || die "the bundle id differs: installed $OLD_IDENTIFIER, new $NEW_IDENTIFIER."
   [ "$NEW_TEAM" = "$OLD_TEAM" ] || die "the signing team differs: installed $OLD_TEAM, new $NEW_TEAM."
   for file in enrollment.json mac-unlock.json; do
-    cmp -s "$source_app/Contents/Resources/$file" "$installed/Contents/Resources/$file" \
-      || die "$file differs from the installed one, so this app would use other keys."
+    # #14939: by value, not by bytes; the key order of the file carries no meaning.
+    reason="$(same_keys "$file" "$source_app" "$installed" 2>&1)" || die "$reason"
   done
 fi
 

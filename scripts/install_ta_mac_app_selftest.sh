@@ -143,13 +143,16 @@ chmod +x "$STUBS"/*
 echo 'int pause(void); int main(void) { return pause(); }' > "$WORK/program.c"
 cc -o "$WORK/program" "$WORK/program.c"
 
+# #14939: the installer parses both files, so they are JSON, in enroll.swift's sorted order.
+readonly ENROLLMENT='{"publicKey":"one","uid":"501","user":"t"}'
+readonly MAC_UNLOCK='{"publicKey":"two","uid":"501","user":"t"}'
 # mkapp <bundle> <commit number or ""> [id] [team] [enrollment] [mac-unlock]
 mkapp() {
   local contents="$1/Contents"
   mkdir -p "$contents/MacOS" "$contents/Resources"
   cp "$WORK/program" "$contents/MacOS/Program"
-  printf '%s' "${5:-one}" > "$contents/Resources/enrollment.json"
-  printf '%s' "${6:-two}" > "$contents/Resources/mac-unlock.json"
+  printf '%s' "${5:-$ENROLLMENT}" > "$contents/Resources/enrollment.json"
+  printf '%s' "${6:-$MAC_UNLOCK}" > "$contents/Resources/mac-unlock.json"
   plutil -create xml1 "$contents/Info.plist"
   plutil -insert CFBundleExecutable -string Program "$contents/Info.plist"
   plutil -insert CFBundlePackageType -string APPL "$contents/Info.plist"
@@ -275,12 +278,34 @@ new_case other-team
 rebuild 2 "" "$TEAM_B"
 refuses "the signing team differs" --source "$B"
 new_case other-enrollment
-rebuild 2 "" "" other-key
-refuses "enrollment.json differs" --source "$B"
+rebuild 2 "" "" '{"publicKey":"other-key","uid":"501","user":"t"}'
+refuses "enrollment.json differs from the installed one in publicKey" --source "$B"
 check "prints no enrollment text" is "$(grep other-key "$C/out" || true)" ""
 new_case other-unlock
-rebuild 2 "" "" "" other-key
-refuses "mac-unlock.json differs" --source "$B"
+rebuild 2 "" "" "" '{"publicKey":"other-key","uid":"501","user":"t"}'
+refuses "mac-unlock.json differs from the installed one in publicKey" --source "$B"
+# #14939: Red when: the files are compared by bytes, or a field is not compared.
+new_case enrollment-reordered
+rebuild 2 "" "" '{"user":"t","publicKey":"one","uid":"501"}' '{"uid":"501","user":"t","publicKey":"two"}'
+install_build --dry-run
+check "exits 0, not $RC" is "$RC" 0
+check "says so" says "DRY RUN: all checks passed"
+new_case other-uid
+rebuild 2 "" "" '{"publicKey":"one","uid":"502","user":"t"}'
+refuses "enrollment.json differs from the installed one in uid" --source "$B"
+new_case enrollment-field-missing
+rebuild 2 "" "" '{"publicKey":"one","uid":"501"}'
+refuses "enrollment.json of the new app has no user" --source "$B"
+new_case unlock-field-missing-installed
+rm -rf -- "${T:?}"
+mkapp "$T" 1 "" "" "" '{"publicKey":"two","user":"t"}'
+refuses "mac-unlock.json of the installed app has no uid" --source "$B"
+new_case enrollment-unparsable
+rebuild 2 "" "" '{"publicKey":"one",'
+refuses "enrollment.json of the new app is not a JSON object" --source "$B"
+new_case enrollment-not-object
+rebuild 2 "" "" '["one","501","t"]'
+refuses "enrollment.json of the new app is not a JSON object" --source "$B"
 
 # Red when: refuse_running is not called, or looks at one spelling only.
 start_app() { # <program path>
