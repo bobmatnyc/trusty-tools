@@ -1135,6 +1135,16 @@ fn a_push_after_a_paren_in_a_parameter_expansion_is_denied() {
     assert_denied(&["echo \"$(echo ${v//(/})\"; git push -f origin trunk; echo \")\""]);
 }
 
+/// A quote inside a backtick or `$( … )` in `"…"` does not hide the `;`
+/// after the string, so the push is its own segment.
+#[test]
+fn a_push_after_a_quote_inside_a_quoted_substitution_is_denied() {
+    assert_denied(&[
+        "echo \"`echo '`\"; git push -f origin trunk; echo \"`echo '`\"",
+        "echo \"$(echo $'\\'')\"; git push -f origin trunk; echo \"$(echo ')')\"",
+    ]);
+}
+
 /// Row 7: `find -exec` puts a file name where the refspec goes.
 #[test]
 fn a_push_find_runs_is_denied() {

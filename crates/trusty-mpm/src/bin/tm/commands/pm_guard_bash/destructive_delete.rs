@@ -1401,6 +1401,21 @@ mod tests {
         }
     }
 
+    /// A later `find` word the shell may rewrite into a delete (a `$…` or a
+    /// brace list) is refused; a bare `{}` and a `$` in the search path are not.
+    #[test]
+    fn a_find_word_the_shell_rewrites_past_an_exec_cut_is_refused() {
+        for command in [
+            "find / -exec true {} \\; $'-delete'",
+            "find / -exec true {} \\; -{delete,}",
+            "find . -name x -exec \"$V\" {} \\;",
+        ] {
+            assert!(class_of(command).is_some(), "{command}");
+        }
+        let searched = "find \"$HOME/notes\" -name x -exec grep -l y {} {}.txt \\;";
+        assert_eq!(class_of(searched), None, "{searched}");
+    }
+
     /// #8735: every row was allowed on main (bd712bcfa6).
     #[test]
     fn denies_a_delete_inside_a_substitution_body() {
