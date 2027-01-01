@@ -9,6 +9,17 @@ use crate::env::*;
 
 const MARKUP: &str = "<input type=\"password\" m-value=\"zz-markup\">\u{e9}";
 const READ: &str = "0123456789abcdef0123456789abcdef";
+// #14814: whole markers; the sealed key in registry.sqlite3 is random base64, which can hold "zz-".
+const MARKERS: [&str; 8] = [
+    "zz-markup",
+    "zz-kind",
+    "zz-text",
+    "zz-cursor",
+    "zz-other-document",
+    "zz-secret",
+    "a.example.test",
+    DOCUMENT,
+];
 
 /// The worker's page of a read whose markup is [`MARKUP`] twice.
 fn page(part: i64) -> Value {
@@ -26,9 +37,13 @@ fn assert_no_trace(rig: &Rig) {
         for entry in fs::read_dir(dir).expect("dir") {
             let path = entry.expect("entry").path();
             let Ok(bytes) = fs::read(&path) else { continue };
-            let text = String::from_utf8_lossy(&bytes);
-            for marker in ["zz-", "a.example.test", DOCUMENT] {
-                assert!(!text.contains(marker), "{marker} in {}", path.display());
+            for marker in MARKERS {
+                let mut windows = bytes.windows(marker.len());
+                if let Some(at) = windows.position(|w| w == marker.as_bytes()) {
+                    let end = bytes.len().min(at + marker.len() + 40);
+                    let near = bytes[at.saturating_sub(40)..end].escape_ascii();
+                    panic!("{marker} in {} at byte {at}: {near}", path.display());
+                }
             }
         }
     }
