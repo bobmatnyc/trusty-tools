@@ -132,6 +132,7 @@ struct DictationThreads: View {
                             accent: .orange, send: { Task { await store.send(key) } }, stop: {},
                             sendVoice: { XCTFail("sent as voice: " + $0) },
                             dictationShown: { gate.dictations.keep($0, for: key, shown: $1) },
+                            noteDictated: { store.draftBox.noteDictated(key) }, // #14811
                             dictation: gate.dictations[key] ?? fresh()).id(key).frame(width: 700)
         }
     }

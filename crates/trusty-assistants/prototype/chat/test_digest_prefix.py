@@ -94,6 +94,7 @@ STEPS = r"""
   await say("hello there");
   await say("/digestive biscuits");
   out.turns = turns().map((b) => ({ text: b.text, kind: b.kind === undefined ? null : b.kind, has_kind: "kind" in b }));
+  out.inputs = turns().map((b) => b.input === undefined ? null : b.input);
 """
 
 
@@ -127,6 +128,10 @@ class DigestPrefixClientTests(unittest.TestCase):
     def test_other_messages_send_no_kind_and_keep_their_text(self) -> None:
         self.assertEqual(self.got["turns"][1:], [{"text": "hello there", "kind": None, "has_kind": False},
                                                  {"text": "/digestive biscuits", "kind": None, "has_kind": False}])
+
+    def test_every_turn_of_the_page_is_marked_typed(self) -> None:
+        # #14811: the page has no microphone; an unmarked turn would ask for Touch ID on a typed yes.
+        self.assertEqual(self.got["inputs"], ["typed", "typed", "typed"])
 
     def test_the_composer_help_names_the_prefix(self) -> None:
         html = PAGE.read_text(encoding="utf-8")

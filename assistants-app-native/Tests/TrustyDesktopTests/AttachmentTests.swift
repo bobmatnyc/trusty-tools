@@ -157,6 +157,58 @@ private final class AttachmentTransport: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(store.drafts[key], "My typed draft")
     }
 
+    /// #14811: a box typed by hand goes typed; heard words, or a box with dictated words, even edited, go spoken.
+    func testATurnCarriesTypedOrSpokenAsItWasGiven() async throws {
+        AttachmentTransport.calls.withLock { $0.removeAll() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AttachmentTransport.self]
+        let session = NativeSession(port: 1, signer: .init(), challenge: "input-mark", process: Process(),
+                                    input: Pipe().fileHandleForWriting, configuration: configuration)
+        defer { session.close() }
+        let store = ChatStore(api: .init(session: session))
+        let key = ThreadKey(assistant: "izzie", thread: "t")
+        store.messages[key] = []
+        store.drafts[key] = "yes"
+        await store.send(key)
+        await store.send(key, voiceText: "yes")
+        store.draftBox.append("yeah", to: key)
+        store.drafts[key] = "yes" // the owner types over the dictated word
+        await store.send(key)
+        store.drafts[key] = "yes" // the send emptied the box, so this one is typed
+        await store.send(key)
+        let turns = AttachmentTransport.calls.withLock { $0 }.filter { $0.url?.lastPathComponent == "turn" }
+        let marks = try turns.map { turn in
+            try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(turn.httpBody)) as? [String: Any])["input"] as? String
+        }
+        XCTAssertEqual(marks, ["typed", "spoken", "spoken", "typed"])
+    }
+
+    /// #14811: the box is spoken from its first dictated words until it is empty again.
+    func testTheBoxIsSpokenFromDictationUntilItIsEmpty() {
+        let box = DraftBox()
+        let key = ThreadKey(assistant: "izzie", thread: "t")
+        let other = ThreadKey(assistant: "izzie", thread: "s")
+        box.noteDictated(key)
+        XCTAssertEqual(box.input(of: key, voice: false), .typed, "an empty box notes nothing")
+        box.drafts[key] = "typed"
+        box.append(" ", to: key)
+        XCTAssertEqual(box.input(of: key, voice: false), .typed, "no words heard")
+        XCTAssertEqual(box.input(of: key, voice: true), .spoken)
+        box.append("heard", to: key)
+        box.drafts[other] = "typed elsewhere"
+        XCTAssertEqual(box.input(of: key, voice: false), .spoken)
+        XCTAssertEqual(box.input(of: other, voice: false), .typed)
+        box.drafts[key] = "typed over"
+        XCTAssertEqual(box.input(of: key, voice: false), .spoken, "an edit cannot tell which words were heard")
+        box.drafts[key] = " \n"
+        box.drafts[key] = "yes"
+        XCTAssertEqual(box.input(of: key, voice: false), .typed)
+        box.append("heard", to: key)
+        box.discard(key)
+        box.drafts[key] = "yes"
+        XCTAssertEqual(box.input(of: key, voice: false), .typed)
+    }
+
     func testSavedNamesAndOlderThreadHistory() throws {
         let json = #"[{"turn_id":"1","text":"Read this","reply":"","attachments":[{"id":"a","name":"file.pdf","size":5}]},{"turn_id":"2","text":"Hi","reply":"Hello"}]"#
         let turns = try JSONDecoder().decode([SavedTurn].self, from: Data(json.utf8))

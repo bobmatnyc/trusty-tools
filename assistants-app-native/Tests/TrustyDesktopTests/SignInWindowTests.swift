@@ -403,7 +403,7 @@ final class SignInRecordTests: XCTestCase {
             }),
             ("cap at the signature", { _, time, api in
                 time.advance(SignInWindow.cap)
-                _ = try? await api.submit("yes", to: thread)
+                _ = try? await api.submit("yes", to: thread, input: .typed)
             }),
         ]
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
@@ -426,7 +426,7 @@ final class SignInRecordTests: XCTestCase {
             gate.start(session, owner: nil)
             let api = ChatAPI(session: session)
             PathLog.paths.withLock { $0 = [] }
-            _ = try? await api.submit("yes", to: thread) // "{}" is no receipt, but the turn went out.
+            _ = try? await api.submit("yes", to: thread, input: .typed) // "{}" is no receipt, but the turn went out.
             XCTAssertEqual(PathLog.paths.withLock { $0 }, [turnPath], "\(trigger.name): the log sees a yes before the lock")
             PathLog.paths.withLock { $0 = [] }
 
@@ -437,7 +437,7 @@ final class SignInRecordTests: XCTestCase {
             XCTAssertFalse(gateway.isRunning, "\(trigger.name): the gateway still runs after the lock")
             XCTAssertThrowsError(try session.signed(URLRequest(url: session.base.appending(path: "assistants"))), trigger.name)
             do {
-                _ = try await api.submit("yes", to: thread)
+                _ = try await api.submit("yes", to: thread, input: .typed)
                 XCTFail("\(trigger.name): a yes was sent after the lock")
             } catch {}
             XCTAssertEqual(PathLog.paths.withLock { $0 }, [], "\(trigger.name): a request reached the gateway after the lock")

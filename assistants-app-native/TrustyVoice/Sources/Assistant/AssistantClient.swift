@@ -35,10 +35,12 @@ struct AssistantClient: Sendable {
     }
 
     /// Hands the turn over and returns its id. The assistant starts only when `answer` opens the stream.
+    /// Every turn of this app is heard words, so it goes marked spoken and can approve nothing (#14811).
     func post(_ text: String, to chat: VoiceChat) async throws -> String {
         struct Reply: Decodable { struct Thread: Decodable { let id: String }; let turn_id: String; let thread: Thread }
         let reply: Reply = try await send(["assistants", chat.assistant, "chat", "turn"],
-                                          body: ["text": text, "thread_id": chat.thread, "client_surface": "ios"])
+                                          body: ["text": text, "thread_id": chat.thread, "client_surface": "ios",
+                                                 "input": "spoken"]) // #14811
         guard reply.thread.id == chat.thread, reply.turn_id.wholeMatch(of: /turn_[0-9a-f]{16}/) != nil else { throw Malformed() }
         return reply.turn_id
     }

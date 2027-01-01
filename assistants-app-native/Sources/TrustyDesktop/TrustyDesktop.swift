@@ -233,6 +233,7 @@ struct DesktopView: View {
                                     }
                                 },
                                 dictationShown: { dictations.keep($0, for: thread.key, shown: $1) },
+                                noteDictated: { store.draftBox.noteDictated(thread.key) }, // #14811
                                 selection: store.draftBox.selection(thread.key), expanded: $editorOpen,
                                 dictation: dictations[thread.key] ?? DesktopDictation(),
                                 dialogueMicrophone: makeDialogueMicrophone())

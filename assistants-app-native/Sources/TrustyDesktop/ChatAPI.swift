@@ -261,11 +261,15 @@ struct ChatAPI {
         return result
     }
 
+    /// How the owner gave a turn. Only a `typed` yes grants with no Touch ID; a `spoken` one grants nothing (#14811).
+    enum TurnInput: String, Encodable { case typed, spoken }
+
     struct TurnSubmission: Encodable {
         let text: String
         let thread_id: String
         let attachments: [String]
         let client_surface: String
+        let input: TurnInput // #14811: every turn carries its mark; the server refuses a spoken approval
         var device_inference: String? = nil
     }
 
@@ -283,9 +287,9 @@ struct ChatAPI {
     }
 
     @MainActor
-    func submit(_ text: String, to key: ThreadKey, attachments: [String] = []) async throws -> Receipt {
+    func submit(_ text: String, to key: ThreadKey, attachments: [String] = [], input: TurnInput) async throws -> Receipt {
         var body = TurnSubmission(text: text, thread_id: key.thread, attachments: attachments,
-                                  client_surface: Self.clientSurface)
+                                  client_surface: Self.clientSurface, input: input)
         #if os(iOS)
         // The first device protocol is text-only. Normal Izzie chats retain tools
         // on the Bedrock runner unless the user chooses direct text-only turns.
