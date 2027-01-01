@@ -581,7 +581,7 @@ pub fn build_inplace_resume_command_under(
 }
 
 /// [`build_inplace_resume_command_under`] writing its prompt file under
-/// `prompt_dir`. #14843 fix c: a pane marked `TM_WORKER_SANDBOX=1` keeps the
+/// `prompt_dir`. #14843: a pane marked `TM_WORKER_SANDBOX=1` keeps the
 /// worker sandbox.
 /// Test: `inplace_resume_command_refuses_when_the_prompt_file_cannot_be_written`,
 /// `the_inplace_relaunch_keeps_the_worker_sandbox_14843`.
@@ -617,7 +617,7 @@ fn build_inplace_resume_command_with(
     let prompt_file = prompt_file?;
     // #12077: the pane's switch, which its spawn spec set when it opted in.
     let opted_in = crate::core::claude_sandbox::sandbox_opted_in();
-    // See #14843 fix c: the marker the worker's spawn spec set.
+    // See #14843: the marker the worker's spawn spec set.
     let marker = std::env::var_os(crate::core::worker_sandbox::WORKER_SANDBOX_ENV);
     let worker = crate::core::worker_sandbox::worker_marked(marker.as_deref());
     let sandbox = managed_sandbox(cwd, &config_dir, profile, opted_in, worker)?;

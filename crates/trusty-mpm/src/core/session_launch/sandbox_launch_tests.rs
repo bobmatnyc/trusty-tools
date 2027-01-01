@@ -753,7 +753,7 @@ fn denied_paths(payload: &Value) -> Vec<String> {
 /// under the `TRUSTY_DATA_DIR_OVERRIDE` set at launch, with and without the
 /// opt-in; the daemon socket, its lock and `start.lock` stay reachable, and
 /// the socket stays allowed.
-/// Red at b3fa606e56: no launch denied the store.
+/// Red before the fix: no launch denied the store.
 #[test]
 #[serial_test::serial]
 fn a_worker_payload_denies_the_store_under_the_override_14843() {
@@ -813,7 +813,7 @@ fn a_worker_payload_denies_the_store_under_the_override_14843() {
 
 /// #14843: the PM and agent roles are unchanged: neither payload names a
 /// store path, under the same override and store.
-/// Red at 86cf7922ad: the agent role denied the store.
+/// Red before the fix: the agent role denied the store.
 #[test]
 #[serial_test::serial]
 fn the_pm_and_agent_payloads_name_no_store_path_14843() {
@@ -845,7 +845,7 @@ fn the_pm_and_agent_payloads_name_no_store_path_14843() {
 /// #14843: an override under a symlinked parent, whose data dir does not
 /// exist yet, denies the real path the seatbelt matches, in `denyRead`,
 /// `denyWrite` and `permissions.deny`, never the symlinked spelling.
-/// Red at 86cf7922ad: a data dir that did not exist kept the link path.
+/// Red before the fix: a data dir that did not exist kept the link path.
 #[test]
 #[cfg(unix)]
 #[serial_test::serial]

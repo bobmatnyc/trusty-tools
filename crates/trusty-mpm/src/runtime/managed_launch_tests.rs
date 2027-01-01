@@ -1113,11 +1113,11 @@ fn deliver_refuses_a_wedged_pane_and_writes_no_spec() {
     assert!(lines[0].contains("aborted"), "{:?}", lines[0]);
 }
 
-/// #14843 fix round, item 1: a worker spec's typed line exports
-/// `TM_WORKER_SANDBOX=1` into the pane's own shell, so a bare `tm` there
-/// after `claude` exits relaunches with the worker sandbox; any other spec's
-/// typed line does not name the marker.
-/// Red at a7fa726777: the marker reached only the spawned `claude`, so the
+/// #14843: a worker spec's typed line exports `TM_WORKER_SANDBOX=1` into
+/// the pane's own shell, so a bare `tm` there after `claude` exits
+/// relaunches with the worker sandbox; any other spec's typed line does not
+/// name the marker.
+/// Red before the fix: the marker reached only the spawned `claude`, so the
 /// typed line never named it.
 #[test]
 fn a_worker_launch_line_exports_the_marker_to_the_pane_14843() {

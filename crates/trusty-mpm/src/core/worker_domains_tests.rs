@@ -109,7 +109,7 @@ fn the_worker_payload_carries_the_list_14843() {
     use crate::core::session_launch::{
         ALLOWED_DOMAINS, SandboxInputs, SandboxRole, project_policy,
     };
-    let inputs = SandboxInputs::new("/ws", "/home/u");
+    let inputs = SandboxInputs::new("/ws", "/home/user");
     let domains = vec!["example.com".to_owned(), "*.example.org".to_owned()];
     let payload = crate::core::worker_sandbox::worker_policy(&inputs, &[], &domains);
     assert_eq!(

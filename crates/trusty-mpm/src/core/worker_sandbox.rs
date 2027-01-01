@@ -13,8 +13,8 @@
 //! the store does (`TRUSTY_DATA_DIR_OVERRIDE`, else the platform data dir).
 //! [`worker_launch_sandbox`] is the payload a worker launch carries: with
 //! no opt-in, the narrow [`worker_policy`], which denies those paths and
-//! keeps every other capability the worker had unsandboxed (Architect ruling
-//! 2026-12-31, decision 1); with `TM_CLAUDE_SANDBOX=1`, the agent role.
+//! keeps every other capability the worker had unsandboxed (see #14843);
+//! with `TM_CLAUDE_SANDBOX=1`, the agent role.
 //! [`seatbelt_profile`] renders the filesystem deny of a `--settings`
 //! payload as a macOS seatbelt profile, for a test stand-in that is not
 //! Claude Code (`tm scope worker-seatbelt`).
@@ -79,7 +79,7 @@ pub use tiers::{loosening, refuse_loosened_deny, worker_settings_files, worker_t
 pub const MEMORY_APP: &str = "trusty-memory";
 
 /// Set to `1` in a worker pane's environment, so the pane's own in-place
-/// relaunch keeps the worker sandbox (#14843 fix c).
+/// relaunch keeps the worker sandbox (#14843).
 pub const WORKER_SANDBOX_ENV: &str = "TM_WORKER_SANDBOX";
 
 /// Whether `value` (the raw [`WORKER_SANDBOX_ENV`] value) marks a worker.
@@ -226,7 +226,7 @@ fn store_tool_rules(store: &[PathBuf], settings: &[PathBuf]) -> Vec<String> {
     rules
 }
 
-/// The narrow worker policy for `inputs` (#14843, Architect decision 1).
+/// The narrow worker policy for `inputs` (#14843).
 ///
 /// Why: a worker loses direct access to the trusty-memory store and nothing
 /// else it had unsandboxed.
@@ -373,9 +373,9 @@ pub fn worker_launch_sandbox_in(
         &store,
     )?;
     let mut settings = worker_settings_files(workspace, home, config_dir);
-    // See #14843 (H1): the program of a hook, MCP or daemon command, and its shadows.
+    // See #14843: the program of a hook, MCP or daemon command, and its shadows.
     settings.extend(protected_binaries(workspace, home, config_dir));
-    // See #14843 (H2): nor the host-list override the next launch reads.
+    // See #14843: nor the host-list override the next launch reads.
     let domains_override = crate::core::worker_domains::override_path();
     settings.extend(domains_override.as_deref().map(real_path));
     settings.sort();

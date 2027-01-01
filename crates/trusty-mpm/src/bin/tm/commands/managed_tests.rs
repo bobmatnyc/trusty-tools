@@ -2038,7 +2038,7 @@ fn decommission_ephemeral_reports_a_confirmed_dry_run() {
 
 /// #14843: a worker row whose sandbox tm found would not enforce ends with
 /// the reason; another row is unchanged.
-/// Red at a7fa726777: the summary had no such field and the row said nothing.
+/// Red before the fix: the summary had no such field and the row said nothing.
 #[test]
 fn ls_row_says_a_worker_sandbox_is_not_enforcing_14843() {
     let mut json = serde_json::json!({ "id": "a", "name": "tm-x-01", "state": "active" });

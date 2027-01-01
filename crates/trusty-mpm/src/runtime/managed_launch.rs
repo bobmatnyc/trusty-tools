@@ -378,7 +378,7 @@ pub(super) fn pane_line(session_id: &str, wrapper_bin: &str, spec_path: &Path) -
 }
 
 /// [`pane_line`] for `spec`, which also exports the worker marker into the
-/// pane's own shell when `spec` sets it (#14843 fix round, item 1).
+/// pane's own shell when `spec` sets it (#14843).
 ///
 /// Why: the spec's env reaches only the spawned `claude`; a bare `tm` typed
 /// in the pane after `claude` exits reads the pane shell's env, so a worker

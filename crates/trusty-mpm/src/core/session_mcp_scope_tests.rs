@@ -640,15 +640,16 @@ fn review_opt_in_declares_the_canonical_entry_and_survives_seeding_11795() {
     assert_eq!(value["mcpServers"][review], entry);
 }
 
-/// #14843 (H1a): the session MCP file names each server tm writes by its
-/// canonical absolute path, so no file a worker puts earlier on `PATH` can
-/// stand in for it when Claude Code starts the server outside the seatbelt.
+/// #14843: the session MCP file names each server tm writes by its canonical
+/// absolute path, so no file a worker puts earlier on `PATH` can stand in
+/// for it when Claude Code starts the server outside the seatbelt.
 ///
 /// What: `$HOME` points at a temp home whose `~/.cargo/bin` holds the three
 /// builtins, so each one resolves on any host (the live `PATH` first, then
 /// `daemon_path_dirs`); the file is written and every `command` is checked.
-/// Red at f3b5de172b: the file held the bare names. Runs there: it calls only
-/// `provision_at` and `session_mcp_path_at` and reads the file.
+/// Red before the fix: the file held the bare names. It runs on the pre-fix
+/// code: it calls only `provision_at` and `session_mcp_path_at` and reads
+/// the file.
 /// Test: itself.
 #[test]
 #[cfg(unix)]

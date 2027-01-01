@@ -79,7 +79,7 @@ pub(super) async fn note_sandbox_enforcement(
 }
 
 /// Refuses a worker spawn whose `runtime` selector is not Claude Code
-/// (#14843 fix b).
+/// (#14843).
 ///
 /// Why: the worker's store deny is a Claude Code sandbox setting; a `tcode`
 /// or `tcode-micro` worker would run with no deny at all.

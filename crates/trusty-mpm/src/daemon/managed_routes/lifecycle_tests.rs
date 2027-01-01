@@ -1561,10 +1561,10 @@ async fn a_spawn_with_an_unknown_kind_is_refused_and_starts_nothing() {
     assert!(sessions.is_empty(), "a session was created: {sessions:?}");
 }
 
-/// #14843 fix b: a worker spawn on a runtime other than Claude Code is
-/// refused with a message that names the runtime, and no session starts:
-/// only Claude Code carries the worker sandbox.
-/// Red at 86cf7922ad: the worker spawn went ahead on `tcode`.
+/// #14843: a worker spawn on a runtime other than Claude Code is refused
+/// with a message that names the runtime, and no session starts: only
+/// Claude Code carries the worker sandbox.
+/// Red before the fix: the worker spawn went ahead on `tcode`.
 #[tokio::test]
 #[serial_test::serial]
 async fn a_worker_on_another_runtime_is_refused_and_starts_nothing_14843() {
@@ -1595,11 +1595,10 @@ async fn a_worker_on_another_runtime_is_refused_and_starts_nothing_14843() {
     assert!(sessions.is_empty(), "a session was created: {sessions:?}");
 }
 
-/// #14843 (Architect ruling 05:03Z): a worker launch whose sandbox cannot
-/// start is reported: the note lands on the session record, in the
-/// summary `tm session ls` renders and in the session JSON; a launch that
-/// finds a backend clears it.
-/// Red at a7fa726777: the record had no note and nothing was reported.
+/// #14843: a worker launch whose sandbox cannot start is reported: the note
+/// lands on the session record, in the summary `tm session ls` renders and
+/// in the session JSON; a launch that finds a backend clears it.
+/// Red before the fix: the record had no note and nothing was reported.
 #[tokio::test]
 #[serial_test::serial]
 async fn a_worker_launch_with_no_sandbox_backend_is_reported_14843() {

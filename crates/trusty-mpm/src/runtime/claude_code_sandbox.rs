@@ -12,7 +12,7 @@ use std::path::Path;
 use super::RuntimeError;
 use crate::runtime::launch_spec::LaunchSpec;
 
-/// Marks a launch `spec` for the pane's own in-place relaunch (#14843 fix c).
+/// Marks a launch `spec` for the pane's own in-place relaunch (#14843).
 ///
 /// Why: the relaunch runs in the pane, which cannot ask the daemon whether it
 /// is a worker; it reads its env, as it reads the opt-in switch (#12077).

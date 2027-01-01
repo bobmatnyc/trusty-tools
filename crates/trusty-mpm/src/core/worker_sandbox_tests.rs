@@ -89,13 +89,13 @@ fn a_root_layout_denies_each_palace_and_the_future_palaces_dir_14843() {
     );
 }
 
-/// #14843 (Architect decision 1): a worker launch without the opt-in is
-/// sandboxed with the narrow policy: no command leaves the sandbox, and it
-/// keeps every socket, local binding, `~/.ssh`, a write anywhere (`/`), its
-/// env and an unfiltered host list (no `strictAllowlist`).
-/// Red at 86cf7922ad: the launch carried the full agent role, which allows
-/// only tm's sockets, denies `~/.ssh` and sets `strictAllowlist`. Red at
-/// a7fa726777 (fix round item 4): `allowWrite` named the home and temp dirs.
+/// #14843: a worker launch without the opt-in is sandboxed with the narrow
+/// policy: no command leaves the sandbox, and it keeps every socket, local
+/// binding, `~/.ssh`, a write anywhere (`/`), its env and an unfiltered
+/// host list (no `strictAllowlist`).
+/// Red before the fix: the launch carried the full agent role, which allows
+/// only tm's sockets, denies `~/.ssh` and sets `strictAllowlist`. Red before
+/// a later fix: `allowWrite` named the home and temp dirs.
 #[test]
 fn a_worker_launch_gets_the_narrow_policy_14843() {
     let (_dir, root) = scratch();
@@ -153,7 +153,7 @@ fn the_narrow_policy_denies_only_the_store_14843() {
     assert_eq!(rules, want);
 }
 
-/// #14843 fix c: only exactly `1` marks a worker.
+/// #14843: only exactly `1` marks a worker.
 #[test]
 fn only_exactly_one_marks_a_worker_14843() {
     use std::ffi::OsStr;
@@ -263,10 +263,10 @@ fn real_path_resolves_the_nearest_existing_ancestor_14843() {
     }
 }
 
-/// #14843 fix round, item 2: a worker cannot write the settings tiers its
-/// next launch reads, nor the MCP files: each is in `denyWrite` and has an
-/// `Edit` rule, and none is denied for reading.
-/// Red at a7fa726777: the worker policy denied only the store.
+/// #14843: a worker cannot write the settings tiers its next launch reads,
+/// nor the MCP files: each is in `denyWrite` and has an `Edit` rule, and
+/// none is denied for reading.
+/// Red before the fix: the worker policy denied only the store.
 #[test]
 fn a_worker_cannot_write_its_settings_tiers_14843() {
     let (_dir, root) = scratch();
@@ -301,10 +301,9 @@ fn a_worker_cannot_write_its_settings_tiers_14843() {
     }
 }
 
-/// #14843 fix round, item 2: a worker launch is refused when its user,
-/// project or local tier loosens the store deny, and goes ahead under a tier
-/// that does not.
-/// Red at a7fa726777: the launch read no tier and went ahead.
+/// #14843: a worker launch is refused when its user, project or local tier
+/// loosens the store deny, and goes ahead under a tier that does not.
+/// Red before the fix: the launch read no tier and went ahead.
 #[test]
 #[serial_test::serial]
 fn a_tier_that_loosens_the_deny_refuses_the_worker_launch_14843() {
@@ -352,10 +351,9 @@ fn a_tier_that_loosens_the_deny_refuses_the_worker_launch_14843() {
     assert!(loosening(&home_rel, &home, &[home.join("x/palaces")]).is_some());
 }
 
-/// #14843 (Architect ruling 05:03Z): a host with no sandbox backend is named,
-/// so the fail-permissive launch is reported: on Linux a PATH with no
-/// `bwrap` or `socat` names both; on macOS the answer follows
-/// `/usr/bin/sandbox-exec`.
+/// #14843: a host with no sandbox backend is named, so the fail-permissive
+/// launch is reported: on Linux a PATH with no `bwrap` or `socat` names
+/// both; on macOS the answer follows `/usr/bin/sandbox-exec`.
 #[test]
 fn a_missing_sandbox_backend_is_named_14843() {
     let (_dir, empty) = scratch();
@@ -387,11 +385,12 @@ fn linked_binary(root: &Path, name: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf
     (ws, home, config, link, real)
 }
 
-/// #14843 (critic H1): the hook command in the user tier is a symlink; its
-/// real file and the link itself are in `denyWrite` and have `Edit` rules,
-/// so the worker can neither overwrite the binary nor repoint the link.
-/// Red at 33ecad51c2: the write deny named no binary. Runs there: it calls
-/// only `worker_launch_sandbox_in` and reads the payload JSON.
+/// #14843: the hook command in the user tier is a symlink; its real file
+/// and the link itself are in `denyWrite` and have `Edit` rules, so the
+/// worker can neither overwrite the binary nor repoint the link.
+/// Red before the fix: the write deny named no binary. It runs on the
+/// pre-fix code: it calls only `worker_launch_sandbox_in` and reads the
+/// payload JSON.
 #[test]
 #[cfg(unix)]
 fn the_hook_binary_real_path_is_in_deny_write_14843() {
@@ -413,11 +412,12 @@ fn the_hook_binary_real_path_is_in_deny_write_14843() {
     }
 }
 
-/// #14843 (critic H1): an MCP server command in the session's config dir
-/// `.claude.json` and one in the project `.mcp.json` are in `denyWrite`,
-/// through their symlinks.
-/// Red at 33ecad51c2: the write deny named no binary. Runs there: it calls
-/// only `worker_launch_sandbox_in` and reads the payload JSON.
+/// #14843: an MCP server command in the session's config dir `.claude.json`
+/// and one in the project `.mcp.json` are in `denyWrite`, through their
+/// symlinks.
+/// Red before the fix: the write deny named no binary. It runs on the
+/// pre-fix code: it calls only `worker_launch_sandbox_in` and reads the
+/// payload JSON.
 #[test]
 #[cfg(unix)]
 fn an_mcp_server_binary_is_in_deny_write_14843() {
@@ -438,11 +438,11 @@ fn an_mcp_server_binary_is_in_deny_write_14843() {
     }
 }
 
-/// #14843 (critic H2): the host-list override the next launch reads is in
-/// `denyWrite` and has an `Edit` rule.
-/// Red at 33ecad51c2: the override was writable. Runs there: it calls only
-/// `worker_launch_sandbox_in`, `worker_domains::override_path` and
-/// `real_path`, all present at that commit.
+/// #14843: the host-list override the next launch reads is in `denyWrite`
+/// and has an `Edit` rule.
+/// Red before the fix: the override was writable. It runs on the pre-fix
+/// code: it calls only `worker_launch_sandbox_in`,
+/// `worker_domains::override_path` and `real_path`, all present there.
 #[test]
 fn the_host_list_override_is_in_deny_write_14843() {
     let (_dir, root) = scratch();
@@ -460,11 +460,12 @@ fn the_host_list_override_is_in_deny_write_14843() {
     assert!(rules.contains(&rule), "{rule}: {rules:?}");
 }
 
-/// #14843 (H1b): a hook command named by a bare name resolves in the second
+/// #14843: a hook command named by a bare name resolves in the second
 /// `PATH` directory; `<first>/<name>`, where a worker would plant a file of
 /// that name, is in `denyWrite` and has an `Edit` rule, as is the match.
-/// Red at f3b5de172b: only the match was denied. Runs there: it calls only
-/// `worker_launch_sandbox_in` and `real_path`, and sets `PATH`.
+/// Red before the fix: only the match was denied. It runs on the pre-fix
+/// code: it calls only `worker_launch_sandbox_in` and `real_path`, and sets
+/// `PATH`.
 #[test]
 #[cfg(unix)]
 #[serial_test::serial]

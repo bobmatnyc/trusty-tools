@@ -2473,11 +2473,11 @@ fn an_opted_in_spawn_and_resume_carry_the_sandbox_inline_12077() {
     assert!(!home.home().join(".claude/settings.local.json").exists());
 }
 
-/// #14843 fix c: a worker's spawn and resume specs set `TM_WORKER_SANDBOX=1`
-/// for the pane's in-place relaunch, and with no opt-in unset the switch the
+/// #14843: a worker's spawn and resume specs set `TM_WORKER_SANDBOX=1` for
+/// the pane's in-place relaunch, and with no opt-in unset the switch the
 /// carried payload would set, so the relaunch rebuilds the narrow policy; a
 /// non-worker spec unsets the marker.
-/// Red at 86cf7922ad: no spec named the marker, and a worker set the switch.
+/// Red before the fix: no spec named the marker, and a worker set the switch.
 #[test]
 #[serial_test::serial]
 fn a_worker_spec_carries_the_marker_and_the_honest_switch_14843() {
@@ -2535,10 +2535,10 @@ fn a_worker_spec_carries_the_marker_and_the_honest_switch_14843() {
     }
 }
 
-/// #14843 fix c: the in-place relaunch honours the worker marker: with
+/// #14843: the in-place relaunch honours the worker marker: with
 /// `TM_WORKER_SANDBOX=1` and no opt-in it carries the narrow worker policy
 /// inline; with the marker unset it carries no sandbox.
-/// Red at 86cf7922ad: the relaunch ignored the marker and carried none.
+/// Red before the fix: the relaunch ignored the marker and carried none.
 #[test]
 #[serial_test::serial]
 fn the_inplace_relaunch_keeps_the_worker_sandbox_14843() {

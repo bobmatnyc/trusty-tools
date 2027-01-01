@@ -1,5 +1,5 @@
 //! The binaries an unsandboxed process runs for a worker session, which the
-//! worker may not replace (#14843, critic H1).
+//! worker may not replace (#14843).
 //!
 //! Why: Claude Code runs hooks, the status line and MCP servers outside the
 //! seatbelt, and the daemons (`tm`, `trusty-memory`, `trusty-memory-admin`,
@@ -225,8 +225,7 @@ fn search_dirs(path: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
 /// Push `<dir>/<name>` (as a real path) to `shadows` for each of `dirs` in
 /// order, up to and including the first that holds `name`, and return that
 /// match; with no match, push it for every dir and return `None`. A worker
-/// can then not create a file of that name ahead of the real one (#14843,
-/// H1b).
+/// can then not create a file of that name ahead of the real one (#14843).
 fn shadow_paths(name: &str, dirs: &[PathBuf], shadows: &mut Vec<PathBuf>) -> Option<PathBuf> {
     for dir in dirs {
         shadows.push(real_path(dir).join(name));

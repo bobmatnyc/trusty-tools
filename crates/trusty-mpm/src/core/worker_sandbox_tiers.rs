@@ -1,5 +1,5 @@
 //! The settings tiers a worker must not rewrite, and the launch check that
-//! refuses a tier that loosens the store deny (#14843 fix round, item 2).
+//! refuses a tier that loosens the store deny (#14843).
 //!
 //! Why: Claude Code merges the user, project and local tiers into every
 //! launch. A worker that could write one could add

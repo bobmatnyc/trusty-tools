@@ -1,5 +1,5 @@
 //! The hosts a worker session's sandbox lets its Bash reach, read from data
-//! (#14843, owner ruling 2026-12-31 05:15Z).
+//! (#14843).
 //!
 //! Why: the Claude Code network filter cannot be switched off while the
 //! filesystem deny stays, so a worker reaches only listed hosts. The list

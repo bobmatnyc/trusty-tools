@@ -374,7 +374,7 @@ pub fn composed_body(config_dir: &Path) -> Result<String, ScopeError> {
 /// `provision_at` needs the [`McpScope`] itself to print its warning. A bare
 /// command is looked up on the session's `PATH` when Claude Code starts the
 /// server outside the seatbelt, so a worker that put a file of that name in an
-/// earlier `PATH` directory would run its own code there (#14843, H1).
+/// earlier `PATH` directory would run its own code there (#14843).
 /// What: [`absolute_commands`], then pretty-printed `{"mcpServers": …}`.
 ///
 /// # Errors
