@@ -402,33 +402,42 @@ impl GlobalConfig {
     /// Test: `tests::load_returns_documented_defaults_when_absent`,
     /// `tests::save_and_reload_roundtrip`.
     pub async fn load() -> Self {
+        Self::load_checked().await.unwrap_or_else(|e| {
+            tracing::warn!(error = %format!("{e:#}"), "failed to load mcp config; using default");
+            Self::default_config()
+        })
+    }
+
+    /// [`Self::load`], but a config file that exists and cannot be read or
+    /// parsed is an error.
+    ///
+    /// Why: a caller that answers a user with the config's contents must not
+    /// present the defaults as the operator's file (#14066).
+    /// What: an undeterminable `$HOME` or a missing file gives the defaults,
+    /// as [`Self::load`]; a read or TOML error is returned with the path.
+    /// Test: `settings::channels::tests::an_unparsable_global_config_fails_the_channels_read`.
+    pub async fn load_checked() -> Result<Self> {
         let Ok(path) = Self::config_path() else {
-            return Self::default_config();
+            return Ok(Self::default_config());
         };
         let content = match tokio::fs::read_to_string(&path).await {
             Ok(s) => s,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Self::default_config();
+                return Ok(Self::default_config());
             }
             Err(e) => {
-                tracing::warn!(error = %e, path = %path.display(), "failed to read mcp config; using default");
-                return Self::default_config();
+                return Err(e).with_context(|| format!("failed to read {}", path.display()));
             }
         };
-        toml::from_str::<Self>(&content)
-            .map(|mut cfg| {
-                cfg.scope_channels();
-                // #7609 slice 7: the hot read-only path. A retired table is
-                // reported once and left inert; falling back to the documented
-                // defaults here would discard the operator's real `[mcp]`,
-                // `[github]` and `[[channels]]` over a legacy table.
-                cfg.report_residual_listeners();
-                cfg
-            })
-            .unwrap_or_else(|e| {
-                tracing::warn!(error = %e, path = %path.display(), "failed to parse mcp config; using default");
-                Self::default_config()
-            })
+        let mut cfg = toml::from_str::<Self>(&content)
+            .with_context(|| format!("failed to parse {}", path.display()))?;
+        cfg.scope_channels();
+        // #7609 slice 7: the hot read-only path. A retired table is
+        // reported once and left inert; falling back to the documented
+        // defaults here would discard the operator's real `[mcp]`,
+        // `[github]` and `[[channels]]` over a legacy table.
+        cfg.report_residual_listeners();
+        Ok(cfg)
     }
 
     /// Persist the current state to disk. (#244)
