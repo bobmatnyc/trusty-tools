@@ -109,6 +109,21 @@ fn kill_and_reap(child: &mut Child, kill: Kill) {
     let _ = child.wait();
 }
 
+/// Ends a child that leads its own group: it gets `grace` to exit by itself, then
+/// the whole group is killed.
+///
+/// Postcondition: the child has been waited on, and no member of its group is
+/// left running.
+/// Test: `a_question_without_an_answer_ends_at_the_limit_and_holds`.
+// #14516: `codex app-server`.
+pub(crate) fn end_group(child: &mut Child, grace: Duration) {
+    let stop = Instant::now() + grace;
+    while matches!(child.try_wait(), Ok(None)) && Instant::now() < stop {
+        thread::sleep(POLL);
+    }
+    kill_and_reap(child, Kill::Group);
+}
+
 /// Runs `cmd` to completion or until `timeout` passes.
 ///
 /// Postcondition: when this returns, the child has been waited on (no zombie),
