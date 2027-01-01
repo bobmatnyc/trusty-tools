@@ -112,5 +112,7 @@ struct LocalAssistantPage: View {
                                        description: Text(page.unavailable(for: AssistantName.display(name))))
             }
         }
+        // #14909: the page fills its space from the top, so Back sits where the header draws it.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
