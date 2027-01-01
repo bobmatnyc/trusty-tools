@@ -539,7 +539,7 @@ async fn run_ask(
     // #12975: read before the fields move; `chat` plus the flag at 5 only.
     // #14811: a spoken ask is `chat` at every protocol.
     let origin = request.channel_origin();
-    let spoken = request.spoken == Some(true);
+    let input = request.turn_input();
     began.store(true, Ordering::SeqCst);
     // #13441: the handler starts once the ask holds the lock.
     timing.handler_started();
@@ -563,8 +563,9 @@ async fn run_ask(
         .with_feedback(request.reply_feedback)
         // #12453: the request's origin decides whether its turn is the owner's.
         .with_origin(origin)
-        // #14811: a spoken yes gets the fixed reply, with no model.
-        .with_spoken(spoken)
+        // #14811: a spoken yes gets the fixed reply, with no model; only a
+        // typed mark lets a chat yes grant with no Touch ID.
+        .with_input(input)
         // #12945: display only; `about_me` prints it, no gate reads it.
         .with_client_surface(request.client_surface)
         .under_ask_lock();

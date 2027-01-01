@@ -35,6 +35,7 @@ use crate::ask::memory_change::CHANGE_KIND;
 use crate::ask::owner_event::KIND_OWNER_EVENT_RESCHEDULE;
 use crate::ask::owner_turns::in_turn;
 use crate::ask::owner_turns::test_support::engine_turn;
+use crate::ask::spoken::TurnInput;
 use crate::ask::save_markdown::gated::{KIND_PROJECT_SAVE, KIND_RESTORE};
 use crate::ask::threads::thread_id;
 use crate::ask::tools::approved_write::{ActionStep, approve_action_step};
@@ -97,9 +98,24 @@ fn ctx(home: &AssistantHome, turn: AskTurn) -> ApprovalCtx {
 }
 
 /// An engine turn from `origin` in `home`'s plain thread `key` saying `text`.
+/// #14811: marked typed, as the app marks a typed turn, so an owner chat yes
+/// may grant a listed kind with no prompt.
 fn turn_in(home: &AssistantHome, key: Option<&str>, origin: AskOrigin, text: &str) -> AskTurn {
+    marked_turn(home, key, origin, text, Some(TurnInput::Typed))
+}
+
+/// [`turn_in`] with the client's mark `input` (#14811); `None` is no mark.
+fn marked_turn(
+    home: &AssistantHome,
+    key: Option<&str>,
+    origin: AskOrigin,
+    text: &str,
+    input: Option<TurnInput>,
+) -> AskTurn {
     let thread = crate::ask::owner_turns::plain_thread_id(home.id(), key);
-    engine_turn(&thread, Some(text)).with_origin(Some(origin))
+    engine_turn(&thread, Some(text))
+        .with_origin(Some(origin))
+        .with_input(input)
 }
 
 /// The owner's chat turn in `home`'s plain thread saying `text`.
@@ -156,6 +172,63 @@ fn a_chat_yes_grants_each_kind_once_with_no_prompt() {
 
         let again = permission(&yes, kind, &id, &payload);
         assert_eq!(again, Err(Refused::Consumed { id }), "{kind}");
+        assert_eq!(consumed(&home).len(), 1, "{kind}");
+    }
+}
+
+// #14811: the grant decision fails closed; only a typed mark skips Touch ID.
+/// The one decision `permission` makes, for every listed kind and one
+/// unlisted kind: on the owner chat channel only [`TurnInput::Typed`] skips
+/// the Touch ID step, and only for a listed kind; no mark and a spoken mark
+/// need it. Off that channel (a `cli` turn) no kind needs it.
+#[test]
+fn the_grant_decision_needs_a_typed_mark_for_every_kind() {
+    use crate::ask::approval::grant::needs_presence;
+
+    let typed = Some(TurnInput::Typed);
+    let others = [None, Some(TurnInput::Spoken)];
+    for kind in CHAT_YES_KINDS {
+        assert!(!needs_presence(true, typed, kind), "{kind}: typed");
+        for input in others {
+            assert!(needs_presence(true, input, kind), "{kind}: {input:?}");
+        }
+        for input in [typed, None, Some(TurnInput::Spoken)] {
+            assert!(!needs_presence(false, input, kind), "{kind}: cli {input:?}");
+        }
+    }
+    let unlisted = "send_mail ";
+    for input in [typed, None, Some(TurnInput::Spoken)] {
+        assert!(needs_presence(true, input, unlisted), "{input:?}");
+    }
+}
+
+// #14811: fails before the fix, where an unmarked or spoken yes granted.
+/// Each PR-1 kind (mail send, invite copy, event move, file save and restore,
+/// the three Workspace edits): an owner chat yes with no mark, then one
+/// marked spoken, each goes to the Touch ID step, which refuses here, and
+/// uses nothing up. The same yes marked typed then grants once, with no
+/// further prompt.
+#[test]
+fn only_a_typed_chat_yes_grants_each_kind_with_no_prompt() {
+    for (kind, payload) in kinds() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = instance(&tmp);
+        let fake = declining();
+        let _installed = install(home.path(), &fake);
+        let id = asked(&home, None, kind, &payload);
+        for input in [None, Some(TurnInput::Spoken)] {
+            let turn = marked_turn(&home, None, AskOrigin::ChatOwner, "yes", input);
+            let result = permission(&ctx(&home, turn), kind, &id, &payload);
+            assert!(
+                matches!(&result, Err(Refused::Presence { id: who, .. }) if *who == id),
+                "{kind} {input:?}: {result:?}"
+            );
+            assert!(consumed(&home).is_empty(), "{kind} {input:?}");
+        }
+        let prompts = fake.asked().len();
+        let granted = permission(&chat(&home, "yes"), kind, &id, &payload);
+        assert_eq!(granted.map(|ok| ok.id), Ok(id.clone()), "{kind}");
+        assert_eq!(fake.asked().len(), prompts, "{kind}: the typed yes prompted");
         assert_eq!(consumed(&home).len(), 1, "{kind}");
     }
 }

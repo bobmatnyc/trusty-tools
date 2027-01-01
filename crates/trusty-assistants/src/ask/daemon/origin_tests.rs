@@ -679,15 +679,21 @@ async fn a_spoken_yes_to_a_pending_write_grants_nothing_and_points_at_trusty_ass
     assert!(SPOKEN_YES_REPLY.contains("Trusty Assistants"));
 }
 
-/// #14811: after a refused spoken yes the owner's typed yes still takes the
-/// yes slot and grants, from the window (with one presence prompt) and from
-/// the terminal.
+/// #14811: after a refused spoken yes the owner's next yes still takes the
+/// yes slot and grants: from the window marked typed with no prompt, from
+/// the window with no mark only through one presence prompt (it fails
+/// closed), and from the terminal.
 #[tokio::test]
 async fn a_typed_yes_after_a_refused_spoken_yes_still_grants() {
     let window = json!({"protocol": 5, "question": "yes", "origin": "chat",
         "owner_channel": true});
     let cli = json!({"protocol": 1, "question": "yes", "origin": "cli"});
-    for (case, typed, asked) in [("window", window, 1), ("cli", cli, 0)] {
+    let cases = [
+        ("typed window", window_line(Some("typed")), 0),
+        ("unmarked window", window, 1),
+        ("cli", cli, 0),
+    ];
+    for (case, typed, asked) in cases {
         for via in VIAS {
             let lines = [spoken_line(9, "yes"), typed.clone()];
             let (replies, decided, prompts, _) = gate_and_prompts(&lines, via).await;
@@ -717,5 +723,116 @@ async fn a_spoken_turn_is_logged_as_chat_and_never_replayed_as_an_owner_turn() {
         assert!(!AskOrigin::is_owner_channel(spoken.origin), "{via:?}");
         let last = logged.last().expect("the typed turn is logged");
         assert_eq!(last.origin, Some(AskOrigin::Cli), "{via:?}: {last:?}");
+    }
+}
+
+/// The window's owner request saying "yes" at protocol 9, with `input` as
+/// given (`None`: no key) (#14811).
+fn window_line(input: Option<&str>) -> Value {
+    let mut line = json!({"protocol": 9, "question": "yes", "origin": "chat",
+        "owner_channel": true});
+    if let Some(input) = input {
+        line["input"] = json!(input);
+    }
+    line
+}
+
+/// #14811: the mark fails closed. `input: "typed"` reads as typed only at
+/// protocol 9 and only when nothing says spoken; `"spoken"` or
+/// `spoken: true` reads as spoken at every protocol; no mark, `spoken:
+/// false`, or typed below 9 is no mark.
+#[test]
+fn the_input_mark_reads_typed_only_when_explicit() {
+    use crate::ask::daemon::AskRequest;
+    use crate::ask::spoken::TurnInput::{Spoken, Typed};
+
+    let read = |line: Value| {
+        let request: AskRequest = serde_json::from_value(line.clone()).expect("parses");
+        (request.turn_input(), request.channel_origin())
+    };
+    let owner = Some(crate::ask::AskOrigin::ChatOwner);
+    let chat = Some(crate::ask::AskOrigin::Chat);
+    assert_eq!(read(window_line(Some("typed"))), (Some(Typed), owner));
+    assert_eq!(read(window_line(None)), (None, owner));
+    assert_eq!(read(window_line(Some("spoken"))), (Some(Spoken), chat));
+    let mut both = window_line(Some("typed"));
+    both["spoken"] = json!(true);
+    assert_eq!(read(both), (Some(Spoken), chat));
+    let mut unspoken = window_line(None);
+    unspoken["spoken"] = json!(false);
+    assert_eq!(read(unspoken), (None, owner));
+    for protocol in [5, 7, 8] {
+        let mut early = window_line(Some("typed"));
+        early["protocol"] = json!(protocol);
+        assert_eq!(read(early), (None, owner), "{protocol}");
+        let mut spoken = window_line(Some("spoken"));
+        spoken["protocol"] = json!(protocol);
+        assert_eq!(read(spoken), (Some(Spoken), chat), "{protocol}");
+    }
+}
+
+/// #14811: a mark that is not `"typed"` or `"spoken"`, `null` included, is a
+/// bad request: no model runs and nothing is granted.
+#[tokio::test]
+async fn a_malformed_input_mark_is_a_bad_request() {
+    use crate::ask::daemon::AskRequest;
+
+    let cases: Vec<Value> = [
+        json!("Typed"),
+        json!("voice"),
+        json!(""),
+        json!(true),
+        json!(1),
+        Value::Null,
+        json!(["typed"]),
+    ]
+    .into_iter()
+    .map(|value| {
+        let mut line = window_line(None);
+        line["input"] = value;
+        line
+    })
+    .collect();
+    for line in &cases {
+        assert!(
+            serde_json::from_value::<AskRequest>(line.clone()).is_err(),
+            "{line}"
+        );
+    }
+    for via in VIAS {
+        let (replies, decided, prompts, _) = gate_and_prompts(&cases, via).await;
+        for (reply, line) in replies.iter().zip(&cases) {
+            assert_eq!(reply["kind"], "bad_request", "{via:?} {line}: {reply}");
+        }
+        assert!(decided.is_empty(), "{via:?}: a gate was asked: {decided:?}");
+        assert!(prompts.is_empty(), "{via:?}: {prompts:?}");
+    }
+}
+
+/// #14811: over a real socket, a window yes to a pending action grants with
+/// no prompt only when marked typed; with no mark it goes to the presence
+/// prompt (granted here, so exactly one prompt shows); marked spoken it gets
+/// the fixed reply and reaches no gate.
+#[tokio::test]
+async fn only_a_typed_window_yes_grants_with_no_prompt() {
+    use crate::ask::spoken::SPOKEN_YES_REPLY;
+
+    for via in VIAS {
+        let typed = [window_line(Some("typed"))];
+        let (replies, decided, prompts, _) = gate_and_prompts(&typed, via).await;
+        assert_eq!(replies[0]["answer"], "hi", "{via:?}: {}", replies[0]);
+        assert_eq!(decided, [Ok(())], "{via:?}: typed");
+        assert!(prompts.is_empty(), "{via:?}: typed: {prompts:?}");
+
+        let unmarked = [window_line(None)];
+        let (_, decided, prompts, _) = gate_and_prompts(&unmarked, via).await;
+        assert_eq!(decided, [Ok(())], "{via:?}: unmarked");
+        assert_eq!(prompts.len(), 1, "{via:?}: unmarked: {prompts:?}");
+
+        let spoken = [window_line(Some("spoken"))];
+        let (replies, decided, prompts, _) = gate_and_prompts(&spoken, via).await;
+        assert_eq!(replies[0]["answer"], SPOKEN_YES_REPLY, "{via:?}");
+        assert!(decided.is_empty(), "{via:?}: spoken: {decided:?}");
+        assert!(prompts.is_empty(), "{via:?}: spoken: {prompts:?}");
     }
 }

@@ -17,6 +17,7 @@ use super::live_state_tests::as_window_sends;
 use crate::ask::AskOrigin;
 use crate::ask::approval::{ApprovalCtx, Approved, Refused, permission, propose};
 use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
+use crate::ask::spoken::TurnInput;
 use crate::ask::owner_turns::{
     WINDOW_FORMAT_NOTE, WINDOW_NAME_REQUEST, WINDOW_SHORTCUT_NOTE, owner_part, plain_thread_id,
 };
@@ -31,13 +32,15 @@ fn mail() -> Value {
 }
 
 /// A turn from `origin` in the window's thread; `text` is its message, not
-/// logged yet.
+/// logged yet. #14811: marked typed, as the window marks a typed turn.
 fn ctx(home: &AssistantHome, origin: AskOrigin, text: Option<&str>) -> ApprovalCtx {
     let thread = plain_thread_id(home.id(), Some(WINDOW));
     ApprovalCtx {
         home: home.path().to_path_buf(),
         instance: home.id().as_str().to_string(),
-        turn: engine_turn(&thread, text).with_origin(Some(origin)),
+        turn: engine_turn(&thread, text)
+            .with_origin(Some(origin))
+            .with_input(Some(TurnInput::Typed)),
         account: "izzie@example.com".to_string(),
     }
 }

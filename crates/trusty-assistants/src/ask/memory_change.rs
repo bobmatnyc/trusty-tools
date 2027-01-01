@@ -35,7 +35,7 @@ use super::memory_write::{
 };
 use super::owner_turns::{AskTurn, answer_words, in_turn, is_yes, owner_part};
 use super::tools::memory_permissions::change_guard;
-use super::{AskEngine, AskError, TurnLog, turn_for};
+use super::{AskEngine, AskError, TurnLog};
 use crate::assistants::AssistantHome;
 use crate::settings::{self, SettingsError};
 use crate::tools::assistant_memory::{REPLACES_PENDING, try_in_palace};
@@ -377,7 +377,8 @@ impl AskEngine {
             return declined;
         }
         let key = self.thread_key.as_deref();
-        let turn = turn_for(self.home.id(), None, key, question, self.origin);
+        // #14811: only a typed mark grants a chat yes with no prompt.
+        let turn = self.turn_of(None, key, question);
         if self.thread.is_some() || !turn.owner_channel() || !may_be_yes(question) {
             return None;
         }

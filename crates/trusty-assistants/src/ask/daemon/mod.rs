@@ -52,6 +52,7 @@ use thiserror::Error;
 use trusty_common::uds::UdsSecurityError;
 
 use crate::ask::attachments_input::AttachmentName;
+use crate::ask::spoken::TurnInput;
 use crate::ask::{AskKind, AskOrigin, ClientSurface, FilesSession, ReplyDraft, ThreadRef};
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
@@ -63,7 +64,7 @@ pub use run::{DaemonExit, DaemonExitCode, EXIT_SIGNALLED, run_daemon};
 pub use server::{Bound, BoundDaemon, EngineFactory, ServeExit, ServeOptions, ServeSummary, bind};
 pub use status::{
     DaemonStatus, FEATURES, SPOKEN_TURN_FEATURE, STATUS_OP, STATUS_PROTOCOL_VERSION, StatusReply,
-    query_status,
+    TURN_INPUT_FEATURE, query_status,
 };
 
 /// The version a request carrying `kind` is sent at.
@@ -267,16 +268,33 @@ pub struct AskRequest {
     /// `tests::origin_tests::a_non_boolean_spoken_is_a_bad_request`.
     #[serde(
         default,
-        deserialize_with = "present_bool",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub spoken: Option<bool>,
+    /// #14811: how the owner gave the turn, `"typed"` or `"spoken"`
+    /// ([`TurnInput`]); read through [`AskRequest::turn_input`]. Only a typed
+    /// mark at [`SPOKEN_PROTOCOL_VERSION`] or later lets an owner chat yes
+    /// grant with no Touch ID; no mark falls back to Touch ID. Any other
+    /// value, `null` included, fails the parse (`bad_request`). Absent is
+    /// omitted from the wire.
+    /// Test: `tests::origin_tests::a_malformed_input_mark_is_a_bad_request`,
+    /// `tests::origin_tests::the_input_mark_reads_typed_only_when_explicit`.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub input: Option<TurnInput>,
 }
 
-/// A field that, when present, must be a JSON boolean; `null` is refused too.
-/// Test: `tests::origin_tests::a_non_boolean_spoken_is_a_bad_request`.
-fn present_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
-    bool::deserialize(d).map(Some)
+/// A field that, when present, must parse as `T`; `null` is refused too.
+/// Test: `tests::origin_tests::a_non_boolean_spoken_is_a_bad_request`,
+/// `tests::origin_tests::a_malformed_input_mark_is_a_bad_request`.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 impl AskRequest {
@@ -298,7 +316,8 @@ impl AskRequest {
     pub fn channel_origin(&self) -> Option<AskOrigin> {
         // #14459: the question carries a shortcut's output.
         // #14811: speech never approves; the flag only removes rights.
-        if self.kind == Some(AskKind::ShortcutResult) || self.spoken == Some(true) {
+        let spoken = self.turn_input() == Some(TurnInput::Spoken);
+        if self.kind == Some(AskKind::ShortcutResult) || spoken {
             return Some(AskOrigin::Chat);
         }
         let owner = self.owner_channel == Some(true) && self.protocol >= OWNER_PROTOCOL_VERSION;
@@ -306,6 +325,23 @@ impl AskRequest {
             Some(AskOrigin::Chat) if owner => Some(AskOrigin::ChatOwner),
             origin => origin,
         }
+    }
+
+    /// How the owner gave this turn, failing closed (#14811).
+    ///
+    /// What: [`TurnInput::Spoken`] when `spoken` is `Some(true)` or `input`
+    /// says spoken, at every protocol (it only removes rights);
+    /// [`TurnInput::Typed`] only when `input` says typed, nothing says
+    /// spoken, and `protocol` is at least [`SPOKEN_PROTOCOL_VERSION`];
+    /// otherwise `None`, no mark, which never grants a chat yes without
+    /// Touch ID.
+    /// Test: `tests::origin_tests::the_input_mark_reads_typed_only_when_explicit`.
+    pub fn turn_input(&self) -> Option<TurnInput> {
+        if self.spoken == Some(true) || self.input == Some(TurnInput::Spoken) {
+            return Some(TurnInput::Spoken);
+        }
+        let typed = self.input == Some(TurnInput::Typed);
+        (typed && self.protocol >= SPOKEN_PROTOCOL_VERSION).then_some(TurnInput::Typed)
     }
 
     /// Refuse files on a request that cannot carry them (#14330).

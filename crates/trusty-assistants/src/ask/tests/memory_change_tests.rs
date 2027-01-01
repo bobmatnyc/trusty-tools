@@ -29,6 +29,7 @@ use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::TEST_SOCKET;
 use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
 use crate::ask::owner_turns::{AskTurn, plain_thread_id};
+use crate::ask::spoken::TurnInput;
 use crate::ask::tools::build_registry_bound;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef, TurnLog};
 use crate::assistants::AssistantHome;
@@ -109,7 +110,7 @@ impl Rig {
     }
 }
 
-/// [`Rig::ask`] against the daemon at `socket`.
+/// [`Rig::ask`] against the daemon at `socket`, as a typed turn.
 async fn ask_at(
     socket: &Path,
     rig: &Rig,
@@ -127,7 +128,9 @@ async fn ask_at(
     let engine = AskEngine::new(rig.home.clone(), llm.clone())
         .with_mcp_config(empty_servers(&rig.tmp))
         .with_thread_key(key.map(str::to_string))
-        .with_origin(Some(origin));
+        .with_origin(Some(origin))
+        // #14811: the rig types, as the app marks a typed turn.
+        .with_input(Some(TurnInput::Typed));
     let answer = TEST_SOCKET
         .scope(socket.to_path_buf(), engine.ask(question))
         .await
@@ -449,6 +452,32 @@ async fn a_typed_console_yes_is_enough_and_works_once() {
     }
 }
 
+/// Why: #14811 — the decision fails closed: the console owner's yes with no
+/// typed mark, as an older app sends it, goes to the Touch ID step, which
+/// refuses here, so the shown fact stays and no model runs.
+#[tokio::test]
+async fn an_unmarked_chat_yes_to_a_memory_change_forgets_nothing() {
+    let rig = Rig::holding(&[GATE]).await;
+    let fake = Arc::new(FakeTouchId::new(PresenceOutcome::Declined(
+        "cancelled".into(),
+    )));
+    let _installed = install(rig.home.path(), &fake);
+    let owner = AskOrigin::ChatOwner;
+    let calls = [("memory_forget", json!({ "drawer_id": mock_id(0) }))];
+    rig.ask(owner, None, FORGET_ASK, &calls).await;
+    let llm = Arc::new(Scripted::new(Vec::new()));
+    let unmarked = AskEngine::new(rig.home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&rig.tmp))
+        .with_origin(Some(owner));
+    let answer = TEST_SOCKET
+        .scope(rig.daemon.socket().to_path_buf(), unmarked.ask("yes"))
+        .await
+        .expect("the yes is answered");
+    assert!(!answer.contains(FORGOTTEN), "{answer}");
+    assert!(llm.requests().is_empty(), "a model ran: {answer}");
+    assert_eq!(rig.texts(), [GATE], "an unmarked yes forgot the fact");
+}
+
 /// Why: #13600 — with the memory service down the yes forgets nothing, is not
 /// used up in silence, and the reply claims no success.
 #[tokio::test]
@@ -618,7 +647,7 @@ async fn a_spoken_yes_to_a_memory_change_forgets_nothing() {
     let engine = AskEngine::new(rig.home.clone(), llm.clone())
         .with_mcp_config(empty_servers(&rig.tmp))
         .with_origin(Some(AskOrigin::Chat))
-        .with_spoken(true);
+        .with_input(Some(TurnInput::Spoken));
     let answer = TEST_SOCKET
         .scope(rig.daemon.socket().to_path_buf(), engine.ask("yes"))
         .await

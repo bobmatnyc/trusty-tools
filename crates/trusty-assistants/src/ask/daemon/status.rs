@@ -35,9 +35,13 @@ pub const STATUS_OP: &str = "status";
 /// daemon honours `spoken` and refuses its yes.
 pub const SPOKEN_TURN_FEATURE: &str = "spoken_turn_v1";
 
+/// #14811: this daemon reads a request's `input` mark (`"typed"` or
+/// `"spoken"`): only a typed owner chat yes grants with no Touch ID.
+pub const TURN_INPUT_FEATURE: &str = "turn_input_v1";
+
 /// What this build's daemon supports, as [`StatusReply::features`] names it.
 /// Test: `super::tests::status_tests::status_reply_names_the_spoken_turn_feature`.
-pub const FEATURES: &[&str] = &[SPOKEN_TURN_FEATURE];
+pub const FEATURES: &[&str] = &[SPOKEN_TURN_FEATURE, TURN_INPUT_FEATURE];
 
 /// How long [`query_status`] waits for the reply line.
 const STATUS_BUDGET: Duration = Duration::from_secs(5);

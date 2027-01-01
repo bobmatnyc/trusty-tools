@@ -342,8 +342,8 @@ pub struct AskEngine {
     origin: Option<AskOrigin>,
     /// #12945: the client-reported surface; display only, read by `about_me`.
     client_surface: Option<ClientSurface>,
-    /// #14811: the owner spoke this ask; see [`spoken`].
-    spoken: bool,
+    /// #14811: how the owner gave this ask, when the client marked it; see [`spoken`].
+    input: Option<spoken::TurnInput>,
     /// See #12453: the gworkspace binding; `None` is the home's `config.toml`.
     account_binding: Option<gw_scope::SharedBinding>,
     /// #12453 M1.4: route `lemonade/` asks to `[ask] base_url` (real client only).
@@ -371,7 +371,7 @@ impl AskEngine {
             attachments: Vec::new(),
             origin: None,
             client_surface: None,
-            spoken: false,
+            input: None,
             account_binding: None,
             lemonade: false,
             architect: None,
@@ -681,7 +681,8 @@ impl AskEngine {
         }
         // #12453: tools see this thread and the not-yet-logged question.
         let key = self.thread_key.as_deref();
-        let ask_turn = turn_for(self.home.id(), None, key, question, self.origin);
+        // #14811: the turn carries the client's typed or spoken mark.
+        let ask_turn = self.turn_of(None, key, question);
         let pending_turn = ask_turn.clone();
         let run = self.run_turns(
             &system,

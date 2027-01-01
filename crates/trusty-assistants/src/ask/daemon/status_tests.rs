@@ -147,14 +147,16 @@ async fn status_reply_names_the_spoken_turn_feature() {
     let reply = raw_ask(&socket, "{\"protocol\":6,\"op\":\"status\"}\n").await;
     assert_eq!(
         reply["features"],
-        serde_json::json!(["spoken_turn_v1"]),
+        serde_json::json!(["spoken_turn_v1", "turn_input_v1"]),
         "{reply}"
     );
     let Some(DaemonStatus::Current(status)) = query_status(&socket).await.expect("status") else {
         panic!("a current daemon reports its build");
     };
-    assert_eq!(status.features, [crate::ask::daemon::SPOKEN_TURN_FEATURE]);
-    assert_eq!(crate::ask::daemon::FEATURES, ["spoken_turn_v1"]);
+    let names = [crate::ask::daemon::SPOKEN_TURN_FEATURE, crate::ask::daemon::TURN_INPUT_FEATURE];
+    assert_eq!(status.features, names);
+    // #14811: the names the apps read.
+    assert_eq!(crate::ask::daemon::FEATURES, ["spoken_turn_v1", "turn_input_v1"]);
     running.finish().await;
 }
 
