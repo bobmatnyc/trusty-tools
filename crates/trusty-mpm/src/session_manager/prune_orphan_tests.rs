@@ -1394,7 +1394,7 @@ async fn prune_orphaned_worktrees_dry_run_reports_dirty_skip() {
 async fn phase2_fresh_snapshot_spares_a_record_the_caller_set_missed() {
     use crate::session_manager::record::{ManagedSessionState, SessionRecord};
 
-    let (mgr, _store, fx, wt) = reclaimable_fixture("stale-caller-set").await;
+    let (mgr, store, fx, wt) = reclaimable_fixture("stale-caller-set").await;
 
     // Register the worktree to a record and drive it to `Stopped` — the shape
     // observed on a session that was in fact still running.
@@ -1418,6 +1418,9 @@ async fn phase2_fresh_snapshot_spares_a_record_the_caller_set_missed() {
         parent_session_id: None,
         tmux_session_id: None,
         state: ManagedSessionState::Stopped,
+        // #12224: a non-terminal record's cwd keeps its tree before Phase 2,
+        // so the cwd stands outside it; only `workspace_path` names the tree.
+        cwd: store.path().to_path_buf(),
         ..record
     };
     mgr.store
