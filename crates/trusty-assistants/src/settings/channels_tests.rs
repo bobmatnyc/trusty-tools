@@ -328,7 +328,9 @@ async fn an_unparsable_global_config_error_does_not_quote_the_line() {
             None => std::env::remove_var("HOME"),
         }
     }
-    let text = answer.expect_err("a broken config.toml is an error").to_string();
+    let text = answer
+        .expect_err("a broken config.toml is an error")
+        .to_string();
     assert!(!text.contains("SECRET-MARKER-123"), "{text}");
     assert!(text.contains(&config.display().to_string()), "{text}");
 }
