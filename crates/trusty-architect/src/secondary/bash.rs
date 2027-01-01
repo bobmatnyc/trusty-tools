@@ -250,6 +250,8 @@ mod tests {
         let user = User {
             name: "zz-test".into(),
             active: true,
+            sender_id: None,
+            channels: vec![],
             channel_ids: vec![],
             sessions: vec!["tm-dummy-01".into()],
             classes: classes.iter().map(|c| (*c).to_owned()).collect(),
