@@ -15,11 +15,13 @@
 
 use std::fs::File;
 use std::io::{ErrorKind, Write};
+use std::ops::ControlFlow;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::inbox::cursor::{Inbox, text_lines};
+use crate::inbox::cursor::Inbox;
+use crate::inbox::lines::scan_text_lines;
 use crate::inbox::receipt::{append_read_back, py_os_error};
 use crate::ledger::store::lock;
 use crate::profiles::odict::{as_str, dict, text};
@@ -157,13 +159,19 @@ pub fn record_event_ack(inbox: &Inbox, id: &str, event: &str) -> Result<bool, St
     let path = inbox.path("codex-acks.jsonl");
     // #14516: the record, not the client, keeps one ack per event.
     let _held = lock(&path, Some(ACK_WAIT)).map_err(|e| e.to_string())?;
-    let bytes = std::fs::read(&path).map_err(|e| py_os_error(&e, Some(&path)))?;
-    let seen = text_lines(&bytes)
-        .iter()
-        .filter_map(|l| loads(l).ok())
-        .any(|row| {
+    // #14795: the record only grows, so it is read one line at a time.
+    let seen = scan_text_lines(&path, |l| {
+        let hit = loads(l).is_ok_and(|row| {
             as_str(get(&row, "id")) == Some(id) && as_str(get(&row, "event")) == Some(event)
         });
+        if hit {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    })
+    .map_err(|e| py_os_error(&e, Some(&path)))?
+    .is_some();
     if seen {
         return Ok(false);
     }
