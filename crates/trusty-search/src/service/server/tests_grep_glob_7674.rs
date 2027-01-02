@@ -250,7 +250,8 @@ async fn global_grep_reports_the_glob_diagnostic_too() {
         .await
         .expect("200");
     assert_eq!(resp.total, 0);
-    let meta = resp.meta.expect("the fan-out owes the same diagnostic");
+    let meta = resp.meta.clone();
+    let meta = meta.expect("the fan-out owes the same diagnostic");
     assert_eq!(meta.glob_matched_files, 0);
     assert_eq!(meta.corpus_files, 2);
     assert!(meta.note.is_some());

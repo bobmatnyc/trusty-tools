@@ -22,6 +22,7 @@
 //! the adopt path in `service::reindex::resume_tests`.
 
 use crate::core::corpus::CorpusOpenFailure;
+use crate::core::indexer::CodeIndexer;
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::index_identity;
 use anyhow::Context;
@@ -37,6 +38,10 @@ mod adopt;
 #[cfg(test)]
 #[path = "corpus_swap_detach_hook.rs"]
 pub(in crate::service) mod detach_hook;
+
+/// #14194: how long a swap waits for the word index to let a corpus go. A page
+/// takes milliseconds; the longest read compares all chunk ids of an index.
+const WORD_READERS_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Resolve this run's staging corpus path for this index, or `None` when it
 /// cannot be resolved.
@@ -432,10 +437,13 @@ async fn release_staging_for_promotion(
     let cleared = clear_checkpoint_before_promote(handle, index_id).await;
     // Drop the staging store's last Arc so redb releases the temp file before
     // the rename.
-    {
+    let lane = {
         let mut indexer = handle.indexer.write().await;
         let _ = indexer.take_corpus_store();
-    }
+        indexer.lexical_lane().cloned()
+    };
+    // #14194: a word-index rebuild may hold the store for one more page.
+    CodeIndexer::word_readers_gone(lane, WORD_READERS_WAIT).await;
     // #4721: the clear could not be confirmed through the installed store —
     // do it on the released file instead, so the invariant does not depend on
     // the store still being installed at this point.
@@ -580,7 +588,7 @@ pub(super) async fn commit_staged_corpus_swap(
         Ok(p) => p,
         Err(e) => {
             tracing::warn!(
-                "force reindex: cannot resolve live corpus path for '{}' ({e:#}) — \
+                "staged reindex: cannot resolve live corpus path for '{}' ({e:#}) — \
                  staged corpus left at {}",
                 index_id.0,
                 tmp_path.display()
@@ -593,6 +601,10 @@ pub(super) async fn commit_staged_corpus_swap(
     // unlinked. Deliberately before the release below: a refusal here leaves
     // staging attached and the checkpoint intact, so the run defers rather than
     // landing in the no-corpus state the post-release arms quarantine.
+    // #14194: first let a word-index rebuild go that still reads the old live
+    // corpus, or this lock is refused.
+    let lane = handle.indexer.read().await.lexical_lane().cloned();
+    CodeIndexer::word_readers_gone(lane, WORD_READERS_WAIT).await;
     let Some(live_lock) =
         super::live_corpus_lock::acquire_for_promotion(&live_path, index_id).await
     else {
@@ -639,8 +651,9 @@ pub(super) async fn commit_staged_corpus_swap(
             indexer.clear_promotion_deferred();
             indexer.set_corpus_store(std::sync::Arc::new(store));
             drop(indexer);
+            // #14528: every staged run swaps, so the text must not say "force".
             tracing::info!(
-                "force reindex: atomically swapped rebuilt corpus into {} for '{}'",
+                "staged reindex: atomically swapped rebuilt corpus into {} for '{}'",
                 live_path.display(),
                 index_id.0
             );
@@ -720,7 +733,7 @@ pub(super) async fn abort_staged_corpus_swap(
 ) {
     // #8438: the layout is read under the same write guard that detaches the
     // staging store, then the live path is resolved from it.
-    let layout = {
+    let (layout, lane) = {
         let mut indexer = handle.indexer.write().await;
         let _ = indexer.take_corpus_store();
         // #13888: the cached hashes may name chunks only staging held. Cleared
@@ -731,8 +744,9 @@ pub(super) async fn abort_staged_corpus_swap(
         // hash while a corpus is attached (#14269). The run's own batches
         // record before the run rolls back.
         super::hash::hashes_for(index_id).clear();
-        indexer.storage_layout()
+        (indexer.storage_layout(), indexer.lexical_lane().cloned())
     };
+    CodeIndexer::word_readers_gone(lane, WORD_READERS_WAIT).await; // #14194
     #[cfg(test)]
     detach_hook::at(&index_id.0, detach_hook::Window::Abort).await;
     let live_path = layout.file(
@@ -756,11 +770,11 @@ pub(super) async fn abort_staged_corpus_swap(
         match removed {
             Ok(Ok(())) => {}
             Ok(Err(e)) => tracing::warn!(
-                "force reindex: could not delete staging corpus {} for '{index_id_for_msg}': {e}",
+                "staged reindex: could not delete staging corpus {} for '{index_id_for_msg}': {e}",
                 tmp_path.display()
             ),
             Err(join_err) => tracing::warn!(
-                "force reindex: staging-corpus delete task panicked for '{index_id_for_msg}': \
+                "staged reindex: staging-corpus delete task panicked for '{index_id_for_msg}': \
                  {join_err}"
             ),
         }
@@ -784,7 +798,7 @@ pub(super) async fn abort_staged_corpus_swap(
         }
         Err(e) => {
             tracing::warn!(
-                "force reindex: cannot resolve live corpus path for '{index_id_inner}' \
+                "staged reindex: cannot resolve live corpus path for '{index_id_inner}' \
                  ({e}) — index left without a durable corpus until next restart"
             );
             Ok(None)
@@ -799,7 +813,7 @@ pub(super) async fn abort_staged_corpus_swap(
             drop(indexer);
             drop(retired);
             tracing::warn!(
-                "force reindex: aborted — discarded staging corpus and restored the \
+                "staged reindex: aborted — discarded staging corpus and restored the \
                  original durable corpus for '{}'",
                 index_id.0
             );

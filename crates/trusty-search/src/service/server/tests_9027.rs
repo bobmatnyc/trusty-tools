@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::core::embed::Embedder;
+use crate::core::indexer::test_engines::{on_both, TestEngine};
 use crate::core::indexer::CodeIndexer;
 use crate::core::registry::{IndexHandle, IndexId, IndexRegistry};
 use crate::core::store::UsearchStore;
@@ -46,13 +47,17 @@ impl Embedder for CountingEmbedder {
 }
 
 /// Register `id` holding one file; with `embedder`, the full hybrid pipeline.
+///
+/// #14194: the word index is ready on return. A search of one that is not
+/// answers `partial: true`, which is right and not what these tests are about.
 async fn add_index(
+    on: &TestEngine,
     registry: &IndexRegistry,
     id: &str,
     embedder: Option<Arc<CountingEmbedder>>,
 ) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let mut indexer = CodeIndexer::new(id, tmp.path());
+    let mut indexer = on.indexer(CodeIndexer::new(id, tmp.path())).await;
     if let Some(e) = embedder {
         let store = Arc::new(UsearchStore::new(DIM).expect("usearch"));
         indexer = indexer.with_components(e, store);
@@ -86,9 +91,13 @@ fn request(query: &str) -> GlobalSearchRequest {
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn global_search_skips_an_index_that_misses_the_deadline() {
+    on_both(global_search_skips_an_index_that_misses_the_deadline_on).await;
+}
+
+async fn global_search_skips_an_index_that_misses_the_deadline_on(on: TestEngine) {
     let registry = IndexRegistry::new();
-    let _fast = add_index(&registry, "fast", None).await;
-    let _slow = add_index(&registry, "slow", None).await;
+    let _fast = add_index(&on, &registry, "fast", None).await;
+    let _slow = add_index(&on, &registry, "slow", None).await;
     let state = Arc::new(SearchAppState::new(registry));
     let slow = state
         .registry
@@ -146,11 +155,15 @@ async fn global_search_skips_an_index_that_misses_the_deadline() {
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn global_search_embeds_the_query_once_for_every_index() {
+    on_both(global_search_embeds_the_query_once_for_every_index_on).await;
+}
+
+async fn global_search_embeds_the_query_once_for_every_index_on(on: TestEngine) {
     let embedder = Arc::new(CountingEmbedder::default());
     let registry = IndexRegistry::new();
     let mut dirs = Vec::new();
     for id in ["a", "b", "c"] {
-        dirs.push(add_index(&registry, id, Some(Arc::clone(&embedder))).await);
+        dirs.push(add_index(&on, &registry, id, Some(Arc::clone(&embedder))).await);
     }
     let state = Arc::new(SearchAppState::new(registry));
     embedder.query_embeds.store(0, Ordering::SeqCst);
@@ -192,13 +205,17 @@ async fn global_search_embeds_the_query_once_for_every_index() {
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn a_precomputed_embed_failure_degrades_without_re_embedding() {
+    on_both(a_precomputed_embed_failure_degrades_without_re_embedding_on).await;
+}
+
+async fn a_precomputed_embed_failure_degrades_without_re_embedding_on(on: TestEngine) {
     let embedder = Arc::new(CountingEmbedder {
         fail: true,
         ..Default::default()
     });
     let registry = IndexRegistry::new();
-    let _a = add_index(&registry, "a", Some(Arc::clone(&embedder))).await;
-    let _b = add_index(&registry, "b", Some(Arc::clone(&embedder))).await;
+    let _a = add_index(&on, &registry, "a", Some(Arc::clone(&embedder))).await;
+    let _b = add_index(&on, &registry, "b", Some(Arc::clone(&embedder))).await;
     let state = Arc::new(SearchAppState::new(registry));
     embedder.query_embeds.store(0, Ordering::SeqCst);
 
@@ -239,17 +256,16 @@ impl Embedder for SlowEmbedder {
 /// Register `id` over a real redb corpus holding one file, on the full hybrid
 /// pipeline with `embedder`.
 async fn add_corpus_index(
+    on: &TestEngine,
     registry: &IndexRegistry,
     id: &str,
     embedder: Arc<dyn Embedder>,
 ) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let corpus = Arc::new(
-        crate::core::corpus::CorpusStore::open(&tmp.path().join("index.redb")).expect("corpus"),
-    );
     let store = Arc::new(UsearchStore::new(DIM).expect("usearch"));
-    let mut indexer = CodeIndexer::new(id, tmp.path()).with_components(embedder, store);
-    indexer.set_corpus_store(corpus);
+    let indexer = on
+        .indexer(CodeIndexer::new(id, tmp.path()).with_components(embedder, store))
+        .await;
     indexer
         .index_files_batch(&[("src/a.rs".into(), "fn shared_symbol() {}\n".into())])
         .await
@@ -274,14 +290,20 @@ async fn add_corpus_index(
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn a_slow_embed_degrades_to_lexical_and_still_searches_every_index() {
+    on_both(a_slow_embed_degrades_to_lexical_and_still_searches_every_index_on).await;
+}
+
+async fn a_slow_embed_degrades_to_lexical_and_still_searches_every_index_on(on: TestEngine) {
     let registry = IndexRegistry::new();
     let _one = add_corpus_index(
+        &on,
         &registry,
         "one",
         Arc::new(SlowEmbedder(Duration::from_secs(5))),
     )
     .await;
     let _two = add_corpus_index(
+        &on,
         &registry,
         "two",
         Arc::new(SlowEmbedder(Duration::from_secs(5))),
@@ -323,10 +345,14 @@ async fn a_slow_embed_degrades_to_lexical_and_still_searches_every_index() {
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn the_fan_out_deadline_starts_after_the_query_embed() {
+    on_both(the_fan_out_deadline_starts_after_the_query_embed_on).await;
+}
+
+async fn the_fan_out_deadline_starts_after_the_query_embed_on(on: TestEngine) {
     let registry = IndexRegistry::new();
     let slow: Arc<dyn Embedder> = Arc::new(SlowEmbedder(Duration::from_millis(800)));
-    let _one = add_corpus_index(&registry, "one", Arc::clone(&slow)).await;
-    let _two = add_corpus_index(&registry, "two", slow).await;
+    let _one = add_corpus_index(&on, &registry, "one", Arc::clone(&slow)).await;
+    let _two = add_corpus_index(&on, &registry, "two", slow).await;
     let state = Arc::new(SearchAppState::new(registry));
     let req: GlobalSearchRequest = serde_json::from_value(serde_json::json!({
         "query": "shared_symbol", "top_k": 5, "per_index_deadline_ms": 500,
@@ -362,10 +388,14 @@ async fn the_fan_out_deadline_starts_after_the_query_embed() {
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn global_search_kicks_rehydrates_only_for_routed_indexes() {
+    on_both(global_search_kicks_rehydrates_only_for_routed_indexes_on).await;
+}
+
+async fn global_search_kicks_rehydrates_only_for_routed_indexes_on(on: TestEngine) {
     let embedder: Arc<dyn Embedder> = Arc::new(CountingEmbedder::default());
     let registry = IndexRegistry::new();
-    let _kept = add_corpus_index(&registry, "kept", Arc::clone(&embedder)).await;
-    let _dropped = add_corpus_index(&registry, "dropped", Arc::clone(&embedder)).await;
+    let _kept = add_corpus_index(&on, &registry, "kept", Arc::clone(&embedder)).await;
+    let _dropped = add_corpus_index(&on, &registry, "dropped", Arc::clone(&embedder)).await;
     let state = Arc::new(SearchAppState::new(registry));
     for (id, ctx) in [("kept", 0.5_f32), ("dropped", -0.5)] {
         let handle = state.registry.get(&IndexId::new(id)).expect("registered");
@@ -409,9 +439,13 @@ async fn global_search_kicks_rehydrates_only_for_routed_indexes() {
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn an_index_whose_search_errors_marks_the_fan_out_partial() {
+    on_both(an_index_whose_search_errors_marks_the_fan_out_partial_on).await;
+}
+
+async fn an_index_whose_search_errors_marks_the_fan_out_partial_on(on: TestEngine) {
     let registry = IndexRegistry::new();
-    let _ok = add_index(&registry, "ok", None).await;
-    let _broken = add_index(&registry, "broken", None).await;
+    let _ok = add_index(&on, &registry, "ok", None).await;
+    let _broken = add_index(&on, &registry, "broken", None).await;
     let state = Arc::new(SearchAppState::new(registry));
     let broken = state
         .registry
@@ -443,6 +477,10 @@ async fn an_index_whose_search_errors_marks_the_fan_out_partial() {
 #[tokio::test(start_paused = true)]
 #[serial_test::serial]
 async fn the_embed_timeout_env_is_honoured_and_a_slower_embed_times_out() {
+    on_both(the_embed_timeout_env_is_honoured_and_a_slower_embed_times_out_on).await;
+}
+
+async fn the_embed_timeout_env_is_honoured_and_a_slower_embed_times_out_on(on: TestEngine) {
     use super::fanout_deadline::{
         embed_query_once, resolve_embed_timeout, EmbedStatus, FANOUT_EMBED_TIMEOUT_ENV,
     };
@@ -455,6 +493,7 @@ async fn the_embed_timeout_env_is_honoured_and_a_slower_embed_times_out() {
 
     let within = IndexRegistry::new();
     let _w = add_corpus_index(
+        &on,
         &within,
         "within",
         Arc::new(SlowEmbedder(Duration::from_millis(1_500))),
@@ -470,6 +509,7 @@ async fn the_embed_timeout_env_is_honoured_and_a_slower_embed_times_out() {
 
     let past = IndexRegistry::new();
     let _p = add_corpus_index(
+        &on,
         &past,
         "past",
         Arc::new(SlowEmbedder(Duration::from_millis(2_500))),

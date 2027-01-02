@@ -78,8 +78,7 @@ pub use sandbox_settings::{
     SandboxInputs, SandboxRole, SandboxSettingsError, apply_launch_sandbox, launch_sandbox_inputs,
     project_policy, sandbox_role_for, user_policy, verify_sandbox_settings, write_sandbox_settings,
 };
-mod search_index;
-pub(crate) use search_index::registered_project_for;
+pub(crate) mod search_index;
 mod settings;
 mod skills;
 // #12077: the launch-time `statusLine` writer (`statusline.rs`) is retired;
@@ -268,10 +267,10 @@ pub(crate) use settings::merge_settings_key;
 /// `.mcp.json` injectors this module owned; ADR-0042 deleted those, and
 /// `core::mcp_session_env` now consumes the same two values to build the
 /// `TRUSTY_INDEX` / `TRUSTY_MEMORY_PALACE` variables the spawn exports.
-/// What: re-exports [`search_index::register_project_index`] and
+/// What: re-exports [`search_index::open_session_index`] and
 /// [`settings::resolve_palace_slug`] — plain re-exports, no logic of their own.
 /// Test: `tests_search_index.rs` and `resolve_palace_slug_*` in `tests.rs`.
-pub(crate) use search_index::register_project_index;
+pub(crate) use search_index::{open_session_index, session_search_root};
 pub(crate) use settings::resolve_palace_slug;
 
 /// Re-export of the resume-time worktree/upstream sync primitives (issue
@@ -400,8 +399,25 @@ pub struct PrepReport {
     /// Test: `prepare_session_reports_a_quarantined_agent_as_a_launch_notice`,
     /// `prepare_session_on_a_clean_project_reports_no_asset_notice`.
     pub asset_notices: Vec<String>,
+    /// A line to print that is no finding: the word search of the project's
+    /// index is still loading (#14528). The CLI paths print it through
+    /// [`Self::printed_notices`]; no path logs it at `warn`.
+    pub search_info: Option<String>,
     /// The session profile this preparation resolved and wrote for (#8453).
     pub profile: crate::core::session_profile::SessionProfile,
+}
+
+impl PrepReport {
+    /// The lines a CLI launch prints: the findings, then `search_info`.
+    ///
+    /// Test: the line itself in `a_loading_word_search_is_told_and_never_warned_14528`;
+    /// the joining here has no test.
+    #[must_use]
+    pub fn printed_notices(&self) -> Vec<String> {
+        let mut lines = self.asset_notices.clone();
+        lines.extend(self.search_info.clone());
+        lines
+    }
 }
 
 pub use prep_error::PrepError;
@@ -822,15 +838,17 @@ pub(super) fn prepare_session_inner(
         crate::core::provisioning_stage::ProvisioningStage::ConfiguringMcp,
     );
 
-    // Find-or-create the project's trusty-search index (issues #1373, #1908) so
-    // the `TRUSTY_INDEX` the spawn exports resolves. Gated by the manifest's
-    // `[mcp] trusty_search` toggle, the same gate `mcp_session_env` applies when
-    // it builds the variable. Best-effort: an unreachable daemon yields no index
-    // and the session searches unpinned rather than failing to launch.
-    // #14185: a refused index or reindex is a launch notice.
+    // #14528: open the project's trusty-search index so the `TRUSTY_INDEX` the
+    // spawn exports resolves; never create, rebuild or reindex it here. Gated by
+    // the manifest's `[mcp] trusty_search` toggle, the same gate
+    // `mcp_session_env` applies. An index that is not ready is a launch notice
+    // (#14185); the session starts anyway.
     let mut search_notice = None;
+    let mut search_info = None;
     if plan.inject_trusty_search {
-        search_notice = search_index::register_project_index_reporting(project_dir).problem;
+        let index = search_index::open_session_index_reporting(project_dir);
+        search_notice = index.problem;
+        search_info = index.notice;
     } else {
         tracing::debug!("manifest disables the trusty-search project index");
     }
@@ -1026,6 +1044,7 @@ pub(super) fn prepare_session_inner(
         catchup_context,
         roster_errors,
         asset_notices,
+        search_info,
         profile,
     })
 }

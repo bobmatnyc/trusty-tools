@@ -302,7 +302,8 @@ pub async fn register_project_registry_op(
     // tool. Both now call the one shared function.
     // #11969: a decommissioned project stays so; the response says how to revive it.
     // #14185: it also carries a refused search index.
-    Ok(finish_registration(state, project).await)
+    // #14528: only the first registration builds an index.
+    Ok(finish_registration(state, project, existing.is_none()).await)
 }
 
 /// Fold a register-time `--gh-config-dir` into a project's `github` binding

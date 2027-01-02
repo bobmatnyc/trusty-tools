@@ -22,6 +22,8 @@
 //! reads them back into a fresh store; `missing_db_is_empty` covers the
 //! first-run / post-upgrade fallback; `delete_removes_chunk` covers eviction.
 
+// #14194: the change number the Tantivy word index is compared with.
+mod change_stamp;
 pub mod contrib;
 mod corpus_ops;
 // #14269: a file's hash is stored only over the rows it names.
@@ -60,6 +62,8 @@ mod types;
 
 // #7923: single-transaction path rewrite types used by M002/M004.
 pub(crate) use self::batch_remove_ops::SelectedRows;
+pub use self::change_stamp::ChangeStamp;
+pub(crate) use self::change_stamp::{ChangeState, ChangeStep};
 pub use self::corpus_ops::{PathRewrite, PathRewriteOutcome};
 pub(crate) use self::hash_claim::HashClaim;
 #[cfg(test)]

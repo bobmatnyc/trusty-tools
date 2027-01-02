@@ -727,6 +727,31 @@ fn data_dir_respects_trusty_data_dir_env_var() {
     );
 }
 
+/// Why (#14194): the path is resolved a second time without the creation, and
+/// the two must never name different directories.
+/// What: the path under an override that does not exist yet, which stays
+/// absent; then `index_data_dir` answers the same. The same without override,
+/// and a relative override is refused.
+/// Test: this test.
+#[test]
+#[serial_test::serial]
+fn the_path_alone_is_the_created_directory_and_creates_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let absent = tmp.path().join("not-yet");
+    unsafe { std::env::set_var("TRUSTY_DATA_DIR", &absent) };
+    let path = index_data_dir_path("web app");
+    let made = absent.exists();
+    let created = index_data_dir("web app");
+    unsafe { std::env::set_var("TRUSTY_DATA_DIR", "relative/dir") };
+    let relative = index_data_dir_path("web app");
+    unsafe { std::env::remove_var("TRUSTY_DATA_DIR") };
+    assert!(!made, "asking for the path made a directory");
+    assert_eq!(path.unwrap(), created.unwrap());
+    assert!(relative.is_err(), "a relative override is refused");
+    let path = index_data_dir_path("web app").unwrap();
+    assert_eq!(path, index_data_dir("web app").unwrap());
+}
+
 /// Issue #4255: isolating tests must not have moved production too.
 ///
 /// Why: `default_data_dir` now branches on a runtime test-harness check. The

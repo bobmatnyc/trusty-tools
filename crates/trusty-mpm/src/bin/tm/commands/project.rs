@@ -141,7 +141,8 @@ pub(crate) async fn project(
 /// `project registry: <notice>` for a kept record, then `  note: <reason>`
 /// when the daemon sent `inactive_reason`.
 /// Test: `init_report_lines_print_the_inactive_reason_11998`,
-/// `init_report_lines_for_an_active_project_print_no_reason_11998`.
+/// `init_report_lines_for_an_active_project_print_no_reason_11998`,
+/// `init_report_lines_print_a_missing_search_index_14528`.
 fn init_report_lines(
     body: &trusty_mpm::core::project::RegisterProjectResponse,
     path: &std::path::Path,
@@ -157,6 +158,10 @@ fn init_report_lines(
     // #11998: the daemon's reason names how to reactivate the project.
     if let Some(reason) = &body.inactive_reason {
         lines.push(format!("  note: {reason}"));
+    }
+    // #14528: the project is registered; its search index is not there.
+    if let Some(problem) = &body.search_index_error {
+        lines.push(format!("  search index: {problem}"));
     }
     lines
 }
@@ -405,6 +410,16 @@ mod init_report_tests {
                 format!("  note: {reason}"),
             ]
         );
+    }
+
+    /// #14528: a missing index is printed under the success line.
+    #[test]
+    fn init_report_lines_print_a_missing_search_index_14528() {
+        let mut body = response(None);
+        body.search_index_error = Some("the project has no search index".to_string());
+        let lines = init_report_lines(&body, std::path::Path::new("/work/widget"));
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines[1], "  search index: the project has no search index");
     }
 
     /// #11998: an active project's init prints the success line only.

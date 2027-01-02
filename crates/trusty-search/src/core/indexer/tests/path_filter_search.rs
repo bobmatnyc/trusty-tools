@@ -48,7 +48,11 @@ use super::*;
 // #11445: reaches the index-identity file; see IDENTITY_REACHING.
 #[serial_test::parallel]
 async fn test_path_prefix_filter_survives_top_k_truncation() {
-    let idx = make_indexer();
+    on_both(test_path_prefix_filter_survives_top_k_truncation_on).await;
+}
+
+async fn test_path_prefix_filter_survives_top_k_truncation_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
 
     // 20 filler chunks: identical content, heavy token overlap with the
     // query, so every one of them outranks the target on both BM25 and
@@ -57,22 +61,28 @@ async fn test_path_prefix_filter_survives_top_k_truncation() {
     // not just beyond the final top_k.
     for i in 0..20 {
         let file = format!("src/filler{i}.rs");
-        idx.add_chunk(raw(
-            &file,
-            &file,
-            "zephyr_wombat_flux_token handler zephyr_wombat_flux_token",
-        ))
+        on.add(
+            &idx,
+            raw(
+                &file,
+                &file,
+                "zephyr_wombat_flux_token handler zephyr_wombat_flux_token",
+            ),
+        )
         .await
         .unwrap();
     }
     // The target: zero shared BM25 tokens with the query (findable only via
     // the vector lane), under a distinct path prefix.
     let target_file = "vendor/acme/target.rs";
-    idx.add_chunk(raw(
-        target_file,
-        target_file,
-        "completely unrelated prose about something else entirely",
-    ))
+    on.add(
+        &idx,
+        raw(
+            target_file,
+            target_file,
+            "completely unrelated prose about something else entirely",
+        ),
+    )
     .await
     .unwrap();
 
@@ -143,23 +153,29 @@ async fn test_path_prefix_filter_survives_top_k_truncation() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_path_prefix_filter_recovers_bm25_match_beyond_want() {
-    let idx = make_indexer();
+    on_both(test_path_prefix_filter_recovers_bm25_match_beyond_want_on).await;
+}
+
+async fn test_path_prefix_filter_recovers_bm25_match_beyond_want_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
     for i in 0..15 {
         let file = format!("src/filler{i}.rs");
-        idx.add_chunk(raw(
-            &file,
-            &file,
-            "current wizard plasma nectar current wizard plasma nectar",
-        ))
+        on.add(
+            &idx,
+            raw(
+                &file,
+                &file,
+                "current wizard plasma nectar current wizard plasma nectar",
+            ),
+        )
         .await
         .unwrap();
     }
     let target_file = "vendor/acme/target.rs";
-    idx.add_chunk(raw(
-        target_file,
-        target_file,
-        "current wizard plasma nectar",
-    ))
+    on.add(
+        &idx,
+        raw(target_file, target_file, "current wizard plasma nectar"),
+    )
     .await
     .unwrap();
 
@@ -205,23 +221,33 @@ async fn test_path_prefix_filter_recovers_bm25_match_beyond_want() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_repos_filter_matches_path_segment() {
-    let idx = make_indexer();
+    on_both(test_repos_filter_matches_path_segment_on).await;
+}
+
+async fn test_repos_filter_matches_path_segment_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
     for i in 0..20 {
         let file = format!("repos/main-monorepo/src/filler{i}.rs");
-        idx.add_chunk(raw(
-            &file,
-            &file,
-            "kilo_bravo_ranger_signal handler kilo_bravo_ranger_signal",
-        ))
+        on.add(
+            &idx,
+            raw(
+                &file,
+                &file,
+                "kilo_bravo_ranger_signal handler kilo_bravo_ranger_signal",
+            ),
+        )
         .await
         .unwrap();
     }
     let target_file = "repos/other-service/src/target.rs";
-    idx.add_chunk(raw(
-        target_file,
-        target_file,
-        "completely unrelated prose about something else entirely",
-    ))
+    on.add(
+        &idx,
+        raw(
+            target_file,
+            target_file,
+            "completely unrelated prose about something else entirely",
+        ),
+    )
     .await
     .unwrap();
 
@@ -258,25 +284,34 @@ async fn test_repos_filter_matches_path_segment() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_path_prefix_composes_with_exclude_archived() {
-    let idx = make_indexer();
+    on_both(test_path_prefix_composes_with_exclude_archived_on).await;
+}
+
+async fn test_path_prefix_composes_with_exclude_archived_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
     let live = "vendor/acme/live.rs";
     let archived = "vendor/acme/_archive/old.rs";
     let other_repo = "vendor/other/live.rs";
-    idx.add_chunk(raw(live, live, "fn ranger_kilo_delta_signal_live() {}"))
-        .await
-        .unwrap();
-    idx.add_chunk(raw(
-        archived,
-        archived,
-        "fn ranger_kilo_delta_signal_old() {}",
-    ))
+    on.add(
+        &idx,
+        raw(live, live, "fn ranger_kilo_delta_signal_live() {}"),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        other_repo,
-        other_repo,
-        "fn ranger_kilo_delta_signal_other() {}",
-    ))
+    on.add(
+        &idx,
+        raw(archived, archived, "fn ranger_kilo_delta_signal_old() {}"),
+    )
+    .await
+    .unwrap();
+    on.add(
+        &idx,
+        raw(
+            other_repo,
+            other_repo,
+            "fn ranger_kilo_delta_signal_other() {}",
+        ),
+    )
     .await
     .unwrap();
 
@@ -313,29 +348,34 @@ async fn test_path_prefix_composes_with_exclude_archived() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_path_prefix_composes_with_branch_boost() {
-    let idx = make_indexer();
+    on_both(test_path_prefix_composes_with_branch_boost_on).await;
+}
+
+async fn test_path_prefix_composes_with_branch_boost_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
     let on_branch = "vendor/acme/on_branch.rs";
     let off_branch = "vendor/acme/off_branch.rs";
     let other_repo_on_branch = "vendor/other/on_branch.rs";
-    idx.add_chunk(raw(
-        on_branch,
-        on_branch,
-        "fn tango_uniform_signal_alpha() {}",
-    ))
+    on.add(
+        &idx,
+        raw(on_branch, on_branch, "fn tango_uniform_signal_alpha() {}"),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        off_branch,
-        off_branch,
-        "fn tango_uniform_signal_alpha() {}",
-    ))
+    on.add(
+        &idx,
+        raw(off_branch, off_branch, "fn tango_uniform_signal_alpha() {}"),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        other_repo_on_branch,
-        other_repo_on_branch,
-        "fn tango_uniform_signal_alpha() {}",
-    ))
+    on.add(
+        &idx,
+        raw(
+            other_repo_on_branch,
+            other_repo_on_branch,
+            "fn tango_uniform_signal_alpha() {}",
+        ),
+    )
     .await
     .unwrap();
 
@@ -415,13 +455,17 @@ async fn test_search_query_rejects_unknown_field() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_path_prefix_rejects_sibling_directory() {
-    let idx = make_indexer();
+    on_both(test_path_prefix_rejects_sibling_directory_on).await;
+}
+
+async fn test_path_prefix_rejects_sibling_directory_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
     let in_scope = "vendor/foo/src/lib.rs";
     let sibling = "vendor/foobar/src/secret.rs";
-    idx.add_chunk(raw(in_scope, in_scope, "fn oscar_delta_marker() {}"))
+    on.add(&idx, raw(in_scope, in_scope, "fn oscar_delta_marker() {}"))
         .await
         .unwrap();
-    idx.add_chunk(raw(sibling, sibling, "fn oscar_delta_marker() {}"))
+    on.add(&idx, raw(sibling, sibling, "fn oscar_delta_marker() {}"))
         .await
         .unwrap();
 
@@ -458,17 +502,20 @@ async fn test_path_prefix_rejects_sibling_directory() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_path_prefix_accepts_absolute_form_from_a_prior_result() {
-    let idx = make_indexer();
+    on_both(test_path_prefix_accepts_absolute_form_from_a_prior_result_on).await;
+}
+
+async fn test_path_prefix_accepts_absolute_form_from_a_prior_result_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
     let in_scope = "vendor/acme/lib.rs";
     let out_of_scope = "vendor/other/lib.rs";
-    idx.add_chunk(raw(in_scope, in_scope, "fn quebec_hotel_signal() {}"))
+    on.add(&idx, raw(in_scope, in_scope, "fn quebec_hotel_signal() {}"))
         .await
         .unwrap();
-    idx.add_chunk(raw(
-        out_of_scope,
-        out_of_scope,
-        "fn quebec_hotel_signal() {}",
-    ))
+    on.add(
+        &idx,
+        raw(out_of_scope, out_of_scope, "fn quebec_hotel_signal() {}"),
+    )
     .await
     .unwrap();
 

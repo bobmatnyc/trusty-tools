@@ -11,6 +11,7 @@
 //! Test: the submodules (`persistence_and_search`, `ranking_and_modes`,
 //! `branch_and_corpus`, `eviction_kg_paths`) contain the actual assertions.
 
+use super::test_engines::{corpus_let_go, id_in, on_both, TestEngine};
 use super::*;
 use crate::core::corpus::CorpusStore;
 use crate::core::embed::MockEmbedder;
@@ -91,7 +92,19 @@ fn make_indexer() -> CodeIndexer {
 /// branch in `commit_parsed_batch` / `load_chunks_from_redb` / removal. Shared
 /// by `branch_and_corpus` and `eviction_kg_paths`.
 fn make_indexer_with_corpus(redb_path: &std::path::Path) -> CodeIndexer {
-    let mut idx = CodeIndexer::new("corpus-test", "/tmp/corpus-test");
+    // #14194: the id names the word files, so each test has its own.
+    let id = id_in("corpus-test", redb_path.parent().expect("scratch dir"));
+    with_corpus(CodeIndexer::new(id, "/tmp/corpus-test"), redb_path)
+}
+
+/// [`make_indexer_with_corpus`] on the in-memory BM25 index, for a test that
+/// reads that index itself (#14194).
+fn memory_indexer_with_corpus(redb_path: &std::path::Path) -> CodeIndexer {
+    let idx = CodeIndexer::new("corpus-test", "/tmp/corpus-test").with_memory_words();
+    with_corpus(idx, redb_path)
+}
+
+fn with_corpus(mut idx: CodeIndexer, redb_path: &std::path::Path) -> CodeIndexer {
     let store = CorpusStore::open(redb_path).expect("open corpus store");
     idx.set_corpus_store(Arc::new(store));
     idx

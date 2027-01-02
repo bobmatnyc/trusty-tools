@@ -536,6 +536,8 @@ pub(crate) async fn index_status_report(
     body["profile"] =
         super::profile_apply::stored_label(state.registry_path_override.as_deref(), &index_id.0)
             .into();
+    // #14194: which word index is in use, and its state with `tantivy`.
+    super::lexical_health::add_status_fields(&indexer, &mut body);
     // #10664: the corpus embedder stamp against the running embedder, report-only.
     body["embedder_identity"] = indexer
         .embedder_identity_check()
@@ -634,6 +636,8 @@ pub(crate) async fn graph_report(
         .registry
         .get(&index_id)
         .ok_or_else(|| unknown_index(&index_id))?;
+    // #14528: an export is a use. `graph/stats` is not: a dashboard polls it.
+    super::project_open::settle_opened(state, &handle).await;
     // #8959: the flush may run a full rebuild that persists to redb, so it
     // holds the #3049 teardown read guard, as the graph-refresh ticker does.
     let teardown_guard = crate::service::reindex::acquire_index_teardown_read(&index_id).await;

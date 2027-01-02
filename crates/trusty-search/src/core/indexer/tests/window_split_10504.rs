@@ -148,7 +148,8 @@ async fn with_no_window_and_no_tokenizer_a_deferred_parse_does_not_split() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn the_catch_up_embeds_each_window_with_the_header_and_stores_none() {
-    let r = rig(Some(WINDOW));
+    let mut r = rig(Some(WINDOW));
+    r.indexer = r.indexer.with_memory_words(); // #14194: reads BM25 itself.
     let parsed = r
         .indexer
         .parse_files_deferred(file(&long_fn("zebracrossing")), true)
@@ -279,7 +280,8 @@ async fn a_failed_catch_up_leaves_a_consistent_state_and_resumes() {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let indexer = CodeIndexer::new(format!("w10504-flaky-{n}"), "/tmp/test")
-        .with_components(embedder, Arc::clone(&store));
+        .with_components(embedder, Arc::clone(&store))
+        .with_memory_words(); // #14194: reads BM25 itself.
     let parsed = indexer
         .parse_files_deferred(file(&long_fn("zebracrossing")), true)
         .await

@@ -137,6 +137,7 @@ impl SearchAppState {
             warm: Arc::new(super::warm_all::WarmTracker::default()),
             // #10533: nothing observed yet, so the sweep runs as before.
             residency_pins: Arc::new(super::residency_pins::ResidencyPins::from_env()),
+            opened_idle: Arc::new(DashMap::new()),
         }
     }
 

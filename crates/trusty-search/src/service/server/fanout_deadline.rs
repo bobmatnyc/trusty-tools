@@ -7,12 +7,14 @@
 //! What: [`resolve_index_deadline`], [`resolve_embed_timeout`],
 //! [`embed_query_once`], [`kick_evicted_rehydrates`] and [`search_one_index`],
 //! which runs one index's search under the deadline and classifies every way
-//! it can contribute nothing ([`LaneOutcome`]).
+//! it can contribute nothing ([`LaneOutcome`]). [`UnreadIndexes`] lists the
+//! indexes an all-index read visits and counts the parked ones (#14545).
 //! Test: `global_search_skips_an_index_that_misses_the_deadline`,
 //! `global_search_embeds_the_query_once_for_every_index`,
 //! `a_slow_embed_degrades_to_lexical_and_still_searches_every_index`,
 //! `the_fan_out_deadline_starts_after_the_query_embed`, `parse_deadline_env`.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,6 +23,8 @@ use crate::core::indexer::{
     CodeChunk, CorpusReadUnavailable, IndexMigrationInProgress, PrecomputedQueryVector, SearchQuery,
 };
 use crate::core::registry::{IndexId, IndexRegistry};
+
+use super::state::SearchAppState;
 
 /// Env var that sets the fan-out deadline, in milliseconds. The name says
 /// "index" for compatibility; the deadline is one instant for the whole fan-out.
@@ -231,12 +235,14 @@ pub(super) enum SkipReason {
 pub(super) enum LaneOutcome {
     /// The index answered within the deadline, with its BM25 truncation
     /// report (#12809; `None` when the durable count was unreadable) and
-    /// whether the answer may miss files being replaced (#14411).
-    Searched(IndexId, Vec<CodeChunk>, Option<Bm25Truncation>, bool),
+    /// whether its word lane gave no answer, or one with older words (#14194),
+    /// then whether the answer may miss files being replaced (#14411).
+    Searched(IndexId, Vec<CodeChunk>, Option<Bm25Truncation>, bool, bool),
     /// The index contributed nothing, for `SkipReason`.
     Skipped(IndexId, SkipReason),
-    /// The index left the registry between listing and searching.
-    Gone,
+    /// The index left the registry between listing and searching: parked, and
+    /// then counted (#14545), or deleted.
+    Gone(IndexId),
 }
 
 /// Run one index's search under the fan-out deadline.
@@ -258,7 +264,7 @@ pub(super) async fn search_one_index(
 ) -> LaneOutcome {
     let work = async {
         let Some(handle) = registry.get(&id) else {
-            return LaneOutcome::Gone;
+            return LaneOutcome::Gone(id.clone());
         };
         if super::degraded::is_corpus_failed(&handle).await {
             return LaneOutcome::Skipped(id.clone(), SkipReason::CorpusFailed);
@@ -270,10 +276,12 @@ pub(super) async fn search_one_index(
         let indexer = handle.indexer.read().await;
         match indexer.search_with_query_vector(&query, pre).await {
             // #12809: the fan-out reports what the BM25 cap kept out.
+            // #14194: and that the word lane is missing from this answer.
             Ok(found) => LaneOutcome::Searched(
                 id.clone(),
                 found.results,
                 indexer.bm25_truncation().await,
+                found.word_lane_degraded,
                 found.dropped.index_changing,
             ),
             Err(e) if e.downcast_ref::<CorpusReadUnavailable>().is_some() => {
@@ -317,8 +325,61 @@ pub(super) struct SkipTally {
     pub(super) bm25_truncated_ids: Vec<String>,
     /// #12809: chunks the BM25 cap kept out, summed over searched indexes.
     pub(super) bm25_docs_dropped: u64,
+    /// #14194: sorted ids of searched indexes whose word lane gave no answer,
+    /// or one with older words. Always empty with the in-memory engine.
+    pub(super) word_lane_degraded_ids: Vec<String>,
     /// #14411: some searched index was still replacing files at the limit.
     pub(super) index_changing: bool,
+    /// #14545: indexes that left the registry before their search started.
+    pub(super) gone: Vec<IndexId>,
+}
+
+/// The resident indexes one all-index read visits, and the parked ones it
+/// leaves out (#14545).
+///
+/// Why: a park can move an index out of the registry between a count of the
+/// cold store and the listing, or after the listing. The read then left it out
+/// and reported a complete answer.
+/// What: [`Self::list`] reads the cold ids on both sides of the registry
+/// listing, so an index that parks in between is in one of them. An index in
+/// both is mid-park and still listed, so it is not counted twice.
+/// Test: `a_fan_out_counts_an_index_parked_after_the_listing`,
+/// `a_global_grep_reports_a_parked_index`.
+pub(super) struct UnreadIndexes {
+    pub(super) listed: Vec<IndexId>,
+    skipped: HashSet<IndexId>,
+}
+
+impl UnreadIndexes {
+    /// List the resident indexes whose id passes `wanted`.
+    pub(super) fn list(state: &SearchAppState, wanted: impl Fn(&str) -> bool) -> Self {
+        let cold = || -> HashSet<IndexId> {
+            let entries = state.cold_store.snapshot().into_iter();
+            let ids = entries.map(|e| e.id).filter(|id| wanted(id));
+            ids.map(IndexId::new).collect()
+        };
+        let mut skipped = cold();
+        let mut listed = state.registry.list();
+        listed.retain(|id| wanted(&id.0));
+        skipped.extend(cold());
+        for id in &listed {
+            skipped.remove(id);
+        }
+        Self { listed, skipped }
+    }
+
+    /// Count a listed index that was gone when its turn came, unless it was
+    /// deleted: a parked one is in the cold store, a reloaded one is resident.
+    pub(super) fn gone(&mut self, state: &SearchAppState, id: IndexId) {
+        if state.cold_store.contains(&id) || state.registry.get(&id).is_some() {
+            self.skipped.insert(id);
+        }
+    }
+
+    /// How many requested indexes the read left out.
+    pub(super) fn skipped(&self) -> usize {
+        self.skipped.len()
+    }
 }
 
 /// Split fan-out outcomes into the searched lanes and the skip tally.
@@ -332,8 +393,11 @@ pub(super) fn split_outcomes(
     let mut tally = SkipTally::default();
     for outcome in outcomes {
         match outcome {
-            LaneOutcome::Searched(id, results, bm25, changing) => {
+            LaneOutcome::Searched(id, results, bm25, word_lane_degraded, changing) => {
                 tally.index_changing |= changing;
+                if word_lane_degraded {
+                    tally.word_lane_degraded_ids.push(id.0.clone());
+                }
                 if let Some(b) = bm25.filter(|b| b.truncated) {
                     tally.bm25_truncated_ids.push(id.0.clone());
                     tally.bm25_docs_dropped += b.docs_dropped;
@@ -348,11 +412,12 @@ pub(super) fn split_outcomes(
             LaneOutcome::Skipped(id, SkipReason::Deadline) => tally.deadline_ids.push(id.0),
             // #9027: an errored index contributed no lane, so it counts.
             LaneOutcome::Skipped(_, SkipReason::Errored) => tally.errored += 1,
-            LaneOutcome::Gone => {}
+            LaneOutcome::Gone(id) => tally.gone.push(id),
         }
     }
     tally.deadline_ids.sort();
     tally.bm25_truncated_ids.sort();
+    tally.word_lane_degraded_ids.sort();
     (searched, tally)
 }
 

@@ -331,6 +331,8 @@ mod stale_chunks_13894_tests;
 // #10738: a force reindex raises the index generation.
 #[cfg(test)]
 mod identity_10738_tests;
+#[cfg(test)]
+mod word_index_14194_tests;
 // #12064: a write or a delete in the carryover window stops the run.
 #[cfg(test)]
 mod carryover_window_12064_tests;

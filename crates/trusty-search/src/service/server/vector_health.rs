@@ -104,9 +104,11 @@ pub(crate) async fn stages_snapshot(handle: &IndexHandle) -> IndexStages {
 /// What: one redb read transaction (`table.len()`, an O(1) metadata read on an
 /// already-open database), falling back to the in-memory map for BM25-only and
 /// test indexers that have no corpus wired.
-/// Test: `list_and_status_agree_on_vector_lane_health`.
+/// Test: `list_and_status_agree_on_vector_lane_health`,
+/// `background_counts_of_an_unloaded_handle_are_unknown`.
 pub(crate) fn corpus_chunk_count(indexer: &CodeIndexer) -> Option<usize> {
-    if indexer.corpus_open_failed {
+    // #14545: an unloaded index with evicted maps has no count either.
+    if indexer.corpus_open_failed || indexer.refuse_if_corpus_unloaded().is_err() {
         return None;
     }
     Some(

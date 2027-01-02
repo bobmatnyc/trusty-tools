@@ -71,6 +71,8 @@ mod lexical_lane;
 mod project_ensure;
 // #11417: ensure re-activates a parked index.
 mod project_ensure_unpark;
+// #14528: load a project's index and start nothing else.
+mod project_open;
 mod project_park;
 #[cfg(test)]
 mod project_park_tests;
@@ -126,8 +128,15 @@ mod typeahead;
 mod typeahead_tests;
 // #6699: the vector-lane health both `/indexes/:id/status` and `/indexes` report.
 mod vector_health;
+// #14194: the `lexical_*` keys of status and health.
+mod lexical_health;
 // #9027: warm every registered index ahead of an all-index search.
 mod warm_all;
+// #14194: warm one session's indexes at its start.
+mod session_warm;
+pub use session_warm::session_warm_switch;
+mod session_warm_room;
+mod session_warm_run;
 
 // cfg(test) sub-modules — each < 500 lines
 #[cfg(test)]
@@ -259,6 +268,15 @@ mod tests_13392;
 // #13216: a park closes the corpus or rolls back.
 #[cfg(test)]
 mod tests_13216;
+// #14194: the Tantivy word index through reindex, park, delete and shutdown.
+#[cfg(test)]
+mod tests_14194;
+// #14194: session warming on the Tantivy word index.
+#[cfg(test)]
+mod tests_14194_joint;
+// #14545: a read that overlaps an unload is answered in full or refused.
+#[cfg(test)]
+mod unload_14545_tests;
 // #12819: a corpus open past its timeout gives the index back when it returns.
 #[cfg(test)]
 mod tests_12819;
@@ -420,12 +438,19 @@ pub(crate) use indexes_roots::{add_index_roots_report, AddRootsRequest};
 pub(crate) use quantize_handlers::{quantize_report, QuantizeRequest};
 // #9169 PR-B1: the socket's project-map methods drive these.
 pub(crate) use project_ensure::{ensure_project_report, EnsureProjectRequest};
+pub(crate) use project_open::{
+    open_project_report, OpenProjectRequest, OwedAfterOpen, OwedRepairs,
+};
 pub(crate) use project_park::{detach_parked, reindex_after_unpark, with_map_parked};
+pub(crate) use query_stamp::record_query_stamp;
 pub(crate) use reindex_handlers::reindex_report;
 #[cfg(test)]
 pub(crate) use reindex_handlers::start_release_catch_up;
 #[cfg(test)]
 pub(crate) use search::DELETE_QUIESCE_TIMEOUT;
+// #14545: `search.chat` refuses an unloaded index with the same bodies.
+pub(crate) use degraded::corpus_read_failure_from;
+pub(crate) use index_resolve::index_for_read;
 pub(crate) use search::{delete_index_report, DeleteIndexParams};
 
 // #6285 slice 5.5: the four routes with a named consumer that no earlier slice

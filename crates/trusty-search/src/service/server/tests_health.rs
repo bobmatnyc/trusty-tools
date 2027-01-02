@@ -2,6 +2,7 @@
 use super::routing::RoutingMode;
 use super::status::GraphQueryParams;
 use super::*;
+use crate::core::indexer::test_engines::{on_both, TestEngine};
 use axum::http::StatusCode;
 
 /// Shared base for `GlobalSearchRequest` test literals — every field except
@@ -262,6 +263,10 @@ async fn graph_report_filters_by_edge_type() {
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn global_search_fans_out_and_merges() {
+    on_both(global_search_fans_out_and_merges_on).await;
+}
+
+async fn global_search_fans_out_and_merges_on(on: TestEngine) {
     use crate::core::{
         indexer::CodeIndexer,
         registry::{IndexHandle, IndexId, IndexRegistry},
@@ -272,7 +277,9 @@ async fn global_search_fans_out_and_merges() {
     let registry = IndexRegistry::new();
     for name in ["proj-a", "proj-b"] {
         let id = IndexId::new(name);
-        let indexer = CodeIndexer::new(name, format!("/tmp/{name}"));
+        let indexer = on
+            .indexer(CodeIndexer::new(name, format!("/tmp/{name}")))
+            .await;
         // Seed one file per index with content matching the query "alpha".
         indexer
             .index_file(
@@ -352,6 +359,10 @@ async fn global_search_empty_registry_returns_empty_results() {
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn global_search_restricts_to_named_indexes() {
+    on_both(global_search_restricts_to_named_indexes_on).await;
+}
+
+async fn global_search_restricts_to_named_indexes_on(on: TestEngine) {
     use crate::core::{
         indexer::CodeIndexer,
         registry::{IndexHandle, IndexId, IndexRegistry},
@@ -362,7 +373,9 @@ async fn global_search_restricts_to_named_indexes() {
     let registry = IndexRegistry::new();
     for name in ["proj-a", "proj-b", "proj-c"] {
         let id = IndexId::new(name);
-        let indexer = CodeIndexer::new(name, format!("/tmp/{name}"));
+        let indexer = on
+            .indexer(CodeIndexer::new(name, format!("/tmp/{name}")))
+            .await;
         indexer
             .index_file(
                 &format!("{name}/lib.rs"),

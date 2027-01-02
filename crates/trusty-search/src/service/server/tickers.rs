@@ -267,7 +267,7 @@ pub(super) fn oldest_idle_first(candidates: &mut [(IndexId, Duration)]) {
 /// Test: `oldest_idle_first_orders_most_idle_index_first_ties_stable`,
 /// `run_idle_eviction_tick_evicts_cheap_index_but_spares_costly_one`,
 /// `run_idle_eviction_tick_is_noop_when_secs_is_zero` in `idle_eviction_tests`.
-async fn run_idle_eviction_tick(state: &Arc<SearchAppState>, base_secs: u64) -> usize {
+pub(super) async fn run_idle_eviction_tick(state: &Arc<SearchAppState>, base_secs: u64) -> usize {
     if base_secs == 0 {
         return 0;
     }

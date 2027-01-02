@@ -600,7 +600,12 @@ pub(super) async fn unregister_index(
                 Some(h) => crate::service::storage_layout::layout_of(h).await,
                 None => entry_layout.unwrap_or_default(),
             };
-            match layout.remove_storage(id, root_path_for_cleanup.as_deref()) {
+            // #14194: first, so nothing writes word files back afterwards.
+            let words = super::delete_close::retire_word_index(id).await;
+            match layout
+                .remove_storage(id, root_path_for_cleanup.as_deref())
+                .and(words)
+            {
                 // #3049: this is the only assignment of `data_deleted` —
                 // the response field can no longer disagree with the disk.
                 Ok(()) => data_deleted = true,
@@ -796,6 +801,8 @@ pub(crate) async fn search_report(
                 "search_handler: routed a declared semantic lane to the repo's vector-carrying facet"
             );
             routed_from = Some(index_id.0.clone());
+            // #14528: the facet that answers is in use too.
+            super::project_open::settle_opened(state, &served_handle).await;
             stages_snapshot = served_handle.stages.read().await.clone();
             index_id = served_id;
             handle = served_handle;
@@ -872,6 +879,7 @@ pub(crate) async fn search_report(
         mut results,
         mut dropped,
         exact_match,
+        word_lane_degraded,
         vector_lane_error,
         timings,
         ..
@@ -911,7 +919,8 @@ pub(crate) async fn search_report(
     // otherwise indistinguishable from a genuine empty match. Mirrors how
     // `WarmBootSummary.warm_boot_degraded` surfaces warm-boot degradation
     // on `/health`, just scoped to a single query instead of a boot.
-    let bm25_lane_degraded = indexer.lane_degraded();
+    // #14194: with Tantivy, what this query got, not the state by now.
+    let bm25_lane_degraded = word_lane_degraded || indexer.lane_degraded();
     // #9235: converged-but-truncated, the steady-state sibling of the above.
     let bm25 = indexer.bm25_truncation().await;
     if filtered_out > 0 {

@@ -351,7 +351,9 @@ mod tests {
 
     fn indexer_with_corpus(dir: &std::path::Path) -> (CodeIndexer, Arc<CorpusStore>) {
         let corpus = Arc::new(CorpusStore::open(&dir.join("index.redb")).unwrap());
-        let mut indexer = CodeIndexer::new("json-7923", dir);
+        // #14194: the id names the word files, so each test has its own.
+        let id = crate::core::indexer::test_engines::id_in("json-7923", dir);
+        let mut indexer = CodeIndexer::new(id, dir);
         indexer.set_corpus_store(Arc::clone(&corpus));
         (indexer, corpus)
     }

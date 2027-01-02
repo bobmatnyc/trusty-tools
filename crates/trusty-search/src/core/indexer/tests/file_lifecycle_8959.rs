@@ -26,7 +26,7 @@ const NEW: &str = "fn walrus_pelican_new() {\n    let marker = 2;\n}\n";
 // #11445: reaches the index-identity file; see IDENTITY_REACHING.
 #[serial_test::parallel]
 async fn index_file_replaces_a_files_prior_chunks() {
-    let idx = make_indexer();
+    let idx = make_indexer().with_memory_words(); // #14194: reads BM25 itself.
     idx.index_file(PATH, OLD).await.expect("first write");
     let old_ids = idx.chunk_ids_for_file(PATH).await;
     assert!(!old_ids.is_empty(), "the fixture must land chunks");
@@ -326,6 +326,7 @@ async fn a_deferred_rebuild_survives_a_reopen() {
         idx.index_file("src/zoo.rs", NEW).await.expect("rewrite");
         assert!(idx.symbol_graph_is_stale(), "the rebuild is deferred");
         // Dropped with the rebuild still pending: no flush, no ticker.
+        idx.close().await;
     }
 
     let idx = corpus_indexer(ID, &redb);
@@ -349,7 +350,7 @@ async fn a_deferred_rebuild_survives_a_reopen() {
         graph.resolve_symbol("walrus_pelican_new"),
         SymbolMatch::NotFound
     );
-    drop(idx);
+    idx.close().await;
 
     // The rebuild persisted its graph and cleared the durable mark.
     let idx = corpus_indexer(ID, &redb);
@@ -383,6 +384,7 @@ async fn a_purge_without_its_rebuild_is_rebuilt_after_a_reopen() {
         let (removed, _) = idx.purge_file_committed(&id, PATH).await.expect("purge");
         assert!(removed > 0, "the fixture must purge chunks");
         // Dropped before the caller's per-pass rebuild: a crash in the pass.
+        idx.close().await;
     }
 
     let idx = corpus_indexer(ID, &redb);
@@ -461,6 +463,7 @@ async fn a_rewrite_after_a_failed_delete_leaves_no_old_ids_after_reopen() {
             let _ = idx.index_file(PATH, NEW).await;
         }
         idx.index_file(PATH, NEW).await.expect("retry");
+        idx.close().await;
         old_ids
     };
 
@@ -507,6 +510,7 @@ async fn fail_then_retry_removal(
         assert_eq!(held, old_ids, "a failed removal keeps the ids for a retry");
         idx.index_file(path, removal).await.expect("retry");
         assert!(idx.chunk_ids_for_file(path).await.is_empty());
+        idx.close().await;
         old_ids
     };
     let idx = corpus_indexer(id, &redb);

@@ -13,10 +13,12 @@
 //! What: [`resolve_or_load_index`] — hot registry, then the residency verdict,
 //! then `get_or_load_index`. Every failure is an `Err`, so a caller written as
 //! `resolve_or_load_index(..).await?` cannot advance its own state on a load
-//! that did not happen.
+//! that did not happen. [`index_for_read`] is the same for the reads that are
+//! not a search (#14545).
 //!
-//! Test: `service::server::tests_5349`.
+//! Test: `service::server::tests_5349`, `service::server::unload_14545_tests`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,7 +31,10 @@ use crate::service::lazy_loader::{
     cold_reload_timeout, get_or_load_index_with_gate_wait, ColdReason, GateWait, LazyLoadError,
     LazyRestoreOutcome,
 };
-use crate::service::lazy_restore::restore_index_on_demand;
+use crate::service::lazy_restore::restore_index_on_demand_as;
+use crate::service::persistence::PersistedIndex;
+use crate::service::persistence_loader::LoadMode;
+use crate::service::query_timeout::with_query_deadline;
 use crate::service::warm_boot::reprobe::root_answers;
 use crate::service::warm_boot::{
     restore_one_index_bounded, volume_probe_timeout, warmboot_index_timeout,
@@ -76,6 +81,97 @@ pub(super) async fn resolve_or_load_index(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
 ) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
+    resolve_or_load_index_as(state, index_id, LoadMode::Full).await
+}
+
+/// [`resolve_or_load_index`] with an explicit [`LoadMode`] (#14528).
+///
+/// Why: a session start loads its index through the same gate, so concurrent
+/// starts and a racing query share one load, but starts no repair with it.
+/// Test: `concurrent_opens_load_once_and_queue_nothing`.
+pub(super) async fn resolve_or_load_index_as(
+    state: &Arc<SearchAppState>,
+    index_id: &IndexId,
+    mode: LoadMode,
+) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
+    resolve_or_load(state, index_id, None, mode).await
+}
+
+/// [`resolve_or_load_index`] for a session warm (#14194).
+///
+/// Why: same gate, same restore, so a search joins it; but a warm is a guess
+/// and must leave no failed mark behind. It also runs at a session start, so it
+/// starts no repair (#14528).
+/// What: a restore this call starts raises `failed` instead of marking the id
+/// failed, and answers `index_loading` with the cold entry kept. An index with
+/// no corpus file on disk is not restored: a restore would create an empty one,
+/// for example under the empty mount point of an absent volume.
+/// The load is [`LoadMode::OpenOnly`]: the first real use starts the rest.
+/// Test: `a_warm_that_cannot_restore_leaves_a_later_search_its_try`,
+/// `a_broken_corpus_during_a_warm_is_not_latched`,
+/// `a_warm_restore_leaves_the_owed_work_to_the_first_use_14528`.
+pub(super) async fn resolve_or_load_for_warm(
+    state: &Arc<SearchAppState>,
+    index_id: &IndexId,
+    failed: &Arc<AtomicBool>,
+) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
+    let failed = Some(Arc::clone(failed));
+    resolve_or_load(state, index_id, failed, LoadMode::OpenOnly).await
+}
+
+/// Restore `entry` for a session warm; a failure raises `failed` (#14194).
+///
+/// Why: one failure must still latch. An open that finds a damaged corpus
+/// moves the file aside (#4227), so a later search would create an empty one
+/// and answer from it as healthy. A search's own restore latches there too.
+/// What: with the file there before and gone after, in a storage directory that
+/// still exists, the id is marked failed. Any other failure keeps the entry.
+/// Test: `a_damaged_corpus_found_by_a_warm_is_refused_not_emptied`,
+/// `a_broken_corpus_during_a_warm_is_not_latched`.
+async fn restore_for_warm(
+    state: &Arc<SearchAppState>,
+    embedder: &Arc<dyn crate::core::embed::Embedder>,
+    entry: PersistedIndex,
+    failed: Arc<AtomicBool>,
+    mode: LoadMode,
+) {
+    let Some(corpus) = corpus_on_disk(&entry) else {
+        failed.store(true, Ordering::Relaxed);
+        return;
+    };
+    let id = IndexId::new(entry.id.clone());
+    {
+        let _mark = state
+            .cold_store
+            .begin_warm_restore(&id, Arc::clone(&failed));
+        restore_index_on_demand_as(state, embedder, entry, mode).await;
+    }
+    let moved_aside = !corpus.exists() && corpus.parent().is_some_and(|dir| dir.exists());
+    if failed.load(Ordering::Relaxed) && moved_aside {
+        state.cold_store.mark_failed(&id);
+    }
+}
+
+/// `entry`'s corpus file when root and file exist. Creates nothing under the
+/// root.
+fn corpus_on_disk(entry: &PersistedIndex) -> Option<std::path::PathBuf> {
+    let path = if entry.colocated {
+        let dir = crate::service::colocated_storage::COLOCATED_DIR_NAME;
+        let file = crate::service::storage_layout::REDB_FILE;
+        Some(entry.root_path.join(dir).join(file))
+    } else {
+        crate::service::persistence::corpus_redb_path_for_entry(entry).ok()
+    };
+    path.filter(|p| entry.root_path.exists() && p.exists())
+}
+
+/// The one resolver behind both entry points; `warm` is the warm's flag.
+async fn resolve_or_load(
+    state: &Arc<SearchAppState>,
+    index_id: &IndexId,
+    warm: Option<Arc<AtomicBool>>,
+    mode: LoadMode,
+) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
     // #9169: a parked id is refused even while still resident, never redirected.
     if let Some(refusal) = super::project_park::parked_refusal_json(state, &index_id.0).await {
         return Err(refusal);
@@ -107,6 +203,20 @@ pub(super) async fn resolve_or_load_index(
     }
     // #14256: read once; a load that finishes later removes the entry.
     let parked_by = state.cold_store.park_reason(index_id);
+    // #14194: before the refusal check below, whose path helper creates the
+    // storage directory. Bounded, since the volume may be stalled.
+    if let (Some(failed), Some(entry)) = (&warm, state.cold_store.get_persisted(index_id)) {
+        let wait = volume_probe_timeout();
+        let probe = tokio::task::spawn_blocking(move || corpus_on_disk(&entry).is_some());
+        if !matches!(tokio::time::timeout(wait, probe).await, Ok(Ok(true))) {
+            failed.store(true, Ordering::Relaxed);
+            return Err(index_loading_response(
+                index_id,
+                wait.as_secs(),
+                &parked_and(parked_by, "its volume does not answer"),
+            ));
+        }
+    }
     // #12819: answer before running a restore whose corpus open is refused.
     if let Some(retry_after) = super::corpus_refusal::corpus_open_refused(state, index_id).await {
         return Err(index_loading_response(
@@ -173,15 +283,27 @@ pub(super) async fn resolve_or_load_index(
             };
             // #12810: a timeout maps to `StillRunning` (retryable), a panic to
             // `Failed`; see `LazyRestoreOutcome`'s `From` impl.
-            LazyRestoreOutcome::from(
+            let warm_flag = warm.clone();
+            let outcome = LazyRestoreOutcome::from(
                 restore_one_index_bounded(entry, move |en| async move {
                     let _in_flight = in_flight;
                     #[cfg(test)]
                     test_detached_restore_delay(&en.id);
-                    restore_index_on_demand(&s, &e, en).await;
+                    match warm_flag {
+                        Some(failed) => restore_for_warm(&s, &e, en, failed, mode).await,
+                        None => restore_index_on_demand_as(&s, &e, en, mode).await,
+                    }
                 })
                 .await,
-            )
+            );
+            match (outcome, warm) {
+                // #14194: a panic would latch in the loader, past the mark.
+                (LazyRestoreOutcome::Failed, Some(failed)) => {
+                    failed.store(true, Ordering::Relaxed);
+                    LazyRestoreOutcome::StillRunning
+                }
+                (outcome, _) => outcome,
+            }
         },
     )
     .await;
@@ -204,6 +326,92 @@ pub(super) async fn resolve_or_load_index(
             retry_after_secs,
             &parked_and(parked_by, "it is not loaded yet"),
         )),
+    }
+}
+
+/// A handle to read from, for typeahead, similar code, call chain and chat.
+///
+/// Why: these answered "not resident, retryable" for an unloaded index and
+/// never started the load, so a retry failed until somebody searched. They
+/// also read a corpus that did not open, or that migrates, as an empty one.
+/// What: a resident handle at once; otherwise [`load_for_read`]. Then
+/// [`refuse_if_unreadable`].
+/// Test: `repeating_typeahead_loads_a_parked_index`,
+/// `repeating_similar_loads_a_parked_index`,
+/// `repeating_call_chain_loads_a_parked_index`,
+/// `repeating_chat_loads_a_parked_index`,
+/// `every_read_refuses_an_index_whose_corpus_did_not_open`.
+pub(crate) async fn index_for_read(
+    state: &Arc<SearchAppState>,
+    index_id: &IndexId,
+) -> Result<Arc<IndexHandle>, (StatusCode, serde_json::Value)> {
+    let handle = match state.registry.get(index_id) {
+        Some(handle) => handle,
+        None => load_for_read(state, index_id).await?,
+    };
+    refuse_if_unreadable(index_id, &handle).await?;
+    Ok(handle)
+}
+
+/// Load a parked index for one read, always within a limit.
+///
+/// Why: call chain and chat run without the admission slot and the deadline
+/// that a query method has, and a load outside a query waits for the loading
+/// gate without a limit.
+/// What: inside a query, [`resolve_or_load_index`] shares its budget. Outside
+/// one, the load takes an admission slot and runs under the same query
+/// deadline; an expiry is `503 index_loading`, and the restore goes on. A
+/// loaded index gets its watcher, as after a search.
+/// Test: `chat_does_not_wait_out_a_slow_load`,
+/// `repeating_call_chain_loads_a_parked_index`.
+async fn load_for_read(
+    state: &Arc<SearchAppState>,
+    index_id: &IndexId,
+) -> Result<Arc<IndexHandle>, (StatusCode, serde_json::Value)> {
+    // #14256: read before the load; a load that finishes removes the entry.
+    let parked_by = state.cold_store.park_reason(index_id);
+    let load = async {
+        let handle = resolve_or_load_index(state, index_id)
+            .await
+            .map_err(|(status, body)| (status, body.0))?;
+        if !super::degraded::is_corpus_failed(&handle).await {
+            super::residency_pull::resume_watcher(state, &handle).await;
+        }
+        Ok::<_, (StatusCode, serde_json::Value)>(handle)
+    };
+    if query_timings::remaining().is_some() {
+        return load.await;
+    }
+    let _permit = crate::service::concurrency::admit(&state.query_limiter).await?;
+    with_query_deadline(&state.query_timeout, load)
+        .await
+        .unwrap_or_else(|_expired| {
+            let hint = state.query_timeout.timeout.as_secs().max(1);
+            // #14545: an expired load is still arriving, as the `Loading` arm says.
+            let why = parked_and(parked_by, "it is not loaded yet");
+            let (status, body) = index_loading_response(index_id, hint, &why);
+            Err((status, body.0))
+        })
+}
+
+/// `Err` when the corpus of `handle` did not open or a migration rebuilds it.
+///
+/// Why: both leave empty maps, which read as "nothing found".
+/// What: the two `503` bodies that search answers.
+/// Test: `every_read_refuses_an_index_whose_corpus_did_not_open`,
+/// `every_read_refuses_an_index_during_a_migration`.
+pub(super) async fn refuse_if_unreadable(
+    index_id: &IndexId,
+    handle: &IndexHandle,
+) -> Result<(), (StatusCode, serde_json::Value)> {
+    let failed = super::degraded::corpus_failure_response(&index_id.0, handle).await;
+    let refusal = match failed {
+        Some(refusal) => Some(refusal),
+        None => super::degraded::migration_refusal(&index_id.0, handle).await,
+    };
+    match refusal {
+        Some((status, body)) => Err((status, body.0)),
+        None => Ok(()),
     }
 }
 

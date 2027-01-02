@@ -134,7 +134,8 @@ impl CodeIndexer {
     ) -> bool {
         loop {
             let Some(notify) = self.begin_corpus_rehydrate() else {
-                return true;
+                // #14545: a detached corpus starts nothing and fills nothing.
+                return ready(self) || !self.corpus_is_detached();
             };
             loop {
                 if ready(self) {

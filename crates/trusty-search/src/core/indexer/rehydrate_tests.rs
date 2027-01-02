@@ -25,6 +25,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::test_engines::{on_both, TestEngine};
 use super::{CodeIndexer, SearchQuery};
 use crate::core::corpus::CorpusStore;
 
@@ -33,10 +34,71 @@ use crate::core::corpus::CorpusStore;
 /// `search::lanes_tests::make_indexer_with_corpus` — duplicated per that
 /// same sibling-test-file convention rather than exposed cross-file).
 fn make_indexer_with_corpus(redb_path: &std::path::Path) -> CodeIndexer {
-    let mut idx = CodeIndexer::new("rehydrate-test", "/tmp/rehydrate-test");
+    let mut idx = CodeIndexer::new("rehydrate-test", "/tmp/rehydrate-test").with_memory_words();
     let store = CorpusStore::open(redb_path).expect("open corpus store");
     idx.set_corpus_store(Arc::new(store));
     idx
+}
+
+/// Switches every slowed-down rehydrate off when a test ends, also by a panic.
+///
+/// Why (#14194): the hooks and `TRUSTY_REHYDRATE_WAIT_MS` are process-wide. A
+/// test that failed before its own reset slowed every later rehydrate of the
+/// run by 600 ms. That fits `rehydrate_dedupes_concurrent_callers_onto_one_scan`,
+/// which failed in a full run and passed 10 of 10 times alone. It is not the
+/// cause for `a_search_answers_the_same_with_during_and_without_warming`, which
+/// failed 10 of 10 times alone: its file was missing on disk.
+/// What: made before the first hook is set; its drop zeroes all three delays
+/// and restores the variable. Callers are `#[serial]`.
+/// Test: `a_failing_test_leaves_no_hook_behind`.
+struct HooksOff(Option<std::ffi::OsString>);
+
+impl HooksOff {
+    fn at_end() -> Self {
+        Self(std::env::var_os("TRUSTY_REHYDRATE_WAIT_MS"))
+    }
+}
+
+impl Drop for HooksOff {
+    fn drop(&mut self) {
+        for hook in [
+            &super::idle_evict::TEST_REHYDRATE_DELAY_MS,
+            &super::idle_evict::TEST_DELAY_BEFORE_COMMIT_MS,
+            &super::idle_evict::TEST_DELAY_IN_GENERATION_CRITICAL_SECTION_MS,
+        ] {
+            hook.store(0, Ordering::Relaxed);
+        }
+        // SAFETY: every caller is `#[serial_test::serial]`.
+        match self.0.take() {
+            Some(v) => unsafe { std::env::set_var("TRUSTY_REHYDRATE_WAIT_MS", v) },
+            None => unsafe { std::env::remove_var("TRUSTY_REHYDRATE_WAIT_MS") },
+        }
+    }
+}
+
+/// Why: see [`HooksOff`]. Test: this test.
+#[test]
+#[serial_test::serial]
+fn a_failing_test_leaves_no_hook_behind() {
+    use super::idle_evict::{
+        TEST_DELAY_BEFORE_COMMIT_MS, TEST_DELAY_IN_GENERATION_CRITICAL_SECTION_MS,
+        TEST_REHYDRATE_DELAY_MS,
+    };
+    let before = std::env::var_os("TRUSTY_REHYDRATE_WAIT_MS");
+    let failed = std::panic::catch_unwind(|| {
+        let _hooks = HooksOff::at_end();
+        TEST_REHYDRATE_DELAY_MS.store(1, Ordering::Relaxed);
+        TEST_DELAY_BEFORE_COMMIT_MS.store(1, Ordering::Relaxed);
+        TEST_DELAY_IN_GENERATION_CRITICAL_SECTION_MS.store(1, Ordering::Relaxed);
+        unsafe { std::env::set_var("TRUSTY_REHYDRATE_WAIT_MS", "5") };
+        panic!("as a failed assertion does");
+    });
+    assert!(failed.is_err());
+    assert_eq!(TEST_REHYDRATE_DELAY_MS.load(Ordering::Relaxed), 0);
+    assert_eq!(TEST_DELAY_BEFORE_COMMIT_MS.load(Ordering::Relaxed), 0);
+    let held = TEST_DELAY_IN_GENERATION_CRITICAL_SECTION_MS.load(Ordering::Relaxed);
+    assert_eq!(held, 0);
+    assert_eq!(std::env::var_os("TRUSTY_REHYDRATE_WAIT_MS"), before);
 }
 
 // ── Issue #3683 slice 1: detached, deduplicated rehydrate ─────────────────
@@ -82,6 +144,7 @@ async fn detached_rehydrate_survives_caller_cancellation() {
 
     // Simulate the production NFS scan with a short, test-scale delay — long
     // enough to still be running past the caller's own much shorter timeout.
+    let _hooks = HooksOff::at_end(); // #14194
     super::idle_evict::TEST_REHYDRATE_DELAY_MS.store(300, Ordering::Relaxed);
 
     // Mirror `with_query_deadline`: wrap the WHOLE query in an outer timeout
@@ -158,9 +221,14 @@ async fn detached_rehydrate_survives_caller_cancellation() {
 #[tokio::test]
 #[serial_test::serial]
 async fn rehydrate_dedupes_concurrent_callers_onto_one_scan() {
-    let dir = tempfile::tempdir().unwrap();
-    let redb_path = dir.path().join("index.redb");
-    let idx = Arc::new(make_indexer_with_corpus(&redb_path));
+    on_both(rehydrate_dedupes_concurrent_callers_onto_one_scan_on).await;
+}
+
+async fn rehydrate_dedupes_concurrent_callers_onto_one_scan_on(on: TestEngine) {
+    // #14194: the word files are built here, because a query never waits for
+    // that. This test is about the rehydrate alone.
+    let idx = CodeIndexer::new("rehydrate-dedupe", "/tmp/rehydrate-dedupe");
+    let idx = Arc::new(on.indexer(idx).await);
 
     idx.index_files_batch(&[("src/auth.rs".into(), "fn authenticate() {}".into())])
         .await
@@ -171,6 +239,7 @@ async fn rehydrate_dedupes_concurrent_callers_onto_one_scan() {
         .await;
     idx.evict_chunks_if_idle(Duration::from_nanos(1)).await;
 
+    let _hooks = HooksOff::at_end(); // #14194
     super::idle_evict::TEST_REHYDRATE_DELAY_MS.store(200, Ordering::Relaxed);
 
     let q = SearchQuery {
@@ -204,6 +273,55 @@ async fn rehydrate_dedupes_concurrent_callers_onto_one_scan() {
         1,
         "5 concurrent callers must dedupe onto exactly one scan, not each re-trigger their own"
     );
+}
+
+/// #14194: what the test above got when it failed with Tantivy: the word files
+/// were still being built and the shortened rehydrate wait ended before the
+/// slowed scan, so no lane could answer.
+///
+/// Why: such an empty page must not pass for "nothing matches".
+/// What: the same state on purpose. The page is empty and the outcome says the
+/// word lane is missing; once both are done the hit is back, without the flag.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn an_empty_page_while_the_word_files_are_built_is_reported() {
+    use crate::core::lexical::{hold_rebuilds, LaneState, LexicalLane};
+    let dir = tempfile::tempdir().unwrap();
+    let words = LexicalLane::new("rehydrate-words-14194", dir.path().join("lexical"));
+    let idx = make_indexer_with_corpus(&dir.path().join("index.redb")).with_lexical_lane(words);
+    idx.index_files_batch(&[("src/auth.rs".into(), "fn authenticate() {}".into())])
+        .await
+        .expect("index batch");
+    let lane = Arc::clone(idx.lexical_lane().expect("a word index"));
+    lane.settled().await.expect("built");
+    assert!(idx.reclaim_memory_now().await > 0, "setup: evicted");
+
+    let queue = tokio::task::spawn_blocking(hold_rebuilds).await.unwrap();
+    lane.rebuild_now();
+    while lane.state() != LaneState::Rebuilding {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let hooks = HooksOff::at_end();
+    // SAFETY: this test is `#[serial]`.
+    unsafe { std::env::set_var("TRUSTY_REHYDRATE_WAIT_MS", "5") };
+    super::idle_evict::TEST_REHYDRATE_DELAY_MS.store(200, Ordering::Relaxed);
+    let q = SearchQuery {
+        text: "authenticate".to_string(),
+        top_k: 5,
+        expand_graph: false,
+        ..Default::default()
+    };
+    let without = idx.search_with_outcome(&q).await.expect("search");
+    drop(hooks);
+    drop(queue);
+    assert!(without.results.is_empty(), "{:?}", without.results);
+    assert!(without.word_lane_degraded, "an empty page must say why");
+
+    lane.settled().await.expect("rebuilt");
+    let whole = idx.search_with_outcome(&q).await.expect("search");
+    assert!(!whole.results.is_empty(), "the hit is back");
+    assert!(!whole.word_lane_degraded);
 }
 
 /// Issue #3684: rehydrating the same over-cap BM25 corpus twice — via two
@@ -486,6 +604,7 @@ async fn rehydrate_commit_skips_flag_clear_when_evict_races_it() {
 
     // Pause the detached task right after it publishes fresh data (Phase
     // 1-3) but before it reads `rehydrate_generation` for its commit check.
+    let _hooks = HooksOff::at_end(); // #14194
     super::idle_evict::TEST_DELAY_BEFORE_COMMIT_MS.store(300, Ordering::Relaxed);
 
     let idx_bg = Arc::clone(&idx);
@@ -583,6 +702,7 @@ async fn rehydrate_commit_survives_evict_racing_the_generation_critical_section(
 
     // Hold `rehydrate_generation`'s mutex across a synchronous sleep,
     // strictly between the commit's generation load and its flag-stores.
+    let _hooks = HooksOff::at_end(); // #14194
     super::idle_evict::TEST_DELAY_IN_GENERATION_CRITICAL_SECTION_MS.store(300, Ordering::Relaxed);
 
     let idx_bg = Arc::clone(&idx);
@@ -693,6 +813,7 @@ async fn lane_degraded_flag_sets_on_exhausted_retries_and_clears_on_rehydrate() 
     assert!(idx.bm25_entities_evicted.load(Ordering::Relaxed));
     assert!(!idx.lane_degraded(), "must not start degraded");
 
+    let _hooks = HooksOff::at_end(); // #14194
     let prev_wait_ms = std::env::var("TRUSTY_REHYDRATE_WAIT_MS").ok();
     // 5ms per bounded wait * 3 retries = 15ms total, far less than the
     // artificially slowed 150ms scan below — guarantees the retry loop
@@ -810,6 +931,7 @@ async fn exact_match_lane_degrades_observably_on_exhausted_retries() {
     assert!(idx.chunks_evicted.load(Ordering::Relaxed));
     assert!(!idx.lane_degraded(), "must not start degraded");
 
+    let _hooks = HooksOff::at_end(); // #14194
     let prev_wait_ms = std::env::var("TRUSTY_REHYDRATE_WAIT_MS").ok();
     // Same budget arithmetic as the bm25 sibling above: a 5ms bounded wait
     // reliably expires before the artificially slowed 150ms scan finishes.

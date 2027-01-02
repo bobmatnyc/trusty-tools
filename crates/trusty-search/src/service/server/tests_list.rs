@@ -1,6 +1,7 @@
 //! Tests for list_indexes variants and global_search hierarchy.
 use super::indexes::ListIndexesParams;
 use super::*;
+use crate::core::indexer::test_engines::{on_both, TestEngine};
 #[tokio::test]
 #[serial_test::parallel]
 async fn list_indexes_flat_default_unchanged() {
@@ -251,6 +252,10 @@ async fn list_indexes_details_includes_root_path() {
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn global_search_nested_hierarchy_dedup_count_present() {
+    on_both(global_search_nested_hierarchy_dedup_count_present_on).await;
+}
+
+async fn global_search_nested_hierarchy_dedup_count_present_on(on: TestEngine) {
     use crate::core::{
         indexer::CodeIndexer,
         registry::{IndexHandle, IndexId, IndexRegistry},
@@ -262,7 +267,9 @@ async fn global_search_nested_hierarchy_dedup_count_present() {
     let registry = IndexRegistry::new();
     for name in ["flat-a", "flat-b"] {
         let id = IndexId::new(name);
-        let indexer = CodeIndexer::new(name, format!("/tmp/{name}"));
+        let indexer = on
+            .indexer(CodeIndexer::new(name, format!("/tmp/{name}")))
+            .await;
         indexer
             .index_file(
                 &format!("{name}/lib.rs"),
@@ -320,6 +327,10 @@ async fn global_search_nested_hierarchy_dedup_count_present() {
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn global_search_sub_index_boost_applied() {
+    on_both(global_search_sub_index_boost_applied_on).await;
+}
+
+async fn global_search_sub_index_boost_applied_on(on: TestEngine) {
     use crate::core::{
         indexer::CodeIndexer,
         registry::{IndexHandle, IndexId, IndexRegistry},
@@ -338,7 +349,9 @@ async fn global_search_sub_index_boost_applied() {
     let parent_id = IndexId::new("boost-parent");
     let child_id = IndexId::new("boost-child");
 
-    let parent_indexer = CodeIndexer::new("boost-parent", "/nonexistent_boost_root");
+    let parent_indexer = on
+        .indexer(CodeIndexer::new("boost-parent", "/nonexistent_boost_root"))
+        .await;
     parent_indexer
         .index_file("src/lib.rs", "fn gamma_function() { println!(\"gamma\"); }")
         .await
@@ -349,7 +362,12 @@ async fn global_search_sub_index_boost_applied() {
         parent_root,
     ));
 
-    let child_indexer = CodeIndexer::new("boost-child", "/nonexistent_boost_root/sub");
+    let child_indexer = on
+        .indexer(CodeIndexer::new(
+            "boost-child",
+            "/nonexistent_boost_root/sub",
+        ))
+        .await;
     child_indexer
         .index_file(
             "sub/lib.rs",
@@ -432,6 +450,10 @@ async fn global_search_sub_index_boost_applied() {
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn global_search_serial_returns_all_results() {
+    on_both(global_search_serial_returns_all_results_on).await;
+}
+
+async fn global_search_serial_returns_all_results_on(on: TestEngine) {
     use crate::core::{
         indexer::CodeIndexer,
         registry::{IndexHandle, IndexId, IndexRegistry},
@@ -442,7 +464,7 @@ async fn global_search_serial_returns_all_results() {
     let registry = IndexRegistry::new();
     for name in ["serial-a", "serial-b"] {
         let root = format!("/nonexistent_serial/{name}");
-        let indexer = CodeIndexer::new(name, &root);
+        let indexer = on.indexer(CodeIndexer::new(name, &root)).await;
         indexer
             .index_file("src/lib.rs", "fn delta_function() { println!(\"delta\"); }")
             .await

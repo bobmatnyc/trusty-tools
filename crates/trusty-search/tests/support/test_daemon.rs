@@ -80,6 +80,12 @@ impl DaemonGuard {
     /// What: spawns and returns the guard. Panics on a spawn failure.
     /// Test: as the type.
     pub fn spawn(data_dir: &Path) -> Self {
+        Self::spawn_with(data_dir, &[])
+    }
+
+    /// [`Self::spawn`] with `env` on top of its settings.
+    /// Test: `serve_warms_only_its_own_index_with_both_switches_on`.
+    pub fn spawn_with(data_dir: &Path, env: &[(&str, &str)]) -> Self {
         let home = data_dir.join("home");
         std::fs::create_dir_all(&home).expect("create the daemon's fake HOME");
         let log = std::fs::File::create(data_dir.join("daemon.stderr.log"))
@@ -93,12 +99,25 @@ impl DaemonGuard {
             .env("TRUSTY_EMBEDDER", "stdio")
             .env("TRUSTY_SKIP_RAM_CHECK", "1")
             .env("RUST_LOG", "warn")
+            .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log)
             .spawn()
             .expect("spawn trusty-search start --foreground");
         Self { child }
+    }
+
+    /// `true` once the daemon has exited by itself, after at most `bound`.
+    pub fn exited_within(&mut self, bound: Duration) -> bool {
+        let give_up = Instant::now() + bound;
+        while Instant::now() < give_up {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
     }
 
     /// The daemon's pid.

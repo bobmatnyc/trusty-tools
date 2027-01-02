@@ -298,7 +298,8 @@ impl CodeIndexer {
     /// What: `NotApplicable` with no embedder or no store. Otherwise reads the
     /// durable corpus ids (the chunk map when no corpus is wired), then the
     /// store's size and membership (`contains_many`). A failed corpus id read,
-    /// or a failed store size read over a non-empty corpus, is `Unreadable`.
+    /// or a failed store size read over a non-empty corpus, is `Unreadable`; so
+    /// is an unloaded index (`background_counts_of_an_unloaded_handle_are_unknown`).
     /// Test: `a_never_attempted_chunk_fails_the_stage_even_when_the_counts_match`,
     /// `an_unreadable_store_does_not_let_a_pass_settle_ready`.
     pub(crate) async fn vector_coverage(&self) -> VectorCoverage {
@@ -319,7 +320,11 @@ impl CodeIndexer {
                     }
                 }
             }
-            None => self.chunks.read().await.keys().cloned().collect(),
+            // #14545: the evicted map of an unloaded index is not an empty one.
+            None => match self.refuse_if_corpus_unloaded() {
+                Ok(()) => self.chunks.read().await.keys().cloned().collect(),
+                Err(e) => return VectorCoverage::Unreadable(format!("{e:#}")),
+            },
         };
         let chunks = ids.len();
         if chunks > 0 && store.len().await.is_err() {
@@ -364,6 +369,9 @@ impl CodeIndexer {
     pub(crate) async fn wait_for_corpus_view(&self, ceiling: Duration) -> Result<()> {
         let waited = tokio::time::timeout(ceiling, async {
             loop {
+                // #14545: a detached corpus ends the wait below at once, every
+                // time, so without this the loop never yields.
+                self.refuse_if_corpus_unloaded()?;
                 self.ensure_chunks_loaded().await;
                 if let Some(fault) = self.corpus_read_fault.error(&self.index_id) {
                     return Err(anyhow::Error::new(fault));

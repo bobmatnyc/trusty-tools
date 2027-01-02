@@ -228,6 +228,80 @@ async fn guard_refuses_a_data_dir_that_resolves_into_the_repo() {
         .is_ok());
 }
 
+/// An indexer on the Tantivy engine, with an empty corpus kept in `dir`.
+fn tantivy_indexer(id: &str, root: &Path, layout: StorageLayout, dir: &Path) -> CodeIndexer {
+    let corpus = crate::core::corpus::CorpusStore::open(&dir.join("index.redb")).expect("open");
+    let mut indexer = CodeIndexer::new(id, root).with_storage_layout(layout);
+    let _ = indexer.swap_corpus_store(Arc::new(corpus));
+    indexer
+}
+
+/// Why (#14194): the constructor made `indexes/<id>/`, before the registry's
+/// layout was known and for an index that may never hold a file.
+/// What: with Tantivy configured the constructor leaves no trace, not even
+/// the data dir; the word files appear once a corpus is attached.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_new_tantivy_indexer_creates_nothing_before_a_corpus_is_attached() {
+    let fx = Fixture::new(false);
+    let data = fx.data.path().join("not-yet");
+    unsafe { std::env::set_var("TRUSTY_DATA_DIR", &data) };
+    let id = "ts-14194-no-trace";
+    crate::core::lexical::TANTIVY_IDS
+        .lock()
+        .expect("ids")
+        .push(id.to_string());
+
+    let bare = CodeIndexer::new(id, fx.root.path());
+    assert!(bare.lexical_lane().is_some(), "setup: Tantivy is on");
+    assert!(!data.exists(), "#14194: the constructor made a directory");
+    drop(bare);
+
+    let store = tempfile::tempdir().expect("store");
+    let indexer = tantivy_indexer(id, fx.root.path(), StorageLayout::DataDir, store.path());
+    let lane = indexer.lexical_lane().expect("a lane");
+    lane.settled().await.expect("the word files are built");
+    let files = data.join("indexes").join(id).join("lexical");
+    assert!(files.is_dir(), "{}", files.display());
+}
+
+/// Why (#8438, #14194): the word files bypassed the guard every other file of
+/// a non-colocated index passes, so they could land in the repo.
+/// What: with the data dir inside `<root>/.trusty-search/` the lane fails with
+/// the guard's reason, gives no answer, stays failed when asked again, and the
+/// directory stays empty. The same index colocated gets its word files.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn guard_refuses_word_files_in_the_repo_unless_colocated() {
+    use crate::core::lexical::{LaneState, WordFilter};
+    let fx = Fixture::new(true);
+    unsafe { std::env::set_var("TRUSTY_DATA_DIR", fx.repo_dir()) };
+    let id = "ts-14194-guard";
+    crate::core::lexical::TANTIVY_IDS
+        .lock()
+        .expect("ids")
+        .push(id.to_string());
+    let store = tempfile::tempdir().expect("store");
+    let indexer = tantivy_indexer(id, fx.root.path(), StorageLayout::DataDir, store.path());
+    let lane = indexer.lexical_lane().expect("a lane");
+    for _ in 0..2 {
+        let why = lane.settled().await.expect_err("refused");
+        assert!(why.contains("not colocated"), "the guard's reason: {why}");
+        assert_eq!(lane.state(), LaneState::Failed);
+        let wait = std::time::Duration::from_millis(50);
+        let answer = lane.search("word_probe", WordFilter::default(), 5, wait);
+        assert_eq!(answer.await, None, "no answer, so a search says degraded");
+    }
+    fx.assert_repo_dir_empty();
+
+    let store = tempfile::tempdir().expect("store");
+    let indexer = tantivy_indexer(id, fx.root.path(), StorageLayout::Colocated, store.path());
+    let lane = indexer.lexical_lane().expect("a lane");
+    lane.settled().await.expect("colocated is allowed");
+}
+
 /// Why (#8438): `delete_data` must remove the directory the registry names —
 /// the colocated one included — and never the in-repo directory of a
 /// non-colocated index.

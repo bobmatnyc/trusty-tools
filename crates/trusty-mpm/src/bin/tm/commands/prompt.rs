@@ -242,7 +242,7 @@ fn compose(dir: &Path, home: Option<&Path>) -> Result<Composed> {
                     dir.display()
                 );
             }
-            super::launch_notices::emit_asset_notices(&prep.asset_notices);
+            super::launch_notices::emit_asset_notices(&prep.printed_notices());
         }
         Err(e) if e.is_fatal() => anyhow::bail!("{e}"),
         Err(e) => eprintln!(

@@ -88,7 +88,7 @@ async fn a_committed_reindex_stamps_the_corpus_and_a_reload_does_not() {
     assert!((started..=now_unix()).contains(&stamp), "{stamp}");
 
     let redb = root.path().join(".trusty-search/index.redb");
-    drop(handle.indexer.write().await.take_corpus_store());
+    crate::core::indexer::test_engines::close_corpus(&handle.indexer).await;
     let reloaded = CorpusStore::open(&redb).expect("reload");
     assert_eq!(
         reloaded.read_reindexed_unix_sync().expect("read"),

@@ -566,6 +566,8 @@ impl CodeIndexer {
         let index_id = self.index_id.clone();
         let chunks_map = Arc::clone(&self.chunks);
         let bm25_live = Arc::clone(&self.bm25);
+        // #14194: Tantivy opens its own files; the in-memory index stays empty.
+        let skip_bm25 = self.lexical.is_some();
         let entities_map = Arc::clone(&self.entities);
         let chunks_evicted = Arc::clone(&self.chunks_evicted);
         let bm25_entities_evicted = Arc::clone(&self.bm25_entities_evicted);
@@ -660,7 +662,8 @@ impl CodeIndexer {
                         let guard = map.blocking_read();
                         let refs = sorted_chunks(&guard);
                         let sort_ms = lap_ms(&mut lap);
-                        let (bm25, bm25_dropped) = build_bm25(&refs);
+                        let to_index = if skip_bm25 { &[][..] } else { &refs[..] };
+                        let (bm25, bm25_dropped) = build_bm25(to_index);
                         let bm25_ms = lap_ms(&mut lap);
                         Ok(RestoredCorpus {
                             entities,

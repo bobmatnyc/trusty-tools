@@ -38,7 +38,7 @@ use crate::core::indexer::CodeIndexer;
 /// required for both `ensure_bm25_entities_loaded` and `ensure_chunks_loaded`
 /// to have anything to rehydrate from.
 fn make_indexer_with_corpus(redb_path: &std::path::Path) -> CodeIndexer {
-    let mut idx = CodeIndexer::new("lanes-race-test", "/tmp/lanes-race-test");
+    let mut idx = CodeIndexer::new("lanes-race-test", "/tmp/lanes-race-test").with_memory_words();
     let store = CorpusStore::open(redb_path).expect("open corpus store");
     idx.set_corpus_store(Arc::new(store));
     idx

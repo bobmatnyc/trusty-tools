@@ -99,9 +99,14 @@ fn prefix(p: &str) -> PathSelection {
 // #11445: this file attaches a corpus; see IDENTITY_REACHING.
 #[serial_test::parallel]
 async fn a_scoped_search_returns_named_document_chunks_on_a_migrated_index() {
+    on_both(a_scoped_search_returns_named_document_chunks_on_a_migrated_index_on).await;
+}
+
+async fn a_scoped_search_returns_named_document_chunks_on_a_migrated_index_on(on: TestEngine) {
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch new"));
     let idx = CodeIndexer::new("doc-scope-14263", TEST_ROOT)
         .with_components(Arc::new(MockEmbedder::new(DIM)), store.clone());
+    let idx = on.indexer(idx).await;
     let batch: Vec<(String, String)> = DOCS
         .iter()
         .map(|(f, c)| ((*f).to_string(), (*c).to_string()))

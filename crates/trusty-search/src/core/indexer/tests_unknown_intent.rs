@@ -19,6 +19,7 @@
 
 use std::sync::Arc;
 
+use super::test_engines::{on_both, TestEngine};
 use super::{CodeIndexer, SearchMode, SearchQuery};
 use crate::core::chunker::{ChunkType, RawChunk};
 use crate::core::classifier::{QueryClassifier, QueryIntent};
@@ -76,26 +77,39 @@ fn make_indexer() -> CodeIndexer {
 // #11445: reaches the index-identity file; see IDENTITY_REACHING.
 #[serial_test::parallel]
 async fn test_unknown_intent_downranks_docs_instead_of_dropping_them() {
-    let idx = make_indexer();
-    idx.add_chunk(raw(
-        "doc:pool",
-        "docs/pooling.md",
-        "# connection pooling\nHow the database connection pooling subsystem batches reuse.",
-    ))
+    on_both(test_unknown_intent_downranks_docs_instead_of_dropping_them_on).await;
+}
+
+async fn test_unknown_intent_downranks_docs_instead_of_dropping_them_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw(
+            "doc:pool",
+            "docs/pooling.md",
+            "# connection pooling\nHow the database connection pooling subsystem batches reuse.",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "src:pool",
-        "src/pool.rs",
-        "fn acquire() -> Conn { unimplemented!() }",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "src:pool",
+            "src/pool.rs",
+            "fn acquire() -> Conn { unimplemented!() }",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "src:other",
-        "src/other.rs",
-        "fn unrelated() -> bool { true }",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "src:other",
+            "src/other.rs",
+            "fn unrelated() -> bool { true }",
+        ),
+    )
     .await
     .unwrap();
 
@@ -136,19 +150,25 @@ async fn test_unknown_intent_downranks_docs_instead_of_dropping_them() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_bugdebt_intent_still_hard_filters_code_mode() {
-    let idx = make_indexer();
-    idx.add_chunk(raw(
-        "src:1",
-        "src/lib.rs",
-        "fn alpha_qwerty() -> bool { true }",
-    ))
+    on_both(test_bugdebt_intent_still_hard_filters_code_mode_on).await;
+}
+
+async fn test_bugdebt_intent_still_hard_filters_code_mode_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw("src:1", "src/lib.rs", "fn alpha_qwerty() -> bool { true }"),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "doc:1",
-        "docs/intro.md",
-        "# alpha_qwerty\nDocumentation about alpha_qwerty.",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "doc:1",
+            "docs/intro.md",
+            "# alpha_qwerty\nDocumentation about alpha_qwerty.",
+        ),
+    )
     .await
     .unwrap();
 
@@ -192,19 +212,29 @@ async fn test_bugdebt_intent_still_hard_filters_code_mode() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_keyword_intent_upgrades_code_mode_and_surfaces_docs() {
-    let idx = make_indexer();
-    idx.add_chunk(raw(
-        "doc:pool",
-        "docs/pooling.md",
-        "# pooling\nHow the database pooling subsystem batches reuse.",
-    ))
+    on_both(test_keyword_intent_upgrades_code_mode_and_surfaces_docs_on).await;
+}
+
+async fn test_keyword_intent_upgrades_code_mode_and_surfaces_docs_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw(
+            "doc:pool",
+            "docs/pooling.md",
+            "# pooling\nHow the database pooling subsystem batches reuse.",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "src:other",
-        "src/other.rs",
-        "fn unrelated() -> bool { true }",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "src:other",
+            "src/other.rs",
+            "fn unrelated() -> bool { true }",
+        ),
+    )
     .await
     .unwrap();
     assert_eq!(

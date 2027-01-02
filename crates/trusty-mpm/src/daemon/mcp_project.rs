@@ -139,7 +139,9 @@ pub async fn project_register(
     // cannot diverge on what registration adopts.
     // #11969: a decommissioned project stays so; the response says how to revive it.
     // #14185: it also carries a refused search index.
-    serde_json::to_value(finish_registration(state, project).await).map_err(|e| e.to_string())
+    // #14528: only the first registration builds an index.
+    let done = finish_registration(state, project, existing.is_none()).await;
+    serde_json::to_value(done).map_err(|e| e.to_string())
 }
 
 /// Look up a single project by name.

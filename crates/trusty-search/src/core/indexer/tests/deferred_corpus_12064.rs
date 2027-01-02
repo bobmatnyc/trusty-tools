@@ -18,7 +18,8 @@ const DIM: usize = 32;
 async fn unmapped_row_indexer(dir: &std::path::Path) -> (CodeIndexer, Arc<CorpusStore>) {
     let corpus = Arc::new(CorpusStore::open(&dir.join("index.redb")).expect("open corpus"));
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch new"));
-    let mut idx = CodeIndexer::new("test", TEST_ROOT)
+    // #14194: the id names the word files, so each test has its own.
+    let mut idx = CodeIndexer::new(id_in("deferred-12064", dir), TEST_ROOT)
         .with_components(Arc::new(MockEmbedder::new(DIM)), store);
     idx.set_corpus_store(Arc::clone(&corpus));
     let parsed = ParsedBatch {
@@ -115,4 +116,19 @@ async fn a_failed_row_load_fails_the_wave_12064() {
         "the error must name the failed row load: {err:#}"
     );
     assert!(!has_vector(&idx, "a").await && !has_vector(&idx, "c").await);
+}
+
+/// #14545: a corpus taken out by an unload is not one without the owed rows.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_corpus_taken_out_after_the_plan_fails_the_wave_14545() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut idx, _corpus) = unmapped_row_indexer(dir.path()).await;
+    let mut pass = idx.plan_deferred_pass().await.expect("plan");
+
+    drop(idx.take_corpus_store());
+    let group = idx.plan_deferred_group(&mut pass, usize::MAX).await;
+
+    assert!(group.is_err(), "#14545: the owed row was skipped");
 }

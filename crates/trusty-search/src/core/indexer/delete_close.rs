@@ -70,6 +70,9 @@ impl CodeIndexer {
     /// Test: `delete_releases_the_corpus_and_vector_files_while_a_clone_survives`.
     pub(crate) fn detach_for_delete(&mut self) -> DetachedFiles {
         self.deleted = true;
+        if let Some(lane) = &self.lexical {
+            lane.discard(); // #14194
+        }
         DetachedFiles {
             corpus: self.corpus.take(),
             store: self.store.clone(),
@@ -81,11 +84,11 @@ impl CodeIndexer {
     /// Why: a delete that cannot close the corpus abandons itself with nothing
     /// changed (the #3049 shape), so the index keeps serving.
     /// What: restores `corpus` exactly as it was taken and clears `deleted`.
-    /// Assigns the field directly rather than through `set_corpus_store`, which
+    /// Uses `install_corpus` rather than `set_corpus_store`, which
     /// would also clear a #4122 quarantine the detach never touched.
     /// Test: `a_corpus_still_referenced_elsewhere_abandons_the_delete`.
     pub(crate) fn reattach_after_abandoned_delete(&mut self, corpus: Option<Arc<CorpusStore>>) {
-        self.corpus = corpus;
+        self.install_corpus(corpus); // #14194
         self.deleted = false;
     }
 

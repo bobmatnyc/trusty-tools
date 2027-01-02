@@ -163,7 +163,8 @@ fn default_global_top_k() -> usize {
 /// `the_fan_out_deadline_starts_after_the_query_embed`,
 /// `global_search_skips_an_index_that_misses_the_deadline`,
 /// `an_index_whose_search_errors_marks_the_fan_out_partial`,
-/// `fan_out_reports_bm25_truncation_over_the_cap` (#12809).
+/// `fan_out_reports_bm25_truncation_over_the_cap` (#12809),
+/// `a_fan_out_counts_an_index_parked_after_the_listing` (#14545).
 pub(crate) async fn global_search_report(
     state: &Arc<SearchAppState>,
     req: GlobalSearchRequest,
@@ -181,31 +182,18 @@ pub(crate) async fn global_search_report(
     // PR #1103: `registry.list()` returns only HOT indexes. Cold indexes parked
     // in `cold_store` are NOT searched. Count them so callers know the fan-out
     // may be incomplete when `cold_indexes_skipped > 0`.
-    let cold_indexes_skipped: usize = if let Some(requested) = req.indexes.as_ref() {
-        // Restricted fan-out: count cold entries whose id was requested.
-        state
-            .cold_store
-            .count_matching(requested.iter().map(|s| s.as_str()))
-    } else {
-        // Global fan-out: every cold entry is implicitly requested but skipped.
-        state.cold_store.len()
-    };
-
-    // #9169: a parked index is never part of the fan-out.
-    let all_ids = super::project_park::without_parked(state, state.registry.list());
     // Issue #110: when caller supplies `indexes`, restrict fan-out to that
     // set. Unknown ids are dropped here (the per-index branch below would
     // emit a 404; we'd rather silently skip so a stale caller doesn't
     // poison an otherwise-good fan-out).
-    let index_ids: Vec<IndexId> = if let Some(requested) = req.indexes.as_ref() {
-        let allow: std::collections::HashSet<&str> = requested.iter().map(|s| s.as_str()).collect();
-        all_ids
-            .into_iter()
-            .filter(|id| allow.contains(id.0.as_str()))
-            .collect()
-    } else {
-        all_ids
-    };
+    let mut unread = super::fanout_deadline::UnreadIndexes::list(state, |id| {
+        let requested = req.indexes.as_ref();
+        requested.is_none_or(|ids| ids.iter().any(|r| r == id))
+    });
+    let cold_indexes_skipped = unread.skipped();
+    // #9169: a parked index is never part of the fan-out.
+    let listed = std::mem::take(&mut unread.listed);
+    let index_ids = super::project_park::without_parked(state, listed);
     let total_indexes = index_ids.len();
     let per_index_deadline =
         super::fanout_deadline::resolve_index_deadline(req.per_index_deadline_ms);
@@ -405,7 +393,12 @@ pub(crate) async fn global_search_report(
         .buffer_unordered(fanout_concurrency)
         .collect()
         .await;
-    let (mut per_index_results, skips) = super::fanout_deadline::split_outcomes(outcomes);
+    let (mut per_index_results, mut skips) = super::fanout_deadline::split_outcomes(outcomes);
+    // #14545: an index that parked after the listing was not searched either.
+    for id in std::mem::take(&mut skips.gone) {
+        unread.gone(state, id);
+    }
+    let cold_indexes_skipped = unread.skipped();
     // `buffer_unordered` yields in completion order; sort by index id so the
     // fused output is deterministic regardless of which lanes finished first
     // (RRF is a per-lane rank sum, but stable lane ordering keeps score ties
@@ -491,6 +484,7 @@ pub(crate) async fn global_search_report(
         + skips.errored
         + deadline_skipped
         > 0
+        || !skips.word_lane_degraded_ids.is_empty()
         || embed.status.degraded();
     let n_searched = indexes_searched.len();
     super::search_log::log_fanout(
@@ -502,7 +496,7 @@ pub(crate) async fn global_search_report(
         &req.query,
     );
     cancel_guard.done();
-    Ok(serde_json::json!({
+    let mut body = serde_json::json!({
         "results": results,
         "indexes_searched": indexes_searched,
         "total_indexes": total_indexes,
@@ -551,6 +545,7 @@ pub(crate) async fn global_search_report(
         "query_embed": embed.status.label(),
         "embed_degraded": embed.status.degraded(),
         // #9027: true when any index was skipped or the embed degraded.
+        // #14194: or when an index answered without its word lane.
         "partial": partial,
         // #9970: the active/intended embedder and the agent note.
         "embedder": super::search_meta::embedder_entry(state),
@@ -562,5 +557,11 @@ pub(crate) async fn global_search_report(
         // Issue #2845: the effective concurrency cap applied to this fan-out,
         // so callers/operators can confirm bounding (or serial mode) took hold.
         "fanout_concurrency": fanout_concurrency,
-    }))
+    });
+    // #14194: these indexes answered without their word lane, so words they
+    // hold may be missing. Absent when there is none, as with `memory`.
+    if !skips.word_lane_degraded_ids.is_empty() {
+        body["word_lane_degraded_index_ids"] = serde_json::json!(skips.word_lane_degraded_ids);
+    }
+    Ok(body)
 }

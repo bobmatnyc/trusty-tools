@@ -32,6 +32,10 @@ fn test_file_type_multiplier_demotes_docs() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_definition_demotes_markdown_below_source() {
+    on_both(test_definition_demotes_markdown_below_source_on).await;
+}
+
+async fn test_definition_demotes_markdown_below_source_on(on: TestEngine) {
     // Why: issue #92 — for Definition-intent queries, the canonical
     // source-file declaration must outrank any .md doc that mentions the
     // symbol many times.
@@ -39,19 +43,22 @@ async fn test_definition_demotes_markdown_below_source() {
     // both containing the literal "CodeChunk struct"; run a Definition
     // query and assert the .rs file ranks first.
     // Test: this test.
-    let idx = make_indexer();
-    idx.add_chunk(raw(
+    let idx = on.indexer(make_indexer()).await;
+    on.add(&idx, raw(
         "doc:1",
         "CHANGELOG.md",
         "## CodeChunk struct\nCodeChunk struct fields: id, file. CodeChunk struct fields are stable.",
     ))
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "src:1",
-        "src/indexer.rs",
-        "pub struct CodeChunk { pub id: String, pub file: String }",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "src:1",
+            "src/indexer.rs",
+            "pub struct CodeChunk { pub id: String, pub file: String }",
+        ),
+    )
     .await
     .unwrap();
 
@@ -74,6 +81,10 @@ async fn test_definition_demotes_markdown_below_source() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_struct_definition_boost_surfaces_struct_over_usage() {
+    on_both(test_struct_definition_boost_surfaces_struct_over_usage_on).await;
+}
+
+async fn test_struct_definition_boost_surfaces_struct_over_usage_on(on: TestEngine) {
     // Why: issue #117 — queries containing struct-name acronyms (`HNSW`,
     // `BM25`, `RRF`, `ORT`) historically returned usage sites at top ranks
     // because the BM25 lane couldn't distinguish "file mentions HNSW many
@@ -111,45 +122,57 @@ async fn test_struct_definition_boost_surfaces_struct_over_usage() {
          Definition (#119 + #197 short-query carve-out)"
     );
 
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     // 1) The canonical declaration: a Struct chunk whose function_name
     //    (= the type name) is `HnswStore` — lowercased, this matches the
     //    `hnsw` query token.
-    idx.add_chunk(raw_with_kind(
-        "def:1",
-        "src/hnsw_store.rs",
-        "pub struct HnswStore { index: Index, dim: usize }",
-        ChunkType::Struct,
-        Some("HnswStore"),
-    ))
+    on.add(
+        &idx,
+        raw_with_kind(
+            "def:1",
+            "src/hnsw_store.rs",
+            "pub struct HnswStore { index: Index, dim: usize }",
+            ChunkType::Struct,
+            Some("HnswStore"),
+        ),
+    )
     .await
     .unwrap();
     // 2-4) Three usage chunks in plausible-looking files. They mention
     //      `HNSW` heavily so the BM25 lane would otherwise rank them
     //      above the declaration (the #117 failure mode).
-    idx.add_chunk(raw(
-        "use:1",
-        "src/retrieval.rs",
-        "// HNSW lookup path.\n\
+    on.add(
+        &idx,
+        raw(
+            "use:1",
+            "src/retrieval.rs",
+            "// HNSW lookup path.\n\
          // Uses HNSW to retrieve top-k vectors.\n\
          // HNSW lookup HNSW lookup HNSW HNSW HNSW HNSW HNSW HNSW HNSW HNSW",
-    ))
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "use:2",
-        "src/mmr.rs",
-        "// MMR diversity reranker over HNSW lookup results.\n\
+    on.add(
+        &idx,
+        raw(
+            "use:2",
+            "src/mmr.rs",
+            "// MMR diversity reranker over HNSW lookup results.\n\
          // HNSW HNSW HNSW lookup lookup lookup HNSW HNSW HNSW",
-    ))
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "use:3",
-        "src/search.rs",
-        "// Top-level hybrid search: BM25 lane + HNSW lookup lane.\n\
+    on.add(
+        &idx,
+        raw(
+            "use:3",
+            "src/search.rs",
+            "// Top-level hybrid search: BM25 lane + HNSW lookup lane.\n\
          // HNSW HNSW HNSW lookup lookup HNSW HNSW lookup HNSW",
-    ))
+        ),
+    )
     .await
     .unwrap();
 
@@ -179,6 +202,12 @@ async fn test_struct_definition_boost_surfaces_struct_over_usage() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_function_definition_boost_surfaces_function_over_string_literal_usage() {
+    on_both(test_function_definition_boost_surfaces_function_over_string_literal_usage_on).await;
+}
+
+async fn test_function_definition_boost_surfaces_function_over_string_literal_usage_on(
+    on: TestEngine,
+) {
     // Why: issue #122 — function-name queries (`BRUSILOV_EPOCH`,
     // `get_call_chain`) were placing usage sites OR string-literal
     // occurrences at rank 1 instead of the canonical declaration.
@@ -209,19 +238,22 @@ async fn test_function_definition_boost_surfaces_function_over_string_literal_us
         "test pre-condition: snake_case symbol must classify as Definition"
     );
 
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     // 1) The canonical Function declaration. function_name matches the
     //    query token verbatim; the chunk body is short and contains the
     //    symbol exactly once — i.e. BM25 TF is LOW. Without the boost,
     //    the usage / string-literal chunks dominate.
-    idx.add_chunk(raw_with_kind(
-        "def:fn",
-        "src/call_chain.rs",
-        "pub fn get_call_chain(symbol: &str) -> Vec<String> {\n    \
+    on.add(
+        &idx,
+        raw_with_kind(
+            "def:fn",
+            "src/call_chain.rs",
+            "pub fn get_call_chain(symbol: &str) -> Vec<String> {\n    \
          vec![symbol.to_string()]\n}",
-        ChunkType::Function,
-        Some("get_call_chain"),
-    ))
+            ChunkType::Function,
+            Some("get_call_chain"),
+        ),
+    )
     .await
     .unwrap();
     // 2) A `Constant` chunk that mentions `get_call_chain` only as a
@@ -229,24 +261,30 @@ async fn test_function_definition_boost_surfaces_function_over_string_literal_us
     //    is the historical false-positive shape (`mcp_descriptor.rs`).
     //    We deliberately make the TF very high so without the chunk_type
     //    filter the boost would mis-fire here.
-    idx.add_chunk(raw_with_kind(
-        "use:descriptor",
-        "src/mcp_descriptor.rs",
-        "const TOOL: &str = r#\"{ \"name\": \"get_call_chain\", \
+    on.add(
+        &idx,
+        raw_with_kind(
+            "use:descriptor",
+            "src/mcp_descriptor.rs",
+            "const TOOL: &str = r#\"{ \"name\": \"get_call_chain\", \
          \"description\": \"get_call_chain helper get_call_chain tool \
          get_call_chain get_call_chain get_call_chain\" }\"#;",
-        ChunkType::Constant,
-        Some("TOOL"),
-    ))
+            ChunkType::Constant,
+            Some("TOOL"),
+        ),
+    )
     .await
     .unwrap();
     // 3) A plain code/usage chunk that calls the function — mid-TF.
-    idx.add_chunk(raw(
-        "use:call",
-        "src/caller.rs",
-        "let chain = get_call_chain(\"foo\"); \
+    on.add(
+        &idx,
+        raw(
+            "use:call",
+            "src/caller.rs",
+            "let chain = get_call_chain(\"foo\"); \
          // get_call_chain returns the call chain; get_call_chain is a helper.",
-    ))
+        ),
+    )
     .await
     .unwrap();
 
@@ -277,6 +315,10 @@ async fn test_function_definition_boost_surfaces_function_over_string_literal_us
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_method_definition_boost_fires() {
+    on_both(test_method_definition_boost_fires_on).await;
+}
+
+async fn test_method_definition_boost_fires_on(on: TestEngine) {
     // Why: issue #122 — symmetric coverage for `ChunkType::Method`. The
     // boost must apply identically for impl-block method declarations.
     // What: plant one Method chunk + one usage chunk; assert the Method
@@ -284,26 +326,32 @@ async fn test_method_definition_boost_fires() {
     // Test: this test.
     use crate::core::chunker::ChunkType;
 
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     // Method declaration (impl-block shape).
-    idx.add_chunk(raw_with_kind(
-        "def:method",
-        "src/parser.rs",
-        "impl Parser {\n    \
+    on.add(
+        &idx,
+        raw_with_kind(
+            "def:method",
+            "src/parser.rs",
+            "impl Parser {\n    \
          pub fn parse_token(&self, input: &str) -> Token { Token::default() }\n}",
-        ChunkType::Method,
-        Some("parse_token"),
-    ))
+            ChunkType::Method,
+            Some("parse_token"),
+        ),
+    )
     .await
     .unwrap();
     // Usage chunk: mentions parse_token several times in a regular code
     // block (typed as Code, not Method).
-    idx.add_chunk(raw(
-        "use:method",
-        "src/driver.rs",
-        "// driver calls parse_token; parse_token returns a Token. parse_token \
+    on.add(
+        &idx,
+        raw(
+            "use:method",
+            "src/driver.rs",
+            "// driver calls parse_token; parse_token returns a Token. parse_token \
          parse_token parse_token parse_token.",
-    ))
+        ),
+    )
     .await
     .unwrap();
 
@@ -337,6 +385,10 @@ async fn test_method_definition_boost_fires() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_function_boost_skipped_on_conceptual_intent() {
+    on_both(test_function_boost_skipped_on_conceptual_intent_on).await;
+}
+
+async fn test_function_boost_skipped_on_conceptual_intent_on(on: TestEngine) {
     // Why: issue #122 — the function-definition boost must only fire when
     // the classifier routes the query to Definition. On Conceptual intent
     // (e.g. "how does ...") the BM25 lane should decide ranking. This pins
@@ -358,26 +410,32 @@ async fn test_function_boost_skipped_on_conceptual_intent() {
         "test pre-condition: 'how does X work' must classify as Conceptual"
     );
 
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     // Function declaration: short, low TF.
-    idx.add_chunk(raw_with_kind(
-        "def:fn",
-        "src/parser.rs",
-        "pub fn parse_token(input: &str) -> Token { Token::default() }",
-        ChunkType::Function,
-        Some("parse_token"),
-    ))
+    on.add(
+        &idx,
+        raw_with_kind(
+            "def:fn",
+            "src/parser.rs",
+            "pub fn parse_token(input: &str) -> Token { Token::default() }",
+            ChunkType::Function,
+            Some("parse_token"),
+        ),
+    )
     .await
     .unwrap();
     // Conceptual / explanatory chunk in a doc with high TF for the
     // query terms.
-    idx.add_chunk(raw(
-        "doc:1",
-        "docs/ARCHITECTURE.md",
-        "How does parse_token work? parse_token in the parser tokenises input \
+    on.add(
+        &idx,
+        raw(
+            "doc:1",
+            "docs/ARCHITECTURE.md",
+            "How does parse_token work? parse_token in the parser tokenises input \
          strings into Token values. parse_token parse_token parser parser \
          tokenise tokenise.",
-    ))
+        ),
+    )
     .await
     .unwrap();
 
@@ -410,6 +468,10 @@ async fn test_function_boost_skipped_on_conceptual_intent() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_function_boost_no_op_when_function_name_missing() {
+    on_both(test_function_boost_no_op_when_function_name_missing_on).await;
+}
+
+async fn test_function_boost_no_op_when_function_name_missing_on(on: TestEngine) {
     // Why: issue #122 — guard against a panic / unwrap regression. A
     // Function chunk that somehow ended up without a `function_name`
     // (e.g. anonymous closure that the chunker couldn't name) must not
@@ -421,37 +483,42 @@ async fn test_function_boost_no_op_when_function_name_missing() {
     // Test: this test.
     use crate::core::chunker::ChunkType;
 
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     // Function with no name at all.
-    idx.add_chunk(raw_with_kind(
-        "def:noname",
-        "src/anon.rs",
-        "// anonymous body referencing get_call_chain\n\
+    on.add(
+        &idx,
+        raw_with_kind(
+            "def:noname",
+            "src/anon.rs",
+            "// anonymous body referencing get_call_chain\n\
          get_call_chain(\"x\");",
-        ChunkType::Function,
-        None,
-    ))
+            ChunkType::Function,
+            None,
+        ),
+    )
     .await
     .unwrap();
     // Function with empty-string name — defensive: should be treated the
     // same as None for boost purposes (no query token can be a substring
     // of the empty string except the empty token, which the tokenizer
     // discards via the `len() >= 2` filter).
-    idx.add_chunk(raw_with_kind(
-        "def:empty",
-        "src/empty.rs",
-        "// another anon block: get_call_chain helper",
-        ChunkType::Function,
-        Some(""),
-    ))
+    on.add(
+        &idx,
+        raw_with_kind(
+            "def:empty",
+            "src/empty.rs",
+            "// another anon block: get_call_chain helper",
+            ChunkType::Function,
+            Some(""),
+        ),
+    )
     .await
     .unwrap();
     // Control: a normal chunk with the same token.
-    idx.add_chunk(raw(
-        "use:1",
-        "src/use.rs",
-        "let r = get_call_chain(\"foo\");",
-    ))
+    on.add(
+        &idx,
+        raw("use:1", "src/use.rs", "let r = get_call_chain(\"foo\");"),
+    )
     .await
     .unwrap();
 
@@ -480,6 +547,10 @@ async fn test_function_boost_no_op_when_function_name_missing() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_conceptual_does_not_demote_docs() {
+    on_both(test_conceptual_does_not_demote_docs_on).await;
+}
+
+async fn test_conceptual_does_not_demote_docs_on(on: TestEngine) {
     // Why: issue #73 — Conceptual queries are documentation-retrieval by
     // nature; they need `.md` content to answer correctly. When the
     // caller uses the default `SearchMode::Code` (the implicit default,
@@ -492,19 +563,25 @@ async fn test_conceptual_does_not_demote_docs() {
     // that the intent-aware effective-mode override still surfaces docs.
     // Test: this test plus `test_mode_filter_code_excludes_markdown` for
     // the explicit-mode contract.
-    let idx = make_indexer();
-    idx.add_chunk(raw(
-        "doc:1",
-        "ARCHITECTURE.md",
-        "How does the CodeChunk pipeline work in trusty-search.",
-    ))
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw(
+            "doc:1",
+            "ARCHITECTURE.md",
+            "How does the CodeChunk pipeline work in trusty-search.",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "src:1",
-        "src/indexer.rs",
-        "pub struct CodeChunk { pub id: String }",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "src:1",
+            "src/indexer.rs",
+            "pub struct CodeChunk { pub id: String }",
+        ),
+    )
     .await
     .unwrap();
 
@@ -533,6 +610,10 @@ async fn test_conceptual_does_not_demote_docs() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn conceptual_default_mode_ranks_best_matching_doc_first() {
+    on_both(conceptual_default_mode_ranks_best_matching_doc_first_on).await;
+}
+
+async fn conceptual_default_mode_ranks_best_matching_doc_first_on(on: TestEngine) {
     use crate::core::classifier::{QueryClassifier, QueryIntent};
 
     let query = "how non-comment lines are counted for the source file size cap";
@@ -541,16 +622,19 @@ async fn conceptual_default_mode_ranks_best_matching_doc_first() {
         QueryIntent::Conceptual,
         "fixture query must classify as Conceptual to take the Code→All upgrade"
     );
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     // The doc's text is the query itself: BM25 rank 1 and vector rank 1.
-    idx.add_chunk(raw("doc:1", "docs/reference/sloc-cap.md", query))
+    on.add(&idx, raw("doc:1", "docs/reference/sloc-cap.md", query))
         .await
         .unwrap();
-    idx.add_chunk(raw(
-        "src:1",
-        "src/cap.rs",
-        "fn count_lines(file: &str) -> usize { file.lines().count() } // size cap",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "src:1",
+            "src/cap.rs",
+            "fn count_lines(file: &str) -> usize { file.lines().count() } // size cap",
+        ),
+    )
     .await
     .unwrap();
 
@@ -590,6 +674,10 @@ async fn conceptual_default_mode_ranks_best_matching_doc_first() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_code_mode_source_outranks_changelog_pre_truncation() {
+    on_both(test_code_mode_source_outranks_changelog_pre_truncation_on).await;
+}
+
+async fn test_code_mode_source_outranks_changelog_pre_truncation_on(on: TestEngine) {
     use crate::core::classifier::{QueryClassifier, QueryIntent};
 
     // Pre-condition: the query must NOT classify as Definition/Conceptual,
@@ -602,23 +690,29 @@ async fn test_code_mode_source_outranks_changelog_pre_truncation() {
         "test pre-condition: query should classify as BugDebt so explicit Code mode survives"
     );
 
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     // High-TF prose chunk: repeats the query terms many times so its raw
     // BM25 score dominates the single source chunk pre-penalty.
-    idx.add_chunk(raw(
-        "doc:1",
-        "CHANGELOG.md",
-        "error handling error handling error handling retry logic retry logic \
+    on.add(
+        &idx,
+        raw(
+            "doc:1",
+            "CHANGELOG.md",
+            "error handling error handling error handling retry logic retry logic \
          deprecated path deprecated path error handling retry logic deprecated \
          error handling retry logic deprecated path error handling retry logic",
-    ))
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "src:1",
-        "src/retry.rs",
-        "fn handle_error_with_retry() { /* error handling + retry logic, deprecated path */ }",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "src:1",
+            "src/retry.rs",
+            "fn handle_error_with_retry() { /* error handling + retry logic, deprecated path */ }",
+        ),
+    )
     .await
     .unwrap();
 
@@ -666,6 +760,10 @@ async fn test_code_mode_source_outranks_changelog_pre_truncation() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_definition_default_mode_returns_docs_when_no_source_matches() {
+    on_both(test_definition_default_mode_returns_docs_when_no_source_matches_on).await;
+}
+
+async fn test_definition_default_mode_returns_docs_when_no_source_matches_on(on: TestEngine) {
     use crate::core::classifier::{QueryClassifier, QueryIntent};
 
     // Sanity: ensure the query phrase classifies as Definition so this
@@ -677,14 +775,17 @@ async fn test_definition_default_mode_returns_docs_when_no_source_matches() {
         "test pre-condition: PascalCase identifier should classify as Definition"
     );
 
-    let idx = make_indexer();
-    idx.add_chunk(raw(
-        "doc:1",
-        "docs/HOOKS.md",
-        "# UserPromptSubmit hook registration\n\
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw(
+            "doc:1",
+            "docs/HOOKS.md",
+            "# UserPromptSubmit hook registration\n\
          The UserPromptSubmit hook fires whenever the user submits a prompt. \
          Register your hook handler via the registration API to receive these events.",
-    ))
+        ),
+    )
     .await
     .unwrap();
 
@@ -722,6 +823,10 @@ async fn test_definition_default_mode_returns_docs_when_no_source_matches() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_conceptual_default_mode_returns_docs_when_no_source_matches() {
+    on_both(test_conceptual_default_mode_returns_docs_when_no_source_matches_on).await;
+}
+
+async fn test_conceptual_default_mode_returns_docs_when_no_source_matches_on(on: TestEngine) {
     use crate::core::classifier::{QueryClassifier, QueryIntent};
 
     let intent = QueryClassifier::classify("how does the hook system work");
@@ -731,13 +836,16 @@ async fn test_conceptual_default_mode_returns_docs_when_no_source_matches() {
         "test pre-condition: 'how does' should classify as Conceptual"
     );
 
-    let idx = make_indexer();
-    idx.add_chunk(raw(
-        "doc:1",
-        "docs/ARCHITECTURE.md",
-        "## How the hook system works\n\
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw(
+            "doc:1",
+            "docs/ARCHITECTURE.md",
+            "## How the hook system works\n\
          The hook system dispatches events to registered handlers in priority order.",
-    ))
+        ),
+    )
     .await
     .unwrap();
 
@@ -759,6 +867,10 @@ async fn test_conceptual_default_mode_returns_docs_when_no_source_matches() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_kg_results_survive_top_k_truncation() {
+    on_both(test_kg_results_survive_top_k_truncation_on).await;
+}
+
+async fn test_kg_results_survive_top_k_truncation_on(on: TestEngine) {
     // Why: issue #94 — KG-expanded neighbours used to be appended after
     // `take(top_k)` had already trimmed the result list, so on busy
     // indexes the "hybrid+kg" reason never surfaced. We now re-sort the
@@ -766,46 +878,52 @@ async fn test_kg_results_survive_top_k_truncation() {
     // What: fill the index with N direct hits at top_k limit, plus one
     // KG-only neighbour; assert the neighbour survives.
     // Test: this test.
-    let idx = CodeIndexer::new("kg-trunc", "/tmp/test");
+    let idx = on.indexer(CodeIndexer::new("kg-trunc", "/tmp/test")).await;
     // Direct hit + KG seed via `calls`.
-    idx.add_chunk(RawChunk {
-        id: "src:caller".to_string(),
-        file: "caller.rs".to_string(),
-        start_line: 1,
-        end_line: 3,
-        content: "fn caller() { /* dispatches */ }".to_string(),
-        function_name: Some("caller".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: vec!["authenticate".to_string()],
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    on.add(
+        &idx,
+        RawChunk {
+            id: "src:caller".to_string(),
+            file: "caller.rs".to_string(),
+            start_line: 1,
+            end_line: 3,
+            content: "fn caller() { /* dispatches */ }".to_string(),
+            function_name: Some("caller".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: vec!["authenticate".to_string()],
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
-    idx.add_chunk(RawChunk {
-        id: "src:authenticate".to_string(),
-        file: "auth.rs".to_string(),
-        start_line: 1,
-        end_line: 1,
-        content: "fn authenticate() {}".to_string(),
-        function_name: Some("authenticate".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: Vec::new(),
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    on.add(
+        &idx,
+        RawChunk {
+            id: "src:authenticate".to_string(),
+            file: "auth.rs".to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: "fn authenticate() {}".to_string(),
+            function_name: Some("authenticate".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: Vec::new(),
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
 

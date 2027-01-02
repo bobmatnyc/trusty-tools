@@ -109,6 +109,9 @@ pub async fn handle_serve(
         "\u{25c9}".green(),
         daemon.socket().display().to_string().dimmed()
     );
+    // #14194: asked once, not awaited; the MCP loop starts at once.
+    let _ =
+        super::serve_warm::spawn_session_warm(&daemon, resolved.as_ref().and_then(|r| r.choice()));
     crate::mcp::stdio::run(server).await?;
     // Why: tokio background threads can keep the runtime alive after
     // the stdio loop exits. In MCP stdio mode the
@@ -126,3 +129,7 @@ mod index_env_tests;
 #[cfg(test)]
 #[path = "serve_scope_tests.rs"]
 mod scope_tests;
+
+#[cfg(test)]
+#[path = "serve_warm_tests.rs"]
+mod warm_tests;

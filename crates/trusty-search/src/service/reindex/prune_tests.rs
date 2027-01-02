@@ -569,7 +569,7 @@ async fn flush_and_reopen(handle: &IndexHandle) -> CorpusStore {
         .flush_corpus_to_disk(&redb)
         .await
         .unwrap();
-    drop(handle.indexer.write().await.take_corpus_store());
+    crate::core::indexer::test_engines::close_corpus(&handle.indexer).await;
     CorpusStore::open(&redb).unwrap()
 }
 

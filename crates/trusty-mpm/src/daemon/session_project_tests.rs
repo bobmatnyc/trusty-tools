@@ -237,3 +237,45 @@ async fn only_a_tm_launched_tmux_session_registers_when_adopted() {
         "an external tmux session's cwd was registered"
     );
 }
+
+/// Why: #14528 — a session start is load-only for a project tm knows; the row
+/// it writes itself is a registration, and that one builds the first index.
+/// What: the first start of an unregistered checkout queues one build, the
+/// second sends nothing, and a registered project with no index gets nothing.
+/// Test: this test. On the old code the first start sends nothing.
+#[tokio::test]
+#[serial_test::serial]
+async fn only_the_session_start_that_registers_a_project_builds_its_index_14528() {
+    use crate::daemon::search_project_ensure::search_project_ensure_tests::FakeSearch;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("root");
+    let repo = checkout(&tmp.path().join("widget"), "https://github.com/acme/widget");
+    let search = FakeSearch::start(&[]).await;
+    let _here = search.point_here();
+
+    register_seen_session_project(&root, &repo)
+        .await
+        .expect("registered");
+    search.until_calls(2).await;
+    let path = repo.display().to_string();
+    let first: Vec<(String, String)> = vec![
+        ("search.project.open".into(), path.clone()),
+        ("search.project.ensure".into(), path),
+    ];
+    assert_eq!(search.calls(), first);
+    assert_eq!(search.builds(), 1);
+
+    register_seen_session_project(&root, &repo)
+        .await
+        .expect("known");
+    // The project stays registered; its index is gone.
+    let empty = FakeSearch::start(&[]).await;
+    let _there = empty.point_here();
+    register_seen_session_project(&root, &repo)
+        .await
+        .expect("known");
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(search.calls(), first, "a known project sends nothing");
+    assert!(empty.calls().is_empty(), "a missing index is not built");
+}

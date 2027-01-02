@@ -216,12 +216,12 @@ async fn a_second_start_joins_the_running_warm() {
 #[serial_test::parallel]
 async fn a_warmed_index_is_pinned_for_the_window_then_released() {
     let registry = IndexRegistry::new();
-    let _a = add_index(&registry, "pinned").await;
+    let _a = add_index(&registry, "window").await;
     let state = new_state(registry);
 
     start_with(&state, config(1_800)).expect("start");
     let status = wait_for_run_end(&state).await;
-    assert!(state.warm.is_pinned("pinned"));
+    assert!(state.warm.is_pinned("window"));
     let expires = status["expires_in_secs"]
         .as_u64()
         .expect("an expiry while pinned");
@@ -233,7 +233,7 @@ async fn a_warmed_index_is_pinned_for_the_window_then_released() {
 
     tokio::time::advance(Duration::from_secs(1_801)).await;
     assert!(
-        !state.warm.is_pinned("pinned"),
+        !state.warm.is_pinned("window"),
         "the pin ends with the window"
     );
     let later = warm_status_report(&state);
@@ -274,11 +274,11 @@ async fn a_ceiling_hit_mid_run_fails_the_remaining_indexes() {
         Some(if n == 0 { 100 } else { 9_000 })
     }
     let registry = IndexRegistry::new();
-    let _a = add_index(&registry, "one").await;
-    let _b = add_index(&registry, "two").await;
+    let _a = add_index(&registry, "rise-one").await;
+    let _b = add_index(&registry, "rise-two").await;
     let state = new_state(registry);
-    evict(&state, "one").await;
-    evict(&state, "two").await;
+    evict(&state, "rise-one").await;
+    evict(&state, "rise-two").await;
     state.warm.set_rss_probe(rising);
 
     start_with(&state, config(60)).expect("the start check passes");
@@ -295,7 +295,7 @@ async fn a_ceiling_hit_mid_run_fails_the_remaining_indexes() {
             "{row}"
         );
     }
-    assert!(!state.warm.is_pinned("one") && !state.warm.is_pinned("two"));
+    assert!(!state.warm.is_pinned("rise-one") && !state.warm.is_pinned("rise-two"));
 }
 
 /// Why: Fail-Open Check — an index that does not warm within the per-index
@@ -340,6 +340,7 @@ fn warm_config_prefers_the_request_over_the_defaults() {
     let cfg = WarmConfig::resolve(&WarmStartRequest {
         window_secs: Some(90),
         concurrency: Some(0),
+        ..Default::default()
     })
     .expect("a valid request");
     assert_eq!(cfg.window, Duration::from_secs(90));
@@ -355,6 +356,7 @@ fn warm_config_clamps_concurrency_to_the_cap() {
     let cfg = WarmConfig::resolve(&WarmStartRequest {
         window_secs: None,
         concurrency: Some(10_000),
+        ..Default::default()
     })
     .expect("a large concurrency is clamped, not refused");
     assert_eq!(cfg.concurrency, MAX_WARM_CONCURRENCY);
@@ -374,6 +376,7 @@ async fn a_warm_window_past_the_cap_is_refused_with_400() {
         Some(WarmStartRequest {
             window_secs: Some(u64::MAX),
             concurrency: None,
+            ..Default::default()
         }),
     )
     .expect_err("refused");
@@ -479,11 +482,11 @@ async fn rss_unreadable_mid_run_fails_the_remaining_indexes_unpinned() {
         (n == 0).then_some(100)
     }
     let registry = IndexRegistry::new();
-    let _a = add_index(&registry, "one").await;
-    let _b = add_index(&registry, "two").await;
+    let _a = add_index(&registry, "blind-one").await;
+    let _b = add_index(&registry, "blind-two").await;
     let state = new_state(registry);
-    evict(&state, "one").await;
-    evict(&state, "two").await;
+    evict(&state, "blind-one").await;
+    evict(&state, "blind-two").await;
     state.warm.set_rss_probe(vanishing);
 
     start_with(&state, config(60)).expect("the start check passes");
@@ -499,7 +502,7 @@ async fn rss_unreadable_mid_run_fails_the_remaining_indexes_unpinned() {
             "{row}"
         );
     }
-    assert!(!state.warm.is_pinned("one") && !state.warm.is_pinned("two"));
+    assert!(!state.warm.is_pinned("blind-one") && !state.warm.is_pinned("blind-two"));
 }
 
 /// Why: an operator who disabled the ceiling gets an unmetered warm, and the
