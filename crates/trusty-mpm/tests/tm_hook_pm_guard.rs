@@ -3900,20 +3900,35 @@ fn pm_guard_denies_a_tilde_commit_without_naming_the_launch_directory() {
         "",
     );
 
-    // #14905: without `HOME` the child's deny record fell back to the real
-    // data dir; pin it to a test-owned one and check the record lands there.
-    let data = tempfile::tempdir().expect("tempdir");
-    let data_dir = data.path().display().to_string();
+    // #14905: without `HOME` the child falls back to the passwd home. Pin its
+    // data dir (the deny record) and its config dir (the framework root, so
+    // `migrations.json` and pm-guard state), and pre-seed the #1905 migration
+    // marker (`core::stale_skills`) so startup never scans or prunes the real
+    // `~/.claude/skills`.
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let data = scratch.path().join("data");
+    let config = scratch.path().join("config");
+    let framework_root = config.join(MPM_DIR_NAME);
+    std::fs::create_dir_all(&framework_root).expect("mkdir framework root");
+    std::fs::write(
+        framework_root.join("migrations.json"),
+        r#"["1905-stale-mpm-skills-prune"]"#,
+    )
+    .expect("seed the migration marker");
+    let data_dir = data.display().to_string();
+    let config_dir = config.display().to_string();
     let without_home = finish_pm_guard(spawn_pm_guard(
         &payload,
         UNREACHABLE_DAEMON,
         None,
-        &[("TRUSTY_DATA_DIR_OVERRIDE", &data_dir)],
+        &[
+            ("TRUSTY_DATA_DIR_OVERRIDE", &data_dir),
+            (trusty_common::install_paths::CONFIG_DIR_ENV, &config_dir),
+        ],
         &["HOME", "TRUSTY_NO_BUG_CAPTURE"],
     ));
     assert_denied(&without_home);
     let denials = data
-        .path()
         .join("trusty-mpm")
         .join(trusty_mpm::daemon::bug_report::denials::PM_GUARD_DENIALS_FILE);
     assert!(
