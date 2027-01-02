@@ -18,8 +18,6 @@ mod open_cases;
 
 /// The list of steps not compared with Python (`fixtures/open_cases/`).
 const OPEN: &str = "14222-instructions";
-/// The listed case whose recording is out of date, not absent.
-const SWAPPED: &str = "missing-sources-text";
 
 fn goldens() -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/instructions/goldens.json");
@@ -139,28 +137,6 @@ fn opts<'a>(w: &World, g: &Value, env: &'a dyn Fn(&str) -> Option<String>) -> Op
     }
 }
 
-/// Named difference, "missing sources text": the golden predates the script's
-/// `ed5ef9b910`, which reworded this one refusal. The port prints
-/// [`NO_SOURCES`] (copied from the script, not a recording), so this text is
-/// listed as [`SWAPPED`] and not counted as compared. Once the goldens are
-/// recorded again (README there) no step holds it and the entry is dead.
-const NO_SOURCES_RECORDED: &str =
-    "instructions: an instruction needs at least one cited source (IN-6)\n";
-const NO_SOURCES: &str = "instructions: missing field sources: an instruction needs at least one cited source (IN-6); run `instructions.py create --help` for the spec and an example\n";
-
-/// Whether the recorded stderr of `step` is the out-of-date text.
-fn is_swapped(step: &Value) -> bool {
-    step["stderr"] == NO_SOURCES_RECORDED
-}
-
-/// The stderr the port owes golden `step`.
-fn want_stderr(step: &Value) -> String {
-    if is_swapped(step) {
-        return NO_SOURCES.to_owned();
-    }
-    step["stderr"].as_str().expect("err").to_owned()
-}
-
 /// Runs golden step `n` on `w`; the difference from the golden, if any.
 fn play(w: &World, o: &Options<'_>, n: usize, step: &Value) -> Option<String> {
     if let Some(argv) = step["argv"].as_array() {
@@ -177,7 +153,7 @@ fn play(w: &World, o: &Options<'_>, n: usize, step: &Value) -> Option<String> {
         let want = (
             step["code"].as_i64().expect("code"),
             step["stdout"].as_str().expect("out").to_owned(),
-            want_stderr(step),
+            step["stderr"].as_str().expect("err").to_owned(),
         );
         return (got != want)
             .then(|| format!("step {n} {:?}\n  want {want:?}\n  got  {got:?}", argv));
@@ -249,9 +225,8 @@ fn instructions_steps_match_python_goldens() {
     let compared = steps(&goldens())
         .iter()
         .filter(|s| !s["argv"].is_null() || !s["line"].is_null())
-        .filter(|s| !is_swapped(s))
         .count();
-    assert_eq!(compared, 83, "steps compared with Python");
+    assert_eq!(compared, 95, "steps compared with Python");
 }
 
 /// What a step does, in the form the goldens and the generator share.
@@ -292,20 +267,15 @@ fn instructions_open_cases_are_exactly_the_unrecorded_steps() {
             .collect();
         assert!(!of_case.is_empty(), "{}: no such generator step", c.name);
         assert!(
-            c.name == SWAPPED || !of_case.iter().all(|s| recorded.contains(s)),
+            !of_case.iter().all(|s| recorded.contains(s)),
             "{} has a recording: delete its line",
             c.name
         );
     }
     let listed = |name: &str| open.iter().any(|c| c.name == name);
-    assert_eq!(
-        steps(&g).iter().filter(|s| is_swapped(s)).count(),
-        usize::from(listed(SWAPPED)),
-        "{SWAPPED} is listed exactly while its recorded text is out of date"
-    );
     let owed: Vec<&Value> = made
         .iter()
-        .filter(|(n, _)| *n == SWAPPED || !listed(n))
+        .filter(|(n, _)| !listed(n))
         .map(|(_, s)| s)
         .collect();
     for (n, want) in owed.iter().enumerate() {

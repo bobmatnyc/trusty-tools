@@ -18,16 +18,15 @@ a temporary folder and records it as `<W>` (and its transcript folder name as
 sentences; the generator records it as `Pat`, and the Rust test runs with
 owner `Pat`. The schema's descriptions get the same treatment.
 
-## Awaiting a recording (#14222)
+## Open cases (#14222)
 
-`goldens.json` predates the script's `57cb71a473` and `ed5ef9b910`.
-`gen_goldens.py` already holds the added steps.
-`../open_cases/14222-instructions.txt` lists them, and the one step whose
-recorded refusal text is out of date; `cargo test` prints each as
-`NOT RECORDED`. Run the command below once to record them, then delete the
-lines (a test fails until then). In `tests/instructions_parity.rs` remove
-`NO_SOURCES_RECORDED` with `is_swapped`, and raise the pinned count of
-compared steps.
+`goldens.json` was recorded from an export of architect `7ed7c2638c`, which
+holds the script's `57cb71a473` and `ed5ef9b910`.
+`../open_cases/14222-instructions.txt` lists each generator step that has no
+recording; `cargo test` prints each as `NOT RECORDED`, and the list is empty.
+A step added to `gen_goldens.py` before a run of it is listed there until the
+command below records it; then delete its line (a test fails until then) and
+raise the pinned count of compared steps in `tests/instructions_parity.rs`.
 
 ## Regenerate
 

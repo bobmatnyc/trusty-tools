@@ -458,6 +458,13 @@
   ]
  },
  {
+  "commit": "7ed7c2638c",
+  "from": "recorded by instructions/gen_goldens.py from an export of the Architect at 7ed7c2638c2577271659374bc7658a230af8f3c5 (issue 14222)",
+  "paths": [
+   "instructions/goldens.json"
+  ]
+ },
+ {
   "commit": "unknown",
   "from": "tests/fixtures/dashboard/README.md dates only derived.tally (0fbbc81eed)",
   "paths": [
