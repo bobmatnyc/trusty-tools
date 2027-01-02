@@ -72,6 +72,8 @@ private struct SilentVoice: SpeechSource {
     var calls: [String] = []
     var refusal: MarinRefusal?
     var idleSeconds = 600
+    /// The gateway has not answered the end yet.
+    var holdsEnd = false
     private var count = 0
 
     func start() async throws -> MarinConversation {
@@ -82,6 +84,7 @@ private struct SilentVoice: SpeechSource {
     }
     func end(id: String) async -> MarinRefusal? {
         calls.append("end \(id)")
+        while holdsEnd { try? await Task.sleep(for: .milliseconds(1)) }
         return nil
     }
     func usage() async throws -> MarinUsage { MarinUsage(day: "2026-12-31", spent: 1, limit: 20, limitReached: false) }
@@ -143,11 +146,22 @@ private struct SilentVoice: SpeechSource {
     @ObservationIgnored let service = FakeMarin()
     @ObservationIgnored var assistants: [FakeAssistant] = []
     @ObservationIgnored var refusal: SpokenTurnRefusal?
+    /// Touch ID, the approval or the gateway takes its time.
+    @ObservationIgnored var holdsConnection = false
+    /// How many calls of `pair` and `unlock` have returned.
+    @ObservationIgnored var connections = 0
 
     func read(code: String) { state = .offered(address: "mac.example") }
     func dropOffer() { calls.append("dropOffer"); state = .unpaired }
-    func pair(with address: String) async { calls.append("pair"); state = .ready }
-    func unlock() async { calls.append("unlock"); state = .ready }
+    func pair(with address: String) async { calls.append("pair"); await connect(.approving(characters: "AB12")) }
+    func unlock() async { calls.append("unlock"); await connect(.opening) }
+    /// As the real link: after a lock that came meanwhile, no session opens.
+    private func connect(_ step: LinkState) async {
+        state = step
+        while holdsConnection { try? await Task.sleep(for: .milliseconds(1)) }
+        if state == step { state = .ready }
+        connections += 1
+    }
     func lock() { calls.append("lock"); state = .locked }
     func leave() async {
         calls.append("leave after \(service.calls.last ?? "nothing")")

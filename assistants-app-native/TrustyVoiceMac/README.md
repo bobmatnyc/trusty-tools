@@ -179,8 +179,12 @@ Keychain and no microphone. `LiveConversation` makes the value and takes the but
 - The gateway ends a conversation with Marin after ten minutes without speech. From a minute before that the next turn asks for a new one.
 - The first turn after pairing or after the start of the app opens a chat with the default assistant. Each later Start continues it, also after an
   unlock. If the chat was deleted, that turn is refused and the next one opens another.
-- Every end closes the microphone, gives it back at `MicrophoneDesk`, and ends the conversation at the gateway. A closed window, sleep, a locked
-  screen and Quit also end the session; Stop keeps it. Quit waits at most four seconds for this.
+- Every end closes the microphone, gives it back at `MicrophoneDesk`, and ends the conversation at the gateway. Quit waits at
+  most four seconds for this.
+- Closing Full, changing to Mini, sleep, a dark or locked screen and another user in front end the session with the assistant, also when no
+  conversation runs, and a pairing or a connection that is under way. The next Start needs Touch ID first. A pairing that waited for the
+  approval goes on after "Unlock with Touch ID", as long as its code is valid. Quit ends the session too, which is only in memory. Stop and
+  the dictation shortcut keep it.
 - The price of a turn is not shown: the gateway gives only the sum of the day of all devices.
 
 The page itself:

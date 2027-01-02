@@ -22,10 +22,13 @@ public enum TesterEnd: Equatable, Sendable {
 /// Why: a dictation and the testers must never use the microphone at the same time.
 /// What: one holder at a time. A tester takes the microphone before it opens it, and gives it back after it is closed; a
 /// dictation cannot start in between. As long as there is a holder, the robot in the menu bar has its red point.
+/// `onEnd` hears of each end too, whoever has the microphone.
 /// Test: `MicrophoneDeskTests`
 @MainActor @Observable public final class MicrophoneDesk {
     public private(set) var holder: BetaTester?
     @ObservationIgnored private var end: (@MainActor (TesterEnd) -> Void)?
+    /// #14807: for what must end without a holder too: the session with the assistant. It is called after the holder's `end`.
+    @ObservationIgnored public var onEnd: (@MainActor (TesterEnd) -> Void)?
     /// Set by `DictationController`.
     @ObservationIgnored var isDictating: @MainActor () -> Bool = { false }
 
@@ -46,5 +49,8 @@ public enum TesterEnd: Equatable, Sendable {
         end = nil
     }
 
-    func askToEnd(_ why: TesterEnd) { end?(why) }
+    func askToEnd(_ why: TesterEnd) {
+        end?(why)
+        onEnd?(why)
+    }
 }

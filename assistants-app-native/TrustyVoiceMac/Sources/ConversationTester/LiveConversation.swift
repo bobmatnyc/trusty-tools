@@ -8,8 +8,8 @@ import VoiceMacCore
 /// takes at `desk` and gives back at every end. A finished turn is sent after the one before it has ended at the gateway; words said
 /// meanwhile are joined to it. Speaking over an answer stops the voice, and the assistant if it still writes. A short "yes", a decline
 /// and the app's own voice are shown and not sent. When Marin cannot speak, the answer is written and says so; no other voice speaks.
-/// A sleep, a lock and a closed window also end the session. It writes no log.
-/// Test: `LiveConversationTests`; the sound: by hand on a Mac.
+/// A sleep, a lock and a closed window also end the session, with or without a conversation. It writes no log.
+/// Test: `LiveConversationTests`, `ConversationSessionTests`; the sound: by hand on a Mac.
 @MainActor @Observable public final class LiveConversation {
     typealias MakeTalk = @MainActor (any SpeechSource, EchoHandling, @escaping @Sendable (String) -> Bool) -> any LiveTalk
 
@@ -43,6 +43,8 @@ import VoiceMacCore
     private var echo = EchoHandling.systemRemoval
     private var canUseTouchID: Bool
     private var dailyLimit: Double?
+    /// The session ends as soon as the last conversation has ended at the gateway. Until then nothing uses it.
+    private var isLeaving = false
 
     @ObservationIgnored private let link: any ConversationLink
     @ObservationIgnored private let desk: MicrophoneDesk
@@ -65,6 +67,10 @@ import VoiceMacCore
     @ObservationIgnored private var replies = 0
     @ObservationIgnored private var locksAtEnd = false
     @ObservationIgnored private var isClosingLate = false
+    /// The end of the last conversation at the gateway, after a Stop.
+    @ObservationIgnored private var ending: Task<Void, Never>?
+    /// How often the session had to end, so that an unlock that has not begun yet does not begin after it.
+    @ObservationIgnored private var sessionEnds = 0
 
     public convenience init(desk: MicrophoneDesk, link: any ConversationLink) {
         let locale = SpeechLanguage.current()
@@ -77,6 +83,7 @@ import VoiceMacCore
         self.makeTalk = makeTalk
         // Before the page is shown for the first time.
         canUseTouchID = link.canUseTouchID
+        desk.onEnd = { [weak self] in self?.endSession($0) }
     }
 
     // MARK: What the page shows
@@ -118,7 +125,7 @@ import VoiceMacCore
         case .opening: return .connecting
         case .locked: return .locked
         case .revoked: return .revoked
-        case .ready: return failure.map(ConversationState.Phase.error) ?? .off
+        case .ready: return isLeaving ? .locked : failure.map(ConversationState.Phase.error) ?? .off
         }
     }
 
@@ -159,10 +166,12 @@ import VoiceMacCore
     }
 
     private func connect(_ work: @escaping @MainActor (any ConversationLink) async -> Void) {
-        guard step == nil else { return }
+        guard step == nil, !isLeaving else { return }
         failure = nil
         note = nil
+        let ends = sessionEnds
         Task { [weak self, link] in
+            guard self?.sessionEnds == ends else { return }
             await work(link)
             self?.lookForTouchID()
             await self?.askForUsage()
@@ -186,7 +195,7 @@ import VoiceMacCore
     // MARK: Start and end
 
     private func start(_ echo: EchoHandling) {
-        guard step == nil, link.state == .ready else { return }
+        guard step == nil, link.state == .ready, !isLeaving else { return }
         guard desk.take(.conversation, end: { [weak self] in self?.end($0) }) else {
             note = "The microphone is in use. Wait until the \(desk.holder == .meeting ? "meeting" : "dictation") has ended."
             return
@@ -260,6 +269,28 @@ import VoiceMacCore
         note = why.sentence
     }
 
+    /// Why: #14807: after a lock nobody may speak with the assistant without Touch ID, also when no conversation ran.
+    /// What: ends an open session, and a pairing or a connection that is under way. A running conversation does it by itself,
+    /// in `close`. An end at the gateway that is under way goes first, because the lock would close its request.
+    /// Test: `ConversationSessionTests`
+    private func endSession(_ why: TesterEnd) {
+        guard why == .asleep || why == .fullClosed else { return }
+        sessionEnds += 1
+        guard step == nil, !isLeaving else { return }
+        switch link.state {
+        case .unpaired, .offered, .locked, .revoked: break
+        case .opening, .approving: link.lock()
+        case .ready:
+            isLeaving = true
+            Task {
+                await ending?.value
+                // `leave` locks at once, and then only waits for a cancel.
+                isLeaving = false
+                await link.leave()
+            }
+        }
+    }
+
     /// The desk stays taken until the microphone is closed, so the red point stays too.
     private func close() async {
         step = .closing
@@ -289,7 +320,11 @@ import VoiceMacCore
             step = nil
         } else {
             step = nil
-            if let ticket { await link.marin.end(id: ticket.id) }
+            if let ticket {
+                let ending = Task { [link] in _ = await link.marin.end(id: ticket.id) }
+                self.ending = ending
+                await ending.value
+            }
         }
         await cut?.value
         await assistant?.waitUntilIdle()
