@@ -1,13 +1,17 @@
-//! Install and register the trusty-browser and trusty-computer MCP servers.
+//! Install the trusty-browser and trusty-computer MCP servers; register the
+//! browser only on request.
 //!
 //! Why: G0b — `tm install` and `tm fleet init` set both servers up, so an
 //! operator never runs `cargo install` and `tm mcp add` by hand.
 //! What: [`ensure`] installs a missing binary with `cargo install <crate>
-//! --locked` (run from a directory outside any workspace, ADR-0043), then
-//! registers it at user scope through the core calls `tm mcp add` uses
-//! (`mcp_config::build_stdio_entry` + `add_server`). An existing entry is never
-//! replaced. #14847: trusty-browser is registered only on [`OPT_IN_FLAG`];
-//! without it the step prints how to connect it. #13504: the `cargo install` runs only under [`CargoInstall::Allowed`]:
+//! --locked` (run from a directory outside any workspace, ADR-0043). #14847:
+//! trusty-browser is registered at user scope only on [`OPT_IN_FLAG`], through
+//! the core calls `tm mcp add` uses (`mcp_config::build_stdio_entry` +
+//! `add_server`); without it the step prints how to connect it. An existing
+//! entry is never replaced. #11795: trusty-computer is never registered at
+//! user scope, and a run removes only the exact entry an older tm wrote for
+//! it ([`drop_tm_entry`]); a browser entry is never removed.
+//! #13504: the `cargo install` runs only under [`CargoInstall::Allowed`]:
 //! `tm install --install-mcp-servers` or a launching `tm fleet init`.
 //! [`doctor_rows`] reports each server. Nothing here probes a macOS
 //! permission. #11587: on macOS [`sign_browser`] then runs `tctl sign
@@ -21,6 +25,10 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value};
 use trusty_mpm::core::doctor::{CheckStatus, DoctorCheck};
 use trusty_mpm::core::mcp_config;
+
+#[path = "auto_setup_config.rs"]
+mod config;
+use config::{drop_tm_entry, read_entry_readonly, read_entry_strict};
 
 /// Set to any value to skip [`run_and_print`]; the scratch-HOME integration
 /// tests set it so a `tm fleet init` run never spawns a real `cargo install`.
@@ -55,8 +63,9 @@ pub(crate) struct Server {
 }
 
 /// #11909: how to get an unpublished server, named in the install and doctor lines.
+// #11795: install only; a project opts in with `tm mcp add --project`.
 pub(crate) const UNPUBLISHED_HOWTO: &str = "optional, not published to crates.io; build it from \
-     a trusty-tools source checkout, then run `tm install` to register it";
+     a trusty-tools source checkout, then opt a project in with `tm mcp add --project`";
 
 /// The servers G0b sets up.
 pub(crate) const SERVERS: [Server; 2] = [
@@ -193,6 +202,10 @@ pub(crate) enum Register {
     KeptExisting(String),
     /// #14847: no entry, and the run did not carry the opt-in; nothing written.
     NotConnected,
+    /// #11795: a server tm never registers, with no user-scope entry.
+    NotAdded,
+    /// #11795: the exact trusty-computer entry an older tm wrote was removed.
+    Removed,
     /// Not registered because the binary is missing.
     Skipped,
     /// The config read or write failed.
@@ -210,27 +223,30 @@ pub(crate) struct Outcome {
     pub register: Register,
 }
 
-/// Install and register every server in [`SERVERS`].
+/// Install every server in [`SERVERS`]; register the browser on the opt-in.
 ///
 /// Why: G0b — one call from `tm install` and `tm fleet init`.
-/// What: per server, [`ensure_binary`] then [`register`]; a failure on one
-/// server never stops the other, and nothing here returns an error. #14847: a
-/// malformed config is `Failed` for trusty-browser also without its binary.
+/// What: per server, [`ensure_binary`] then [`register`] for a
+/// [`Server::needs_opt_in`] server, and [`drop_tm_entry`] for any other
+/// (#11795: trusty-computer is never registered at user scope). A failure on
+/// one server never stops the other, and nothing here returns an error.
+/// #14847: a malformed config is `Failed` for trusty-browser also without its
+/// binary.
 /// Test: `a_second_run_changes_nothing`, `missing_cargo_is_reported_and_registration_skipped`,
-/// `a_malformed_config_is_failed_with_or_without_the_binary_14847`.
+/// `a_malformed_config_is_failed_with_or_without_the_binary_14847`,
+/// `install_and_fleet_init_write_no_user_scope_computer_entry_11795`.
 pub(crate) fn ensure(env: &Env) -> Vec<Outcome> {
     SERVERS
         .iter()
         .map(|s| {
             let install = ensure_binary(env, s);
             let register = match install {
-                Install::Missing(_) if s.needs_opt_in => {
-                    match read_entry_strict(&env.config_dir, s.bin) {
-                        Err(e) => Register::Failed(e),
-                        Ok(_) => Register::Skipped,
-                    }
-                }
-                Install::Missing(_) => Register::Skipped,
+                // #11795: never registered at user scope, binary or not.
+                _ if !s.needs_opt_in => drop_tm_entry(env, s),
+                Install::Missing(_) => match read_entry_strict(&env.config_dir, s.bin) {
+                    Err(e) => Register::Failed(e),
+                    Ok(_) => Register::Skipped,
+                },
                 _ => register(env, s),
             };
             Outcome {
@@ -351,7 +367,8 @@ fn kill_group_and_reap(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-/// The entry `tm mcp add <bin> <abs path>` writes.
+/// The entry `tm mcp add <bin> <abs path>` writes; an older tm wrote exactly
+/// this at user scope for trusty-computer (#11795).
 fn entry(env: &Env, s: &Server) -> Value {
     let cmd = env.cargo_bin.join(s.bin);
     mcp_config::build_stdio_entry(&cmd.to_string_lossy(), &[], &Map::new())
@@ -397,6 +414,9 @@ fn not_connected() -> String {
 
 /// One report line per outcome, plus the grant line for a registered server.
 ///
+/// What: #11795: a server tm never registers names the per-project opt-in,
+/// gets the grant line once installed, and a cleanup failure of it never
+/// reads "registration FAILED", which tctl reads as a failed browser part.
 /// Test: `report_lines_never_call_a_failure_registered`,
 /// `the_browser_is_registered_only_on_opt_in_14847`.
 pub(crate) fn report_lines(outcomes: &[Outcome]) -> Vec<String> {
@@ -407,18 +427,32 @@ pub(crate) fn report_lines(outcomes: &[Outcome]) -> Vec<String> {
             Install::Installed => "installed now".to_string(),
             Install::Missing(why) => format!("skipped: {why}"),
         };
+        let how = if s.needs_opt_in {
+            not_connected()
+        } else {
+            format!(
+                "not registered at user scope (#11795); a project opts in with \
+                 `tm mcp add --project {bin} $(command -v {bin})`",
+                bin = o.bin
+            )
+        };
         let register = match &o.register {
             Register::Added => "registered".to_string(),
             Register::Unchanged => "already registered".to_string(),
             Register::KeptExisting(have) => {
                 format!("NOT changed: an existing entry differs and was kept: {have}")
             }
-            Register::NotConnected => not_connected(),
+            Register::NotConnected | Register::NotAdded => how,
+            Register::Removed => format!("removed the user-scope entry tm wrote; {how}"),
             Register::Skipped => "not registered (binary missing)".to_string(),
-            Register::Failed(e) => format!("registration FAILED: {e}"),
+            Register::Failed(e) if s.needs_opt_in => format!("registration FAILED: {e}"),
+            Register::Failed(e) => format!("user-scope cleanup FAILED: {e}"),
         };
         lines.push(format!("{}: {install}; {register}", o.bin));
-        if matches!(o.register, Register::Added | Register::Unchanged) {
+        let installed = !matches!(o.install, Install::Missing(_));
+        if matches!(o.register, Register::Added | Register::Unchanged)
+            || (!s.needs_opt_in && installed)
+        {
             lines.push(format!("{}: needs the {} grant", o.bin, s.grant));
         }
     }
@@ -603,54 +637,6 @@ fn run_tctl_sign(env: &Env, tctl: &Path) -> Result<(), NotSigned> {
     }
 }
 
-/// Read one `mcpServers` entry without ever writing or renaming the config.
-///
-/// Why: the doctor and the opt-in check (#14847) must be read-only;
-/// `mcp_config::get_server` quarantines a malformed `.claude.json`.
-/// What: a missing file is `Ok(None)`; a read error, a parse failure or a
-/// non-object root is `Err`.
-/// Test: `doctor_rows_leave_a_malformed_config_untouched`.
-fn read_entry_readonly(config_dir: &Path, name: &str) -> Result<Option<Value>, String> {
-    let root = read_root_readonly(config_dir)?;
-    Ok(root.get("mcpServers").and_then(|m| m.get(name)).cloned())
-}
-
-/// [`read_entry_readonly`], but an `mcpServers` that is no object is `Err`.
-///
-/// Why (#14847): read as "no entry" it would be overwritten on the opt-in, and
-/// the doctor would call it "not connected" (#14991). Only trusty-browser uses it.
-/// Test: `a_malformed_config_is_failed_with_or_without_the_binary_14847`,
-/// `doctor_names_a_broken_config_to_repair_14991`.
-fn read_entry_strict(config_dir: &Path, name: &str) -> Result<Option<Value>, String> {
-    let root = read_root_readonly(config_dir)?;
-    match root.get("mcpServers") {
-        None => Ok(None),
-        Some(Value::Object(servers)) => Ok(servers.get(name).cloned()),
-        Some(_) => Err(format!(
-            "`mcpServers` in {} is not a JSON object",
-            config_dir.join(".claude.json").display()
-        )),
-    }
-}
-
-/// The config's root object, `{}` for a missing file; never writes.
-fn read_root_readonly(config_dir: &Path) -> Result<Value, String> {
-    let path = config_dir.join(".claude.json");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Value::Object(Map::new()));
-        }
-        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
-    };
-    let root: Value = serde_json::from_str(&text)
-        .map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?;
-    if !root.is_object() {
-        return Err(format!("{} is not a JSON object", path.display()));
-    }
-    Ok(root)
-}
-
 /// The doctor rows: per server, installed, registered, command path exists.
 ///
 /// Why: G0b item 3. What: `Ok` when all three hold; `Warn` naming what is
@@ -658,7 +644,8 @@ fn read_root_readonly(config_dir: &Path) -> Result<Value, String> {
 /// server with no binary and no entry is an info line (`Ok`, message starting
 /// `info:`) naming how to get it. #14991: so is an installed
 /// [`Server::needs_opt_in`] server without an entry, naming the command that
-/// connects it; its config is read with [`read_entry_strict`]. Read-only.
+/// connects it; its config is read with [`read_entry_strict`]. #11795: an
+/// installed trusty-computer without an entry is `Ok`. Read-only.
 /// Test: `doctor_rows_report_each_fact`,
 /// `doctor_lists_an_absent_unpublished_server_as_optional`,
 /// `doctor_shows_an_unconnected_browser_as_information_14991`,
@@ -703,7 +690,9 @@ pub(crate) fn doctor_rows(env: &Env) -> Vec<DoctorCheck> {
                 s.bin,
                 entry.is_some()
             );
-            let ok = installed && entry.is_some() && cmd_exists;
+            // #11795: no entry is the default; an installed browser without
+            // one returned its info row above.
+            let ok = installed && (entry.is_none() || cmd_exists);
             let status = if ok {
                 CheckStatus::Ok
             } else {

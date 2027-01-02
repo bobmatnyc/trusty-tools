@@ -556,14 +556,57 @@ pub fn add_project_server(workspace: &Path, name: &str, entry: Value) -> Result<
 /// into managed sessions.
 /// What: reads the config, removes `mcpServers[name]`, and writes back only when
 /// the key existed. Returns `Ok(true)` when a server was removed, `Ok(false)`
-/// when `name` was absent (no write).
+/// when `name` was absent (no write). Holds
+/// [`crate::core::claude_json_guard::lock`] across read → write, like the
+/// seeders (#11795: `tm install` now removes entries too).
 /// Test: `remove_existing_returns_true`, `remove_absent_returns_false`.
 pub fn remove_server(config_dir: &Path, name: &str) -> Result<bool> {
+    let _guard = crate::core::claude_json_guard::lock();
     let (path, mut config) = read_config(config_dir)?;
     let servers = mcp_servers_mut(&mut config);
     if servers.remove(name).is_none() {
         return Ok(false);
     }
+    write(&path, &config)?;
+    Ok(true)
+}
+
+/// Remove a user-scope MCP server only while it still equals `expected`.
+///
+/// Why (#11795): `tm install` removes the trusty-computer entry an older tm
+/// wrote. A check and [`remove_server`] read the file twice, and
+/// [`remove_server`] quarantines a malformed config, so a write between the
+/// two moved the config aside and the run still reported a removal.
+/// What: under [`crate::core::claude_json_guard::lock`], one read that never
+/// quarantines. `Ok(true)`: the entry equalled `expected` and was removed.
+/// `Ok(false)`, nothing written: a missing file, a non-object `mcpServers`, or
+/// an absent or different entry. `Err`, file untouched: a read error, malformed
+/// JSON or a non-object root.
+/// Test: `a_malformed_write_before_removal_is_failed_not_quarantined_11795`,
+/// `an_entry_gone_or_changed_before_removal_is_not_added_11795`.
+pub fn remove_server_if_equal(config_dir: &Path, name: &str, expected: &Value) -> Result<bool> {
+    // #11795: compare and remove on one read, under one lock, never quarantining.
+    let _guard = crate::core::claude_json_guard::lock();
+    let path = config_dir.join(CLAUDE_JSON);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => {
+            return Err(e).with_context(|| format!("failed to read {}", path.display()));
+        }
+    };
+    let mut config: Value = serde_json::from_str(&text)
+        .with_context(|| format!("{} is not valid JSON", path.display()))?;
+    let Some(root) = config.as_object_mut() else {
+        anyhow::bail!("{} is not a JSON object", path.display());
+    };
+    let Some(servers) = root.get_mut("mcpServers").and_then(Value::as_object_mut) else {
+        return Ok(false);
+    };
+    if servers.get(name) != Some(expected) {
+        return Ok(false);
+    }
+    servers.remove(name);
     write(&path, &config)?;
     Ok(true)
 }

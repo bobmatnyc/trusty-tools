@@ -161,9 +161,9 @@ fn cargo_install_failure_is_reported() {
     let env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
     let out = ensure(&env);
     // #11909: the computer crate is unpublished: skipped without cargo, not
-    // registered, browser unaffected.
+    // registered, browser unaffected. #11795: it is never registered anyway.
     assert!(matches!(&out[1].install, Install::Missing(w) if w == UNPUBLISHED_HOWTO));
-    assert_eq!(out[1].register, Register::Skipped);
+    assert_eq!(out[1].register, Register::NotAdded);
     assert_eq!(out[0].register, Register::Added);
     assert!(
         mcp_config::get_server(&env.config_dir, "trusty-computer-mcp")
@@ -206,9 +206,9 @@ fn missing_cargo_is_reported_and_registration_skipped() {
     );
     // #11909: an unpublished server names its own reason; cargo is not consulted.
     assert_eq!(out[1].install, Install::Missing(UNPUBLISHED_HOWTO.into()));
-    for o in &out {
-        assert_eq!(o.register, Register::Skipped);
-    }
+    assert_eq!(out[0].register, Register::Skipped);
+    // #11795: trusty-computer is never registered, binary or not.
+    assert_eq!(out[1].register, Register::NotAdded);
 }
 
 #[test]
@@ -216,12 +216,15 @@ fn a_second_run_changes_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let env = env_in(tmp.path(), None);
     place_bins(&env);
-    assert!(ensure(&env).iter().all(|o| o.register == Register::Added));
+    let first: Vec<Register> = ensure(&env).into_iter().map(|o| o.register).collect();
+    // #11795: the opted-in browser is registered; trusty-computer never is.
+    assert_eq!(first, [Register::Added, Register::NotAdded]);
     let file = env.config_dir.join(".claude.json");
     let before = std::fs::read(&file).unwrap();
     let second = ensure(&env);
     assert!(second.iter().all(|o| o.install == Install::Present));
-    assert!(second.iter().all(|o| o.register == Register::Unchanged));
+    let second: Vec<Register> = second.into_iter().map(|o| o.register).collect();
+    assert_eq!(second, [Register::Unchanged, Register::NotAdded]);
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
 
@@ -240,7 +243,7 @@ fn a_user_edited_entry_is_kept_and_reported() {
 }
 
 /// #14847: a present browser is registered only on the opt-in, and without it
-/// nothing is written; trusty-computer registers either way.
+/// nothing is written; trusty-computer is never registered (#11795).
 #[test]
 fn the_browser_is_registered_only_on_opt_in_14847() {
     for opt_in in [false, true] {
@@ -255,7 +258,7 @@ fn the_browser_is_registered_only_on_opt_in_14847() {
             Register::NotConnected
         };
         assert_eq!(out[0].register, want);
-        assert_eq!(out[1].register, Register::Added);
+        assert_eq!(out[1].register, Register::NotAdded);
         let got = mcp_config::get_server(&env.config_dir, "trusty-browser-mcp").unwrap();
         assert_eq!(got.is_some(), opt_in);
         // A later run without the opt-in keeps what is there.
@@ -353,14 +356,40 @@ fn an_unwritable_config_is_failed_not_added() {
     std::fs::set_permissions(&env.config_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     let out = ensure(&env);
     std::fs::set_permissions(&env.config_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-    for o in &out {
-        assert!(
-            matches!(o.register, Register::Failed(_)),
-            "{:?}",
-            o.register
-        );
-    }
+    assert!(
+        matches!(out[0].register, Register::Failed(_)),
+        "{:?}",
+        out[0].register
+    );
+    // #11795: trusty-computer is never added, so there is nothing to fail.
+    assert_eq!(out[1].register, Register::NotAdded);
     assert!(!env.config_dir.join(".claude.json").exists());
+}
+
+/// #11795: tm's old trusty-computer entry in a config it cannot write is
+/// `Failed` and stays; the browser entry is never a removal candidate.
+#[test]
+fn an_unwritable_config_is_failed_not_removed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), None);
+    env.register_opt_in = false;
+    place_bins(&env);
+    for s in SERVERS {
+        mcp_config::add_server(&env.config_dir, s.bin, entry(&env, &s)).unwrap();
+    }
+    std::fs::set_permissions(&env.config_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let out = ensure(&env);
+    std::fs::set_permissions(&env.config_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(out[0].register, Register::Unchanged);
+    assert!(
+        matches!(out[1].register, Register::Failed(_)),
+        "{:?}",
+        out[1].register
+    );
+    for s in SERVERS {
+        let kept = mcp_config::get_server(&env.config_dir, s.bin).unwrap();
+        assert_eq!(kept, Some(entry(&env, &s)));
+    }
 }
 
 #[test]
@@ -382,6 +411,18 @@ fn report_lines_never_call_a_failure_registered() {
     assert!(lines[0].contains("registration FAILED: denied"));
     assert!(!lines[0].contains("; registered"));
     assert!(lines[1].contains("not registered"));
+    // #11795: a trusty-computer cleanup failure is no "registration FAILED",
+    // and its installed binary still gets the grant line.
+    let mut out = out;
+    out[1].install = Install::Present;
+    out[1].register = Register::Failed("denied".into());
+    let lines = report_lines(&out);
+    assert!(
+        lines[1].contains("user-scope cleanup FAILED: denied"),
+        "{lines:?}"
+    );
+    assert!(!lines[1].contains("registration FAILED"), "{lines:?}");
+    assert!(lines[2].contains("Accessibility"), "{lines:?}");
 }
 
 #[test]
@@ -407,9 +448,11 @@ fn doctor_rows_report_each_fact() {
     assert!(rows[0].message.contains("installed=false registered=false"));
     place_bins(&env);
     ensure(&env);
+    // #11795: trusty-computer installed with no user-scope entry is healthy.
     let rows = doctor_rows(&env);
     assert!(rows.iter().all(|r| r.status == CheckStatus::Ok), "{rows:?}");
-    assert!(rows[1].message.contains("command-path-exists=true"));
+    assert!(rows[0].message.contains("command-path-exists=true"));
+    assert!(rows[1].message.contains("registered=false"));
 }
 
 /// #11909 AC1: `tm install` never runs `cargo install` for an unpublished
@@ -449,8 +492,13 @@ fn doctor_lists_an_absent_unpublished_server_as_optional() {
             .contains("optional, not published to crates.io")
     );
     assert!(computer.message.contains("source checkout"));
-    // A half set-up unpublished server is still a Warn.
-    std::fs::write(env.cargo_bin.join("trusty-computer-mcp"), "#!/bin/sh\n").unwrap();
+    // #11795: the binary with no user-scope entry is set up.
+    let bin = env.cargo_bin.join("trusty-computer-mcp");
+    std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+    assert_eq!(doctor_rows(&env)[1].status, CheckStatus::Ok);
+    // A half set-up unpublished server is still a Warn: an entry, no binary.
+    std::fs::remove_file(&bin).unwrap();
+    mcp_config::add_server(&env.config_dir, SERVERS[1].bin, entry(&env, &SERVERS[1])).unwrap();
     assert_eq!(doctor_rows(&env)[1].status, CheckStatus::Warn);
 }
 
@@ -544,7 +592,8 @@ const COMPUTER_UNREGISTERED: &str =
 
 /// #14991: an installed browser without an entry is the default since #14977:
 /// an `ok` info row with the command that connects it, in the JSON report too.
-/// The same state of trusty-computer stays a `Warn`.
+/// The same state of trusty-computer is an `ok` row too: tm never registers
+/// it at user scope (#11795).
 #[test]
 fn doctor_shows_an_unconnected_browser_as_information_14991() {
     use trusty_mpm::core::doctor::DoctorReport;
@@ -557,7 +606,7 @@ fn doctor_shows_an_unconnected_browser_as_information_14991() {
             std::fs::write(env.config_dir.join(".claude.json"), text).unwrap();
         }
         let mut rows = doctor_rows(&env);
-        assert_eq!(rows[1].status, CheckStatus::Warn, "{rows:?}");
+        assert_eq!(rows[1].status, CheckStatus::Ok, "{rows:?}");
         assert_eq!(rows[1].message, COMPUTER_UNREGISTERED);
         rows.truncate(1);
         assert_eq!(
@@ -600,7 +649,8 @@ fn doctor_names_a_broken_config_to_repair_14991() {
             format!("trusty-browser-mcp: config unreadable: {why}; the file must be repaired")
         );
         let (status, message) = if parses {
-            (CheckStatus::Warn, COMPUTER_UNREGISTERED.to_owned())
+            // #11795: an installed trusty-computer without an entry is `Ok`.
+            (CheckStatus::Ok, COMPUTER_UNREGISTERED.to_owned())
         } else {
             let message = format!("trusty-computer-mcp: config unreadable: {why}");
             (CheckStatus::Unknown, message)
@@ -923,4 +973,290 @@ fn the_verdict_names_the_first_failed_step_13045() {
     );
     let skipped = [Step::Skipped("python3 not found".to_owned())];
     assert!(failed_verdict("init", &skipped).is_ok());
+}
+
+/// Why (#11795): a tm session runs at most 3 MCP servers by default, so
+/// `tm install` and `tm fleet init` must never add trusty-computer at user
+/// scope.
+/// What: for every `CargoInstall` choice the two commands make, with the
+/// binaries already in place or left to cargo, and with or without the opt-in,
+/// `ensure` leaves no `trusty-computer-mcp` entry in the user-scope config and
+/// its line names the per-project opt-in.
+/// Test: This is the test.
+#[test]
+fn install_and_fleet_init_write_no_user_scope_computer_entry_11795() {
+    let choices = [
+        CargoInstall::for_install(false),
+        CargoInstall::for_install(true),
+        CargoInstall::for_fleet_init(false),
+        CargoInstall::for_fleet_init(true),
+    ];
+    for choice in choices {
+        for (placed, opt_in) in [(true, false), (true, true), (false, false), (false, true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+            env.cargo_install = choice;
+            env.register_opt_in = opt_in;
+            if placed {
+                place_bins(&env);
+            }
+            let out = ensure(&env);
+            let case = format!("{choice:?} placed={placed} opt_in={opt_in}");
+            let got = mcp_config::get_server(&env.config_dir, "trusty-computer-mcp").unwrap();
+            assert_eq!(got, None, "{case}");
+            let lines = report_lines(&out);
+            let computer = lines
+                .iter()
+                .find(|l| l.starts_with("trusty-computer-mcp: "));
+            assert!(
+                computer.is_some_and(|l| l.contains("tm mcp add --project trusty-computer-mcp")),
+                "{case}: {lines:?}"
+            );
+        }
+    }
+}
+
+/// Why (#11795): configs written before the fix still hold tm's computer
+/// entry at user scope; no other entry is touched, tm's browser entry included.
+/// What: without the opt-in, the user-scope config holds tm's exact computer
+/// and browser entries and an unrelated server. `ensure` removes only the
+/// first, says so, and a second run writes nothing.
+/// Test: This is the test.
+#[test]
+fn a_tm_written_user_scope_entry_is_removed_and_others_kept_11795() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), None);
+    env.register_opt_in = false;
+    place_bins(&env);
+    for s in SERVERS {
+        mcp_config::add_server(&env.config_dir, s.bin, entry(&env, &s)).unwrap();
+    }
+    let other = serde_json::json!({"type":"stdio","command":"/opt/gworkspace-mcp"});
+    mcp_config::add_server(&env.config_dir, "gworkspace", other.clone()).unwrap();
+
+    let lines = report_lines(&ensure(&env));
+    let get = |name| mcp_config::get_server(&env.config_dir, name).unwrap();
+    assert_eq!(get("trusty-computer-mcp"), None, "{lines:?}");
+    assert_eq!(get("trusty-browser-mcp"), Some(entry(&env, &SERVERS[0])));
+    assert_eq!(get("gworkspace"), Some(other));
+    assert!(lines[0].contains("already registered"), "{lines:?}");
+    let computer = lines
+        .iter()
+        .find(|l| l.starts_with("trusty-computer-mcp: "));
+    assert!(
+        computer.is_some_and(|l| l.contains("removed the user-scope entry tm wrote")),
+        "{lines:?}"
+    );
+    let file = env.config_dir.join(".claude.json");
+    let before = std::fs::read(&file).unwrap();
+    ensure(&env);
+    assert_eq!(std::fs::read(&file).unwrap(), before, "a second run wrote");
+}
+
+/// Why (#11795): tm never registers trusty-computer at user scope, so the
+/// exact entry an older tm wrote goes on every run, opt-in or not.
+/// What: tm's exact computer entry is `Removed`, the line names the
+/// per-project opt-in, and the operator's edited entry survives a later run.
+/// Test: This is the test.
+#[test]
+fn a_tm_written_computer_entry_is_removed_on_every_run_11795() {
+    for opt_in in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = env_in(tmp.path(), None);
+        env.register_opt_in = opt_in;
+        place_bins(&env);
+        let computer = &SERVERS[1];
+        mcp_config::add_server(&env.config_dir, computer.bin, entry(&env, computer)).unwrap();
+        let out = ensure(&env);
+        assert_eq!(out[1].register, Register::Removed, "opt_in={opt_in}");
+        let got = mcp_config::get_server(&env.config_dir, computer.bin).unwrap();
+        assert_eq!(got, None, "opt_in={opt_in}");
+        let lines = report_lines(&out);
+        let line = lines
+            .iter()
+            .find(|l| l.starts_with("trusty-computer-mcp: "));
+        assert!(
+            line.is_some_and(|l| l.contains("removed the user-scope entry tm wrote")),
+            "{lines:?}"
+        );
+        assert!(
+            line.is_some_and(|l| l.contains("tm mcp add --project")),
+            "{lines:?}"
+        );
+        // Any other entry is the operator's and is kept.
+        let mine = serde_json::json!({"type":"stdio","command":"/opt/mine","args":["--x"]});
+        mcp_config::add_server(&env.config_dir, computer.bin, mine.clone()).unwrap();
+        let again = ensure(&env);
+        assert!(matches!(&again[1].register, Register::KeptExisting(h) if h.contains("/opt/mine")));
+        let got = mcp_config::get_server(&env.config_dir, computer.bin).unwrap();
+        assert_eq!(got, Some(mine));
+    }
+}
+
+/// Why (#11795): a project that needs the browser or computer server opts in
+/// per project, with `tm mcp add --project <bin> <path>`.
+/// What: after `ensure` without the opt-in, the declaration that opt-in makes
+/// (`declare_project_server` with tm's entry) puts both servers in the
+/// project's `.mcp.json` with their approval, and the user scope stays empty.
+/// Test: This is the test.
+#[test]
+fn a_project_opt_in_still_declares_browser_and_computer_11795() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), None);
+    env.register_opt_in = false;
+    place_bins(&env);
+    ensure(&env);
+    let project = tmp.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    for s in SERVERS {
+        let done = trusty_mpm::core::project_mcp_local_approval::declare_project_server(
+            &project,
+            s.bin,
+            entry(&env, &s),
+        )
+        .unwrap();
+        assert!(done.entry_changed && done.approval.added, "{}", s.bin);
+    }
+    let text = std::fs::read_to_string(project.join(mcp_config::MCP_JSON)).unwrap();
+    let json: Value = serde_json::from_str(&text).unwrap();
+    for s in SERVERS {
+        let want = env.cargo_bin.join(s.bin);
+        assert_eq!(
+            json["mcpServers"][s.bin]["command"],
+            want.to_string_lossy().as_ref(),
+            "{text}"
+        );
+        let user = mcp_config::get_server(&env.config_dir, s.bin).unwrap();
+        assert_eq!(user, None, "{} at user scope", s.bin);
+    }
+}
+
+/// Why (#11795, code-critic on 239f8b4882): the user-scope cleanup read the
+/// config through `get_server`, which renames a malformed `.claude.json` to a
+/// quarantine copy and reports nothing wrong, on every host.
+/// What: a malformed managed config stays byte-identical with no sibling,
+/// and each server's outcome is `Failed`: the browser's printed as a failed
+/// registration (#14847, which tctl reads), trusty-computer's as a cleanup
+/// failure.
+/// Test: This is the test.
+#[test]
+fn a_malformed_config_is_left_untouched_and_failed_11795() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = env_in(tmp.path(), None);
+    std::fs::create_dir_all(&env.config_dir).unwrap();
+    let file = env.config_dir.join(".claude.json");
+    std::fs::write(&file, "{ not json, oauth: secret").unwrap();
+    let out = ensure(&env);
+    assert_eq!(std::fs::read(&file).unwrap(), b"{ not json, oauth: secret");
+    let names: Vec<_> = std::fs::read_dir(&env.config_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names.len(), 1, "no quarantine sibling: {names:?}");
+    for o in &out {
+        assert!(matches!(o.register, Register::Failed(_)), "{o:?}");
+    }
+    let lines = report_lines(&out);
+    assert!(lines[0].contains("registration FAILED"), "{lines:?}");
+    assert!(lines[1].contains("user-scope cleanup FAILED"), "{lines:?}");
+}
+
+/// The sorted file names in `dir`.
+fn dir_names(dir: &Path) -> Vec<std::ffi::OsString> {
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A write another process makes between the check and the removal: the
+/// config no longer parses.
+fn write_malformed_config(config_dir: &Path) {
+    std::fs::write(config_dir.join(".claude.json"), "{ not json, oauth: secret").unwrap();
+}
+
+/// A write another process makes between the check and the removal: the
+/// computer entry is gone.
+fn write_config_without_the_entry(config_dir: &Path) {
+    std::fs::write(config_dir.join(".claude.json"), r#"{"mcpServers":{}}"#).unwrap();
+}
+
+/// A write another process makes between the check and the removal: the
+/// operator replaced the computer entry with their own.
+fn write_config_with_an_operator_entry(config_dir: &Path) {
+    let mine = r#"{"mcpServers":{"trusty-computer-mcp":{"type":"stdio","command":"/opt/mine"}}}"#;
+    std::fs::write(config_dir.join(".claude.json"), mine).unwrap();
+}
+
+/// Why (#11795, code-critic on 0914cb9f7a12): the check and the removal read
+/// the config twice, and the removal's read quarantined a config that stopped
+/// parsing in between, then reported `Removed`.
+/// What: tm's computer entry is in place at the check; `BEFORE_REMOVE` writes
+/// a malformed config before the removal. The outcome is `Failed`, printed as
+/// a cleanup failure, and the file stays byte-identical with no sibling.
+/// Test: This is the test.
+#[test]
+fn a_malformed_write_before_removal_is_failed_not_quarantined_11795() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), None);
+    env.register_opt_in = false;
+    place_bins(&env);
+    let computer = &SERVERS[1];
+    mcp_config::add_server(&env.config_dir, computer.bin, entry(&env, computer)).unwrap();
+    let before = dir_names(&env.config_dir);
+    super::config::BEFORE_REMOVE.set(Some(write_malformed_config));
+    let out = ensure(&env);
+    assert!(
+        super::config::BEFORE_REMOVE.take().is_none(),
+        "the seam never ran"
+    );
+    assert!(
+        matches!(out[1].register, Register::Failed(_)),
+        "{:?}",
+        out[1].register
+    );
+    let lines = report_lines(&out);
+    assert!(lines[1].contains("user-scope cleanup FAILED"), "{lines:?}");
+    let file = env.config_dir.join(".claude.json");
+    assert_eq!(std::fs::read(&file).unwrap(), b"{ not json, oauth: secret");
+    assert_eq!(dir_names(&env.config_dir), before, "no quarantine sibling");
+}
+
+/// Why (#11795, code-critic on 0914cb9f7a12): an entry that went or changed
+/// between the check and the removal was reported `Removed`, and a changed
+/// entry, the operator's, was deleted.
+/// What: per case, `BEFORE_REMOVE` rewrites the config before the removal.
+/// The outcome is `NotAdded`, and whatever the other writer left stays.
+/// Test: This is the test.
+#[test]
+fn an_entry_gone_or_changed_before_removal_is_not_added_11795() {
+    // Case name, the `BEFORE_REMOVE` hook, and the entry the hook leaves.
+    type Case = (&'static str, fn(&Path), Option<Value>);
+    let cases: [Case; 2] = [
+        ("gone", write_config_without_the_entry, None),
+        (
+            "changed",
+            write_config_with_an_operator_entry,
+            Some(serde_json::json!({"type":"stdio","command":"/opt/mine"})),
+        ),
+    ];
+    for (case, hook, left) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = env_in(tmp.path(), None);
+        env.register_opt_in = false;
+        place_bins(&env);
+        let computer = &SERVERS[1];
+        mcp_config::add_server(&env.config_dir, computer.bin, entry(&env, computer)).unwrap();
+        super::config::BEFORE_REMOVE.set(Some(hook));
+        let out = ensure(&env);
+        assert!(
+            super::config::BEFORE_REMOVE.take().is_none(),
+            "{case}: the seam never ran"
+        );
+        assert_eq!(out[1].register, Register::NotAdded, "{case}");
+        let got = mcp_config::get_server(&env.config_dir, computer.bin).unwrap();
+        assert_eq!(got, left, "{case}");
+    }
 }

@@ -193,8 +193,8 @@ fn a_non_object_mcp_servers_is_a_failure_and_is_left_in_place() {
     }
 }
 
-/// An absent browser keeps its skip row, and trusty-computer still registers
-/// without the flag.
+/// An absent browser keeps its skip row. #11795: trusty-computer is never
+/// registered at user scope.
 #[test]
 fn an_absent_browser_and_the_other_server_behave_as_before() {
     for args in [INSTALL, FLEET_INIT] {
@@ -204,11 +204,20 @@ fn an_absent_browser_and_the_other_server_behave_as_before() {
         assert!(line.contains("skipped: cargo install not run"), "{line}");
         assert!(line.ends_with("not registered (binary missing)"), "{line}");
         assert_eq!(host.entry(BROWSER), None);
-        let computer = host.entry(COMPUTER).expect("still registered");
-        assert_eq!(computer["command"], json!(host.bin(COMPUTER)));
+        assert_eq!(host.entry(COMPUTER), None, "{args:?}: at user scope");
+        // The status row, then the grant advice row; `row` would count both.
+        let grant = format!("{COMPUTER}: needs the ");
+        let status: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.starts_with(&format!("{COMPUTER}: ")) && !l.starts_with(&grant))
+            .collect();
+        assert_eq!(status.len(), 1, "one {COMPUTER} status row: {lines:#?}");
         assert!(
-            lines.contains(&format!("{COMPUTER}: installed; registered")),
+            status[0].starts_with(&format!(
+                "{COMPUTER}: installed; not registered at user scope"
+            )),
             "{lines:#?}"
         );
+        assert!(lines.iter().any(|l| l.starts_with(&grant)), "{lines:#?}");
     }
 }

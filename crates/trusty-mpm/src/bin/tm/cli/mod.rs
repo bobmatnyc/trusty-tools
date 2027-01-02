@@ -573,7 +573,8 @@ pub(crate) enum Command {
         /// Connect the trusty-browser MCP server: register it, and build it
         /// with `cargo install` when it is missing (#13504, #14847). Without
         /// the flag `tm install` does neither and says so. An existing entry
-        /// is never changed.
+        /// is never changed. #11795: trusty-computer is never registered at
+        /// user scope; a project opts in with `tm mcp add --project`.
         #[arg(long)]
         install_mcp_servers: bool,
     },

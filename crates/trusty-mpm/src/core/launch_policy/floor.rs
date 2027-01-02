@@ -21,8 +21,8 @@ use crate::core::mcp_config::BUILTIN_MANAGED_MCP_SERVERS;
 /// What: keeps both browser server names available to the web-QA agent.
 /// Test: `floor_covers_every_agent_tools_mcp_grant`,
 /// `the_floor_names_the_registered_trusty_browser_mcp_server`.
-// #11933: `trusty-browser-mcp` is the key `tm install` registers; the bare
-// crate name `trusty-browser` matched no registered server.
+// #11933: `trusty-browser-mcp` is the server key `tm install --install-mcp-servers`
+// registers (#14847); the bare crate name `trusty-browser` matched no registered server.
 // #11795: `trusty-review` left the default builtins but code-critic and
 // version-control still grant it, so an opted-in review stays undeniable.
 pub const EXTRA_FLOOR: &[&str] = &["claude-in-chrome", "trusty-browser-mcp", "trusty-review"];
