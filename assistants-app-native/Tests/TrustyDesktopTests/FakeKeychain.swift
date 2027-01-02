@@ -5,22 +5,36 @@ import os
 @testable import TrustyDesktop
 
 /// Why: a test of the sign-in cap must not delete in the login Keychain of whoever runs it (#13125).
-/// What: takes the place of `SecItemDelete` in `discardTranscripts`, which stays the real one. It notes each account
-/// asked for and deletes nothing. An item of another class or service, or with more in it, is noted as "not a cache key".
-/// Test: `SignInRecordTests`, `testMacDeletesSavedConversationsWhileLocked`.
+/// What: takes the place of `LoginKeychain.delete` in `discardTranscripts`, which stays the real one. It keeps names in
+/// memory and notes each one that it is asked to delete. An item of another class, or with more in it, is noted as
+/// "not a cache key".
+/// Test: `SignInRecordTests`, `testMacDeletesSavedConversationsWhileLocked`,
+/// `testTheCapAlsoDeletesTheOtherServicesConversations`.
 final class FakeKeychain: Sendable {
-    private let asked = OSAllocatedUnfairLock<[String]>(initialState: [])
+    private struct State: Sendable {
+        var asked: [String] = []
+        var held: Set<String> = []
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private let answer: OSStatus
 
     init(refuses: Bool = false) { answer = refuses ? errSecInteractionNotAllowed : errSecSuccess }
 
-    /// The accounts asked for since the last call.
+    /// An account of the Dev service by itself; an account of any other service with the service before it.
+    static func name(_ account: String, service: String) -> String {
+        service == LocalIdentifiers.service("conversation-cache") ? account : service + " " + account
+    }
+
+    /// The names asked for since the last call.
     func take() -> [String] {
-        asked.withLock { accounts in
-            defer { accounts = [] }
-            return accounts
+        state.withLock { state -> [String] in
+            defer { state.asked = [] }
+            return state.asked
         }
     }
+
+    func add(_ name: String) { state.withLock { state -> Void in _ = state.held.insert(name) } }
+    func holds(_ name: String) -> Bool { state.withLock { $0.held.contains(name) } }
 
     /// For `SignInRecord`.
     var discardSaved: SignInRecord.Discard {
@@ -32,11 +46,16 @@ final class FakeKeychain: Sendable {
     private func delete(_ query: CFDictionary) -> OSStatus {
         let item = query as NSDictionary
         let account = item[kSecAttrAccount as String] as? String ?? ""
+        let service = item[kSecAttrService as String] as? String ?? ""
         let expected: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                       kSecAttrService as String: LocalIdentifiers.service("conversation-cache"),
+                                       kSecAttrService as String: service,
                                        kSecAttrAccount as String: account]
-        let name = item.isEqual(to: expected) ? account : "not a cache key"
-        asked.withLock { $0.append(name) }
+        let name = item.isEqual(to: expected) ? Self.name(account, service: service) : "not a cache key"
+        let deletes = answer == errSecSuccess
+        state.withLock { state -> Void in
+            state.asked.append(name)
+            if deletes { state.held.remove(name) }
+        }
         return answer
     }
 

@@ -162,6 +162,7 @@ private func prodLink(origin: String = fixtureOrigin.absoluteString) -> URL {
 @MainActor final class ServiceTargetTests: XCTestCase {
     private var caches: OwnCaches!
     private var root: URL { caches.root }
+    private let keychain = FakeKeychain()
     private var suite = ""
     private var defaults: UserDefaults!
 
@@ -183,9 +184,10 @@ private func prodLink(origin: String = fixtureOrigin.absoluteString) -> URL {
 
     private func makeGate(_ calls: Calls = Calls(), _ pairing: MemoryPairing = MemoryPairing(),
                           prodOrigin: URL? = fixtureOrigin) -> SessionGate {
-        let root = self.root, caches = self.caches!
+        let root = self.root, caches = self.caches!, discard = keychain.discardSaved
         let connect = ServiceConnect(
-            storage: { ServiceStorage($0, caches: root.appending(path: "Caches"), support: root.appending(path: "Support")) },
+            storage: { ServiceStorage($0, caches: root.appending(path: "Caches"), support: root.appending(path: "Support"),
+                                      discardSaved: discard) },
             authorize: { _, _ in calls.authorize += 1 },
             openDev: { _, _, _ in
                 calls.dev += 1
@@ -193,7 +195,7 @@ private func prodLink(origin: String = fixtureOrigin.absoluteString) -> URL {
             },
             prodOrigin: prodOrigin,
             prod: { storage, _ in stubbedSignIn(pairing, unsent: storage.unsentFile) })
-        return SessionGate(record: SignInRecord(root: root), model: nil, defaults: defaults, connect: connect,
+        return SessionGate(record: SignInRecord(root: root, discardSaved: discard), model: nil, defaults: defaults, connect: connect,
                            cache: { caches.cache(in: $0, identity: $1) })
     }
 
@@ -437,6 +439,12 @@ private func prodLink(origin: String = fixtureOrigin.absoluteString) -> URL {
         XCTAssertNotNil(gate.store)
         let session = try XCTUnwrap(gate.session)
         XCTAssertTrue(isProd(session.base))
+        // The gate gives its cache maker Prod's storage and the identity that Prod named.
+        let cache = try XCTUnwrap(gate.store?.cache)
+        let expected = storage(.prod).cache(identity: fixtureOrigin.absoluteString + "/" + ProdGatewayStub.identity)
+        XCTAssertEqual(cache.keychainService, expected.keychainService)
+        XCTAssertEqual(cache.folder.path, expected.folder.path)
+        XCTAssertEqual(cache.draftFolder.path, expected.draftFolder.path)
         XCTAssertTrue(gate.prodPaired)
         XCTAssertEqual(gate.prodLink, "")
 

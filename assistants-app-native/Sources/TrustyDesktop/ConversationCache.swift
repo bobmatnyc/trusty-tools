@@ -32,7 +32,7 @@ actor ConversationCache {
 
     init(identity: String, root: URL = .cachesDirectory, key: SymmetricKey? = nil, draftRoot: URL = .applicationSupportDirectory,
          service: String = ConversationCache.defaultService,
-         readKeychain: @escaping KeychainRead = { SecItemCopyMatching($0, $1) }) {
+         readKeychain: @escaping KeychainRead = { LoginKeychain.read($0, $1) }) {
         self.readKeychain = readKeychain
         keychainService = service
         account = Self.account(identity)
@@ -65,7 +65,7 @@ actor ConversationCache {
     /// Test: `testCapDeletesTranscriptKeyAndKeepsTheOwnersWords`, `testConversationsOfTheOlderBuildAreDeletedOnce`,
     /// `testEveryIdentityLosesItsKeyAndFilesAlsoWhenTheKeychainRefuses`.
     static func discardTranscripts(root: URL = .cachesDirectory, service: String = ConversationCache.defaultService,
-                                   deleteKey: KeychainDelete = { SecItemDelete($0) }) {
+                                   deleteKey: KeychainDelete = { LoginKeychain.delete($0) }) {
         // No folder means that nothing is saved.
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder("", in: root).path)) ?? []
         for name in names {
@@ -102,7 +102,7 @@ actor ConversationCache {
             material = SymmetricKey(size: .bits256)
             let attributes = item.merging([kSecValueData as String: material.withUnsafeBytes { Data($0) },
                                            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) { $1 }
-            guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw CocoaError(.fileWriteNoPermission) }
+            guard LoginKeychain.add(attributes as CFDictionary) == errSecSuccess else { throw CocoaError(.fileWriteNoPermission) }
         } else { throw CocoaError(.fileReadNoPermission) }
         keys[name] = material
         return material
@@ -221,4 +221,34 @@ actor ConversationCache {
             Self.log.error("conversation cache write failed: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
         }
     }
+}
+
+/// Why: a Mac unit test that forgets its stand-in must not touch a saved key of whoever runs it (#13499).
+/// What: the only place of the Mac app that calls the system's Keychain. Each function passes its arguments on and
+/// returns the system's status. In a debug build for the Mac, a unit test is stopped before the call; a release build
+/// has no such check, and the iPhone's tests use the Keychain of the simulator.
+/// Test: `testAUnitTestIsStoppedBeforeTheKeychainForDevAndProdNames`, `testOnlyLoginKeychainCallsTheSystem`.
+enum LoginKeychain {
+    static func read(_ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
+        guarded(query, call: { SecItemCopyMatching(query, result) })
+    }
+    static func add(_ item: CFDictionary) -> OSStatus { guarded(item, call: { SecItemAdd(item, nil) }) }
+    static func update(_ item: CFDictionary, _ values: CFDictionary) -> OSStatus {
+        guarded(item, call: { SecItemUpdate(item, values) })
+    }
+    static func delete(_ item: CFDictionary) -> OSStatus { guarded(item, call: { SecItemDelete(item) }) }
+
+    #if DEBUG && os(macOS)
+    static let inTest = NSClassFromString("XCTestCase") != nil
+
+    /// Only the guard's own test gives `stop`.
+    static func guarded(_ item: CFDictionary, call: () -> OSStatus, stop: (String) -> Void = { fatalError($0) }) -> OSStatus {
+        guard inTest else { return call() }
+        let service = (item as NSDictionary)[kSecAttrService as String] as? String ?? "no service"
+        stop("A unit test asked the login Keychain for \(service). Give it FakeKeychain or OwnCaches.")
+        return errSecNotAvailable
+    }
+    #else
+    private static func guarded(_ item: CFDictionary, call: () -> OSStatus) -> OSStatus { call() }
+    #endif
 }
