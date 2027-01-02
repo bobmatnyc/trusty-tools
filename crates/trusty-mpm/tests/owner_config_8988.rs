@@ -28,13 +28,13 @@ const OWNER_FILE: &str = ".trusty-mpm-owner.toml";
 /// Restores `HOME` and `TRUSTY_MPM_REPOS_ROOT` when a case ends, panic or not.
 ///
 /// `env_serial` runs one test at a time, so no other test observes the rewrite.
-struct EnvGuard {
+pub(crate) struct EnvGuard {
     home: Option<std::ffi::OsString>,
     repos_root: Option<std::ffi::OsString>,
 }
 
 impl EnvGuard {
-    fn install(home: &Path, repos_root: &Path) -> Self {
+    pub(crate) fn install(home: &Path, repos_root: &Path) -> Self {
         let guard = Self {
             home: std::env::var_os("HOME"),
             repos_root: std::env::var_os("TRUSTY_MPM_REPOS_ROOT"),

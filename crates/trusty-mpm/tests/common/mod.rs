@@ -37,6 +37,8 @@ use trusty_common::install_paths::{MPM_DIR_NAME, TOOLS_DIR_NAME};
 
 // #6288: daemon-socket fixtures for tests that spawn `tm`.
 pub mod socket;
+// #14431: the bare repository git cannot read.
+pub mod damaged_bare;
 
 /// Arm `core::home_write_fence` for this integration target, before `main`
 /// (#8545).

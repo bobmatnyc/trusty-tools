@@ -293,7 +293,12 @@ pub(crate) async fn run_guided_default(client: &reqwest::Client, url: &str) -> a
     // #6274: a plain directory becomes a git project here rather than dead-ending
     // on `NON_GIT_FALLBACK_HINT` further down. Everything below then runs exactly
     // as it does for a git repo with no origin remote.
-    super::auto_git_init::ensure_git_repo(&cwd)?;
+    // #14431: a bare repository git cannot read starts in place or is refused.
+    if super::auto_git_init::ensure_git_repo(&cwd)?.is_unreadable_repository() {
+        let home = super::launch_home::launch_home()?;
+        let attach = super::launch_handoff::Handoff::Attach;
+        return super::launch::connect(client, url, Some(workdir), home.as_deref(), attach).await;
+    }
 
     // Auto-register the git project root as a local path alias (non-fatal, silent).
     // Why: every `tm` invocation from a git directory populates `tm ls` with

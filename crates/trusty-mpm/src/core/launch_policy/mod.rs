@@ -118,6 +118,51 @@ impl OwnerResolution {
             | Outcome::Skipped { .. } => None,
         }
     }
+
+    /// Refuse when the owner of `cwd` is not known and a policy could be missed.
+    ///
+    /// Why: the one rule for the launch carrier and for a start that would
+    /// create a repository first (#14431).
+    ///
+    /// # Errors
+    ///
+    /// [`ProvisionError::OwnerUnresolved`] with git's reason.
+    ///
+    /// Test: `a_launch_whose_owner_git_cannot_tell_is_refused_14431`,
+    /// `an_unknown_owner_launches_with_a_notice_when_no_owner_file_exists_14431`.
+    pub fn refuse_unknown_owner(&self, cwd: &Path) -> Result<(), ProvisionError> {
+        match &self.outcome {
+            Outcome::Unresolved {
+                reason,
+                at_risk: Some(at_risk),
+            } => Err(ProvisionError::OwnerUnresolved {
+                cwd: cwd.to_path_buf(),
+                reason: reason.clone(),
+                at_risk: at_risk.clone(),
+            }),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// [`OwnerResolution::refuse_unknown_owner`] for a production launch in `cwd`.
+/// Writes nothing.
+///
+/// # Errors
+///
+/// As there, and [`ProvisionError::ReposRoot`] or [`ProvisionError::StateRoot`]
+/// for a root that does not resolve: a launch refuses on those too.
+///
+/// Test: `tests/launch_damaged_bare_14431.rs`.
+pub fn refuse_unknown_owner(cwd: &Path) -> Result<(), ProvisionError> {
+    let repos_root = crate::core::repo_paths::try_repos_root()?;
+    let state_root = state_root().ok_or(ProvisionError::StateRoot)?;
+    let inputs = OwnerInputs {
+        cwd,
+        repos_root: &repos_root,
+        state_root: &state_root,
+    };
+    resolve(&inputs).refuse_unknown_owner(cwd)
 }
 
 /// Resolve the owner layer for `inputs.cwd`. Read-only.

@@ -655,3 +655,106 @@ fn a_damaged_repository_inside_another_is_an_error_14431() {
         .expect("the outer one");
     assert_eq!(canon(&root), canon(&outer));
 }
+
+/// #14431: git's message is the same for both, so the files decide: a damaged
+/// bare repository and the folders below it are unreadable, a plain folder and
+/// a checkout are no bare repository.
+#[test]
+fn a_damaged_bare_repository_is_told_from_a_plain_folder_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let bare = tmp.path().join("foo.git");
+    std::fs::create_dir_all(&bare).unwrap();
+    git(&bare, &["init", "-q", "--bare"]);
+    assert_eq!(read_bare_repository(&bare), Some(Ok(())));
+    std::fs::write(bare.join("HEAD"), "garbage\n").unwrap();
+    for dir in [bare.clone(), bare.join("refs")] {
+        let why = read_bare_repository(&dir)
+            .expect("a bare repository")
+            .expect_err("git cannot read it");
+        assert!(why.contains("not a git repository"), "{why}");
+    }
+
+    let plain = tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let repo = tmp.path().join("proj");
+    init_repo(&repo);
+    for dir in [&plain, &repo] {
+        assert_eq!(read_bare_repository(dir), None, "{}", dir.display());
+    }
+}
+
+/// #14431: a bare repository keeps its `config` when it loses `HEAD`,
+/// `objects` or `refs`, so each loss, and all of them, is still a damaged one.
+#[test]
+fn a_bare_repository_with_missing_parts_is_damaged_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let parts = ["HEAD", "objects", "refs"];
+    for mask in 1..8_usize {
+        let bare = tmp.path().join(format!("lost-{mask}.git"));
+        std::fs::create_dir_all(&bare).unwrap();
+        git(&bare, &["init", "-q", "--bare"]);
+        for (bit, name) in parts.iter().enumerate() {
+            if mask & (1 << bit) != 0 {
+                let path = bare.join(name);
+                if path.is_dir() {
+                    std::fs::remove_dir_all(&path).unwrap();
+                } else {
+                    std::fs::remove_file(&path).unwrap();
+                }
+            }
+        }
+        for dir in [bare.clone(), bare.join("info")] {
+            let why = read_bare_repository(&dir)
+                .unwrap_or_else(|| panic!("mask {mask}: no repository in {}", dir.display()))
+                .expect_err("git cannot read it");
+            assert!(why.contains("not a git repository"), "{why}");
+            assert!(in_bare_repository(&dir), "mask {mask}: {}", dir.display());
+        }
+    }
+}
+
+/// #14431: the names alone are no repository, in any pair that is not already
+/// the shape of a git directory, and neither is a `config` git did not write.
+#[test]
+fn an_ordinary_folder_with_names_of_a_bare_repository_is_none_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let cases: [(&[&str], &[&str]); 8] = [
+        (&["refs"], &[]),
+        (&["objects"], &[]),
+        (&["objects", "refs"], &[]),
+        (&[], &["HEAD"]),
+        (&[], &["config"]),
+        (&["refs"], &["HEAD", "config"]),
+        (&["objects"], &["HEAD", "config"]),
+        (&["config", "refs"], &["HEAD"]),
+    ];
+    for (i, (dirs, files)) in cases.into_iter().enumerate() {
+        let folder = tmp.path().join(format!("plain-{i}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in dirs {
+            std::fs::create_dir(folder.join(name)).unwrap();
+        }
+        for name in files {
+            std::fs::write(folder.join(name), "[core]\nname = demo\n").unwrap();
+        }
+        let what = format!("dirs {dirs:?} files {files:?}");
+        assert_eq!(read_bare_repository(&folder), None, "{what}");
+        assert_eq!(try_harness_root_for(&folder), Ok(None), "{what}");
+        assert!(!in_bare_repository(&folder), "{what}");
+    }
+}
+
+/// #14431, Fail-Open Check: a `config` that cannot be read beside a part of a
+/// bare repository does not rule one out; alone it says nothing. The link to
+/// itself fails for every user, root included.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_config_beside_a_part_of_a_bare_repository_is_damaged_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let folder = tmp.path().join("folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::os::unix::fs::symlink("config", folder.join("config")).unwrap();
+    assert_eq!(read_bare_repository(&folder), None);
+    std::fs::create_dir(folder.join("refs")).unwrap();
+    assert!(matches!(read_bare_repository(&folder), Some(Err(_))));
+}

@@ -165,7 +165,7 @@ impl FleetEnv {
     }
 
     /// `tm <args>` with one more environment variable set.
-    fn tm_with_env(&self, args: &[&str], key: &str, value: &Path) -> Output {
+    pub(crate) fn tm_with_env(&self, args: &[&str], key: &str, value: &Path) -> Output {
         let mut cmd = self.operator_command();
         cmd.env(key, value);
         self.confine(cmd, args)

@@ -365,18 +365,19 @@ fn map_base_clone_to_project(repo_dir: PathBuf) -> PathBuf {
 /// read or that lies inside a checkout, exactly as in a plain directory. A
 /// caller that would then advise or run `git init` asks this first; `git init`
 /// in a bare repository nests a second one that hides it.
-/// What: walks up from `dir` to the first directory with the shape of a git
-/// directory, or with a `.git` entry (a checkout, so `false`). A git directory
-/// is bare unless its configuration says `bare = false`, as a store made by
+/// What: walks up from `dir` to the first directory that is a git directory,
+/// whole or damaged (`holds_a_bare_repository`), or has a `.git` entry (a
+/// checkout, so `false`). A git directory is bare unless its configuration says `bare = false`, as a store made by
 /// `--separate-git-dir` does; an unreadable or silent configuration counts as
 /// bare, so a failed read never leads to `git init`. Runs no git.
 /// Test: `session_start_accepts_a_bare_repository`,
 /// `session_start_refuses_the_separate_git_directory_of_a_checkout`,
-/// `git_init_is_never_offered_in_a_bare_repository`.
+/// `git_init_is_never_offered_in_a_bare_repository`,
+/// `a_bare_repository_with_missing_parts_is_damaged_14431`.
 pub fn in_bare_repository(dir: &Path) -> bool {
     let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     for ancestor in dir.ancestors() {
-        if is_bare_shaped(ancestor) {
+        if holds_a_bare_repository(ancestor) {
             return !configures_bare(ancestor, "false");
         }
         if ancestor.join(".git").symlink_metadata().is_ok() {
@@ -456,9 +457,9 @@ fn checkout_around_bare_shape(dir: &Path) -> Option<PathBuf> {
 ///
 /// Why: git answers there only when the call names that directory. Inside a
 /// checkout the folder must not be read, so it is never named.
-/// What: the nearest bare-shaped directory at or above `dir`, when no
-/// directory on the way up to the root has a `.git` entry; otherwise `None`,
-/// as for a linked worktree, a checkout and a path that cannot be resolved.
+/// What: the nearest directory at or above `dir` that is a bare repository,
+/// whole or damaged (`holds_a_bare_repository`), when no directory on the way
+/// up to the root has a `.git` entry; otherwise `None`, as for a linked worktree, a checkout and a path that cannot be resolved.
 /// Runs no git.
 /// Test: `start_bare_shape_outside_a_checkout_passes_the_account_step`,
 /// `start_bare_shape_with_an_unproven_account_is_refused`.
@@ -468,8 +469,66 @@ pub(crate) fn bare_git_dir_outside_a_checkout(dir: &Path) -> Option<PathBuf> {
     if ancestors.any(|a| a.join(".git").symlink_metadata().is_ok()) {
         return None;
     }
-    let git_dir = folder.ancestors().find(|a| is_bare_shaped(a))?;
+    let git_dir = folder.ancestors().find(|a| holds_a_bare_repository(a))?;
     Some(git_dir.to_path_buf())
+}
+
+/// Is `dir` a bare repository, whole or with parts of it missing?
+///
+/// Why: a bare repository without `HEAD`, `objects` or `refs` has not the shape
+/// of one any more, and read as a plain folder (#14431).
+/// What: the shape ([`is_bare_shaped`]), or [`is_what_a_bare_repository_left`].
+/// Test: `a_bare_repository_with_missing_parts_is_damaged_14431`,
+/// `an_ordinary_folder_with_names_of_a_bare_repository_is_none_14431`.
+fn holds_a_bare_repository(dir: &Path) -> bool {
+    is_bare_shaped(dir) || is_what_a_bare_repository_left(dir)
+}
+
+/// Is `dir` the rest of a bare repository that lost some of its parts?
+///
+/// Why: `HEAD`, `objects`, `refs` and `config` are names any folder can have,
+/// so no name counts, only what git writes (#14431).
+/// What: one sign, with no `.git` in `dir`: a `config` file with the key
+/// `repositoryformatversion`, which every `git init` and `git clone` writes. A
+/// `config` that cannot be read rules nothing out, so there one of `HEAD`,
+/// `objects` and `refs` is enough. Runs no git.
+/// Test: `a_bare_repository_with_missing_parts_is_damaged_14431`,
+/// `an_ordinary_folder_with_names_of_a_bare_repository_is_none_14431`,
+/// `an_unreadable_config_beside_a_part_of_a_bare_repository_is_damaged_14431`.
+fn is_what_a_bare_repository_left(dir: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+
+    let present = |name: &str| dir.join(name).symlink_metadata().is_ok();
+    if present(".git") {
+        return false;
+    }
+    let config = dir.join("config");
+    let text = match config.metadata() {
+        // A folder or a pipe called `config` is not git's, and is never opened.
+        Ok(meta) if !meta.is_file() => return false,
+        Ok(_) => std::fs::read(&config),
+        Err(e) => Err(e),
+    };
+    match text {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).lines().any(|line| {
+            let line = line.trim_start().to_ascii_lowercase();
+            line.starts_with("repositoryformatversion")
+        }),
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => false,
+        Err(_) => ["HEAD", "objects", "refs"].into_iter().any(present),
+    }
+}
+
+/// Whether git can read the bare repository `dir` is in, outside any checkout.
+///
+/// Why: git says "not a git repository" for a plain folder and for a bare
+/// repository it cannot read, and `git init` in the second hides it (#14431).
+/// What: `None` where the files show no such repository; `Some(Err)` with the
+/// reason when they show one git cannot read; `Some(Ok)` for a readable one.
+/// Test: `a_damaged_bare_repository_is_told_from_a_plain_folder_14431`.
+pub fn read_bare_repository(dir: &Path) -> Option<Result<(), String>> {
+    bare_git_dir_outside_a_checkout(dir)?;
+    Some(try_harness_root_for(dir).map(|_| ()))
 }
 
 /// Refuse a launch from a bare-shaped folder that lies inside a checkout.

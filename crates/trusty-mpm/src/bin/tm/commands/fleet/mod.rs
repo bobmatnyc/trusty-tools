@@ -24,6 +24,8 @@
 pub(crate) mod bind;
 mod config;
 mod dashboard_agent;
+// #14431: the `git init` step.
+mod git_step;
 // #10033: relaunch refuses inside a Claude Code session.
 mod il_init;
 mod inside_claude;
@@ -451,6 +453,7 @@ pub(crate) fn init_full(
     // uses the path it checked (code-critic BLOCK: `--dir $HOME` was accepted).
     let checked = preflight::check(dir, home)?;
     let dir = checked.as_path();
+    let bare = git_step::bare_repository(dir)?; // #14431: before the first write.
     let config_path = user_config_path(home);
     let config_raw = read_or_empty(&config_path)?;
     let (config_doc, user_config) = config::parse_user_config(&config_raw, &config_path)?;
@@ -478,7 +481,10 @@ pub(crate) fn init_full(
         std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
         Step::Changed(format!("created project directory {}", dir.display()))
     });
-    report.steps.push(git_init(dir)?);
+    report.steps.push(match bare {
+        Some(step) => step,
+        None => git_step::git_init(dir)?,
+    });
 
     let edit = config::request_architect_profile(&project_raw, &project_path)?;
     report.steps.push(write_edit(
@@ -619,29 +625,6 @@ fn refuse_second_architect(
         ),
         _ => Ok(()),
     }
-}
-
-/// `git init` in `dir` unless it already holds a repository. Adds no remote.
-fn git_init(dir: &Path) -> anyhow::Result<Step> {
-    if dir.join(".git").exists() {
-        return Ok(Step::Unchanged(
-            "git repository (no remote added)".to_owned(),
-        ));
-    }
-    let out = preflight::git()
-        .args(["init", "--quiet"])
-        .arg(dir)
-        .output()
-        .context("failed to run `git init`")?;
-    if !out.status.success() {
-        bail!(
-            "`git init` failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    Ok(Step::Changed(
-        "initialised a local git repository with no remote".to_owned(),
-    ))
 }
 
 /// Write `edit` to `path` atomically, or report it unchanged.
