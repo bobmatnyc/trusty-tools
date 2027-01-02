@@ -509,3 +509,33 @@ fn no_reason_speaks_of_another_store() {
         assert!(!page.to_string().contains("palace_not_searched"), "{page}");
     }
 }
+
+/// Why: #14699 — the daemon now returns each searched palace's identity and
+/// essential rows in `context`. A bound recall held to the own palace must drop
+/// another palace's context rows, and rows that name no palace, as it drops
+/// such hits.
+/// Catches: a filter that holds `results` only and passes `context` through.
+/// Test: itself.
+#[test]
+fn context_rows_of_another_palace_never_reach_the_assistant() {
+    let mut page = envelope(OWN, vec![hit(OWN, OWN_FACT)]);
+    page["context"] = json!([
+        hit("supervisor", FOREIGN),
+        hit(OWN, "Own identity"),
+        { "drawer_id": "d-3", "content": UNATTRIBUTED },
+    ]);
+
+    let (page, dropped) = kept_for(OWN, &page);
+
+    let context: Vec<&str> = page["context"]
+        .as_array()
+        .expect("context")
+        .iter()
+        .filter_map(|r| r["content"].as_str())
+        .collect();
+    assert_eq!(context, ["Own identity"], "{page}");
+    assert!(!page.to_string().contains(FOREIGN), "{page}");
+    assert!(!page.to_string().contains(UNATTRIBUTED), "{page}");
+    assert_eq!(contents(&page), [OWN_FACT], "{page}");
+    assert_eq!(dropped, Dropped::default(), "context rows are not hits");
+}

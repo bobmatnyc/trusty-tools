@@ -61,6 +61,7 @@ pub(crate) fn to_command(action: &SessionAction) -> Option<TrustyCommand> {
             runtime,
             no_inject,
             deliverable,
+            kind,
         } => TrustyCommand::ManagedNew {
             repo_url: repo.clone(),
             git_ref: git_ref.clone(),
@@ -87,6 +88,8 @@ pub(crate) fn to_command(action: &SessionAction) -> Option<TrustyCommand> {
             // SM-STDIO, chat, TUI) keep the reconnect by setting
             // `force_new: false` at their own construction sites.
             force_new: true,
+            // #14699: `--kind`; absent → the daemon records `pm`.
+            session_kind: kind.clone(),
         },
         SessionAction::Ls { .. } => TrustyCommand::ManagedList,
         SessionAction::Send { id, text } => TrustyCommand::ManagedSend {
@@ -366,6 +369,7 @@ mod tests {
             runtime: trusty_mpm::runtime::RuntimeKind::ClaudeCode,
             no_inject: false,
             deliverable: None,
+            kind: None,
         };
         match to_command(&action) {
             Some(TrustyCommand::ManagedNew {
@@ -377,6 +381,7 @@ mod tests {
                 inject_task,
                 deliverable_id,
                 force_new,
+                session_kind,
             }) => {
                 assert_eq!(repo_url, "https://example/r.git");
                 assert_eq!(git_ref, "main");
@@ -391,6 +396,8 @@ mod tests {
                 // #2450: the explicit `new` verb forces a fresh session (never
                 // adopts an existing live one for the same project).
                 assert!(force_new, "session new must force a fresh session");
+                // #14699: no `--kind` → no kind on the wire; the daemon says `pm`.
+                assert_eq!(session_kind, None);
             }
             other => panic!("expected ManagedNew, got {other:?}"),
         }
@@ -407,6 +414,7 @@ mod tests {
             runtime: trusty_mpm::runtime::RuntimeKind::ClaudeCode,
             no_inject: true,
             deliverable: None,
+            kind: None,
         };
         match to_command(&action) {
             Some(TrustyCommand::ManagedNew { inject_task, .. }) => {
@@ -427,6 +435,7 @@ mod tests {
             runtime: trusty_mpm::runtime::RuntimeKind::ClaudeCode,
             no_inject: false,
             deliverable: Some("11111111-1111-1111-1111-111111111111".to_string()),
+            kind: None,
         };
         match to_command(&action) {
             Some(TrustyCommand::ManagedNew { deliverable_id, .. }) => {

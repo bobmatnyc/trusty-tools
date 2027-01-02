@@ -69,6 +69,11 @@ pub struct SandboxInputs {
     /// #13351: where the launch's user-tier cleanup may write; `Off` unless
     /// [`super::launch_sandbox_inputs`] read `TRUSTY_SANDBOX=1`.
     pub sandbox_scope: crate::core::launch_home::SandboxScope,
+    /// #14843: the trusty-memory store paths a worker launch denies
+    /// (`crate::core::worker_sandbox::memory_store_deny_paths`); never the
+    /// daemon socket or its lock files. Only the worker policy reads it, and
+    /// only a worker launch fills it: no role's policy here names it.
+    pub memory_store_deny: Vec<PathBuf>,
 }
 
 impl SandboxInputs {

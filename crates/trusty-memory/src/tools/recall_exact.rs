@@ -21,9 +21,9 @@ use uuid::Uuid;
 use crate::bm25_lane::BM25Hit;
 use crate::engine::embed::Embedder;
 use crate::engine::retrieval::{
-    CrossPalaceRecall, CrossPalaceResult, ExactContext, ExactMatch, ExactPalaces, PalaceHandle,
-    RecallResult, SurfaceQuery, TextSearchReason, TextSearchReport,
-    recall_across_palaces_reporting, recall_windows_across, recount_shown,
+    CrossPalaceRecall, CrossPalaceResult, ExactContext, ExactMatch, ExactPalaces,
+    FIRST_MATCH_LAYER, PalaceHandle, RecallResult, SurfaceQuery, TextSearchReason,
+    TextSearchReport, recall_across_palaces_reporting, recall_windows_across, recount_shown,
 };
 use crate::service::recall_stream::RecallCoverage;
 
@@ -264,7 +264,10 @@ pub(crate) struct AcrossSearch {
 
 /// The final hits of a cross-palace recall.
 pub(crate) struct RankedAcross {
+    /// The query matches, at most `top_k`.
     pub(crate) results: Vec<CrossPalaceResult>,
+    /// #14699: each palace's L0/L1 rows, best first, none also in `results`.
+    pub(crate) context: Vec<CrossPalaceResult>,
     sup: Supersessions,
     unverified: bool,
     exact: ExactContext,
@@ -336,8 +339,11 @@ impl AcrossSearch {
     ///
     /// What: superseded drawers leave the list first (#10609), unless this is
     /// a historical search. Any palace the coverage counts as not searched
-    /// makes the report `partial`.
-    /// Test: `a_palace_not_searched_makes_recall_all_partial`.
+    /// makes the report `partial`. #14699: the L0/L1 rows are set aside
+    /// before the cut, so `top_k` counts query matches, and come back in
+    /// `context` without any drawer the matches already show.
+    /// Test: `a_palace_not_searched_makes_recall_all_partial`,
+    /// `recall_all_counts_matches_only_and_returns_the_context_apart`.
     pub(crate) fn rank(
         &self,
         mut results: Vec<CrossPalaceResult>,
@@ -355,14 +361,20 @@ impl AcrossSearch {
         settle_superseded(&mut results, &mut sup, include_superseded);
         // #8246: the merged list gets the same snapshot demotion, then the cut.
         demote_stale_snapshots_across(&mut results, now, &sup);
+        let (mut results, mut context): (Vec<_>, Vec<_>) = results
+            .into_iter()
+            .partition(|r| r.result.layer >= FIRST_MATCH_LAYER);
         if exact.is_on() {
             weigh_holders(&mut exact, now, &sup);
             results = place_across(results, &exact, top_k);
         } else {
             results.truncate(top_k);
         }
+        let shown: HashSet<Uuid> = results.iter().map(|r| r.result.drawer.id).collect();
+        context.retain(|c| !shown.contains(&c.result.drawer.id));
         RankedAcross {
             results,
+            context,
             sup,
             unverified: lookup.unverified,
             exact,

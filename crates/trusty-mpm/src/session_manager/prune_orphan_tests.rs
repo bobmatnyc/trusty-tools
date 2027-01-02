@@ -179,6 +179,7 @@ async fn prune_orphaned_worktrees_store_snapshot_blocks_deletion() {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     };
     mgr.store
         .write()
@@ -1119,6 +1120,7 @@ async fn reap_aged_ephemeral_spares_a_worktree_holding_unsaved_work() {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     };
     mgr.store.write().await.upsert(record).await.expect("seed");
 

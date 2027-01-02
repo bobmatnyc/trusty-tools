@@ -113,7 +113,7 @@ pub enum KuzuImportError {
     #[error(
         "TRUSTY_MEMORY_PALACE is set ({0:?}), and a --discover/--root walk would send every \
          store into that one palace; unset it for this run \
-         (`env -u TRUSTY_MEMORY_PALACE trusty-memory import kuzu ...`) or import one store with --from"
+         (`env -u TRUSTY_MEMORY_PALACE trusty-memory-admin import kuzu ...`) or import one store with --from"
     )]
     EnvPalaceWithWalk(String),
     #[error(

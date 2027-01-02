@@ -639,3 +639,48 @@ fn review_opt_in_declares_the_canonical_entry_and_survives_seeding_11795() {
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value["mcpServers"][review], entry);
 }
+
+/// #14843: the session MCP file names each server tm writes by its canonical
+/// absolute path, so no file a worker puts earlier on `PATH` can stand in
+/// for it when Claude Code starts the server outside the seatbelt.
+///
+/// What: `$HOME` points at a temp home whose `~/.cargo/bin` holds the three
+/// builtins, so each one resolves on any host (the live `PATH` first, then
+/// `daemon_path_dirs`); the file is written and every `command` is checked.
+/// Red before the fix: the file held the bare names. It runs on the pre-fix
+/// code: it calls only `provision_at` and `session_mcp_path_at` and reads
+/// the file.
+/// Test: itself.
+#[test]
+#[cfg(unix)]
+#[serial_test::serial]
+fn the_session_mcp_file_names_absolute_commands_14843() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let (_cwd, cfg, out) = fixture(&tmp);
+    let bin = tmp.path().join("home/.cargo/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["trusty-memory", "trusty-mpm", "trusty-search"] {
+        let exe = bin.join(name);
+        std::fs::write(&exe, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let _home = HomeOverride::set(&tmp.path().join("home"));
+
+    let path = provision_at(&out, &cfg).expect("provision succeeds");
+
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let servers = written["mcpServers"].as_object().unwrap();
+    assert!(!servers.is_empty(), "tm writes its builtins: {written}");
+    for (name, entry) in servers {
+        let command = entry["command"].as_str().expect("a command");
+        let file = Path::new(command);
+        assert!(file.is_absolute(), "{name} names a bare command: {command}");
+        assert_eq!(
+            std::fs::canonicalize(file).ok().as_deref(),
+            Some(file),
+            "{name}'s command is not its canonical path: {command}"
+        );
+    }
+}

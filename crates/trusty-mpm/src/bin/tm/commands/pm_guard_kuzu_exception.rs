@@ -261,24 +261,25 @@ fn plain(component: &str) -> bool {
 }
 
 /// The deny text for an import call outside the grammar (#9794).
-fn grammar_reason() -> String {
-    // #11821: concat! so the path-naming piece can carry its waiver; bytes unchanged.
-    concat!(
-        "kuzu-store-read: this `trusty-memory import kuzu` call is outside the one form the \
-         guard allows (#9794): a single line of plain words, an optional `env -u \
-         TRUSTY_MEMORY_PALACE`, then the import flags or `review record|status|finish` with ",
-        "theirs, and at most a `2>&1 | tee <path>` into `~/.trusty-tools/kuzu-review/` or the ", // path-literal: allow (display text)
-        "session scratchpad. No quote, `$`, `\\`, `;`, `&&`, redirection, second command or \
-         unknown flag."
-    )
-    .to_string()
+///
+/// see #14699: it names the kuzu import as an operator-only
+/// `trusty-memory-admin` action and gives no command shape an agent could copy.
+/// Test: `the_kuzu_import_deny_texts_point_at_the_operator_only_admin_binary`.
+pub(crate) fn grammar_reason() -> String {
+    "kuzu-store-read: this kuzu import call is denied (#9794). A kuzu import is an \
+     operator-only action through `trusty-memory-admin`, never an agent action; ask the \
+     operator to run it."
+        .to_string()
 }
 
 /// The deny text for an import call carrying `--python` (answer Q1).
-fn python_reason() -> String {
+///
+/// #14699: as [`grammar_reason`], operator-only and with no command shape.
+/// Test: `the_kuzu_import_deny_texts_point_at_the_operator_only_admin_binary`.
+pub(crate) fn python_reason() -> String {
     format!(
-        "{KUZU_IMPORT_PYTHON_RULE}: `trusty-memory import kuzu` with `--python` is denied under \
-         the guard (#9794): the flag runs the program it names as the import's interpreter. \
-         Omit `--python`; the operator runs an import that needs it outside the guard."
+        "{KUZU_IMPORT_PYTHON_RULE}: this kuzu import call is denied (#9794): `--python` runs \
+         the program it names. A kuzu import is an operator-only action through \
+         `trusty-memory-admin`, never an agent action."
     )
 }

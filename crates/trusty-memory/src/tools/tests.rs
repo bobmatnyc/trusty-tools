@@ -590,6 +590,10 @@ mod palace_missing_tests;
 mod recall_access_tests;
 // #11613: every per-palace tool's bounded open, ahead of its handler.
 mod palace_gate_tests;
+// #14699: a tagged recall records its outcome for the scope gate's widen rule.
+mod recall_sequence_tests;
+// #14699: `top_k` counts query matches; L0/L1 rows ride in `context`.
+mod recall_top_k_tests;
 // #11255: the single-palace recall's bounded, off-worker palace open.
 mod recall_open_tests;
 // #9389: the write-only `prompts` room, on every read and write surface.

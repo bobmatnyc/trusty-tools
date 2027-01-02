@@ -74,7 +74,8 @@ pub(super) async fn fetch_global_prompt_context(
 ///
 /// Why (#134): surfacing relevant memories is the whole value of automatic
 /// context injection.
-/// What: calls `memory_recall`, which answers `{palace, query, results: [...]}`
+/// What: calls `memory_recall`, which answers `{palace, query, results: [...],
+/// context: [...]}` (the drawers are read by [`recalled_drawers`])
 /// — the REST route this replaces returned the bare array, so the entries are
 /// read out of `results` here. #14232: `literals` are the numbers and names of
 /// the full prompt, which `prompt` may have lost. An unreachable daemon, a
@@ -111,19 +112,42 @@ pub(super) async fn fetch_palace_recall(
     if prompt.trim().is_empty() && result.get("text_search").is_none() {
         return MemorySearch::default();
     }
-    let drawers = entries
-        .iter()
-        .filter_map(RecalledDrawer::from_recall_entry)
-        // Drop the synthetic L0 identity drawer — it leaks the palace bootstrap
-        // message, which is noise in the injection.
-        .filter(|d| d.layer.unwrap_or(0) > 0)
-        .take(top_k)
-        .collect();
+    let drawers = recalled_drawers(entries, result.get("context"), top_k);
     MemorySearch {
         drawers,
         unanswered: false,
         note: MemorySearch::note_of(&result),
     }
+}
+
+/// The drawers to inject: the matches and the essential rows, best first.
+///
+/// Why (#14699): `memory_recall` now returns the L0/L1 rows in `context`,
+/// apart from the matches. The hook injected the essential rows before, so it
+/// keeps doing so: same rows, same score order, same `top_k` bound.
+/// What: merges `results` with the `context` rows, sorts by `score`
+/// descending (a row without one sorts last; ties keep their order), drops
+/// the L0 identity row — it leaks the palace bootstrap message, which is noise
+/// in the injection — and keeps the first `top_k`.
+/// Test: `the_hook_still_injects_the_essential_rows_from_context`.
+pub(super) fn recalled_drawers(
+    results: &[Value],
+    context: Option<&Value>,
+    top_k: usize,
+) -> Vec<RecalledDrawer> {
+    let context = context
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let mut drawers: Vec<RecalledDrawer> = results
+        .iter()
+        .chain(context)
+        .filter_map(RecalledDrawer::from_recall_entry)
+        .filter(|d| d.layer.unwrap_or(0) > 0)
+        .collect();
+    let score = |d: &RecalledDrawer| d.score.unwrap_or(f32::NEG_INFINITY);
+    drawers.sort_by(|a, b| score(b).total_cmp(&score(a)));
+    drawers.truncate(top_k);
+    drawers
 }
 
 /// Fetch active KG triples from the palace.

@@ -241,6 +241,15 @@ fn filter_page(held: Held<'_>, page: &mut Value) -> Result<Dropped, &'static str
         );
         return Err(UNCHECKED);
     }
+    // #14699: the daemon returns each palace's identity and essential
+    // rows in `context`, apart from the hits; they pass the same palace rule.
+    let foreign_context = hold_context(map, &is_own);
+    if foreign_context > 0 {
+        tracing::warn!(
+            dropped = foreign_context,
+            "#14699: bound memory recall dropped context rows not from the requested palace"
+        );
+    }
     let returned = kept.len();
     // #14232: also when nothing was dropped here; the size limit of the daemon
     // can remove a ruling that the note still names.
@@ -257,6 +266,29 @@ fn filter_page(held: Held<'_>, page: &mut Value) -> Result<Dropped, &'static str
             .all(|h| h["palace_id"].as_str().is_some_and(is_own))
     }));
     Ok(dropped)
+}
+
+/// Keep only the `context` rows of `page` that `is_own` accepts; returns how
+/// many were dropped.
+///
+/// Why: #14699 — `memory_recall_all` returns the identity and essential rows of
+/// every palace it searched in `context`. Unfiltered, a bound recall held to
+/// the own palace would pass another assistant's rows.
+/// What: the [`filter_page`] rule on each row: a row whose `palace_id` is not
+/// an own palace, or names none, is dropped (fail closed). A page without the
+/// field is not touched.
+/// Test: `tests::context_rows_of_another_palace_never_reach_the_assistant`.
+fn hold_context(page: &mut Map<String, Value>, is_own: &impl Fn(&str) -> bool) -> usize {
+    let Some(Value::Array(rows)) = page.get_mut("context") else {
+        return 0;
+    };
+    let before = rows.len();
+    rows.retain(|row| {
+        row.get("palace_id")
+            .and_then(Value::as_str)
+            .is_some_and(is_own)
+    });
+    before - rows.len()
 }
 
 /// Hold the `text_search` of `page` to the `kept` own hits (#14232).

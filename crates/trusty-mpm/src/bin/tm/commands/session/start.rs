@@ -80,6 +80,8 @@ pub(crate) async fn start_session(
             no_inject: false,
             // `session start` has no `--deliverable` surface of its own (#2379).
             deliverable: None,
+            // #14699: `session start` spawns a PM, the default kind.
+            kind: None,
         };
         crate::commands::managed_route::run(daemon, &new_action).await?;
         return Ok(());

@@ -368,18 +368,52 @@ pub fn composed_body(config_dir: &Path) -> Result<String, ScopeError> {
     encode(resolve_scope(config_dir).servers)
 }
 
-/// Serialise a composed `mcpServers` map.
+/// Serialise a composed `mcpServers` map, each bare command made absolute.
 ///
 /// Why: [`composed_body`] and [`provision_at`] must produce identical bytes, and
-/// `provision_at` needs the [`McpScope`] itself to print its warning.
+/// `provision_at` needs the [`McpScope`] itself to print its warning. A bare
+/// command is looked up on the session's `PATH` when Claude Code starts the
+/// server outside the seatbelt, so a worker that put a file of that name in an
+/// earlier `PATH` directory would run its own code there (#14843).
+/// What: [`absolute_commands`], then pretty-printed `{"mcpServers": …}`.
 ///
 /// # Errors
 ///
 /// [`ScopeError::Encode`] when the map will not serialise.
-/// Test: `composed_body_matches_the_provisioned_file`.
+/// Test: `composed_body_matches_the_provisioned_file`,
+/// `the_session_mcp_file_names_absolute_commands_14843`.
 fn encode(servers: Map<String, Value>) -> Result<String, ScopeError> {
+    let servers = absolute_commands(servers);
     serde_json::to_string_pretty(&serde_json::json!({ "mcpServers": Value::Object(servers) }))
         .map_err(|err| ScopeError::Encode(err.to_string()))
+}
+
+/// `servers` with each bare `command` replaced by its canonical absolute path.
+///
+/// What: a bare name resolves through
+/// [`trusty_common::bin_resolve::resolve_binary`] (the live `PATH`, then
+/// `daemon_path_dirs`), then `canonicalize`. A name that does not resolve
+/// stays bare and is logged; the worker deny still covers every `PATH`
+/// directory for it ([`crate::core::worker_sandbox::protected_binaries`]).
+/// Test: `the_session_mcp_file_names_absolute_commands_14843`.
+fn absolute_commands(mut servers: Map<String, Value>) -> Map<String, Value> {
+    for (name, entry) in &mut servers {
+        let Some(command) = entry.get_mut("command") else {
+            continue;
+        };
+        let Some(bare) = command.as_str().filter(|c| !c.contains('/')) else {
+            continue;
+        };
+        let found = trusty_common::bin_resolve::resolve_binary(bare)
+            .and_then(|p| std::fs::canonicalize(p).ok());
+        match found {
+            Some(path) => *command = Value::String(path.display().to_string()),
+            None => tracing::warn!(
+                "#14843: MCP server `{name}` command `{bare}` did not resolve, so it stays bare"
+            ),
+        }
+    }
+    servers
 }
 
 /// Compose and write a session's MCP config, returning the file to point at.

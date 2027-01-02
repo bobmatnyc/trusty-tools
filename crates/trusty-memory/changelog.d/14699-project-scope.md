@@ -1,0 +1,2 @@
+Added
+- Project scope for daemon requests: every socket request is classified (bound, external or unknown) from the peer process ancestry and the tm session binding, judged on the alias-resolved palace before it opens, and audited to `<data dir>/logs/scope-audit.jsonl`. `<data dir>/scope.toml` `mode = "report"` (default) or `"enforce"` (refs [#14699](https://github.com/bobmatnyc/trusty-tools/issues/14699))

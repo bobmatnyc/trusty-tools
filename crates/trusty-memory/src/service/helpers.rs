@@ -200,10 +200,16 @@ where
 /// Test: exercised by every `list_palaces`/`status` service test.
 pub(crate) async fn list_palaces_blocking(state: &AppState) -> Result<Vec<Palace>> {
     let root = state.data_root.clone();
-    tokio::task::spawn_blocking(move || crate::engine::PalaceRegistry::list_palaces(&root))
-        .await
-        .map_err(|e| anyhow!("join list_palaces: {e}"))?
-        .map_err(|e| anyhow!("list palaces: {e:#}"))
+    let mut palaces =
+        tokio::task::spawn_blocking(move || crate::engine::PalaceRegistry::list_palaces(&root))
+            .await
+            .map_err(|e| anyhow!("join list_palaces: {e}"))?
+            .map_err(|e| anyhow!("list palaces: {e:#}"))?;
+    // #14699: a scope-narrowed recall lists only its own and granted palaces.
+    if let Some(keep) = &state.scope.palace_filter {
+        palaces.retain(|p| keep.iter().any(|id| id == p.id.as_str()));
+    }
+    Ok(palaces)
 }
 
 /// How many palaces a recall-all fan-out opens at once (#9141).

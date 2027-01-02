@@ -285,4 +285,9 @@ pub struct SessionSummary {
     /// Test: `record_to_json_and_summary_carry_parent` in `super::tests`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_session_id: Option<String>,
+    /// #14843: why a worker launch runs without an enforced sandbox; mirrors
+    /// `SessionRecord::sandbox_not_enforcing`. Omitted when `None`.
+    /// Test: `a_worker_launch_with_no_sandbox_backend_is_reported_14843`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_not_enforcing: Option<String>,
 }

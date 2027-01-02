@@ -251,3 +251,92 @@ fn hydration_never_exceeds_the_startup_open_limit() {
         "every open must take a permit, or the ceiling governs nothing"
     );
 }
+
+/// Why (#14699): `daemon_state` is the one builder `main` uses, and nothing
+/// proved it mounts the scope gate. A builder chain that dropped
+/// `with_scope_from_data_dir` would serve every palace unscoped and still
+/// compile.
+/// What: an enforce `scope.toml` in a temp data dir, `daemon_state` given
+/// that dir, then two calls with no peer (an unbound caller) through the
+/// daemon's own router: `palace_list` (daemon-wide) and `memory_recall` of a
+/// palace. The engine must be mounted in Enforce mode and both calls refused,
+/// audited `deny` under the given dir: `palace_list` with
+/// `CODE_SCOPE_REFUSED`, `memory_recall` with `CODE_SCOPE_PALACE`. The
+/// second is also a missing palace's answer, so the audit proves the refusal.
+/// Catches: a `daemon_state` that mounts no gate, mounts it from another dir,
+/// or mounts it in report mode.
+/// Test: itself.
+#[test]
+fn daemon_state_mounts_an_enforcing_scope_gate() {
+    let data = tempfile::tempdir().expect("data dir");
+    let root = tempfile::tempdir().expect("palace root");
+    fs::write(
+        data.path().join(trusty_memory::scope::SCOPE_CONFIG_FILE),
+        "mode = \"enforce\"\n",
+    )
+    .expect("write scope.toml");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build test runtime");
+    // #14699: `AppState::new` spawns the BM25 index worker, so the state is
+    // built inside the runtime, as `spawn_startup_tasks_populates_pin_map` does.
+    let state = rt.block_on(async {
+        daemon_state(
+            data.path(),
+            root.path().to_path_buf(),
+            None,
+            trusty_common::log_buffer::LogBuffer::new(
+                trusty_common::log_buffer::DEFAULT_LOG_CAPACITY,
+            ),
+            trusty_common::error_capture::ErrorStore::with_path(None, 16),
+        )
+    });
+    let engine = state
+        .scope
+        .engine
+        .clone()
+        .expect("daemon_state must mount the scope gate");
+    assert_eq!(engine.mode(), trusty_memory::scope::ScopeMode::Enforce);
+
+    let router = trusty_memory::transport::uds::build_router(state);
+    // See #14699: a refusal that names a palace answers as a missing palace.
+    for (id, method, params, code) in [
+        (
+            1,
+            "palace_list",
+            serde_json::json!({}),
+            trusty_memory::scope::CODE_SCOPE_REFUSED,
+        ),
+        (
+            2,
+            "memory_recall",
+            serde_json::json!({"palace": "someone-else", "query": "q"}),
+            trusty_memory::scope::CODE_SCOPE_PALACE,
+        ),
+    ] {
+        let request = serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": method, "params": params,
+        });
+        let bytes = serde_json::to_vec(&request).expect("encode frame");
+        let response = rt.block_on(router.dispatch(&bytes));
+        let error = response
+            .error
+            .unwrap_or_else(|| panic!("{method}: an unbound caller must be refused"));
+        assert_eq!(error.code, code, "{method}: {}", error.message);
+    }
+    rt.shutdown_timeout(Duration::ZERO);
+
+    let audit = data
+        .path()
+        .join("logs")
+        .join(trusty_memory::scope::SCOPE_AUDIT_FILE);
+    let lines = fs::read_to_string(&audit).expect("the gate audits under the given dir");
+    for method in ["palace_list", "memory_recall"] {
+        let denied = lines.lines().any(|line| {
+            line.contains(&format!("\"method\":\"{method}\""))
+                && line.contains("\"verdict\":\"deny\"")
+        });
+        assert!(denied, "{method} audited deny: {lines}");
+    }
+}

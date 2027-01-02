@@ -1820,8 +1820,9 @@ fn rescore_l1_by_similarity_patches_scores() {
 /// L0+L1+L2 results, which can far exceed the requested top_k (e.g.
 /// top_k=5 → 15 results when the palace has 14 L1 drawers plus identity).
 /// What: Populate a palace with more drawers than top_k, run recall with a
-/// small top_k, and assert `results.len() <= top_k` for both the shallow
-/// and deep paths.
+/// small top_k, and assert at most `top_k` query matches (layer 2 and up) for
+/// both the shallow and deep paths. #14699: `top_k` counts query matches only;
+/// the L0/L1 rows ride beside them.
 /// Test: This test itself.
 #[tokio::test]
 async fn recall_top_k_caps_result_count() {
@@ -1858,24 +1859,25 @@ async fn recall_top_k_caps_result_count() {
     let embedder = shared_embedder().await.unwrap();
     let top_k = 5_usize;
 
-    // Shallow recall (L0+L1+L2) must return <= top_k.
+    let matches = |rows: &[RecallResult]| rows.iter().filter(|r| r.layer >= 2).count();
+    // Shallow recall (L0+L1+L2) must return <= top_k matches.
     let shallow = recall(&handle, embedder.as_ref(), "test fact recall", top_k)
         .await
         .unwrap();
     assert!(
-        shallow.len() <= top_k,
-        "shallow recall: expected at most {top_k} results, got {}",
-        shallow.len()
+        matches(&shallow) <= top_k,
+        "shallow recall: expected at most {top_k} matches, got {}",
+        matches(&shallow)
     );
 
-    // Deep recall (L0+L1+L3) must also return <= top_k.
+    // Deep recall (L0+L1+L3) must also return <= top_k matches.
     let deep = recall_deep(&handle, embedder.as_ref(), "test fact recall", top_k)
         .await
         .unwrap();
     assert!(
-        deep.len() <= top_k,
-        "deep recall: expected at most {top_k} results, got {}",
-        deep.len()
+        matches(&deep) <= top_k,
+        "deep recall: expected at most {top_k} matches, got {}",
+        matches(&deep)
     );
 }
 

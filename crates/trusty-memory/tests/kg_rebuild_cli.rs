@@ -16,18 +16,26 @@
 //! Test: `cargo test -p trusty-memory --test kg_rebuild_cli`. Requires Cargo
 //! to have built the binary via `CARGO_BIN_EXE_trusty-memory`.
 
+// #14843: data dirs under the temp root the admin presence seam trusts.
+mod admin_presence_support;
+
 use std::path::PathBuf;
 use std::process::Command;
 
 /// Locate the binary Cargo built for this crate.
+/// #14699: this verb moved to the operator-only admin binary, which refuses to
+/// run under an agent, so these tests run in CI or on the Linux build host, not
+/// from an agent shell.
 fn locate_binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_trusty-memory"))
+    PathBuf::from(env!("CARGO_BIN_EXE_trusty-memory-admin"))
 }
 
 #[test]
 fn kg_rebuild_help_is_accepted() {
     let bin = locate_binary();
     let out = Command::new(&bin)
+        // #14843: the debug-only test seam answers the presence check.
+        .env("TRUSTY_MEMORY_ADMIN_TEST_PRESENCE", "granted")
         .arg("kg-rebuild")
         .arg("--help")
         .output()
@@ -53,6 +61,8 @@ fn kg_rebuild_help_is_accepted() {
 fn kg_rebuild_help_advertises_purge_flags() {
     let bin = locate_binary();
     let out = Command::new(&bin)
+        // #14843: the debug-only test seam answers the presence check.
+        .env("TRUSTY_MEMORY_ADMIN_TEST_PRESENCE", "granted")
         .arg("kg-rebuild")
         .arg("--help")
         .output()
@@ -76,9 +86,11 @@ fn kg_rebuild_help_advertises_purge_flags() {
 /// Test: This test.
 #[test]
 fn kg_rebuild_dry_run_requires_the_purge_flag() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = admin_presence_support::tempdir().expect("tempdir");
     let bin = locate_binary();
     let out = Command::new(&bin)
+        // #14843: the debug-only test seam answers the presence check.
+        .env("TRUSTY_MEMORY_ADMIN_TEST_PRESENCE", "granted")
         .arg("kg-rebuild")
         .arg("--dry-run")
         .env("TRUSTY_DATA_DIR_OVERRIDE", tmp.path())
@@ -100,9 +112,11 @@ fn kg_rebuild_dry_run_requires_the_purge_flag() {
 /// Test: This test.
 #[test]
 fn kg_rebuild_purge_dry_run_runs_clean() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = admin_presence_support::tempdir().expect("tempdir");
     let bin = locate_binary();
     let out = Command::new(&bin)
+        // #14843: the debug-only test seam answers the presence check.
+        .env("TRUSTY_MEMORY_ADMIN_TEST_PRESENCE", "granted")
         .arg("kg-rebuild")
         .arg("--purge-stale-subjects")
         .arg("--dry-run")
@@ -132,9 +146,11 @@ fn kg_rebuild_purge_dry_run_runs_clean() {
 /// Test: This test.
 #[test]
 fn kg_rebuild_merge_dry_run_runs_clean() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = admin_presence_support::tempdir().expect("tempdir");
     let bin = locate_binary();
     let help = Command::new(&bin)
+        // #14843: the debug-only test seam answers the presence check.
+        .env("TRUSTY_MEMORY_ADMIN_TEST_PRESENCE", "granted")
         .arg("kg-rebuild")
         .arg("--help")
         .output()
@@ -146,6 +162,8 @@ fn kg_rebuild_merge_dry_run_runs_clean() {
     );
 
     let out = Command::new(&bin)
+        // #14843: the debug-only test seam answers the presence check.
+        .env("TRUSTY_MEMORY_ADMIN_TEST_PRESENCE", "granted")
         .arg("kg-rebuild")
         .arg("--merge-punctuated-twins")
         .arg("--dry-run")
@@ -168,7 +186,7 @@ fn kg_rebuild_merge_dry_run_runs_clean() {
 
 #[test]
 fn kg_rebuild_palace_arg_is_accepted_by_clap() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = admin_presence_support::tempdir().expect("tempdir");
     let bin = locate_binary();
     // Pin a tempdir so the command cannot touch the real data dir. We expect
     // the command to *run* (possibly with no palaces / no errors), or to
@@ -177,6 +195,8 @@ fn kg_rebuild_palace_arg_is_accepted_by_clap() {
     // emit "error:" on stderr, so we use the stderr-doesn't-contain-clap-
     // error heuristic to distinguish.
     let out = Command::new(&bin)
+        // #14843: the debug-only test seam answers the presence check.
+        .env("TRUSTY_MEMORY_ADMIN_TEST_PRESENCE", "granted")
         .arg("kg-rebuild")
         .arg("--palace")
         .arg("nonexistent-palace-id")

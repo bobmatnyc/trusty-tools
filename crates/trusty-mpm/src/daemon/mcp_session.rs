@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::daemon::managed_routes::{SpawnParams, record_to_json, spawn_managed};
+use crate::daemon::managed_routes::{SpawnParams, record_to_json, spawn_managed_with_kind};
 use crate::daemon::state::DaemonState;
 use crate::session_manager::{ManagedError, ManagedSessionId, PruneFilter};
 
@@ -52,7 +52,8 @@ fn managed_err(e: ManagedError) -> String {
 /// Spawn a new managed session (`session_new` tool).
 ///
 /// Why: gives the driver a typed spawn path; delegates to the shared
-/// [`spawn_managed`] helper so the MCP and HTTP spawn flows are identical.
+/// [`crate::daemon::managed_routes::spawn_managed`] helper so the MCP and
+/// HTTP spawn flows are identical.
 /// What: validates the optional `runtime` selector, provisions the workspace,
 /// creates the tmux host, launches the harness, and returns the new record as
 /// JSON (id, tmux name, workspace path, state, attach command, runtime). The
@@ -73,6 +74,36 @@ pub async fn session_new(
     runtime: Option<&str>,
     ephemeral: Option<bool>,
     parent_session_id: Option<&str>,
+) -> Result<Value, String> {
+    session_new_with_kind(
+        state,
+        repo_url,
+        git_ref,
+        task,
+        name_hint,
+        runtime,
+        ephemeral,
+        parent_session_id,
+        None,
+    )
+    .await
+}
+
+/// [`session_new`] with the #14699 `session_kind` option: `pm` (absent) or
+/// `worker`; an unknown value is an error and starts nothing.
+///
+/// Test: `a_spawn_with_an_unknown_kind_is_refused_and_starts_nothing`.
+#[allow(clippy::too_many_arguments)]
+pub async fn session_new_with_kind(
+    state: &Arc<DaemonState>,
+    repo_url: &str,
+    git_ref: &str,
+    task: &str,
+    name_hint: Option<&str>,
+    runtime: Option<&str>,
+    ephemeral: Option<bool>,
+    parent_session_id: Option<&str>,
+    session_kind: Option<&str>,
 ) -> Result<Value, String> {
     let params = SpawnParams {
         repo_url: repo_url.to_string(),
@@ -103,7 +134,7 @@ pub async fn session_new(
         claude_sandbox: false,
     };
     let minted = ManagedSessionId::new();
-    let mut record = spawn_managed(state, minted, params).await?;
+    let mut record = spawn_managed_with_kind(state, minted, params, session_kind).await?;
     // #10476: a reconnect (#1707) returns an existing record under another id;
     // only a session this call created gets the caller as its parent.
     if record.id == minted {

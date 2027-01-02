@@ -415,6 +415,7 @@ impl SessionManager {
             stop_cause: None,
             kind: super::SessionKind::Ordinary,
             claude_sandbox: false,
+            sandbox_not_enforcing: None,
         };
 
         // Persist the record. On failure the freshly-created tmux session has
@@ -442,6 +443,8 @@ impl SessionManager {
         // session's lifetime. Disarm so the guard's drop is a no-op and the
         // tracked session is NOT reaped at the end of this request scope (#1453).
         tmux_guard.disarm();
+        // #14699: the root and palace, resolved once, before the agent runs.
+        self.scope_register_spawned(host.as_ref(), &record);
 
         info!(id = %id, name = %tmux_name, runtime = %runtime.as_str(), "managed session created");
         Ok(record)

@@ -723,7 +723,7 @@ fn the_text_rule_denies_a_call_naming_both_outside_a_slot() {
 // other spelling keeps a `kuzu-store-read` deny.
 
 /// A session scratchpad path, in the macOS `/private/tmp` spelling.
-const SCRATCH: &str = "/private/tmp/claude-502/-Users-masa-p/f6b52bfc-73b3/scratchpad";
+const SCRATCH: &str = "/private/tmp/claude-502/-Users-user-p/f6b52bfc-73b3/scratchpad";
 
 #[test]
 fn allows_the_dry_run_export_and_review_forms() {
@@ -742,7 +742,7 @@ fn allows_the_dry_run_export_and_review_forms() {
             "trusty-memory import kuzu --dry-run --discover 2>&1".into(),
             format!("{env} --dry-run --discover 2>&1 | tee {SCRATCH}/r.txt"),
             format!(
-                "{env} --dry-run --discover | tee /tmp/claude-502/-Users-masa-p/f6b52bfc/scratchpad/a/r.txt"
+                "{env} --dry-run --discover | tee /tmp/claude-502/-Users-user-p/f6b52bfc/scratchpad/a/r.txt"
             ),
             format!("{env} --dry-run --discover | tee {home}/{TOOLS_DIR_NAME}/kuzu-review/r.txt"),
             format!("{env} --dry-run --discover --root ~/a --root ~/b --bridge-timeout-secs 600"),
@@ -1159,4 +1159,41 @@ fn every_command_the_skill_tells_a_pm_to_run_is_allowed() {
         assert_eq!(bash(&fx, command), None, "{command:?}");
     }
     assert!(SKILL.contains("Do not pass `--python`"));
+}
+
+/// Why: see #14699 — a kuzu import is an operator-only `trusty-memory-admin`
+/// action. Each skill command, spelled for the admin binary, must be denied to
+/// an agent.
+/// Catches: the #9794 exception widened to the admin binary.
+/// Test: itself.
+#[test]
+fn every_skill_command_through_the_admin_binary_is_denied() {
+    let fx = Fx::new();
+    let commands = skill_pm_commands();
+    assert_eq!(commands.len(), 9, "{commands:#?}");
+    for command in &commands {
+        assert!(command.contains("trusty-memory import kuzu"), "{command:?}");
+        let admin = command.replace(
+            "trusty-memory import kuzu",
+            "trusty-memory-admin import kuzu",
+        );
+        assert!(admin.contains("trusty-memory-admin"), "{admin:?}");
+        assert!(bash(&fx, &admin).is_some(), "{admin:?}");
+    }
+}
+
+/// Why (#14699): the three kuzu-import deny texts must send an agent to no
+/// command: they name the import as operator-only through
+/// `trusty-memory-admin`, and no longer show the old verb.
+/// Catches: a deny text that still spells `trusty-memory import kuzu`.
+/// Test: itself.
+#[test]
+fn the_kuzu_import_deny_texts_point_at_the_operator_only_admin_binary() {
+    use crate::commands::pm_guard_kuzu_exception::{grammar_reason, python_reason};
+    use crate::commands::pm_guard_kuzu_import::text_rule_reason;
+    for text in [text_rule_reason(), grammar_reason(), python_reason()] {
+        assert!(text.contains("trusty-memory-admin"), "{text}");
+        assert!(text.contains("operator-only"), "{text}");
+        assert!(!text.contains("trusty-memory import kuzu"), "{text}");
+    }
 }

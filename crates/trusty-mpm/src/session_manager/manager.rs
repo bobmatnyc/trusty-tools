@@ -403,6 +403,8 @@ pub struct SessionManager {
     /// #14185: why a session's last restore left its index not refreshed; see
     /// `index_restore.rs`.
     pub(crate) index_warnings: std::sync::Mutex<HashMap<ManagedSessionId, String>>,
+    /// #14699: session roots and grants, in memory only; see `crate::scope`.
+    pub(crate) scope: Arc<crate::scope::ScopeRegistry>,
     /// #10989: a test's trusty-search stand-in for the post-start restore.
     #[cfg(test)]
     pub(crate) index_restore_socket: std::sync::OnceLock<PathBuf>,
@@ -457,6 +459,7 @@ impl SessionManager {
             inject_recorder: std::sync::OnceLock::new(),
             pr_state_probe: std::sync::OnceLock::new(),
             index_warnings: Default::default(),
+            scope: Arc::default(),
             #[cfg(test)]
             index_restore_socket: std::sync::OnceLock::new(),
         })
@@ -1168,6 +1171,7 @@ impl SessionManager {
             // #9004: the new pane with the server it was read on.
             (record.pane_id, record.tmux_server, record.tmux_session_id) =
                 super::pane_identity::capture(&*tmux, &record.tmux_name);
+            self.scope_rebind_resumed(&*tmux, &record); // #14699
             info!(
                 id = %id,
                 name = %record.tmux_name,

@@ -646,7 +646,7 @@ pub fn kg_redb_verdict(label: String, palace: &str, bytes: u64) -> CheckResult {
         CheckResult::fail(
             label,
             format!(
-                "palace '{palace}' kg.redb is {mb} MB — run `trusty-memory palace compact \
+                "palace '{palace}' kg.redb is {mb} MB — run `trusty-memory-admin palace compact \
                  {palace}` (reads are still correct; this is disk, not data)"
             ),
         )
@@ -654,7 +654,7 @@ pub fn kg_redb_verdict(label: String, palace: &str, bytes: u64) -> CheckResult {
         CheckResult::warn(
             label,
             format!(
-                "palace '{palace}' kg.redb is {mb} MB — consider `trusty-memory palace stats \
+                "palace '{palace}' kg.redb is {mb} MB — consider `trusty-memory-admin palace stats \
                  {palace}` to see what is reclaimable"
             ),
         )

@@ -114,5 +114,5 @@ commands:
         type_hint: ID
         description: Restrict the rebuild to one palace (otherwise all palaces)
     examples:
-      - cmd: trusty-memory kg-rebuild
-      - cmd: trusty-memory kg-rebuild --palace default
+      - cmd: trusty-memory-admin kg-rebuild
+      - cmd: trusty-memory-admin kg-rebuild --palace default

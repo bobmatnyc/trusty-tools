@@ -504,6 +504,7 @@ trusty-installer crates/trusty-browser/src/setup.rs
 trusty-installer crates/trusty-summarizer/Cargo.toml
 trusty-markdown crates/trusty-summarizer/tests/fixtures/stand_in_worker.sh
 trusty-mcp crates/trusty-memory/src/transport/uds.rs
+trusty-memory crates/trusty-mpm/src/core/claude_env_scrub.rs
 trusty-mpm crates/trusty-architect/src/ledger/limits.rs
 trusty-mpm crates/trusty-architect/tests/fixtures/a4
 trusty-mpm crates/trusty-architect/tests/fixtures/ledger/pm-small

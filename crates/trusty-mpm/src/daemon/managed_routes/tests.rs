@@ -125,6 +125,7 @@ pub(super) fn make_record(source_id: Option<&str>) -> SessionRecord {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     }
 }
 
@@ -721,6 +722,7 @@ fn decommission_workspace_removed_reflects_ownership() {
         unresumable: false,
         stale_assets: false,
         stale_assets_unchecked: false,
+        sandbox_not_enforcing: None,
         attached: false,
         slot: 0,
         deleted: false,
@@ -769,6 +771,7 @@ fn decommission_workspace_removed_reflects_ownership() {
         unresumable: false,
         stale_assets: false,
         stale_assets_unchecked: false,
+        sandbox_not_enforcing: None,
         attached: false,
         slot: 0,
         deleted: false,

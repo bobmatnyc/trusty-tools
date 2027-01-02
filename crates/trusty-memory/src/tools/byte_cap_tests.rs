@@ -576,3 +576,43 @@ fn a_holder_larger_than_the_ceiling_is_returned() {
         assert_eq!(out["text_search"]["note"], "1 shown of 1 that holds #5290.");
     }
 }
+
+/// Why: #14699 — a recall's `context` rows (the identity and essential drawers)
+/// are not matches, so large ones must never push a match out of `results`.
+/// Under the default ceiling the fold drops context rows, last first, until the
+/// body fits; under a ceiling that only the matches fit it drops every context
+/// row and keeps every match.
+/// Catches: a fold that measures `context` as untouchable and cuts `results`.
+/// Test: itself.
+#[test]
+fn large_context_rows_go_before_any_match() {
+    let body = || {
+        let mut body = recall_body(3);
+        body["context"] = json!((10..13).map(|n| big_hit(n, 1)).collect::<Vec<_>>());
+        body
+    };
+    let matches = returned_ids(&body(), "results");
+
+    let mut resp = body();
+    apply("memory_recall", &json!({}), &mut resp).expect("fold");
+    assert_eq!(returned_ids(&resp, "results"), matches, "{resp:#}");
+    assert_eq!(
+        resp["context_withheld"],
+        json!(2),
+        "two of three ~30 KB rows go"
+    );
+    assert_eq!(returned_ids(&resp, "context").len(), 1);
+    assert_eq!(resp["truncated"], json!(true));
+    assert!(measure(&resp).expect("measure") <= DEFAULT_MAX_BYTES);
+
+    let mut resp = body();
+    apply(
+        "memory_recall_deep",
+        &json!({"max_bytes": FOUR_HIT_CEILING}),
+        &mut resp,
+    )
+    .expect("fold");
+    assert_eq!(returned_ids(&resp, "results"), matches, "{resp:#}");
+    assert_eq!(resp["context"], json!([]), "{resp:#}");
+    assert_eq!(resp["context_withheld"], json!(3));
+}

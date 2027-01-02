@@ -13,6 +13,7 @@ use crate::AppState;
 use crate::engine::PalaceRegistry;
 use crate::engine::dream::PersistedDreamStats;
 use crate::engine::palace::{PalaceId, RoomType};
+use crate::engine::retrieval::RecallResult;
 use crate::engine::store::kg::Triple;
 use crate::kg_write::CachePolicy;
 use crate::service::core_recall::{RankedHit, RankedRecall};
@@ -360,6 +361,11 @@ async fn execute_recall(state: &AppState, palace_id: &str, query: &str, top_k: u
 pub(super) fn recall_answer(ranked: &RankedRecall) -> Value {
     let rows: Vec<Value> = ranked.hits.iter().map(recall_row).collect();
     let mut out = json!({ "results": rows });
+    // #14699: the L0/L1 rows, apart from the matches; absent when none.
+    if !ranked.context.is_empty() {
+        let context: Vec<Value> = ranked.context.iter().map(context_row).collect();
+        out["context"] = json!(context);
+    }
     if let Some(report) = &ranked.text_search {
         out["text_search"] = json!(report);
     }
@@ -370,19 +376,23 @@ pub(super) fn recall_answer(ranked: &RankedRecall) -> Value {
 }
 
 fn recall_row(hit: &RankedHit) -> Value {
-    let r = &hit.result;
-    let mut row = json!({
+    let mut row = context_row(&hit.result);
+    if !hit.exact_match.is_empty() {
+        row["exact_match"] = json!(hit.exact_match);
+    }
+    row
+}
+
+/// One recall row without the exact-match marks.
+fn context_row(r: &RecallResult) -> Value {
+    json!({
         "drawer_id": r.drawer.id.to_string(),
         "content": r.drawer.content(),
         "importance": r.drawer.importance,
         "tags": r.drawer.tags,
         "score": r.score,
         "layer": r.layer,
-    });
-    if !hit.exact_match.is_empty() {
-        row["exact_match"] = json!(hit.exact_match);
-    }
-    row
+    })
 }
 
 /// Chat `memory_recall_all`: the ranked cross-palace recall (#8246).

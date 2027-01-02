@@ -204,12 +204,15 @@ fn closing_quote(command: &str, open: usize) -> Option<usize> {
 }
 
 /// The deny text for the D5b rule.
-fn text_rule_reason() -> String {
+///
+/// see #14699: it names the kuzu import as an operator-only
+/// `trusty-memory-admin` action and gives no command shape.
+/// Test: `the_kuzu_import_deny_texts_point_at_the_operator_only_admin_binary`.
+pub(crate) fn text_rule_reason() -> String {
     "kuzu-store-read: this Bash call names both `trusty-memory` and `kuzu` outside a quoted \
-     `--body`, `--title`, `--message`, `--note` or `-m` value (#8625, D5b). The guard allows \
-     `trusty-memory import kuzu` only as one line of plain words (#9794); a wrapped, quoted, \
-     redirected or fed spelling, and the `migrate kuzu-*` aliases, stay denied. To write about \
-     the call, quote it in one of those flags, or use `--body-file` with a file the Write tool \
-     made."
+     `--body`, `--title`, `--message`, `--note` or `-m` value (#8625, D5b). A kuzu import is \
+     an operator-only action through `trusty-memory-admin`, never an agent action (#9794); to \
+     write about it, quote it in one of those flags, or use `--body-file` with a file the Write \
+     tool made."
         .to_string()
 }

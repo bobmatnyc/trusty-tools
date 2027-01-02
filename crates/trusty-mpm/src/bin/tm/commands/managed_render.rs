@@ -323,7 +323,8 @@ pub(crate) fn pinned_first(sessions: &[ManagedSessionSummary]) -> Vec<&ManagedSe
 /// `ls_table_columns_align_when_a_row_carries_an_annotation`,
 /// `ls_row_renders_the_startup_context_column`,
 /// `ls_row_says_why_a_conversation_was_not_resumed_14511`,
-/// `ls_row_says_why_the_architects_restart_failed_14511`.
+/// `ls_row_says_why_the_architects_restart_failed_14511`,
+/// `ls_row_says_a_worker_sandbox_is_not_enforcing_14843`.
 pub(crate) fn format_ls_row(
     s: &ManagedSessionSummary,
     use_color: bool,
@@ -351,6 +352,12 @@ pub(crate) fn format_ls_row(
         .as_deref()
         .map(|why| format!(" [conversation not resumed: {why}]"))
         .unwrap_or_default();
+    // See #14843: a worker whose sandbox tm found would not enforce says so.
+    let unsandboxed = s
+        .sandbox_not_enforcing
+        .as_deref()
+        .map(|why| format!(" [sandbox not enforcing: {why}]"))
+        .unwrap_or_default();
     // #14511: why the Architect's restart failed; the TASK column cuts it off.
     let failed = s
         .task
@@ -365,7 +372,7 @@ pub(crate) fn format_ls_row(
     let row_color = session_color(s);
     let column_color = use_color && row_color == StateColor::Plain;
     let row = format!(
-        "{}  {}  {:<state_width$}  {}  {:<TASK_WIDTH$}  {:<STARTUP_WIDTH$}  {}{}{}{}",
+        "{}  {}  {:<state_width$}  {}  {:<TASK_WIDTH$}  {:<STARTUP_WIDTH$}  {}{}{}{}{}",
         pad_visible(&s.slot.to_string(), NUM_WIDTH, NUM_COLOR, column_color),
         pad_visible(&s.id, ID_WIDTH, ID_COLOR, column_color),
         row_state(s),
@@ -380,7 +387,8 @@ pub(crate) fn format_ls_row(
         created,
         pending,
         lost,
-        failed
+        failed,
+        unsandboxed
     );
     colorize(&row, row_color, use_color)
 }

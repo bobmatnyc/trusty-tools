@@ -259,9 +259,15 @@ mod tests {
         let runtimes = &schema["properties"]["runtime"]["enum"];
         assert_eq!(*runtimes, serde_json::json!(kinds));
         assert_eq!(schema["properties"]["parent_session_id"]["type"], "string");
+        // #14699: the optional spawn kind, `pm` or `worker`.
+        assert_eq!(
+            schema["properties"]["session_kind"]["enum"],
+            serde_json::json!(["pm", "worker"])
+        );
         assert_eq!(schema["additionalProperties"], false);
         let required = schema["required"].as_array().expect("required list");
         assert!(!required.iter().any(|r| r == "parent_session_id"));
+        assert!(!required.iter().any(|r| r == "session_kind"));
     }
 
     /// #4091 REGRESSION: `session_context_pause` must expose NO knob that could

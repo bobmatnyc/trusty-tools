@@ -20,8 +20,9 @@
 
 use crate::engine::palace::{Drawer, RoomType};
 use crate::engine::retrieval::{
-    CrossPalaceRecall, ExactContext, ExactPalaces, PalaceHandle, RecallResult, RecallScope,
-    SurfaceQuery, exact_lookup_configured, recall_window, recall_window_cold,
+    CrossPalaceRecall, CrossPalaceResult, ExactContext, ExactPalaces, PalaceHandle, RecallResult,
+    RecallScope, SurfaceQuery, exact_lookup_configured, keep_matches, keep_matches_by,
+    recall_window, recall_window_cold, split_context,
 };
 use crate::{AppState, DaemonReadiness};
 use anyhow::{Context, Result, anyhow};
@@ -55,8 +56,9 @@ use super::recall_supersede_view::{annotate_response, include_superseded_arg, se
 // Owner ruling 2026-09-14: the recall projection — creator-tag hiding and the
 // optional `min_score` floor — applies to every recall response this file emits.
 use super::recall_projection::{
-    RecallProjection, apply_score_floor, attribute_hits, include_creator_tags_arg, min_score_arg,
-    project_tags, serialize_recall, with_access,
+    FIRST_FILTERABLE_LAYER, RecallProjection, apply_score_floor, attribute_hits,
+    include_creator_tags_arg, min_score_arg, project_tags, serialize_context, serialize_recall,
+    with_access,
 };
 use super::wing_ops::resolve_wing_arg;
 
@@ -77,7 +79,7 @@ use super::wing_ops::resolve_wing_arg;
 /// Test: `different_queries_return_different_drawers`,
 /// `deep_recall_also_discriminates_by_query` (tests/recall_query_discrimination.rs)
 /// — both drive recall with a live embedder behind a stranded `Warming` latch.
-fn vector_lane_available(state: &AppState) -> bool {
+pub(crate) fn vector_lane_available(state: &AppState) -> bool {
     state.readiness() != DaemonReadiness::Warming
         || crate::engine::retrieval::shared_embedder_initialized()
 }
@@ -138,7 +140,8 @@ async fn recall_without_embedder(
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    results.truncate(top_k);
+    // #14699: `top_k` counts the lane hits; the L0/L1 rows take no slot.
+    keep_matches(&mut results, top_k);
     results
 }
 
@@ -227,6 +230,10 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
     // #8246: and every recall fetches about 2 * top_k, so demotion can lift a
     // hit from just past the cut.
     let fetch_k = ranking_window(top_k, min_score);
+    // #14699: a recall the scope gate sequences reports whether a query match
+    // cleared the floor (`scope::SCOPE_QUERY_HIT`); everything the caller sees
+    // is computed exactly as for any other recall.
+    let sequenced = crate::scope::tagged_session(&args).is_some();
 
     // #11255: off the worker, bounded; a slow open answers `PalaceOpening`.
     let handle = open_for_recall(state, &palace).await?;
@@ -235,7 +242,8 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
     // that early return would let a scoped recall issued during embedder warmup
     // come back unfiltered.
     let scope = recall_scope(&handle, &args, tool)?;
-    let cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
+    let mut cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
+    cut.report_query_hit = sequenced;
     let search = SurfaceQuery {
         query,
         literals: literals.as_deref(),
@@ -251,15 +259,19 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
     // #4836: gate on the embedder's real state, not the readiness latch alone —
     // this fallback ignores the query, so entering it while the embedder is live
     // makes every query return the same drawers.
-    let (results, fold, exact) = if !vector_lane_available(state) {
+    // #14699: `top_k` counts query matches only. The L0/L1 rows are set aside
+    // as `context` straight after the lanes, so no fusion, floor or cut below
+    // counts them, and the response shows them apart.
+    let (results, context, fold, exact) = if !vector_lane_available(state) {
         let results = recall_without_embedder(state, &handle, query, &scope, fetch_k).await;
         // #14232: the text scan needs no embedder, so it runs here too.
         let (results, exact) = recall_window_cold(&handle, &search, results).await;
+        let (results, context) = split_context(results);
         // #8246: stale snapshots rank below current facts on every path. No
         // rulings leg here: it needs the embedder this path is waiting for.
         // #13536: no leg ran, so every hit is an own hit.
         let fold = RulingsFold::unfolded(&results);
-        (results, fold, exact)
+        (results, context, fold, exact)
     } else {
         let embedder = state.embedder().await?;
         // Issue #156: when the BM25 lane is enabled, run it in parallel
@@ -285,17 +297,18 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
         let rulings_fut =
             fetch_user_rulings(state, &handle.id, embedder.clone(), question, &scope, top_k);
         let (vector_res, bm25_res, rulings) = tokio::join!(vector_fut, bm25_fut, rulings_fut);
-        let (mut results, exact) =
-            vector_res.context(if deep { "recall_deep" } else { "recall" })?;
+        let (results, exact) = vector_res.context(if deep { "recall_deep" } else { "recall" })?;
+        let (mut results, context) = split_context(results);
         if let Some(bm25_hits) = bm25_res {
             fuse_uncut(&mut results, &bm25_hits, fetch_k, &exact);
         }
         // #9143: user-scope rulings join at L1, after fusion so they compete on
         // the fused scale; failed rulings palaces are reported, never fatal.
         let fold = fold_rulings(&mut results, rulings, query, top_k, min_score);
-        (results, fold, exact)
+        (results, context, fold, exact)
     };
-    let sup = supersessions_for(&handle, &results).await;
+    let both: Vec<RecallResult> = results.iter().chain(&context).cloned().collect();
+    let sup = supersessions_for(&handle, &both).await;
     // Owner ruling 2026-09-14: the floor runs AFTER fusion — the RRF bonus is
     // part of the score the caller set a bar against, so filtering before it
     // would judge a hit on a number the response never shows.
@@ -303,7 +316,7 @@ async fn recall_one_palace(state: &AppState, args: Value, tool: &str, deep: bool
         &palace,
         handle.id.as_str(),
         query,
-        results,
+        (results, context),
         fold,
         sup,
     );
@@ -324,6 +337,8 @@ struct RecallCut {
     include_superseded: bool,
     /// #14232: the exact matches; the default is exact lookup switched off.
     exact: ExactContext,
+    /// #14699: put [`crate::scope::SCOPE_QUERY_HIT`] on the response.
+    report_query_hit: bool,
 }
 
 impl RecallCut {
@@ -339,6 +354,7 @@ impl RecallCut {
             include_creator_tags,
             include_superseded,
             exact: ExactContext::default(),
+            report_query_hit: false,
         }
     }
 
@@ -373,7 +389,7 @@ impl RecallCut {
         palace: &str,
         target: &str,
         query: &str,
-        mut results: Vec<RecallResult>,
+        (mut results, mut context): (Vec<RecallResult>, Vec<RecallResult>),
         mut rulings: RulingsFold,
         lookup: SupersessionLookup,
     ) -> (Value, ServedHits) {
@@ -388,13 +404,21 @@ impl RecallCut {
         // #10609 (ADR-0074): leave superseded drawers out before the floor and
         // the cut, unless this is a historical search.
         settle_superseded(&mut results, &mut sup, self.include_superseded);
+        settle_superseded(&mut context, &mut sup, self.include_superseded);
         // #9421: a superseded ruling is no longer the standing rule, so the
         // floor never lifts it (it could land above its replacement).
         rulings.floored.retain(|id| !sup.contains_key(id));
         demote_stale_snapshots(&mut results, now, &sup);
+        demote_stale_snapshots(&mut context, now, &sup);
         // #9143 AC2: after the score sort, before the floor and the cut, so
         // the reserved slots sit inside `top_k`.
         apply_rulings_floor(&mut results, &rulings.floored, self.top_k);
+        // #14699: judged on the match set the cut below keeps from, so a
+        // lifted ruling in the one slot cannot hide a match that clears the
+        // floor. The L0/L1 rows are in `context` and never count.
+        let query_hit = self
+            .report_query_hit
+            .then(|| self.query_scored_row_clears_the_floor(&results));
         let dropped_below_floor = if self.exact.is_on() {
             weigh_holders(&mut self.exact, now, &sup);
             let kept = &rulings.floored;
@@ -412,6 +436,8 @@ impl RecallCut {
         // #9881: classified after the cut, so only what the caller sees counts.
         let served = ServedHits::from_cut(hits.iter().map(|h| &h.result), &rulings.owners);
         let shown: Vec<Uuid> = hits.iter().map(|h| h.result.drawer.id).collect();
+        // #14699: a match that is also an L0/L1 row is shown once, as a match.
+        context.retain(|r| !shown.contains(&r.drawer.id));
         let mut out = serialize_recall(
             palace,
             query,
@@ -424,9 +450,29 @@ impl RecallCut {
         );
         // #13550: the id own hits carry, which differs from `palace` on an alias.
         out["resolved_palace"] = json!(target);
+        out["context"] = serialize_context(target, &context, self.include_creator_tags);
         annotate_response(&mut out, &sup, unverified);
         report_exact(&mut out, self.exact, &shown, lookup_unverified, &rulings);
+        if let Some(hit) = query_hit {
+            out[crate::scope::SCOPE_QUERY_HIT] = json!(hit);
+        }
         (out, served)
+    }
+
+    /// Whether a query-scored row (layer [`FIRST_FILTERABLE_LAYER`] or up) is
+    /// at or above the floor, or is an exact match, which the floor exempts.
+    ///
+    /// Why (#14699): the hit/miss decision behind the recall widen. It reads
+    /// the ranked rows before the `top_k` cut; the floor is the one the cut
+    /// applies, unchanged.
+    /// Test: `a_top_k_one_hit_behind_the_identity_row_does_not_widen`,
+    /// `a_floored_miss_behind_the_identity_row_widens`.
+    fn query_scored_row_clears_the_floor(&self, results: &[RecallResult]) -> bool {
+        results.iter().any(|r| {
+            r.layer >= FIRST_FILTERABLE_LAYER
+                && (self.min_score.is_none_or(|floor| r.score >= floor)
+                    || self.exact.holds(r.drawer.id))
+        })
     }
 }
 
@@ -446,10 +492,7 @@ async fn recall_all_without_embedder(
     state: &AppState,
     handles: &[std::sync::Arc<crate::engine::retrieval::PalaceHandle>],
     search: &SurfaceQuery<'_>,
-) -> (
-    Vec<crate::engine::retrieval::CrossPalaceResult>,
-    ExactPalaces,
-) {
+) -> (Vec<CrossPalaceResult>, ExactPalaces) {
     let (query, top_k) = (search.query, search.window);
     let mut palaces = ExactPalaces::default();
     let mut merged = Vec::new();
@@ -459,13 +502,10 @@ async fn recall_all_without_embedder(
         // #14232: the text scan needs no embedder.
         let (hits, exact) = recall_window_cold(handle, search, hits).await;
         palaces.add(&palace_id, exact);
-        merged.extend(
-            hits.into_iter()
-                .map(|result| crate::engine::retrieval::CrossPalaceResult {
-                    palace_id: palace_id.clone(),
-                    result,
-                }),
-        );
+        merged.extend(hits.into_iter().map(|result| CrossPalaceResult {
+            palace_id: palace_id.clone(),
+            result,
+        }));
     }
     merged.sort_by(|a, b| {
         b.result
@@ -473,8 +513,23 @@ async fn recall_all_without_embedder(
             .partial_cmp(&a.result.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    merged.truncate(top_k);
+    // #14699: `top_k` query matches; every palace's L0/L1 rows stay.
+    keep_matches_by(&mut merged, top_k, |r| r.result.layer);
     (merged, palaces)
+}
+
+/// The palace set the scope gate wrote for a narrowed recall (#14699).
+///
+/// What: `None` when the argument is absent; only the gate sets it, after
+/// removing any caller-sent copy (`scope::SCOPE_PALACES_ARG`).
+fn scope_palaces(args: &Value) -> Option<Vec<String>> {
+    let list = args.get(crate::scope::SCOPE_PALACES_ARG)?.as_array()?;
+    Some(
+        list.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 /// MCP `memory_recall_all`: cross-palace recall with a scope and a coverage
@@ -486,13 +541,17 @@ async fn recall_all_without_embedder(
 /// `all` for the streamed walk; anything else is an error), runs
 /// `recall_all_scoped`, leaves superseded drawers out unless
 /// `include_superseded` (#10609), demotes stale snapshots and any superseded
-/// drawer kept (#9421) in either scope, cuts to `top_k`, and returns
-/// `query`, `results` and the ADR-0071 D4 coverage fields.
+/// drawer kept (#9421) in either scope, cuts to `top_k` query matches, and
+/// returns `query`, `results`, `context` (the L0/L1 rows, #14699) and the
+/// ADR-0071 D4 coverage fields.
 /// Test: `default_scope_opens_no_palace_and_keeps_the_resident_set`,
 /// `open_failure_is_reported_on_every_surface`,
 /// `recall_all_rejects_an_unknown_scope`,
 /// `both_scopes_demote_a_superseded_drawer`.
 pub(crate) async fn handle_memory_recall_all(state: &AppState, args: Value) -> Result<Value> {
+    // #14699: the scope gate's palace set for a Bound caller in enforce mode.
+    let narrowed = scope_palaces(&args).map(|set| state.clone().with_palace_filter(set));
+    let state = narrowed.as_ref().unwrap_or(state);
     let query = args
         .get("q")
         .and_then(|v| v.as_str())
@@ -569,27 +628,28 @@ pub(crate) async fn handle_memory_recall_all(state: &AppState, args: Value) -> R
     // #9881 (Q4): per owning palace. #11255: no reopen after a deadline hit.
     record_served_across(state, results, !outcome.coverage.deadline_exceeded);
 
-    let payload: Vec<Value> = results
-        .iter()
-        .map(|r| {
-            with_access(
-                json!({
-                    "palace_id":  r.palace_id,
-                    "drawer_id":  r.result.drawer.id.to_string(),
-                    "content":    r.result.drawer.content(),
-                    "importance": r.result.drawer.importance,
-                    "tags":       project_tags(&r.result.drawer.tags, include_creator_tags),
-                    "score":      r.result.score,
-                    "layer":      r.result.layer,
-                    "drawer_type": r.result.drawer.drawer_type.as_str(),
-                }),
-                &r.result.drawer,
-            )
-        })
-        .collect();
+    let row = |r: &CrossPalaceResult| {
+        with_access(
+            json!({
+                "palace_id":  r.palace_id,
+                "drawer_id":  r.result.drawer.id.to_string(),
+                "content":    r.result.drawer.content(),
+                "importance": r.result.drawer.importance,
+                "tags":       project_tags(&r.result.drawer.tags, include_creator_tags),
+                "score":      r.result.score,
+                "layer":      r.result.layer,
+                "drawer_type": r.result.drawer.drawer_type.as_str(),
+            }),
+            &r.result.drawer,
+        )
+    };
+    let payload: Vec<Value> = results.iter().map(row).collect();
+    // #14699: the L0/L1 rows of the searched palaces, apart from the matches.
+    let context: Vec<Value> = ranked.context.iter().map(row).collect();
     let mut out = serde_json::Map::new();
     out.insert("query".into(), json!(query));
     out.insert("results".into(), json!(payload));
+    out.insert("context".into(), json!(context));
     // #9299 (ADR-0071 D4): scope and coverage on every response.
     outcome.coverage.insert_into(scope, &mut out);
     let mut out = Value::Object(out);

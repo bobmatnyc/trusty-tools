@@ -362,19 +362,8 @@ pub async fn dispatch(action: PalaceAction) -> Result<()> {
             verify,
             yes,
         } => {
-            use super::palace_migrate::{MigrateMode, MigrateRequest, handle_migrate};
-            let mode = match (dry_run, verify) {
-                (true, _) => MigrateMode::DryRun,
-                (_, true) => MigrateMode::Verify,
-                _ => MigrateMode::Migrate,
-            };
-            handle_migrate(MigrateRequest {
-                palace: name,
-                all,
-                mode,
-                yes,
-            })
-            .await
+            use super::palace_migrate::{handle_migrate, migrate_request};
+            handle_migrate(migrate_request(name, all, dry_run, verify, yes)).await
         }
     }
 }

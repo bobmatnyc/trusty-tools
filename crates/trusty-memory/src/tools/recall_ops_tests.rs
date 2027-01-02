@@ -87,7 +87,7 @@ fn superseded_ruling_recall(include_superseded: bool) -> (Value, Uuid, Uuid) {
         "project-a",
         "project-a",
         "maximum concurrent rust builders",
-        results,
+        (results, Vec::new()),
         fold,
         SupersessionLookup::default(),
     );
@@ -119,7 +119,7 @@ fn a_hit_with_no_provenance_is_dropped_not_labelled_the_target() {
         "project-a",
         "project-a",
         "fact",
-        vec![own_hit, ruling, blank_owner, stray],
+        (vec![own_hit, ruling, blank_owner, stray], Vec::new()),
         fold,
         SupersessionLookup::default(),
     );
@@ -178,7 +178,7 @@ fn every_failure_reaches_the_answer_and_keeps_the_hits() {
                 "p",
                 "p",
                 "#5290",
-                results,
+                (results, Vec::new()),
                 fold,
                 SupersessionLookup::default(),
             );
@@ -210,7 +210,8 @@ fn a_failed_lookup_and_a_missing_rulings_palace_make_the_report_partial() {
         };
         let cut = RecallCut::new(5, None, false, false);
         let cut = cut.with_exact(ExactContext::of_report(report));
-        let (out, _) = cut.rank_and_serialize("p", "p", "#5290", Vec::new(), fold, lookup);
+        let (out, _) =
+            cut.rank_and_serialize("p", "p", "#5290", (Vec::new(), Vec::new()), fold, lookup);
         out["text_search"].clone()
     };
     let lookup = search(true, false);

@@ -183,6 +183,8 @@ pub mod prompt_facts;
 #[cfg(feature = "server")]
 pub mod prompt_log;
 #[cfg(feature = "server")]
+pub mod scope;
+#[cfg(feature = "server")]
 pub mod service;
 #[cfg(feature = "server")]
 pub mod session_store_cache;
@@ -434,6 +436,9 @@ pub struct AppState {
     /// `with_rulings_palaces_from_env`. Override with `with_rulings_palaces`
     /// and `with_rulings_timeout`. See `tools::recall_rulings`.
     pub rulings: Arc<tools::recall_rulings::RulingsLeg>,
+    /// #14699: the project-scope engine and a narrowed recall_all's palace
+    /// set; empty unless the daemon opts in. See [`scope`].
+    pub scope: scope::StateScope,
     /// Most recent on-disk footprint of `data_root`, in bytes (issue #35).
     ///
     /// Why: `GET /health` reports `disk_bytes`. Walking the data directory on
@@ -847,6 +852,7 @@ impl AppState {
                 Vec::new(),
                 tools::recall_rulings::RULINGS_TIMEOUT,
             )),
+            scope: scope::StateScope::default(),
             disk_bytes: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             sys_metrics: Arc::new(tokio::sync::Mutex::new(
                 trusty_common::sys_metrics::SysMetrics::new(),

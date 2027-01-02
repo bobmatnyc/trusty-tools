@@ -399,8 +399,10 @@ impl Fold<'_> {
 /// Otherwise it measures the whole response, returns it unchanged when it fits
 /// (adding only `truncated: false`), and otherwise binary-searches the longest
 /// prefix of whole droppable entries that fits, keeping every protected entry
-/// and never folding a non-empty result set to an empty one. Propagates a
-/// measurement failure instead of returning an unmeasured body.
+/// and never folding a non-empty result set to an empty one. #14699: on a
+/// recall tool the `context` rows are dropped first ([`shed_context`]), and
+/// `context_withheld` counts them. Propagates a measurement failure instead of
+/// returning an unmeasured body.
 /// Test: `byte_cap_tests.rs`.
 #[cfg(feature = "server")]
 pub(super) fn apply(tool: &str, args: &Value, resp: &mut Value) -> Result<()> {
@@ -410,6 +412,75 @@ pub(super) fn apply(tool: &str, args: &Value, resp: &mut Value) -> Result<()> {
     // Before the body is inspected: an unusable argument is an error whatever
     // the handler happened to answer with.
     let bounds = Bounds::parse(args, tool)?;
+    // #14699: a recall's `context` rows go before any match does.
+    let shed = if spec.protect_layers && !bounds.full {
+        shed_context(resp, bounds.ceiling)?
+    } else {
+        0
+    };
+    if shed > 0
+        && let Some(map) = resp.as_object_mut()
+    {
+        // Before the fold, so its measurements count the field.
+        map.insert("context_withheld".into(), Value::from(shed));
+    }
+    fold_items(spec, bounds, resp)?;
+    if shed > 0
+        && let Some(map) = resp.as_object_mut()
+    {
+        map.insert("truncated".into(), Value::Bool(true));
+        let ceiling = bounds.ceiling;
+        map.entry("truncation_notice")
+            .or_insert(Value::String(format!(
+                "{shed} context rows were withheld to keep this response under {ceiling} bytes; \
+             `full: true` retrieves the rest."
+            )));
+    }
+    Ok(())
+}
+
+/// `"truncated":false`, as the fold adds it to a body that fits, with its comma.
+#[cfg(feature = "server")]
+const FITS_FLAG_BYTES: usize = r#","truncated":false"#.len();
+
+/// Room left for the truncation fields when context rows are dropped: the
+/// `truncated` flag, `context_withheld` and the notice sentence.
+#[cfg(feature = "server")]
+const CONTEXT_NOTICE_RESERVE: usize = 512;
+
+/// Drop a recall's `context` rows, last first, until the response fits under
+/// `ceiling` with room for the notice; returns how many were dropped.
+///
+/// Why: #14699 — the identity and essential rows are context, not matches.
+/// Large essential drawers must never push a match out of `results`, so over
+/// the ceiling they go first, and a match goes only once no context row is
+/// left. The notice reserve keeps the fold that follows from cutting a match to
+/// make room for the notice this adds.
+/// What: a no-op for a body that fits as it is. Otherwise pops `context`
+/// rows while the body is over `ceiling` less [`CONTEXT_NOTICE_RESERVE`].
+/// Test: `large_context_rows_go_before_any_match`.
+#[cfg(feature = "server")]
+fn shed_context(resp: &mut Value, ceiling: usize) -> Result<usize> {
+    if measure(resp)? + FITS_FLAG_BYTES <= ceiling {
+        return Ok(0);
+    }
+    let target = ceiling.saturating_sub(CONTEXT_NOTICE_RESERVE);
+    let mut shed = 0;
+    while measure(resp)? > target {
+        let Some(rows) = resp.get_mut("context").and_then(Value::as_array_mut) else {
+            break;
+        };
+        if rows.pop().is_none() {
+            break;
+        }
+        shed += 1;
+    }
+    Ok(shed)
+}
+
+/// [`apply`]'s fold of the tool's entries array, after the context rows.
+#[cfg(feature = "server")]
+fn fold_items(spec: &'static CappedTool, bounds: Bounds, resp: &mut Value) -> Result<()> {
     let Some(base) = resp.as_object() else {
         return Ok(());
     };

@@ -80,6 +80,62 @@ pub async fn handle_migrate(req: MigrateRequest) -> Result<()> {
     outcome(&report)
 }
 
+/// `trusty-memory palace migrate`: through the daemon at `socket` only
+/// (#14699).
+///
+/// Why: normal access is daemon-only (#14699); the offline migration is
+/// `trusty-memory-admin palace migrate` ([`handle_migrate`]).
+/// What: [`handle_migrate`]'s flow (the `--all` preview table, then the
+/// request, then [`outcome`]) with every call through
+/// `client::call_daemon_only_at`. With the daemon down that is
+/// `client::DaemonDown`; no palace is opened.
+/// Test: `normal_cli_with_the_daemon_down_errors_and_leaves_the_store_alone`,
+/// `daemon_only_verbs_with_the_daemon_down_error_and_leave_the_store_alone`.
+pub async fn migrate_via_daemon_at(socket: &Path, req: MigrateRequest) -> Result<()> {
+    if req.all && req.mode == MigrateMode::Migrate {
+        let preview = MigrateRequest {
+            mode: MigrateMode::DryRun,
+            yes: false,
+            ..req.clone()
+        };
+        print!("{}", render(&call_daemon_only(socket, &preview).await?)?);
+    }
+    let report = call_daemon_only(socket, &req).await?;
+    print!("{}", render(&report)?);
+    outcome(&report)
+}
+
+/// `req` on the daemon at `socket`, with no in-process path.
+async fn call_daemon_only(socket: &Path, req: &MigrateRequest) -> Result<Value> {
+    let params = serde_json::to_value(req).context("encode palace_migrate request")?;
+    crate::client::call_daemon_only_at(socket, "palace_migrate", params, MIGRATE_CALL_TIMEOUT)
+        .await
+        .map_err(explain_daemon_error)
+}
+
+/// The request one `palace migrate` invocation's flags describe.
+///
+/// What: `--dry-run` wins over `--verify`; neither is a migration.
+pub fn migrate_request(
+    palace: Option<String>,
+    all: bool,
+    dry_run: bool,
+    verify: bool,
+    yes: bool,
+) -> MigrateRequest {
+    let mode = match (dry_run, verify) {
+        (true, _) => MigrateMode::DryRun,
+        (_, true) => MigrateMode::Verify,
+        _ => MigrateMode::Migrate,
+    };
+    MigrateRequest {
+        palace,
+        all,
+        mode,
+        yes,
+    }
+}
+
 /// Run `req` on the daemon or in-process.
 async fn call(req: &MigrateRequest, daemon: bool) -> Result<Value> {
     if daemon {
@@ -115,8 +171,8 @@ fn explain_daemon_error(e: anyhow::Error) -> anyhow::Error {
         "the running trusty-memory daemon predates `palace migrate` (it does not know the \
          palace_migrate call). Either restart it on this release (`trusty-memory stop`, then \
          `trusty-memory start`), which migrates its palaces at its next writer open behind a \
-         verified backup, or stop it (`trusty-memory stop`) and re-run this command, which \
-         then migrates offline",
+         verified backup, or stop it (`trusty-memory stop`) and run \
+         `trusty-memory-admin palace migrate`, which migrates offline",
     )
 }
 

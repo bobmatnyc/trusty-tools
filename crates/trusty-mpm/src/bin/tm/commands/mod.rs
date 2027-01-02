@@ -138,6 +138,8 @@ pub(crate) mod env_file;
 pub(crate) mod content;
 // #12739: `tm archive run`.
 pub(crate) mod archive;
+// #14699: `tm scope grant|revoke|grants`.
+pub(crate) mod scope;
 // #8939 fix round: `tm env`'s no-follow file access and its guard grant.
 pub(crate) mod env_file_fs;
 pub(crate) mod env_file_grant;

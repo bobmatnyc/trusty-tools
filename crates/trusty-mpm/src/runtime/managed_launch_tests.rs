@@ -1112,3 +1112,29 @@ fn deliver_refuses_a_wedged_pane_and_writes_no_spec() {
     assert_eq!(lines.len(), 1, "only the abort notice is typed: {lines:?}");
     assert!(lines[0].contains("aborted"), "{:?}", lines[0]);
 }
+
+/// #14843: a worker spec's typed line exports `TM_WORKER_SANDBOX=1` into
+/// the pane's own shell, so a bare `tm` there after `claude` exits
+/// relaunches with the worker sandbox; any other spec's typed line does not
+/// name the marker.
+/// Red before the fix: the marker reached only the spawned `claude`, so the
+/// typed line never named it.
+#[test]
+fn a_worker_launch_line_exports_the_marker_to_the_pane_14843() {
+    let marker = crate::core::worker_sandbox::WORKER_SANDBOX_ENV;
+    for worker in [false, true] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut spec = spawn_spec(&bare_launch(Path::new("/work"), &[])).expect("spec");
+        if worker {
+            spec.env_set.push((marker.to_owned(), "1".to_owned()));
+        }
+        let tmux = Recorder::new(0);
+        deliver_in(&tmux, "tm-sess", None, &spec, dir.path()).expect("deliver");
+        let lines = tmux.lines();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let exported = lines[0].starts_with("export TM_WORKER_SANDBOX=1; ");
+        assert_eq!(exported, worker, "{worker}: {}", lines[0]);
+        assert_eq!(lines[0].contains(marker), worker, "{worker}: {}", lines[0]);
+        assert!(lines[0].len() < 512, "{}", lines[0]);
+    }
+}

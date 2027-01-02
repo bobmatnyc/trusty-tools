@@ -12,6 +12,11 @@
 //! in PR3 of the #914 epic.
 //! Test: Each submodule carries its own unit tests.
 
+// #14699: the operator-only `trusty-memory-admin` binary and its agent check.
+pub mod admin_cli;
+pub mod admin_gate;
+// #14843: the operator-presence check of `trusty-memory-admin`.
+pub mod admin_presence;
 // #8645: `audit secrets --count-only` — read-only re-screen of stored drawers.
 pub mod audit_secrets;
 // #12742: `audit hygiene` — stale and duplicate drawer counts for the checkup.
@@ -45,6 +50,8 @@ pub mod note;
 pub mod palace;
 // #9282: `palace backup` and `palace restore`.
 pub mod palace_backup;
+// #14699: the normal binary's daemon-only `palace` verbs.
+pub mod palace_client;
 // #10094: `palace migrate` — the explicit format migration, and its text.
 pub mod palace_migrate;
 pub(crate) mod palace_migrate_render;

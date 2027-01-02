@@ -132,3 +132,23 @@ async fn a_lookup_overrun_does_not_leak_a_slot_retiree() {
     assert_eq!(kept.len(), 2);
     assert_eq!(out["supersession_unverified"], json!(true));
 }
+
+/// Why: #14699 — a historical search keeps a superseded essential
+/// drawer in `context`, and it must say what replaced it, as a `results` row
+/// does.
+/// Test: itself.
+#[test]
+fn a_superseded_context_row_is_tagged_like_a_result_row() {
+    let (old_match, old_context, new) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let sup: Supersessions = [(old_match, new), (old_context, new)].into_iter().collect();
+    let mut out = json!({
+        "results": [{"drawer_id": old_match.to_string()}],
+        "context": [{"drawer_id": old_context.to_string()}, {"drawer_id": new.to_string()}],
+    });
+    annotate_response(&mut out, &sup, false);
+    for row in [&out["results"][0], &out["context"][0]] {
+        assert_eq!(row["superseded"], json!(true), "{out:#}");
+        assert_eq!(row["superseded_by"], json!(new.to_string()), "{out:#}");
+    }
+    assert!(out["context"][1].get("superseded").is_none(), "{out:#}");
+}

@@ -95,6 +95,7 @@ fn session_with_repo(repo_url: &str) -> SessionRecord {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     }
 }
 
@@ -137,6 +138,7 @@ fn session_no_repo() -> SessionRecord {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     }
 }
 

@@ -199,6 +199,9 @@ pub enum TrustyCommand {
         /// `tm session new`/`session start` verbs); `false` → the reconnect
         /// default (#1707), so chat/TUI surfaces adopt an existing live session.
         force_new: bool,
+        /// #14699: the scope kind tm records at spawn, `pm` or `worker`;
+        /// `None` → `pm`, the daemon default. Never changes afterwards.
+        session_kind: Option<String>,
     },
     /// List every managed session (`sessions.list`).
     ManagedList,
@@ -340,6 +343,7 @@ mod tests {
             inject_task: None,
             deliverable_id: None,
             force_new: false,
+            session_kind: None,
         };
         assert_eq!(spawn.clone(), spawn);
         let answer = TrustyCommand::ManagedAnswer {

@@ -2380,3 +2380,25 @@ async fn a_shortened_prompt_still_finds_an_aged_note_and_a_name() {
         assert!(line.contains(counted), "`{counted}` in: {line}");
     }
 }
+
+/// Why: see #14699. `memory_recall` moved the L0/L1 rows into
+/// `context`; the hook must keep injecting the essential rows, in score order
+/// with the matches, and keep leaving the L0 identity row out.
+/// Catches: a hook that reads only `results` and silently stops injecting
+/// the essential drawers.
+/// Test: itself.
+#[test]
+fn the_hook_still_injects_the_essential_rows_from_context() {
+    let row = |content: &str, layer: u8, score: f32| serde_json::json!({"content": content, "layer": layer, "score": score});
+    let results = vec![row("match low", 2, 0.4), row("match high", 2, 0.7)];
+    let context = serde_json::json!([row("identity", 0, 1.0), row("essential", 1, 0.9)]);
+    let got = super::fetch::recalled_drawers(&results, Some(&context), 2);
+    let contents: Vec<&str> = got.iter().map(|d| d.content.as_str()).collect();
+    assert_eq!(contents, ["essential", "match high"]);
+    let without = super::fetch::recalled_drawers(&results, None, 5);
+    assert_eq!(
+        without.len(),
+        2,
+        "an answer with no `context` still reads `results`"
+    );
+}

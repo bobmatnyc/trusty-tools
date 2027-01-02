@@ -75,7 +75,7 @@ pub enum PalaceStoreError {
          palace migrate {palace}` (add `--dry-run` first to preview it); for any palace, \
          restart the daemon that owns it (the trusty-memory daemon, or `tm daemon run` for the \
          Session Manager and portfolio palaces), which migrates it at its next open; \
-         `trusty-memory doctor` lists palaces still awaiting migration"
+         `trusty-memory-admin doctor` lists palaces still awaiting migration"
     )]
     #[non_exhaustive]
     FormatNeedsMigration {

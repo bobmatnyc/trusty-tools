@@ -136,6 +136,18 @@ path = "src/bin/mcp_bridge.rs"
 # a `--no-default-features` engine build compiles no binary at all.
 required-features = ["server"]
 
+[[bin]]
+# Why (refs #14699): normal memory access is daemon-only, and the verbs that
+#      open palace stores directly (import, kg-rebuild, rooms backfill, palace
+#      stats/compact/legacy-kg/deletions/reclaim/backup/restore/migrate, audit,
+#      backfill-report) live in an operator-only binary that refuses an agent
+#      caller.
+# What: src/bin/admin.rs, a shim over `commands::admin_cli`.
+# Test: `commands::admin_cli::tests`, `commands::admin_gate::tests`.
+name = "trusty-memory-admin"
+path = "src/bin/admin.rs"
+required-features = ["server"]
+
 # Why (issue #1318): the `trusty-console` `[[bin]]` shim was REMOVED here.
 # Single-owner-per-binary — the standalone `trusty-console` crate is now the
 # sole producer of the `trusty-console` binary, so `cargo install trusty-memory`
@@ -160,7 +172,8 @@ trusty-mcp = { workspace = true, optional = true }
 # serving surface needs is switched on by `server` below (`config-cli` is what
 # pulls in clap). #9271: the engine moved here from trusty-common's
 # `memory-core`, so this names the trusty-common features it used to imply.
-trusty-common = { path = "../trusty-common", version = "0.71.0", default-features = false, features = [
+# #14843: the floor is 0.71.3, the first trusty-common with `presence-local`.
+trusty-common = { path = "../trusty-common", version = "0.71.3", default-features = false, features = [
     "embedder",
     "embedder-bundled-ort",
     "credentials",
@@ -233,6 +246,10 @@ sha2 = { workspace = true }
 # `fd_metrics` reads `RLIMIT_NOFILE` via `libc::getrlimit`. (#5329 removed the
 # BM25 spawn supervisor's SIGTERM caller; #8759 removed `commands::daemon_lock`.)
 libc = { workspace = true }
+# #14699: the project-scope engine walks the caller's process ancestry with
+# trusty-secrets' `ProcessTable`, through its `ancestry` feature alone (std,
+# thiserror, libc): one walk for both crates, and no store or server linked.
+trusty-secrets = { workspace = true, optional = true, features = ["ancestry"] }
 # Issue #220: rolling dedup window uses Jaro-Winkler similarity to detect
 # near-duplicate memory writes within a short time window. `strsim` is
 # already a workspace dep (used by the cli-help suggest feature in
@@ -285,7 +302,9 @@ trusty-common = { path = "../trusty-common", version = "0.71.0", default-feature
 # self dev-dependency: Cargo turns the features on for test builds only, and
 # `cargo publish` strips the entry. `default-features = false` keeps it from
 # re-enabling `server` under `--no-default-features`.
-trusty-memory = { path = ".", default-features = false, features = ["embedder-test-support", "memory-core-test-support"] }
+# #14843: `admin-presence-fake` lets the admin integration tests answer the
+# presence check.
+trusty-memory = { path = ".", default-features = false, features = ["embedder-test-support", "memory-core-test-support", "admin-presence-fake"] }
 chrono = { workspace = true }
 # #8341: the `trusty-installer` dev-dependency was REMOVED. Its only user was
 # the #6555 arm of `tests/uds_consumer_contract.rs` — `tctl`'s real
@@ -332,6 +351,13 @@ server = [
     "trusty-common/machine-tier",
     # #9288: the protocol handshake's shared client half and answer shape.
     "trusty-common/memory-rpc",
+    # #14699: the project-scope engine's ancestry walk.
+    "dep:trusty-secrets",
+    # #14843: the Touch ID / password check `trusty-memory-admin` runs before
+    # every verb. Cargo features are per package, so the feature is on for the
+    # whole server build, but only `commands::admin_presence` names it. It adds
+    # no crate on Linux.
+    "trusty-common/presence-local",
 ]
 # Alias of `server`, kept for all of 1.x (ADR-0066 D1.4).
 daemon = ["server"]
@@ -357,3 +383,10 @@ load-dynamic = ["trusty-common/embedder-load-dynamic"]
 # production build; list them in `[dev-dependencies]` or a test-only feature.
 embedder-test-support = ["trusty-common/embedder-test-support"]
 memory-core-test-support = []
+# #14843: test-only. With it, a DEBUG build of `trusty-memory-admin` answers
+# the presence check from `TRUSTY_MEMORY_ADMIN_TEST_PRESENCE`, so the
+# integration tests run the admin verbs without a Touch ID prompt. The code is
+# behind `cfg(all(feature = "admin-presence-fake", debug_assertions))`, so a
+# release build never contains it, even with this feature named. Only the
+# self dev-dependency below turns it on.
+admin-presence-fake = []

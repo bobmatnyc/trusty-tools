@@ -402,7 +402,7 @@ impl MemoryService {
             if let Some(reason) = unaccounted {
                 // #8434: no force hint — force destroys this data unimported.
                 return Err(ServiceError::conflict(format!(
-                    "Palace holds legacy data ({reason}); run `trusty-memory palace legacy-kg \
+                    "Palace holds legacy data ({reason}); run `trusty-memory-admin palace legacy-kg \
                      {palace_id}` to review it"
                 )));
             }

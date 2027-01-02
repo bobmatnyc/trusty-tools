@@ -165,6 +165,9 @@ pub(crate) use scope::scope_admits;
 // #9719: L0 + L1 under a recall scope; the BM25 warming lane uses it.
 #[cfg(any(test, feature = "server"))]
 pub(crate) use l1::retrieve_l0_l1_scoped;
+// #14699: `top_k` counts query matches; L0/L1 rows are context.
+#[cfg(feature = "server")]
+pub(crate) use l1::{FIRST_MATCH_LAYER, keep_matches, keep_matches_by, split_context};
 
 // #9390: the expired-slot refill bound the BM25 warming lane also applies.
 #[cfg(feature = "server")]

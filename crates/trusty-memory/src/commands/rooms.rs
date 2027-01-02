@@ -43,6 +43,26 @@ impl PalaceRoomAudit {
     }
 }
 
+/// Actions under `rooms` (#14699: shared by `trusty-memory`, which points at
+/// the admin binary, and `trusty-memory-admin`, which runs them).
+#[derive(Debug, clap::Subcommand)]
+pub enum RoomsAction {
+    /// Register a row for every room the palace's drawers already sit in.
+    Backfill {
+        /// Restrict to a single palace id (default: every palace on disk).
+        #[arg(long, value_name = "ID")]
+        palace: Option<String>,
+
+        /// Print the plan and exit without writing. This is the default.
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Write the plan. Required — the command never writes without it.
+        #[arg(long, conflicts_with = "dry_run")]
+        apply: bool,
+    },
+}
+
 /// CLI entry point for `trusty-memory rooms backfill`.
 ///
 /// Why: a thin shim so the testable surface is [`audit_palaces`] rather than a

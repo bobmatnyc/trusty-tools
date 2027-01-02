@@ -75,17 +75,41 @@ pub struct PalaceRebuildSummary {
 /// What: the palace filter plus the maintenance switches — #4678's purge,
 /// #5401's twin merge, and the shared dry run. `Default` is an ordinary rebuild
 /// of every palace, which is the pre-#4678 behaviour.
+/// #14699: also the clap arguments of `kg-rebuild`, so `trusty-memory` (which
+/// now only points at the admin binary) and `trusty-memory-admin` parse one
+/// definition. The `kg_maintenance` group lives on each subcommand variant.
 /// Test: `purge_is_off_by_default`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, clap::Args)]
 pub struct KgRebuildOptions {
-    /// Restrict the run to a single palace id. `None` processes every palace.
+    /// Restrict the rebuild to a single palace id. When omitted, every
+    /// palace under the data root is processed.
+    #[arg(long, value_name = "ID")]
     pub palace: Option<String>,
-    /// Delete auto-extracted subjects the #4678 token filter now rejects.
+
+    /// Also DELETE auto-extracted subjects the #4678 token filter now
+    /// rejects (pronouns, prepositions, one- and two-character tokens).
+    ///
+    /// Destructive and off by default. The forward filter only stops new
+    /// garbage; a plain rebuild re-asserts and never retracts, so triples
+    /// already in the graph need this pass to leave. Every subject is
+    /// printed as it goes. Pair with --dry-run to see the list first.
+    #[arg(long = "purge-stale-subjects")]
     pub purge_stale_subjects: bool,
-    /// Re-point auto-extracted triples off a punctuated entity node onto its
-    /// cleaned twin (#5401).
+
+    /// Also MERGE each auto-extracted triple off a punctuated entity node
+    /// (`` `redb` ``) onto its cleaned twin (`redb`), in both the subject
+    /// and the object position.
+    ///
+    /// Destructive and off by default. #4678's trim fixed extraction going
+    /// forward and left every pre-fix entity split across two nodes; a
+    /// plain rebuild only widens the split. Each move is printed. Pair with
+    /// --dry-run to see the list first.
+    #[arg(long = "merge-punctuated-twins")]
     pub merge_punctuated_twins: bool,
-    /// Report what the selected maintenance passes would do and write nothing.
+
+    /// Report what the selected maintenance pass would do and write nothing
+    /// at all — the re-assert pass is skipped too.
+    #[arg(long = "dry-run", requires = "kg_maintenance")]
     pub dry_run: bool,
 }
 

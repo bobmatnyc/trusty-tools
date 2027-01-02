@@ -62,6 +62,7 @@ fn tombstoned(tmux_name: &str, workspace: &Path) -> SessionRecord {
         stop_cause: None,
         kind: Default::default(),
         claude_sandbox: false,
+        sandbox_not_enforcing: None,
     }
 }
 

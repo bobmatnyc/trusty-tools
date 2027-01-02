@@ -608,6 +608,13 @@ pub struct ManagedSessionSummary {
     /// Test: `ls_row_says_why_a_conversation_was_not_resumed_14511`.
     #[serde(default)]
     pub conversation_lost: Option<String>,
+    /// #14843: why a worker launch runs without an enforced sandbox,
+    /// mirroring `daemon::managed_routes::SessionSummary::sandbox_not_enforcing`.
+    /// `None` when tm found no reason it would not enforce (Claude Code's
+    /// runtime start is not visible to tm), or from an older daemon.
+    /// Test: `ls_row_says_a_worker_sandbox_is_not_enforcing_14843`.
+    #[serde(default)]
+    pub sandbox_not_enforcing: Option<String>,
     /// The record's fleet role (#8942), mirroring
     /// `daemon::managed_routes::SessionSummary::kind`. `None` from a
     /// pre-#8942 daemon, which never sends it.
@@ -778,6 +785,11 @@ pub struct ManagedSpawnRequest {
     /// Omitted when `false`, so a default request is byte-identical to before.
     #[serde(skip_serializing_if = "is_false")]
     pub claude_sandbox: bool,
+    /// #14699: the scope kind tm records at spawn, `"pm"` or `"worker"`.
+    /// Omitted when `None`, so a default request is byte-identical to before
+    /// and the daemon records `pm`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_kind: Option<String>,
 }
 
 /// Whether a bool is `false` — the `skip_serializing_if` predicate that omits a

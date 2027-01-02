@@ -95,6 +95,8 @@ pub mod connectors;
 /// exercises the integration path.
 pub mod session_manager;
 
+pub mod scope;
+
 /// Runtime adapters that launch an agent runtime inside a tmux session.
 ///
 /// Why: the session manager must swap runtime backends (Claude Code CLI today,

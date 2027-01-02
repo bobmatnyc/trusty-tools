@@ -100,7 +100,11 @@ fn server_is_the_default_and_gates_both_binaries() {
     assert_eq!(list("mcp-schema"), ["dep:trusty-mcp"]);
 
     let bins = manifest["bin"].as_array().expect("[[bin]]");
-    for name in ["trusty-memory", "trusty-memory-mcp-bridge"] {
+    for name in [
+        "trusty-memory",
+        "trusty-memory-mcp-bridge",
+        "trusty-memory-admin",
+    ] {
         let bin = bins
             .iter()
             .find(|b| b["name"].as_str() == Some(name))

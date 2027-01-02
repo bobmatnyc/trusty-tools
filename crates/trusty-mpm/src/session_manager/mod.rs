@@ -95,6 +95,8 @@ mod settle_gone; // #13708
 pub mod run_finished;
 // #10101: route a record's tmux calls to the server it lives on.
 pub mod launch_server;
+/// #14699: registers each spawned session's root and palace for `crate::scope`.
+mod scope_bind;
 pub mod search_gc;
 pub mod session_guard;
 pub mod session_kind;

@@ -444,7 +444,7 @@ pub fn warn_removed(palace: &PalaceId, pass: &str, count: usize) {
     tracing::warn!(
         palace = %palace, pass, count,
         "#8732: {pass} removed {count} drawer(s); per-drawer record: \
-         `trusty-memory palace deletions {palace}`"
+         `trusty-memory-admin palace deletions {palace}`"
     );
 }
 

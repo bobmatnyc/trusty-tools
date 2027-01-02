@@ -93,6 +93,66 @@ pub(super) fn merge_lane(
     combined
 }
 
+/// The first layer of a query match. L0 (identity) and L1 (essential) rows
+/// are context: every recall carries them, whatever the query.
+pub(crate) const FIRST_MATCH_LAYER: u8 = 2;
+
+/// Keep the first `top_k` query matches of `rows` and every context row.
+///
+/// Why: see #14699. `top_k` counts query matches only, so the identity row and
+/// the essential rows take no slot at any cut.
+/// What: the order is kept; each match after the `top_k`-th is dropped.
+/// Test: `keep_matches_counts_only_query_matches`.
+pub(crate) fn keep_matches(rows: &mut Vec<RecallResult>, top_k: usize) {
+    keep_matches_by(rows, top_k, |r| r.layer);
+}
+
+/// [`keep_matches`] over any row that knows its layer.
+///
+/// Why (#14699): the cross-palace merges (`memory_recall_all`, the service's
+/// `recall_all`) cut a list of palace-tagged rows by the same rule.
+/// Test: `keep_matches_counts_only_query_matches`.
+pub(crate) fn keep_matches_by<T>(rows: &mut Vec<T>, top_k: usize, layer: impl Fn(&T) -> u8) {
+    let mut kept = 0;
+    rows.retain(|r| {
+        if layer(r) < FIRST_MATCH_LAYER {
+            return true;
+        }
+        kept += 1;
+        kept <= top_k
+    });
+    debug_assert!(
+        rows.iter()
+            .filter(|r| layer(r) >= FIRST_MATCH_LAYER)
+            .count()
+            <= top_k
+    );
+}
+
+/// Split `rows` into its query matches and its context rows, each in order.
+///
+/// Why (#14699): a surface that cuts, fuses and floors the matches does it
+/// with the context set aside, and shows the context separately.
+/// Test: `keep_matches_counts_only_query_matches`.
+pub(crate) fn split_context(rows: Vec<RecallResult>) -> (Vec<RecallResult>, Vec<RecallResult>) {
+    rows.into_iter().partition(|r| r.layer >= FIRST_MATCH_LAYER)
+}
+
+/// The shortest prefix of `rows` that holds its first `k` query matches.
+///
+/// Why (#14699): the recall log of a surface that cuts later records the
+/// first `k` matches, with no copy of the rows.
+/// Test: `keep_matches_counts_only_query_matches`.
+#[cfg(any(test, feature = "server"))]
+pub(super) fn matches_prefix(rows: &[RecallResult], k: usize) -> &[RecallResult] {
+    let mut matches = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.layer >= FIRST_MATCH_LAYER);
+    let end = matches.nth(k).map_or(rows.len(), |(at, _)| at);
+    &rows[..end]
+}
+
 /// Whether open must gap-fill the drawer table from the L1 snapshot.
 ///
 /// Why: #9722 — once the drawer table is authoritative, a snapshot-only id is

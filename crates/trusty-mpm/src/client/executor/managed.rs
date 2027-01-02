@@ -70,6 +70,7 @@ impl CommandExecutor {
         inject_task: Option<bool>,
         deliverable_id: Option<String>,
         force_new: bool,
+        session_kind: Option<String>,
     ) -> CommandResult {
         // #6000 / ADR-0055: the same rule the daemon applies, applied one hop
         // earlier so the refusal does not depend on a reachable daemon.
@@ -87,6 +88,7 @@ impl CommandExecutor {
             force_new,
             // #12077: the switch is read in the client, where the operator set it.
             claude_sandbox: crate::core::claude_sandbox::sandbox_opted_in(),
+            session_kind,
         };
         match self.client().spawn_managed_session(&req).await {
             Ok(resp) => CommandResult::ManagedSpawned {

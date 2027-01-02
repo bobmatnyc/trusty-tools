@@ -377,6 +377,25 @@ pub(super) fn pane_line(session_id: &str, wrapper_bin: &str, spec_path: &Path) -
     )
 }
 
+/// [`pane_line`] for `spec`, which also exports the worker marker into the
+/// pane's own shell when `spec` sets it (#14843).
+///
+/// Why: the spec's env reaches only the spawned `claude`; a bare `tm` typed
+/// in the pane after `claude` exits reads the pane shell's env, so a worker
+/// pane must carry the marker there too, or that relaunch runs unsandboxed.
+/// What: `export TM_WORKER_SANDBOX=1; ` before [`pane_line`] when `spec`'s
+/// `env_set` assigns it `1`; otherwise exactly [`pane_line`]. Fixed length,
+/// so the line stays short.
+/// Test: `a_worker_launch_line_exports_the_marker_to_the_pane_14843`.
+pub(super) fn launch_line(spec: &LaunchSpec, wrapper_bin: &str, spec_path: &Path) -> String {
+    let marker = crate::core::worker_sandbox::WORKER_SANDBOX_ENV;
+    let line = pane_line(&spec.session_id, wrapper_bin, spec_path);
+    if spec.env_set.iter().any(|(k, v)| k == marker && v == "1") {
+        return format!("export {marker}=1; {line}");
+    }
+    line
+}
+
 /// The short line typed into the pane when a launch is ABANDONED (#8233).
 ///
 /// Why: a launch that cannot run must not leave the operator staring at a pane
@@ -572,7 +591,7 @@ fn deliver_inner(
             let _ = std::fs::remove_file(&path);
             super::RuntimeError::Spawn(format!("the Architect launch could not be granted: {e}"))
         })?;
-    let line = pane_line(&spec.session_id, &wrapper, &path);
+    let line = launch_line(spec, &wrapper, &path); // See #14843
     if let Err(e) = tmux.send_command_line(tmux_name, pane_id, &line) {
         // The spec carries credentials and nothing will consume it now.
         let _ = std::fs::remove_file(&path);

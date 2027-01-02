@@ -86,6 +86,8 @@
 
 mod hangup;
 mod idle;
+// #14699: the per-request check a router runs before any handler.
+mod admission;
 mod router;
 mod stream;
 mod wire;
@@ -98,6 +100,10 @@ mod tests;
 #[path = "hangup_tests.rs"]
 mod hangup_tests;
 
+#[cfg(test)]
+#[path = "admission_tests.rs"]
+mod admission_tests;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -109,6 +115,7 @@ use crate::uds::{
     MAX_FRAME_BYTES, UdsSecurityError, accept_sized, bind_hardened, ensure_peer_is_self, peer_pid,
 };
 
+pub use admission::RpcAdmission;
 pub use idle::{IdleGuard, IdleTracker};
 pub use router::{RpcFallback, RpcMethod, RpcRouter, typed_method};
 pub use stream::{RpcOutcome, RpcStreamItems, RpcStreamMethod, typed_stream_method, write_stream};
@@ -466,7 +473,12 @@ pub async fn handle_connection(
 
     // #8531: the connection's peer, so a handler can bind a privilege to the
     // kernel's word rather than to a caller-written param.
-    let dispatch = REQUEST_PEER.scope(peer, router.dispatch_streaming(&frame));
+    // #14699: the same peer, passed as a value to the admission check.
+    let admitted_peer = peer.0.map(|pid| RequestPeer {
+        pid,
+        accepted_at: peer.1,
+    });
+    let dispatch = REQUEST_PEER.scope(peer, router.dispatch_streaming_from(&frame, admitted_peer));
     let outcome = match router.cancel_on_hangup_method(&frame) {
         // #11256: a read-only handler is dropped when its client hangs up; a
         // write (unmarked) runs to completion. Both cancel arms are errors.
