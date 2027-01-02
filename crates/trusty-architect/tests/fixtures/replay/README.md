@@ -928,9 +928,10 @@ the rule it records. `validate-untitled` (new, same freeze) is `validate`'s
 store plus untitled open items, for the `open item has no title` warning.
 #14221: the live script counts an interactive `D` item as answered, exempts a
 `brief_pending` item from the detail minimum and prints `asked interactively:`.
-`../dashboard-db/awaiting.json` lists what waits for a run of it: 17 `stale`
-recordings here, `dashboard_derive/predicates`, and 27 `new` cases. A stale
-one must still differ in `stdout` alone. To record them all, with
+`../dashboard-db/awaiting.json` lists what waits for a run of it (a `stale`
+recording must still differ in `stdout` alone). Its 17 `stale` recordings here,
+`dashboard_derive/predicates` and 27 `new` cases were recorded from an export of
+architect `7ed7c2638c`, and the list is empty. To record a new listing, with
 the live `scripts/` exported to `P/scripts` (the drivers are copied into it):
 `python3 -I tests/fixtures/dashboard-db/record.py <trusty-architect-replay> P/scripts`.
 Not recorded, as each ends in a traceback or needs a schema: a lone surrogate
