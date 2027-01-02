@@ -2,7 +2,7 @@
 
 Generated from `Cli::command()` (clap's command-tree introspection) — every `tm <command>` and its nested subcommands, verbatim. Source: `crates/trusty-mpm/src/bin/tm/cli/mod.rs` (top-level `Command` enum) plus one action enum per group under `cli/actions/*.rs`. Regenerate with `tm generate capabilities`.
 
-82 top-level commands.
+83 top-level commands.
 
 - `__run-finished` — Internal: record a finished one-shot run; typed by the `tcode` launch line, not by hand (#13833)
 - `agent` — Inspect the deployed agent roster's declared skills (DOC-42, issue #2889)
@@ -247,6 +247,11 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
     - `build` — One summary build: the model tokens and cost it took
     - `read` — One read: the whole document against what the reader returned
   - `status` — Per-day tool-output tokens seen, compressed and saved, and why the rest was skipped
+- `scope` — Per-palace grants from this PM session: `grant`, `revoke`, `grants`
+  - `grant` — Grant a session access to a palace. Run it from a PM session
+  - `grants` — List the live grants this session issued
+  - `revoke` — Revoke a grant this session issued
+  - `worker-seatbelt` — Internal: print the seatbelt profile of a `--settings` payload's filesystem deny (#14843)
 - `secrets` — Store project secrets and list key names: `set`, `list`, `remove`, `import`, `copy`, `assign`, `doctor`. No verb prints a value
   - `__exec-stub` — The helper `exec` runs as its child; never run by hand
   - `assign` — Copy one key of any trusty vault into a named project's scope
