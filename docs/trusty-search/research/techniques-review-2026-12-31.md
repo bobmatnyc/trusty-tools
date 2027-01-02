@@ -29,7 +29,7 @@ No checkup summary newer than 2026-12-12 is committed under `docs/trusty-search/
 | Search as-called p95 | 42 ms | 1559 ms | same |
 | Memory R@10 / MRR / p95 | 0.857 / 0.755 / 6 ms | 0.857 / 0.743 / 4 ms | same |
 
-The 12-18 run used trusty-search 1.2.3 and trusty-memory 1.1.4 on a loaded development Mac. Its search recall loss came from one parked large index. With that index excluded, a run the same day gave best-mode R@10 0.875 and p95 133 ms, so a p95 regression against the baseline remained ([#13690](https://github.com/bobmatnyc/trusty-tools/issues/13690), comment of 2026-12-18).
+The 12-18 run used trusty-search 1.2.3 and trusty-memory 1.1.4 on a loaded development Mac. Its search recall loss came from one parked large index. With that index excluded, a run the same day gave best-mode R@10 0.875 and p95 133 ms, so a p95 regression against the baseline remained ([#13690](https://github.com/bobmatnyc/trusty-tools/issues/13690), comment of 2026-12-18). That R@10 of 0.875 came from private queries only. It is not directly comparable with the baseline.
 
 The last committed checkup, 2026-12-12, gave best-mode R@10 0.40 with degraded share 0.73, and memory R@10 0.857 with p95 10 ms under host load ([search](../perf/2026-12-12-checkup.md), [memory](../../trusty-memory/perf/2026-12-12-checkup.md)). Its dream verdict was vacuous: the pass created and evicted nothing.
 
@@ -40,6 +40,7 @@ Newer observations:
 - A first query on a 208,599-chunk index after 128 idle minutes ended in `query_timeout` at 34.0 s; the repeat took 1.09 s. Host load was 23 ([#10193](https://github.com/bobmatnyc/trusty-tools/issues/10193), comment of 2026-12-24).
 - On large indexes, a successful mapped-graph traversal had p50 3.7 s and p95 26.7 s; the heap graph had p50 1.0 s. These are searches with chunks still loaded, logged since 12-06 ([#10193](https://github.com/bobmatnyc/trusty-tools/issues/10193), comment of 2026-12-24).
 - 16 searches were cancelled in the fusion stage after 31 to 79 s, against a 30 s limit; 15 were the first query on the index after a long idle time ([#12108](https://github.com/bobmatnyc/trusty-tools/issues/12108), comment of 2026-12-26, logs of 12-19 to 12-26).
+- The 2027-01-01 drift run used trusty-search 1.2.3 ([#11964 comment](https://github.com/bobmatnyc/trusty-tools/issues/11964#issuecomment-8287427207)). Best-mode R@10 was 0.867. Best-mode p95 was 153 and 180 ms, against 41 ms at baseline.
 
 ## The 2026-12-18 candidates
 
@@ -75,7 +76,7 @@ A second trial on 402,528 chunks, live service unchanged, found known-item recal
 
 ### 2. Move the HNSW traversal off the async worker, and warm the mapped graph (S to M, medium risk)
 
-**Weakness.** A cold first query can run past its 30 s limit ([#12108](https://github.com/bobmatnyc/trusty-tools/issues/12108), comment of 2026-12-26). The analysis of one 34.0 s case found the chunks loaded and the vector lane walking a cold mapped graph. That `index.search` blocks an async worker was read from code; that the walk caused the time was inferred, because timeout lines carry no stage times ([#10193](https://github.com/bobmatnyc/trusty-tools/issues/10193), comment of 2026-12-24).
+**Weakness.** A cold first query can run past its 30 s limit ([#12108](https://github.com/bobmatnyc/trusty-tools/issues/12108), comment of 2026-12-26). That comment places 16 cancelled searches in the fusion stage. It names chunk-text reads from redb after a pause as the likely cause. That cause is not proven. The analysis of one 34.0 s case found the chunks loaded and the vector lane walking a cold mapped graph. That `index.search` blocks an async worker was read from code; that the walk caused the time was inferred, because timeout lines carry no stage times ([#10193](https://github.com/bobmatnyc/trusty-tools/issues/10193), comment of 2026-12-24).
 
 **Technique.** `index.search` is still called directly inside the async function (`crates/trusty-search/src/core/store/usearch_impl.rs:121`). Two steps, measured separately:
 
@@ -90,7 +91,7 @@ A second trial on 402,528 chunks, live service unchanged, found known-item recal
 
 ### 3. Gate the ripgrep content-scan lane in hybrid search (S to M, medium risk)
 
-**Weakness.** In the only committed per-mode search file, hybrid queries are much slower with the lane on than off (`docs/trusty-search/perf/2026-10-22-0.61.0-mac-p0.json`, 2026-10-22). That is version 0.61.0, three or four samples, marked indicative only. Its share of current p95 is unknown.
+**Weakness.** The only committed per-mode search file is `docs/trusty-search/perf/2026-10-22-0.61.0-mac-p0.json` (2026-10-22). On `i01`, every call with the lane on was slower than every call with it off. On `i02`, the median was higher with the lane on, but the ranges overlap. On `i03`, the median was lower with the lane on. That is version 0.61.0, three or four samples, marked indicative only. Its share of current p95 is unknown.
 
 **Technique.** Run the scan only for literal queries, or when the BM25 lane is degraded or returns too few hits.
 
@@ -112,7 +113,7 @@ A second trial on 402,528 chunks, live service unchanged, found known-item recal
 
 - Residency of the large index: [#13690](https://github.com/bobmatnyc/trusty-tools/issues/13690), open (comment of 2026-12-19).
 - Load stages on a cold start: [#14256](https://github.com/bobmatnyc/trusty-tools/issues/14256), open. A cold-cache run is still owed (comment of 2026-12-29).
-- MMR cost at large `top_k` running past the deadline: [#14586](https://github.com/bobmatnyc/trusty-tools/issues/14586), open (opened 2026-12-28).
+- A search with a large `top_k` can run for minutes past the deadline: [#14586](https://github.com/bobmatnyc/trusty-tools/issues/14586), open (opened 2026-12-28). The issue suspects the MMR rerank step. That is a hypothesis from code and timing.
 - Word matches lost without a warning: [#14425](https://github.com/bobmatnyc/trusty-tools/issues/14425) (opened 2026-12-26), [#14498](https://github.com/bobmatnyc/trusty-tools/issues/14498) (opened 2026-12-27), open.
 - Seeded stale and duplicate set for the memory dream verdict: a scope item of [#12742](https://github.com/bobmatnyc/trusty-tools/issues/12742), not built (comment of 2026-12-24).
 
