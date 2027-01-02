@@ -106,7 +106,12 @@ fn own_row(status: &Value) -> Value {
 async fn serve_warms_only_its_own_index_with_both_switches_on() {
     let tmp = tempfile::tempdir().expect("scratch dir");
     let base = std::fs::canonicalize(tmp.path()).expect("canonical");
-    let (data, own, other) = (base.join("d"), base.join("own"), base.join("other"));
+    // #14906: the denylist refuses OS temp dirs, so the roots sit under
+    // `CARGO_TARGET_TMPDIR`; the data dir stays short for the socket path.
+    let roots = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("roots dir");
+    let roots_base = std::fs::canonicalize(roots.path()).expect("canonical roots");
+    let data = base.join("d");
+    let (own, other) = (roots_base.join("own"), roots_base.join("other"));
     for dir in [&data, &own, &other] {
         std::fs::create_dir_all(dir).expect("mkdir");
     }
