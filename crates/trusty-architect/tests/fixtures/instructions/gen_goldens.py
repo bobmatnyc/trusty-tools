@@ -1,6 +1,7 @@
 """Write goldens.json: what the Architect's instructions scripts do with a synthetic world (#12283).
 
 Run: python3 -I gen_goldens.py --scrub-pattern <regex> <architect checkout>
+  or: python3 -I gen_goldens.py --list   (print the steps, as [case name or null, step], and record nothing)
   or: ARCHITECT_GOLDENS_SCRUB_PATTERN=<regex> python3 -I gen_goldens.py <architect checkout>
 <regex> matches the owner name the scripts hard-code. It is not stored here, so the script refuses to run
 without it: a run with no pattern would write the real name into goldens.json.
@@ -39,19 +40,22 @@ def parse_args(argv):
     return a
 
 
-ARGS = parse_args(sys.argv[1:])
-CHECKOUT = os.path.abspath(ARGS.checkout)
-sys.path.insert(0, os.path.join(CHECKOUT, "scripts"))
-import dashboard_schema as dsch  # noqa: E402
-import dashboard_store as ds  # noqa: E402
-import instructions as ins  # noqa: E402
-import instructions_intake as intake  # noqa: E402
-import instructions_verify as iv  # noqa: E402
+# #14222: `--list` prints the steps as JSON for the parity test; it imports nothing from a checkout and writes nothing.
+LIST = sys.argv[1:] == ["--list"]
+if not LIST:
+    ARGS = parse_args(sys.argv[1:])
+    CHECKOUT = os.path.abspath(ARGS.checkout)
+    sys.path.insert(0, os.path.join(CHECKOUT, "scripts"))
+    import dashboard_schema as dsch  # noqa: E402
+    import dashboard_store as ds  # noqa: E402
+    import instructions as ins  # noqa: E402
+    import instructions_intake as intake  # noqa: E402
+    import instructions_verify as iv  # noqa: E402
+    HARD_CODED = re.compile(r"\b(?:" + ARGS.scrub_pattern + r")\b")   # the owner name instructions.py writes into its own sentences
+    SCHEMA_NOTE = re.compile(r"\s*\((?:" + ARGS.scrub_pattern + r") [^)]*\)")   # the schema's parenthesised owner notes
 
 NOW = "2026-01-20T12:00:00Z"
 OWNER = "Pat"
-HARD_CODED = re.compile(r"\b(?:" + ARGS.scrub_pattern + r")\b")   # the owner name instructions.py writes into its own sentences
-SCHEMA_NOTE = re.compile(r"\s*\((?:" + ARGS.scrub_pattern + r") [^)]*\)")   # the schema's parenthesised owner notes
 S1 = "11111111-2222-4333-8444-555555555555"
 S2 = "66666666-7777-4888-9999-aaaaaaaaaaaa"
 
@@ -93,6 +97,8 @@ def transcript():
         {"type": "assistant", "uuid": u(20), "timestamp": "2026-01-16T10:31:00Z", "message": {"role": "assistant", "content": "an answer"}},
         user(15, *TURNS[15]),
         user(16, "2026-01-16T12:00:00Z", "Ｆｕｌｌ－ｗｉｄｔｈ text and the ﬁ ligature, typed by the owner on purpose."),
+        user(21, "2026-01-16T12:10:00Z", "Summary of the earlier turns: run the lint gate before every push, please.", isCompactSummary=True),
+        user(22, "2026-01-16T12:20:00Z", "<bash-input>lint --all</bash-input>\n<bash-stdout>no findings; rerun with --fix?</bash-stdout>"),
     ]
     return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows) + "this line is not json\n"
 
@@ -116,6 +122,7 @@ PRUNED = {"cite": {"channel": "dashboard", "ref": "dash:Dp5@2026-01-09T08:00:00Z
 RECYCLED = {"cite": {"channel": "dashboard", "ref": "dash:Dq3@2026-01-01T00:00:00Z", "ts": "2026-01-01T00:00:00Z"}, "quote": "keep the release notes in the changelog folder", "role": "sharpens"}
 
 A = spec("Lint before push", "Run the lint gate before every push to a shared branch.", [src(1)], tags=["gates"], rationale="a standing gate rule")
+# A step is an argv or a file change; a pair is (case name, step), for a case tests/fixtures/open_cases/ lists or listed.
 STEPS = [
     ["next"],
     ["create", "--json", A, "--dry-run"],
@@ -131,7 +138,7 @@ STEPS = [
     ["create", "--json", spec("Sidechain", "x", [{"cite": {"channel": "chat", "ref": f"claude:{S1}#{u(5)}", "ts": "2026-01-13T11:00:00Z"}, "quote": "A sidechain prompt that looks", "role": "origin"}])],
     ["create", "--json", spec("Missing session", "x", [{"cite": {"channel": "chat", "ref": f"claude:{S2}#{u(1)}", "ts": "2026-01-10T09:00:00Z"}, "quote": "run the lint gate", "role": "origin"}])],
     ["create", "--json", spec("Bad ref", "x", [{"cite": {"channel": "chat", "ref": "slack:abc", "ts": "2026-01-10T09:00:00Z"}, "quote": "run the lint gate", "role": "origin"}])],
-    ["create", "--json", spec("No sources", "x", [])],
+    ("missing-sources-text", ["create", "--json", spec("No sources", "x", [])]),
     ["create", "--json", spec("Gate logs", "Keep gate logs in the scratch folder, and keep each gate run under ten minutes.",
                               [CODEX, src(3, role="sharpens", quote="Keep every gate run under ten minutes")], scope="project:demo")],
     ["create", "--json", spec("Flaky tests", "Ask before spending more than an hour on a flaky test.", [PALACE], migrated=True,
@@ -176,6 +183,8 @@ STEPS = [
     ["dispose", "--through", "yesterday", "--note", "x"],
     ["dispose", "--note", "x"],
     ["intake"],
+    # #14222: before `apply-action`, whose new sources move the watermark past this turn; the next `intake` shows it filed.
+    ("dispose-shell-transcript", ["dispose", f"claude:{S1}#{u(22)}", "--as", "throwaway", "--note", "shell output"]),
     ["dispose", "--through", "2026-01-16T11:30:00Z", "--as", "throwaway", "--note", "older chatter"],
     ["dispose", "dash:Qr4@2026-01-16T13:00:00Z", "--note", "answered in the Q&A already"],
     ["intake"],
@@ -203,8 +212,25 @@ STEPS = [
     ["check"],
     {"copy": "transcripts-src/" + S1 + ".jsonl", "to": "transcripts/{PROJ}/" + S1 + ".jsonl"},
     ["create", "--json", "{not json"],
+    # #14222: refusals the script gained at ed5ef9b910 (channel, role) and 57cb71a473 (compaction summary), and kinds not recorded before.
+    ("unknown-channel", ["create", "--json", spec("Bad channel", "x", [dict(src(1), cite=dict(src(1)["cite"], channel="slack"))])]),
+    ("unknown-role", ["create", "--json", spec("Bad role", "x", [src(1, role="boss")])]),
+    ("compaction-summary", ["create", "--json", spec("Compaction", "x", [{"cite": {"channel": "chat", "ref": f"claude:{S1}#{u(21)}", "ts": "2026-01-16T12:10:00Z"}, "quote": "run the lint gate before every push", "role": "origin"}])]),
+    ("missing-title", ["create", "--json", spec("", "x", [src(1)])]),
+    ("six-tags", ["create", "--json", spec("Six tags", "x", [src(1)], tags=list("abcdef"))]),
+    ("refused-kind", ["create", "--json", spec("Bad kind", "x", [src(1)], kind="nonsense")]),
+    ("blank-quote", ["create", "--json", spec("No quote", "x", [src(1, quote=" ")])]),
+    ("amend-ended-record", ["amend", "IN0000", "--json", json.dumps({"text": "New words.", "sources": [src(2)], "can_be_marked_done": False})]),
+    ("amend-without-source", ["amend", "IN0005", "--json", json.dumps({"text": "New words.", "sources": [], "can_be_marked_done": False})]),
+    ("correction-without-text", {"write": "local/owner-queue/instructions/IN0006.json", "patch": {"owner_action": {"type": "correct", "text": "Say it another way.", "at": "2026-01-17T10:00:00Z", "by": OWNER, "status": "new"}}}),
+    ("correction-without-text", ["apply-action", "IN0006"]),
     ["next"],
 ]
+
+
+def named(step):
+    """(case name or None, step)."""
+    return step if isinstance(step, tuple) else (None, step)
 
 
 def seed(w):
@@ -273,7 +299,7 @@ def main():
         for k in ("INSTRUCTIONS_DIR", "DASHBOARD_FORMAT", "DASHBOARD_SCHEMA", "DASHBOARD_ACTOR"):
             os.environ.pop(k, None)
         results = []
-        for step in STEPS:
+        for _, step in map(named, STEPS):
             if isinstance(step, dict):
                 if "write" in step:
                     p = os.path.join(w, step["write"])   # the page's click: a store update, recorded as the file it leaves
@@ -319,4 +345,7 @@ def main():
         shutil.rmtree(w)
 
 
-main()
+if LIST:
+    print(json.dumps([named(step) for step in STEPS]))
+else:
+    main()

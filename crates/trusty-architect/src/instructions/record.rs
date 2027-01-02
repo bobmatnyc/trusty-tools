@@ -17,7 +17,7 @@ use super::{
 use crate::dashboard::store::py::{PyStoreError, sorted, to_json};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::{collapse_space, strip};
-use crate::pyval::{dumps, get, py_str, truthy};
+use crate::pyval::{dumps, get, py_str, repr, truthy};
 
 /// The bright-line test, quoted in every refusal (`CLASS_TEST`).
 pub(crate) const CLASS_TEST: &str = "Test: \"Can this be marked done?\" Yes = it is a task. No = it is an instruction. An instruction is a way to behave: it has no finish line and still applies after any piece of work is done. A task is a request to do a thing and can be marked done. A message holding both is split: the behaviour part becomes an instruction, the work part a task";
@@ -177,6 +177,25 @@ pub(crate) fn usable(src: &PyValue) -> bool {
     matches!(state, "verified" | "relayed")
 }
 
+/// `cite.channel` values the instructions schema allows.
+const CHANNELS: [&str; 4] = ["chat", "pane", "dashboard", "palace"];
+/// `source.role` values the instructions schema allows.
+const ROLES: [&str; 3] = ["origin", "sharpens", "confirms"];
+
+/// Refuses source `i`'s `field` unless it is one of `allowed`.
+/// Test: `instructions_source_refusals_leave_every_file_unchanged`.
+fn one_of(i: usize, field: &str, value: Option<&PyValue>, allowed: &[&str]) -> R<()> {
+    if matches!(value, Some(PyValue::Str(v)) if allowed.contains(&v.as_str())) {
+        return Ok(());
+    }
+    refuse(format!(
+        "source {}: {field} {} must be one of {}",
+        i + 1,
+        value.map_or_else(|| "None".to_owned(), repr),
+        allowed.join(", ")
+    ))
+}
+
 /// `build_sources(specs, first_sid, rev)`: verify each given source and number it.
 pub(crate) fn build_sources(ctx: &Ctx, specs: &[PyValue], first: i64, rev: i64) -> R<Vec<Built>> {
     let mut out = Vec::new();
@@ -191,6 +210,11 @@ pub(crate) fn build_sources(ctx: &Ctx, specs: &[PyValue], first: i64, rev: i64) 
             }
         };
         let cite = get(sp, "cite").cloned().unwrap_or(PyValue::Null);
+        // #14222: name the allowed values before the source is verified.
+        one_of(i, "cite.channel", get(&cite, "channel"), &CHANNELS)?;
+        if let Some(role) = get(sp, "role") {
+            one_of(i, "role", Some(role), &ROLES)?;
+        }
         let quote = collapse_space(quote);
         let mut pairs = vec![
             ("sid", s(&format!("s{}", first + i as i64))),
@@ -303,7 +327,9 @@ pub(crate) fn new_doc(ctx: &Ctx, spec: &PyValue, supersedes: Vec<PyValue>) -> R<
     }
     let built = build_sources(ctx, list(spec, "sources"), 1, 1)?;
     if built.is_empty() {
-        return refuse("an instruction needs at least one cited source (IN-6)");
+        return refuse(
+            "missing field sources: an instruction needs at least one cited source (IN-6); run `instructions.py create --help` for the spec and an example",
+        );
     }
     let migrated = get(spec, "migrated").is_some_and(truthy);
     if !migrated && !built.iter().any(|b| usable(&b.src)) {
