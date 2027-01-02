@@ -20,7 +20,7 @@ use trusty_mpm::daemon::doctor::run_doctor;
 
 use crate::architect_version_refusal_10459::StubDaemon;
 use crate::common::damaged_bare::{GIT_ERROR, MISSING, bare, bare_without, damaged_bare, tree};
-use crate::common::tm_command_in;
+use crate::common::{stage_repo_content, tm_command_in};
 use crate::owner_config_8988::EnvGuard;
 
 /// Env vars that would move a path, a tmux server or the sandbox switch away
@@ -73,6 +73,9 @@ impl Scratch {
         for dir in [&home, &repos, &bin, &root.join("work")] {
             std::fs::create_dir_all(dir).expect("mkdir");
         }
+        // #14431: a start that passes the git step composes the PM
+        // instructions next; the scratch `$HOME` needs content for that.
+        stage_repo_content(&home);
         // See #10248
         trusty_common::exec_stub::write_executable(
             &bin.join("claude"),
