@@ -69,6 +69,19 @@ import Testing
         #expect(asked.why == [.fullAway, .fullClosed, .fullClosed, .asleep, .quit])
     }
 
+    /// The session with the assistant must end then too.
+    @Test func sleepAndAClosedFullAreToldWithoutATester() async {
+        rig.app.switchView(to: .full)
+        rig.app.desk.onEnd = { [asked] in asked.why.append($0) }
+        rig.app.closeView()
+        rig.app.interrupt()
+        #expect(asked.why == [.fullClosed, .asleep])
+        await rig.record()
+        #expect(rig.app.phase == .recording && rig.app.desk.holder == nil)
+        rig.app.interrupt()
+        #expect(asked.why == [.fullClosed, .asleep, .asleep], "a dictation does not hide it")
+    }
+
     /// Work on an opened recording with Apple's recognition waits for a conversation, which uses it with every dictation engine.
     @Test func aConversationClaimsApplesRecognition() {
         rig.app.chooseEngine(.parakeet)

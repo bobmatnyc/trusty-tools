@@ -58,7 +58,8 @@ import Testing
         #expect(!rig.recorder.needsRoom)
     }
 
-    /// The smallest Full with a kept text. The rows are estimates, on the high side: 16 points for each 90 letters.
+    /// The smallest Full with a kept text. The rows are estimates, on the high side: 16 points for each 72 letters, on a page
+    /// 511 points wide.
     @Test(arguments: [[TrackWarning.microphoneSilent, .othersSilent], [.microphoneSilent, .othersQuiet, .othersMissing]])
     func stopIsSeenInTheSmallestWindow(warnings: [TrackWarning]) async {
         let rig = Rig()
@@ -66,10 +67,10 @@ import Testing
         let window = FullLayout.windowHeight
         let messages = FullLayout.messagesLimit(window: window, isMeetingFirst: rig.recorder.needsRoom, hasMeetingMessage: false)
         let lines = warnings.reduce(CGFloat(0)) { (sum: CGFloat, warning: TrackWarning) -> CGFloat in
-            sum + CGFloat((warning.line.count + 89) / 90) * 16 + 12
+            sum + CGFloat((warning.line.count + 71) / 72) * 16 + 12
         }
-        // What Beta always has, the title, the time and Stop.
-        let beta: CGFloat = 16 + 28 + 12 + 1 + 12 + 16, recording: CGFloat = 16 + 12 + 32 + 12 + 28
+        // The edges of the page, the title, the time and Stop.
+        let beta: CGFloat = 32, recording: CGFloat = 16 + 12 + 32 + 12 + 28
         #expect(FullLayout.height + messages + 1 + beta + recording + lines <= window)
         await rig.stop()
     }

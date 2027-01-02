@@ -15,8 +15,9 @@ from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parents[1] / "Config"
 KEYS = ("TA_APP_ID_PREFIX", "TA_SERVICE_ID_PREFIX")
-# The value Config/Local.xcconfig.example ships with; it means "not set".
+# The values Config/Local.xcconfig.example ships with; they mean "not set".
 PLACEHOLDER_TEAM = "YOUR_TEAM_ID"
+PLACEHOLDER_PROD_HOST = "prod.example.invalid"
 ASSIGNMENT = re.compile(r"^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(\S+)\s*(?://.*)?$")
 PASSKEY_DOMAIN = "TA_PASSKEY_DOMAIN"
 # A bare lower-case host name: labels of letters, digits and inner hyphens.
@@ -81,10 +82,23 @@ def mac_entitlements(template, config=CONFIG, environ=os.environ):
     return expand(Path(template).read_text(), values)
 
 
+def prod_host(config=CONFIG, environ=os.environ):
+    """TA_PROD_HOST from the environment, then Config/Local.xcconfig (#14728).
+
+    The Mac app's production host name. None when unset or left at the example's
+    placeholder: the app then offers Dev only. Shared.xcconfig never carries it.
+    """
+    value = environ.get("TA_PROD_HOST") or settings(config / "Local.xcconfig").get("TA_PROD_HOST")
+    return value if value and value != PLACEHOLDER_PROD_HOST else None
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--entitlements":
         print(mac_entitlements(sys.argv[2]), end="")
     elif sys.argv[1] == PASSKEY_DOMAIN:
         print(passkey_domain())
+    elif sys.argv[1] == "TA_PROD_HOST":
+        # An unset Prod host prints an empty line.
+        print(prod_host() or "")
     else:
         print(prefix(sys.argv[1]))

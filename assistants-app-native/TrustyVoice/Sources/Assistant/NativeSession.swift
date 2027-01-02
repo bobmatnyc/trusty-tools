@@ -1,9 +1,9 @@
 import Foundation
 
-// `MobilePairing.swift`, `RequestSigning.swift` and `SignInWindow.swift` of Trusty Assistants are compiled into this
-// app (project.yml). They need the three types below, which that app declares in files that bring its whole chat
-// along. Each repeats only what those files use: `NativeSession` from PhoneSession.swift, `ChatError` from
-// ChatAPI.swift, `ConversationCache` from ConversationCache.swift.
+// `MobilePairing.swift`, `PairingWire.swift`, `RequestSigning.swift` and `SignInWindow.swift` of Trusty Assistants are
+// compiled into this app (project.yml). They need the three types below, which that app declares in files that bring
+// its whole chat along. Each repeats only what those files use: `NativeSession` from PhoneSession.swift, `ChatError`
+// from ChatAPI.swift, `ConversationCache` from ConversationCache.swift.
 
 /// One signed session with the Mac. `RequestSigning.swift` adds `signed(_:)`, which asks `authority` before each
 /// signature.
@@ -39,5 +39,9 @@ struct ChatError: LocalizedError {
 
 /// For `SignInRecord` in SignInWindow.swift, which this app does not use: it saves no conversation with the assistant.
 enum ConversationCache {
-    static func discardTranscripts(root: URL) { preconditionFailure("This app has no saved conversations.") }
+    /// The Keychain service of the transcript keys, named as the Mac's (#14728). This app saves none.
+    static var defaultService: String { LocalIdentifiers.service("conversation-cache") }
+    static func discardTranscripts(root: URL, service: String = defaultService) {
+        preconditionFailure("This app has no saved conversations.")
+    }
 }

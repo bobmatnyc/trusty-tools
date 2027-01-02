@@ -40,7 +40,11 @@ final class PairedDevicesTests: XCTestCase {
         let status = #"{"devices":[{"id":"a","fingerprint":"f","workspace":true,"okg_assistants":[]},{"id":"b","fingerprint":"f","okg_assistants":["second","gone"]},{"id":"c","fingerprint":"f","okg":true}],"pending":[]}"#
         let devices = try JSONDecoder().decode(MobileStatus.self, from: Data(status.utf8)).devices
         let files = MobileDevice.Access(name: "Read and edit workspace files", operation: "workspace", on: true)
-        func knowledge(_ name: String, _ on: Bool) -> MobileDevice.Access { .init(name: "Read knowledge (OKG): " + name, operation: "okg", assistant: name, on: on, note: "This device can browse and open what \(name) knows, including text from your messages and files.") }
+        // #14907: the switch shows the name capitalized ("Second"); `assistant:` keeps the id.
+        func knowledge(_ name: String, _ on: Bool) -> MobileDevice.Access {
+            let shown = name.prefix(1).uppercased() + name.dropFirst()
+            return .init(name: "Read knowledge (OKG): " + shown, operation: "okg", assistant: name, on: on, note: "This device can browse and open what \(shown) knows, including text from your messages and files.")
+        }
         var gone = knowledge("gone", true)
         gone.note = "No assistant has this name now. This device could read a new assistant with this name."
         XCTAssertEqual(devices[1].access([]), [knowledge("second", true), knowledge("gone", true)], "the assistants are not known yet")

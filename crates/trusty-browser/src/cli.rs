@@ -5,8 +5,8 @@
 //! exit code (1 for a refusal, 2 for a usage error).
 //! What: Python's verbs (`serve`, `revoke`, `extension-path`, `install-host`,
 //! `launchd-plist`, `install-service`, `uninstall-service`, `grants`,
-//! `revoke-grant`, `revoke-grants`, `pairings`, `unpair`) plus two Rust-only
-//! ones: `native-host` (the Chrome relay, no interpreter to run
+//! `revoke-grant`, `revoke-grants`, `pairings`, `unpair`) plus Rust-only
+//! ones: `setup` ([`crate::setup`]) and `check` ([`crate::link_check`]), `native-host` (the Chrome relay, no interpreter to run
 //! `native_host.py`) and `migrate-keychain --from-stdin`
 //! ([`crate::keychain_migrate`]). `--state` defaults to `~/.trusty/browser`
 //! and is resolved as `Path.expanduser().resolve()` does.
@@ -39,6 +39,14 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Install or repair step by step: broker, extension, Connect, MCP, check
+    Setup,
+    /// Prove the connection from the broker through the extension to Chrome
+    Check {
+        /// Check only this profile (an id from `pairings`); default: each connected one
+        #[arg(long, value_name = "ID", value_parser = profile_arg)]
+        profile: Option<String>,
+    },
     /// Run the service in the foreground
     Serve,
     /// Remove the named enrollment
@@ -77,6 +85,15 @@ enum Command {
         #[arg(long, required = true)]
         from_stdin: bool,
     },
+}
+
+/// A malformed id is a usage error (exit 2), as clap reports it.
+fn profile_arg(id: &str) -> Result<String, String> {
+    if crate::cli_operator::profile_id_ok(id) {
+        Ok(id.to_owned())
+    } else {
+        Err("a profile id is a lower-case UUID v4".to_owned())
+    }
 }
 
 /// Developer ID signing flags of the install verbs ([`crate::codesign`]).
@@ -315,22 +332,64 @@ fn launchd_layout(
     Ok((layout, also))
 }
 
+/// `setup`: the guided install of this binary, never of a build output (#14847).
+fn setup(state: &Path) -> Result<ExitCode, String> {
+    let (layout, _) = launchd_layout(state, true)?;
+    if layout.exe != own_exe()? {
+        let exe = layout.exe.display();
+        return Err(format!(
+            "This is a build output. Run the installed program: {exe} setup"
+        ));
+    }
+    crate::setup::run(&layout, &crate::setup_machine::ThisMac)
+        .map_err(|e| format!("Setup is not finished. {e}"))?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `check`: one line per profile, exit 0 only when every checked one answered (#14847).
+///
+/// An outdated extension or broker is named in the line and is no failure (#14980).
+fn check(state: &Path, profile: Option<&str>) -> ExitCode {
+    let rows = crate::link_check::check(state, profile);
+    for row in &rows {
+        match row.result {
+            Ok(_) => println!("{row}"),
+            Err(_) => eprintln!("{row}"),
+        }
+    }
+    if crate::link_check::proven(&rows) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 /// Refusal printed by a `test-seams` build asked to register itself.
 #[cfg(feature = "test-seams")]
 pub const TEST_BUILD_REFUSAL: &str = "test build; refusing to register";
+
+/// The verbs that register this binary with launchd or Chrome.
+///
+/// Test: `setup_counts_as_a_registering_verb`.
+#[cfg(any(test, feature = "test-seams"))]
+fn registers(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::InstallHost(_) | Command::InstallService(_) | Command::Setup
+    )
+}
 
 fn dispatch(command: Command, state: &Path) -> Result<ExitCode, String> {
     let e = |e: std::io::Error| e.to_string();
     // #11440: a `cargo test` binary carries the seams; never let launchd or
     // Chrome run it through `current_exe()`.
     #[cfg(feature = "test-seams")]
-    if matches!(
-        command,
-        Command::InstallHost(_) | Command::InstallService(_)
-    ) {
+    if registers(&command) {
         return Err(TEST_BUILD_REFUSAL.to_owned());
     }
     match command {
+        Command::Setup => setup(state),
+        Command::Check { profile } => Ok(check(state, profile.as_deref())),
         Command::Grants => operator(state, "grants", None),
         Command::RevokeGrants => operator(state, "revoke-grants", None),
         Command::Pairings => operator(state, "pairings", None),
@@ -411,5 +470,18 @@ pub fn main() -> ExitCode {
             eprintln!("{msg}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #14847: the verb itself is not run by any test, because a regression would
+    /// reach the real `/bin/launchctl`; its steps run in `tests/setup.rs`.
+    #[test]
+    fn setup_counts_as_a_registering_verb() {
+        assert!(registers(&Command::Setup));
+        assert!(!registers(&Command::Check { profile: None }));
     }
 }

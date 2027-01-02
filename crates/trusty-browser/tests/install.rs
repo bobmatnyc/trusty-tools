@@ -93,8 +93,16 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #14814: pages_dom.js holds page_dom, the full DOM of an attached page in pages, which pages.js wires in and cancel.js
 /// drops;
 /// #14815: the panel names the session a page was handed to and sends the words it shows, and pages.js drops the giver's
-/// held DOM.
-const EMBEDDED_SIGNATURE: &str = "452ca071bb8f10bd80f9cf3f7c5252de48caf7dfbd9ffd1de933518c888f44c4";
+/// held DOM;
+/// #11529: worker.js hands a pairing that failed before the acknowledgement without a refusal to the popup, which
+/// shows it, also after a Connect that waited in vain, and an unpair clears it;
+/// #14980: pages.js answers the loaded version, and setup.js names the README's install command;
+/// #14662: worker.js returns its CODE_ID in `status`, and setup.js names a worker that still runs older code;
+/// #14662: indicator.js says that it can cancel, and indicator_content.js draws the button only then;
+/// #15003: pages.js also answers the CODE_ID of the code that runs, which worker.js gives it, and setup.js asks
+/// for Connect after each reload;
+/// #14996: setup.js names the README's install command also when the native host exited.
+const EMBEDDED_SIGNATURE: &str = "074eeced5ee1d78bc8c21c2261dcffaae507816d14e66da64b301960b7bb0c69";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
@@ -170,6 +178,61 @@ fn embedded_stamp_is_the_pinned_rust_tree() {
     let files = assets::embedded();
     assert_eq!(assets::signature(&files), EMBEDDED_SIGNATURE);
     assert_eq!(assets::stamp(&files), &EMBEDDED_SIGNATURE[..16]);
+}
+
+/// #14980: what `check` compares the loaded extension with is what Chrome loads.
+#[test]
+fn the_installed_version_is_the_published_version_name() {
+    use trusty_browser::pyjson::Json;
+    let dir = common::state_dir();
+    let state = dir.path().join("state");
+    let folder = assets::extension_path(&state).expect("publish");
+    let raw = fs::read(folder.join("manifest.json")).expect("manifest");
+    let published = Json::parse(&raw).expect("json");
+    let installed = assets::installed_version().expect("version");
+    assert_eq!(common::s(&published, assets::STAMP), installed);
+    assert!(installed.ends_with(&format!("+{}", &EMBEDDED_SIGNATURE[..16])));
+}
+
+/// #15003: what `check` compares the running code with cannot drift from the extension's files.
+#[test]
+fn the_programs_code_id_is_the_hash_of_its_extension_files() {
+    let id = assets::code_id().expect("CODE_ID");
+    let line = format!("const CODE_ID = \"{id}\";");
+    let mut files: Vec<(String, Vec<u8>)> = assets::embedded()
+        .into_iter()
+        .map(|(p, data)| (p.to_string_lossy().into_owned(), data))
+        .collect();
+    files.sort();
+    let mut sums = String::new();
+    for (path, data) in files {
+        let data = if matches!(path.as_str(), "worker.js" | "setup.js") {
+            let text = String::from_utf8(data).expect("utf8");
+            assert!(text.lines().any(|l| l == line), "{path} has another id");
+            text.replacen(&line, "", 1).into_bytes()
+        } else {
+            data
+        };
+        sums += &format!("{path}\0{}\n", hex::encode(Sha256::digest(data)));
+    }
+    assert_eq!(id, hex::encode(Sha256::digest(sums))[..16]);
+}
+
+/// #14980: the popup's one-line form of the README's Install commands.
+#[test]
+fn the_popup_names_the_install_command_of_the_readme() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let readme = fs::read_to_string(root.join("README.md")).expect("README");
+    let install = readme.split_once("\n## Install\n").expect("Install").1;
+    let block = install.split_once("```sh\n").expect("commands").1;
+    let block = block.split_once("```").expect("end").0;
+    let command = block.lines().collect::<Vec<_>>().join(" && ");
+    assert!(command.ends_with("trusty-browser setup"), "{command}");
+    let popup = fs::read_to_string(root.join("extension/setup.js")).expect("setup.js");
+    assert!(
+        popup.contains(&format!("const INSTALL = \"{command}\";")),
+        "setup.js does not name: {command}"
+    );
 }
 
 #[test]

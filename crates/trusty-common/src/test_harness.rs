@@ -58,6 +58,18 @@ pub const FORCE_ENV: &str = "TRUSTY_TEST_HARNESS";
 /// decision rather than a hole every accident falls through.
 pub const ALLOW_PRODUCTION_ENV: &str = "TRUSTY_ALLOW_PRODUCTION_STATE";
 
+/// A loopback `host:port` that refuses connections, for "nothing is there" tests.
+///
+/// Why (#4930): a port taken from `bind(":0")` and released can be handed to
+/// another test's server at once, so the dial succeeds and uses up that
+/// server's connection. Port 1 is below every ephemeral range (Linux
+/// 32768-60999, macOS 49152-65535), so no `:0` bind is ever given it.
+/// What: a constant, not a bound socket: macOS drops the SYN to a port that is
+/// bound but not listening, so the dial times out instead of being refused.
+/// Test: `auto_detect_returns_none_on_unreachable`.
+#[cfg(test)]
+pub(crate) const REFUSED_ADDR: &str = "127.0.0.1:1";
+
 /// Is this process a `cargo test` binary?
 ///
 /// Why: production-state mutations (registering an index in the operator's

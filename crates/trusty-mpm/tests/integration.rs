@@ -26,6 +26,8 @@ mod architect_turn_active_chain_10571;
 mod catalog_sync_idempotent;
 // #11821 P3-f2: a broken install.toml fails the CLI's state writers closed.
 mod broken_install_cli_writers_11821_p3f2;
+// #14847: `tm install` / `tm fleet init` connect trusty-browser on opt-in only.
+mod browser_mcp_opt_in_14847;
 mod commit_stats_hook_budget;
 mod config_mount;
 // #10153: `dbatg` MCP writes are bound to the bridge's PM session.

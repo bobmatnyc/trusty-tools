@@ -189,7 +189,7 @@ const POLL: Duration = Duration::from_millis(10);
 /// Spawns with piped output, retrying the ETXTBSY window a just-written
 /// binary can hit (#6231) on the same bounded backoff `fresh_exec` uses.
 /// `env` is set on the child only (#12488).
-fn spawn_piped(
+pub(super) fn spawn_piped(
     program: &Path,
     args: &[&str],
     env: &[(&str, &str)],
@@ -215,7 +215,7 @@ fn spawn_piped(
 }
 
 /// Reads `pipe` to its end on its own thread; the receiver yields the bytes.
-fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<Vec<u8>> {
+pub(super) fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<Vec<u8>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = Vec::new();

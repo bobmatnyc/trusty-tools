@@ -7,6 +7,7 @@ final class ConversationRig: @unchecked Sendable {
     let recognizer = FakeRecognizer()
     var now = Duration.zero
     var latency = VoiceLatency()
+    var output = VoiceOutput()
     private(set) var events: [ConversationEvent] = []
     private(set) var commands: [ConversationCore.Command] = []
     private(set) var core: ConversationCore!
@@ -17,7 +18,8 @@ final class ConversationRig: @unchecked Sendable {
     init(turnSilence: Duration = VoiceConversation.defaultTurnSilence, phrase: WakePhrase? = nil,
          keepsReply: @escaping @Sendable (String) -> Bool = { _ in false }) {
         core = ConversationCore(now: .zero, sampleRate: 10, recognizer: recognizer, turnSilence: turnSilence,
-                                phrase: phrase, keepsReply: keepsReply, latency: { [weak self] in self?.latency ?? VoiceLatency() }) { [weak self] id, event in
+                                phrase: phrase, keepsReply: keepsReply,
+                                output: { [weak self] in self?.output ?? VoiceOutput() }, latency: { [weak self] in self?.latency ?? VoiceLatency() }) { [weak self] id, event in
             guard let self else { return }
             core.recognized(id, event, at: now)
             collect()

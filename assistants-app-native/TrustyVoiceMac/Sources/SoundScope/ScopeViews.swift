@@ -8,26 +8,30 @@ import VoiceMacCore
 public struct ScopeTrace: View {
     private let model: ScopeModel
     private let isRecording: Bool
+    private let isVisible: Bool
 
-    public init(model: ScopeModel, isRecording: Bool) {
+    public init(model: ScopeModel, isRecording: Bool, isVisible: Bool) {
         self.model = model
         self.isRecording = isRecording
+        self.isVisible = isVisible
     }
 
-    public var body: some View { LiveScope(model: model, isRecording: isRecording, form: .dome) }
+    public var body: some View { LiveScope(model: model, isRecording: isRecording, isVisible: isVisible, form: .dome) }
 }
 
 /// The same sound as a line from left to right, for the Full window.
 public struct ScopeWave: View {
     private let model: ScopeModel
     private let isRecording: Bool
+    private let isVisible: Bool
 
-    public init(model: ScopeModel, isRecording: Bool) {
+    public init(model: ScopeModel, isRecording: Bool, isVisible: Bool) {
         self.model = model
         self.isRecording = isRecording
+        self.isVisible = isVisible
     }
 
-    public var body: some View { LiveScope(model: model, isRecording: isRecording, form: .line) }
+    public var body: some View { LiveScope(model: model, isRecording: isRecording, isVisible: isVisible, form: .line) }
 }
 
 /// Why: a picture that nobody sees, or that does not change, must cost nothing.
@@ -36,9 +40,10 @@ public struct ScopeWave: View {
 private struct LiveScope: View {
     let model: ScopeModel
     let isRecording: Bool
+    /// From the view around it, which stays: a watcher of its own would be a new one after each paste.
+    let isVisible: Bool
     let form: StandingWave.Form
     @Environment(\.accessibilityReduceMotion) private var isCalm
-    @State private var isVisible = true
     /// No frames came for a while, so the wave has run out.
     @State private var isAtRest = true
 
@@ -54,7 +59,6 @@ private struct LiveScope: View {
                 }
             }
         }
-        .background(WindowWatcher { isVisible = $0 })
         .task(id: picture.arrival) {
             isAtRest = picture.isSilent
             guard !isAtRest else { return }

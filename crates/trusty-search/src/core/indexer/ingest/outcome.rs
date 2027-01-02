@@ -37,6 +37,18 @@ impl CodeIndexer {
             .map(|(file, _)| file.clone())
             .collect()
     }
+
+    /// The error for a write whose chunk rows redb refused (#13896).
+    ///
+    /// What: `what` names the file or the batch. The caller must send it again.
+    /// Test: `a_failed_redb_batch_write_fails_the_rescan_and_the_next_one_indexes_the_file`.
+    pub(super) fn corpus_write_refused(&self, what: &str) -> anyhow::Error {
+        anyhow::anyhow!(
+            "index '{}': the redb corpus write of {what} failed; it is not durable and \
+             must be sent again",
+            self.index_id
+        )
+    }
 }
 
 /// `index_file_outcome` refused chunks at the cap (#100). A retry is refused

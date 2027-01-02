@@ -13,7 +13,10 @@ import Observation
     private let recognizer: any Recognizer
     /// False once the app released the model; a load that ends later gives its memory back.
     @ObservationIgnored private var isWanted = false
+    /// Rolling transcriptions that run. They keep the model, also when the app releases it.
+    @ObservationIgnored private var uses = 0
     @ObservationIgnored private var isRemoving = false
+    @ObservationIgnored private var removals = 0
     @ObservationIgnored private var downloading: Task<Void, any Error>?
     @ObservationIgnored private var loading: Task<Void, any Error>?
     @ObservationIgnored private var unloading: Task<Void, Never>?
@@ -29,7 +32,10 @@ import Observation
         self.recognizer = recognizer
     }
 
+    private var isNeeded: Bool { !isRemoving && (isWanted || uses > 0) }
     private var bytes: Int64 { store.manifest.bytes }
+
+    var minimumSamples: Int { recognizer.minimumSamples }
 
     private func show(_ next: ModelState) {
         changes += 1
@@ -104,6 +110,7 @@ import Observation
 
     public func remove() async throws {
         isRemoving = true
+        removals += 1
         defer { isRemoving = false }
         cancelDownload()
         release()
@@ -122,8 +129,13 @@ import Observation
     public func prepare() async throws {
         guard downloading == nil, !isRemoving else { throw ModelProblem.missing }
         isWanted = true
+        try await loadIfNeeded()
+    }
+
+    private func loadIfNeeded() async throws {
+        guard downloading == nil, !isRemoving else { throw ModelProblem.missing }
         while state != .ready {
-            guard isWanted else { throw CancellationError() }
+            guard isNeeded else { throw CancellationError() }
             let task = loading ?? load()
             loading = task
             show(.preparing)
@@ -133,7 +145,7 @@ import Observation
                 try result.get()
             } catch is CancellationError {
                 // Released and wanted again while the old load gave its memory back: once more.
-                if isWanted { continue }
+                if isNeeded { continue }
                 throw CancellationError()
             } catch {
                 throw report(error, .prepare)
@@ -145,7 +157,7 @@ import Observation
         Task { [store, recognizer, unloading] in
             await unloading?.value
             try await recognizer.load(from: store.verified())
-            guard isWanted else {
+            guard isNeeded else {
                 await recognizer.unload()
                 throw CancellationError()
             }
@@ -155,6 +167,20 @@ import Observation
 
     public func release() {
         isWanted = false
+        giveBack()
+    }
+
+    /// Before the first pass of a rolling transcription. Loads nothing yet.
+    func beginUse() { uses += 1 }
+
+    /// The last one gives the memory back, unless the app wants the model.
+    func endUse() {
+        uses -= 1
+        giveBack()
+    }
+
+    private func giveBack() {
+        guard !isNeeded else { return }
         let isLoaded = state == .ready
         guard isLoaded || state == .preparing else { return }
         show(.downloaded)
@@ -173,16 +199,40 @@ import Observation
     public func recognition(of samples: [Float]) async throws -> Recognition {
         guard state == .ready else { throw TranscriptionError.notReady }
         guard !samples.isEmpty else { return Recognition("") }
+        return try await answer(for: samples) { [recognizer] in try await recognizer.recognition(of: $0) }
+    }
+
+    /// For a rolling transcription. The first call loads the model, and each one waits for its turn like `transcribe`. Both
+    /// can take long, so `mayStart` is asked right before the model hears the sound. If not, it throws `Held`.
+    func words(of samples: [Float],
+               mayStart: @escaping @MainActor @Sendable () -> Bool) async throws -> [(text: String, start: Double, end: Double)] {
+        guard let recognizer = recognizer as? any TimedRecognizer else { throw NoWordTimes() }
+        let before = removals
+        do {
+            try await loadIfNeeded()
+        } catch is CancellationError where removals != before {
+            throw ModelProblem.missing
+        }
+        guard !samples.isEmpty else { return [] }
+        return try await answer(for: samples) { sound in
+            guard await mayStart() else { throw Held() }
+            return try await recognizer.words(of: sound)
+        }
+    }
+
+    /// The model hears one sound at a time, and each caller gets the answer to its own.
+    private func answer<Answer: Sendable>(for samples: [Float],
+                                          _ hear: @escaping @Sendable ([Float]) async throws -> Answer) async throws -> Answer {
         let missing = max(recognizer.minimumSamples - samples.count, 0)
         // A long recording is not copied.
         let sound = missing == 0 ? samples : samples + [Float](repeating: 0, count: missing)
-        let work: Task<Recognition, any Error> = Task.detached(priority: .userInitiated) { [recognizer, computing] in
+        let work: Task<Answer, any Error> = Task.detached(priority: .userInitiated) { [computing] in
             await computing?.value
             try Task.checkCancellation()
-            return try await recognizer.recognition(of: sound)
+            return try await hear(sound)
         }
         // The stream ends at once when the caller is cancelled; waiting for `work` itself would last to its end.
-        let (answers, answer) = AsyncThrowingStream.makeStream(of: Recognition.self)
+        let (answers, answer) = AsyncThrowingStream.makeStream(of: Answer.self)
         computing = Task {
             switch await work.result {
             case .success(let found):

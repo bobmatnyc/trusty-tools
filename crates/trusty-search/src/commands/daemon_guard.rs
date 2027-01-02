@@ -152,15 +152,19 @@ pub async fn ensure_daemon_up_with_device(
             eprintln!("{note}");
         }
         let spawn = || {
-            match device {
-                Some(dev) => eprintln!(
-                    "{} Starting trusty-search daemon (--device {dev})…",
-                    "◉".cyan()
-                ),
-                None => eprintln!("{} Starting trusty-search daemon…", "◉".cyan()),
-            }
-            // #9214: the daemon binds the socket this client polls below.
-            spawn_daemon_on(client.socket(), device)
+            // #14541: the child's stderr is /dev/null, so check its daemon.env here.
+            let daemon_env = crate::service::daemon_env_path();
+            super::daemon_env_gate::spawn_after_preflight(daemon_env.as_deref(), || {
+                match device {
+                    Some(dev) => eprintln!(
+                        "{} Starting trusty-search daemon (--device {dev})…",
+                        "◉".cyan()
+                    ),
+                    None => eprintln!("{} Starting trusty-search daemon…", "◉".cyan()),
+                }
+                // #9214: the daemon binds the socket this client polls below.
+                spawn_daemon_on(client.socket(), device)
+            })
         };
         return launchd::ensure_with(
             client,

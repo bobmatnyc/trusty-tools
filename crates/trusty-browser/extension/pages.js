@@ -912,7 +912,7 @@ TrustyPages.commands = deps => {
   const line = v => typeof v === "string" && v.length <= 8192 && !/\p{Cc}/u.test(v);
   const name = v => v === null || (typeof v === "string" && v.length > 0 && v.length <= 128); // #12983
   const SPECS = {
-    page_tabs:{}, page_tab:{tab}, page_click:{tab, document:doc, ref:actRef, dialog},
+    link_check:{}, page_tabs:{}, page_tab:{tab}, page_click:{tab, document:doc, ref:actRef, dialog},
     page_drag:{tab, document:doc, ref, target:ref},
     // #11356: the broker always sends every read control.
     page_read:{tab, document:doc, scope_ref:scopeRef, viewport_only:bool, include_text:bool, attributes:bool,
@@ -1867,6 +1867,14 @@ TrustyPages.commands = deps => {
 
   const domRead = doms?.worker({refuse, framesOf, landed}); // #14814
   const run = {
+    // #14980: the version Chrome has loaded and the id of the code it runs (#15003: an upgrade with Chrome closed
+    //   changes the first alone), for `trusty-browser check`; asks no tab.
+    // Test: tests/js/assets_status.test.mjs `link_check answers the loaded version and asks no tab`,
+    //   `older code under the new manifest answers link_check with another id than the current code`.
+    link_check() {
+      const {version, version_name} = chrome.runtime.getManifest();
+      return {version:version_name ?? version, code:deps.code};
+    },
     async page_tabs(req, row) {
       let tabs;
       if (row.scope === "tab") {

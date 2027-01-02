@@ -66,8 +66,8 @@ struct ProjectPane: View {
                         if names.isEmpty { Text("No conversations in this project yet.") }
                         ForEach(names, id: \.self) { name in
                             Button { browse(name, .threads) } label: {
-                                AssetRow(title: name, subtitle: "\(threads.filter { $0.assistant == name }.count) conversations",
-                                         icon: "bubble.left", disclosure: true)
+                                AssetRow(title: AssistantName.display(name), subtitle: "\(threads.filter { $0.assistant == name }.count) conversations",
+                                         icon: "bubble.left", disclosure: true) // #14907
                             }.buttonStyle(.plain).disabled(dirty)
                         }
                     }
@@ -77,10 +77,11 @@ struct ProjectPane: View {
                             ForEach(Set(store.assistants + config.assistants).sorted(), id: \.self) { name in
                                 let on = config.assistants.contains(name)
                                 Button { pendingAssistant = name } label: {
-                                    Label(name, systemImage: on ? "checkmark.circle.fill" : "circle")
+                                    Label(AssistantName.display(name), systemImage: on ? "checkmark.circle.fill" : "circle") // #14907
                                 }.accessibilityValue(on ? "Associated" : "Not associated")
                                 if pendingAssistant == name {
-                                    Text(on ? "Remove \(name) from \(config.title)?" : "Give \(name) access to \(config.title) and its folders?")
+                                    let shown = AssistantName.display(name) // #14907: the update body below keeps the id.
+                                    Text(on ? "Remove \(shown) from \(config.title)?" : "Give \(shown) access to \(config.title) and its folders?")
                                     HStack {
                                         Button("Cancel") { pendingAssistant = nil }
                                         Button(on ? "Remove" : "Associate") {
@@ -149,7 +150,7 @@ struct ProjectPane: View {
                 .onChange(of: root) { _, _ in confirmAdd = false }
             if confirmAdd {
                 Text(config.assistants.isEmpty ? "Add this folder to the project?" :
-                     "This folder will be available to " + config.assistants.sorted().joined(separator: ", ") + ".")
+                     "This folder will be available to " + config.assistants.sorted().map(AssistantName.display).joined(separator: ", ") + ".") // #14907
                 HStack {
                     Button("Cancel") { confirmAdd = false }
                     Button("Confirm folder") { update(["action":"add-root", "path":root]) }
@@ -248,7 +249,7 @@ struct ThreadProjectPicker: View {
             if let issue { AssetFailure(message: issue) { attempt += 1 } }
             if loading { ProgressView().padding() }
             List {
-                Section("Available to " + item.assistant) {
+                Section("Available to " + AssistantName.display(item.assistant)) { // #14907
                     ForEach(destinations, id: \.self) { id in
                         Button { chosen = id } label: {
                             AssetRow(title: store.projectTitle(id), subtitle: id == item.project ? "Current location" : nil,

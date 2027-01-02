@@ -299,7 +299,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       return id;
     }, clearTimeout:t => timers.delete(t)});
   ctx.importScripts = loader(ctx, patch);
-  vm.runInContext(source, ctx);
+  vm.runInContext(patch("worker.js", source), ctx);
   await settle();
   // The broker's pairing acknowledgement; `liveIds` defaults to everything the fake broker lists.
   const handshake = async (liveIds, extra = {}) => {

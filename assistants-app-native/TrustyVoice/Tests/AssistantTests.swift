@@ -35,7 +35,7 @@ import Testing
     }
 
     func failure(_ text: String = "What time is it?") async -> LinkError? {
-        do { _ = try await link.ask(text) } catch { return error as? LinkError }
+        do { _ = try await link.ask(text, marked: false) } catch { return error as? LinkError }
         return nil
     }
 }
@@ -112,7 +112,7 @@ struct AssistantLinkTests {
 
     @Test func theProofsAreSignedAsTheGatewayChecksThem() async throws {
         let rig = try await Rig.paired()
-        _ = try await rig.link.ask("What time is it?")
+        _ = try await rig.link.ask("What time is it?", marked: false)
         let publicKey = try #require(rig.keychain.mac?.publicKey)
         let keyBytes = try #require(Data(base64Encoded: publicKey))
         let key = try P256.Signing.PublicKey(x963Representation: keyBytes)
@@ -217,13 +217,16 @@ struct AssistantLinkTests {
 struct AssistantTurnTests {
     @Test func aTurnIsPostedOnceAsTextIntoOneNewChat() async throws {
         let rig = try await Rig.paired()
-        #expect(try await rig.link.ask("What time is it?") == "It is noon.")
-        #expect(try await rig.link.ask("And now?") == "It is noon.")
+        #expect(try await rig.link.ask("What time is it?", marked: false) == "It is noon.")
+        #expect(try await rig.link.ask("And now?", marked: false) == "It is noon.")
         #expect(rig.mac.count("/api/assistants/izzie/threads") == 1)
         let posts = rig.mac.requests.filter { $0.path == FakeMac.turnPath }
         #expect(posts.count == 2)
         #expect(try JSONDecoder().decode([String: String].self, from: posts[0].body)
             == ["text": "What time is it?", "thread_id": FakeMac.thread, "client_surface": "ios", "input": "spoken"]) // #14811
+        // The order of the keys is not fixed, so the length stands for the rest of the bytes.
+        #expect(posts[0].body.count
+            == #"{"text":"What time is it?","thread_id":"\#(FakeMac.thread)","client_surface":"ios","input":"spoken"}"#.utf8.count)
         let paths = rig.mac.requests.map(\.route)
         let post = try #require(paths.firstIndex(of: FakeMac.turnPath))
         #expect(paths[post + 1] == FakeMac.streamPath, "the stream runs the turn, so it follows the post at once")
@@ -362,7 +365,7 @@ struct AssistantTurnTests {
 
     @Test func aCancelNamesTheTurnThatRuns() async throws {
         let rig = try await Rig.paired()
-        _ = try await rig.link.ask("one")
+        _ = try await rig.link.ask("one", marked: false)
         rig.mac[FakeMac.streamPath] = .silence
         let asking = Task { await rig.failure("two") }
         try await until { rig.mac.count(FakeMac.streamPath) == 2 }
@@ -450,11 +453,11 @@ struct AssistantTurnTests {
         rig.mac[FakeMac.streamPath] = answer
         await rig.link.unlock()
         #expect(rig.link.phase == .ready)
-        #expect(try await rig.link.ask("two") == "It is noon.")
+        #expect(try await rig.link.ask("two", marked: false) == "It is noon.")
         await leaving?.value
         #expect(await one.value == .stopped)
         #expect(rig.link.phase == .ready)
-        #expect(try await rig.link.ask("three") == "It is noon.")
+        #expect(try await rig.link.ask("three", marked: false) == "It is noon.")
     }
 
     /// The receipt of turn one arrives when another pairing is in use.
@@ -468,7 +471,7 @@ struct AssistantTurnTests {
         rig.mac[FakeMac.turnPath] = .json(200, receipt)
         await rig.pair()
         #expect(await one.value == .notConfirmed)
-        #expect(try await rig.link.ask("two") == "It is noon.")
+        #expect(try await rig.link.ask("two", marked: false) == "It is noon.")
         try await Task.sleep(for: .milliseconds(1_200))
         #expect(rig.link.phase == .ready)
         #expect(rig.link.issue == nil)
@@ -488,21 +491,28 @@ struct AssistantTurnTests {
         #expect(await rig.failure("Yes.") == .approval)
         #expect(rig.mac.count("/api/assistants") == 0)
     }
-}
 
-struct SpokenApprovalTests {
-    @Test(arguments: ["yes", "Yes.", " YES! ", "yes wa-0123456789", "Yes\u{00A0}WA-0123456789.", "yes \n pa-1 !", "yes please"])
-    func aShortYesIsFound(text: String) { #expect(SpokenApproval.matches(text)) }
+    @Test(arguments: HeldTurnTests.declines)
+    func aSpokenDeclineIsNotSent(text: String) async throws {
+        let rig = try await Rig.paired()
+        #expect(await rig.failure(text) == .approval)
+        #expect(rig.mac.count("/api/assistants") == 0 && rig.mac.count(FakeMac.turnPath) == 0)
+    }
 
-    @Test(arguments: ["", "yes, go on", "yes, please", "Yes, please.", "Yeah.", "Okay.", "OK", "Go ahead.", "yes do it now", "no", "yesterday", "What does yes mean?"])
-    func otherTextsPass(text: String) { #expect(!SpokenApproval.matches(text)) }
+    @Test func anOrdinaryNoIsSent() async throws {
+        let rig = try await Rig.paired()
+        for text in HeldTurnTests.ordinaryNos { #expect(await rig.failure(text) == nil, "\(text)") }
+        let sent = try rig.mac.requests.filter { $0.path == FakeMac.turnPath }
+            .map { try JSONDecoder().decode([String: String].self, from: $0.body)["text"] }
+        #expect(sent == HeldTurnTests.ordinaryNos)
+    }
 }
 
 @MainActor @Suite(.timeLimit(.minutes(1)))
 struct AssistantRepliesTests {
     @Test func theRefusalsSayWhereToGoOn() {
         #expect(LinkError.unpaired.localizedDescription.hasPrefix("No Mac is paired, so Conversation does not listen."))
-        #expect(LinkError.approval.localizedDescription.hasPrefix("This app does not approve actions."))
+        #expect(LinkError.approval.localizedDescription.hasPrefix("This app does not approve or decline actions. Do that in Trusty Assistants or on your Mac."))
     }
 
     @Test func theNoticeAndTheAnswersFollowTheLink() async throws {

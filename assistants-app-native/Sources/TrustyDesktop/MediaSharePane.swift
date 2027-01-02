@@ -17,12 +17,12 @@ struct MediaSharePane: View {
             Form {
                 if let agent {
                     Picker("Assistant", selection: Binding(get: { agent }, set: { destination = $0 })) {
-                        ForEach(store.assistants.sorted(), id: \.self) { Text($0).tag($0) }
+                        ForEach(store.assistants.sorted(), id: \.self) { Text(AssistantName.display($0)).tag($0) } // #14907: shown capitalized; the tag stays the id.
                     }
                     LabeledContent("Media viewer sharing", value: "Not available")
                     LabeledContent("Registered channels", value: "Not available")
                     if let issue { Text(issue).foregroundStyle(Foundry.secondary) }
-                    Section("Attach to a draft in " + agent) {
+                    Section("Attach to a draft in " + AssistantName.display(agent)) { // #14907
                         let rows = store.threads.filter { $0.assistant == agent }.sorted(by: ThreadOrder.modified.precedes)
                         if rows.isEmpty { Text("Create a conversation with this assistant first.") }
                         ForEach(rows, id: \.key) { row in

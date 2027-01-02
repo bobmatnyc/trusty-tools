@@ -12,6 +12,8 @@ private final class FakeTalk: Talk, @unchecked Sendable {
         var calls: [String] = []
         var texts: [String] = []
         var holdsStart = false, holdsClose = false
+        var speaker = VoiceOutput()
+        var refusal: ConversationError?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     let echo: EchoHandling
@@ -31,6 +33,10 @@ private final class FakeTalk: Talk, @unchecked Sendable {
     func holdStart(_ isHeld: Bool) { state.withLock { $0.holdsStart = isHeld } }
     func holdClose(_ isHeld: Bool) { state.withLock { $0.holdsClose = isHeld } }
 
+    var output: VoiceOutput { state.withLock { $0.speaker } }
+    func setOutput(_ output: VoiceOutput) { state.withLock { $0.speaker = output } }
+    func refuse(_ error: ConversationError?) { state.withLock { $0.refusal = error } }
+
     func start() async throws -> AsyncStream<ConversationEvent> {
         while state.withLock({ $0.holdsStart }) { try? await Task.sleep(for: .milliseconds(1)) }
         let (stream, output) = AsyncStream.makeStream(of: ConversationEvent.self)
@@ -39,6 +45,7 @@ private final class FakeTalk: Talk, @unchecked Sendable {
     }
     func read(_ pieces: [SpokenPiece]) async throws {
         state.withLock { $0.calls.append("read"); $0.texts.append(pieces.map(\.text).joined(separator: " ")) }
+        if let refusal = state.withLock({ $0.refusal }) { throw refusal }
     }
     func stopReading() async { state.withLock { $0.calls.append("stopReading") } }
     func stop() async { state.withLock { $0.calls.append("stop") } }
@@ -145,8 +152,10 @@ private final class FakeTalk: Talk, @unchecked Sendable {
         await rig.say("first")
         await rig.say("second")
         rig.talk.send(.speaking, .replyPaused)
-        await rig.wait { rig.model.phase == .listening }
+        await rig.wait { rig.model.phase == .paused }
         rig.talk.send(.replyEnded(ReplyOutcome(end: .interruptedByUser)), .listening)
+        await rig.wait { rig.model.phase == .listening }
+        #expect(rig.model.note == "1 more text is not read aloud.")
         await rig.say("no wait")
         await rig.wait { rig.talk.texts == ["first", "no wait"] }
     }
@@ -178,6 +187,81 @@ private final class FakeTalk: Talk, @unchecked Sendable {
         rig.talk.send(.replyEnded(ReplyOutcome(end: .stopped)))
         await rig.arrived()
         #expect(rig.talk.texts == ["first"] && rig.model.phase == .listening && rig.desk.holder == .conversation)
+    }
+
+    // MARK: Nobody could hear it
+
+    private func unheard(_ reason: UnheardReply) -> ConversationEvent {
+        .replyEnded(ReplyOutcome(end: .playbackFailed(.init(reason)), unheard: reason))
+    }
+
+    @Test func tryAgainReadsTheSameTextAndAddsNothing() async {
+        let rig = Rig(numbers: [0, 1, 0]) // With a small sound, which must not change.
+        await rig.begin()
+        await rig.say("the weather is nice today")
+        await rig.say("second")
+        await rig.wait { rig.talk.texts.count == 1 }
+        #expect(!rig.model.canTryAgain)
+        rig.talk.send(unheard(.muted("Desk Speaker")), .listening)
+        await rig.wait { rig.model.canTryAgain }
+        #expect(rig.model.note == "Desk Speaker is muted. Unmute it, then press Try Again. 1 more text is waiting behind it.")
+        await rig.arrived()
+        #expect(rig.talk.texts.count == 1, "nothing is read into a muted speaker")
+        rig.model.tryAgain()
+        rig.model.tryAgain()
+        await rig.wait { rig.talk.texts.count == 2 }
+        #expect(rig.talk.texts[1] == rig.talk.texts[0] && rig.model.note == nil && !rig.model.canTryAgain)
+        rig.talk.send(.speaking, .replyEnded(ReplyOutcome(end: .finished)), .listening)
+        await rig.wait { rig.talk.texts.count == 3 }
+        #expect(rig.talk.texts[2] == "second")
+        #expect(rig.model.lines.map(\.text) == ["the weather is nice today", "second"])
+    }
+
+    @Test func eachReasonIsShown() async {
+        let name = "Desk Speaker"
+        for reason in [UnheardReply.volumeZero(name), .noOutput(name), .noOutput(nil), .noSound(name), .notPlayed(name)] {
+            let rig = Rig()
+            await rig.begin()
+            await rig.say("first")
+            await rig.wait { rig.talk.texts.count == 1 }
+            rig.talk.send(unheard(reason))
+            await rig.wait { rig.model.canTryAgain }
+            #expect(rig.model.note?.hasPrefix(reason.localizedDescription) == true)
+        }
+    }
+
+    @Test func aNewTextTakesThePlaceOfTheFailedOne() async {
+        let rig = Rig()
+        await rig.begin()
+        await rig.say("first")
+        await rig.wait { rig.talk.texts == ["first"] }
+        rig.talk.send(unheard(.muted(nil)))
+        await rig.wait { rig.model.canTryAgain }
+        await rig.say("second")
+        await rig.wait { rig.talk.texts == ["first", "second"] }
+        #expect(!rig.model.canTryAgain)
+    }
+
+    @Test func aRefusedReadingIsShown() async {
+        let rig = Rig()
+        await rig.begin()
+        rig.talk.refuse(.replyInProgress)
+        await rig.say("first")
+        await rig.wait { rig.model.canTryAgain }
+        #expect(rig.model.note?.contains("not read") == true)
+    }
+
+    @Test func aMutedSpeakerIsNamedAtTheStart() async {
+        let rig = Rig()
+        rig.model.start()
+        await rig.wait { rig.talk.calls == ["start"] }
+        rig.talk.setOutput(VoiceOutput(name: "Desk Speaker", isPresent: true, isMuted: true))
+        rig.talk.send(.microphone(isOpen: true), .listening)
+        await rig.wait { rig.model.phase == .listening }
+        #expect(rig.model.note == "Desk Speaker is muted. You could not hear the app now.")
+        rig.talk.send(.speaking)
+        await rig.wait { rig.model.phase == .reading }
+        #expect(rig.model.note == nil)
     }
 
     /// Without this the app would answer itself for ever.

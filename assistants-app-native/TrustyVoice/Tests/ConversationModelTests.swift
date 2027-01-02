@@ -298,7 +298,9 @@ struct ConversationModelTests {
         let conversation = try #require(AppModel(locale: Locale(identifier: "en-US"), replies: replies).conversation.service as? VoiceConversation)
         #expect(conversation.turnSilence == ConversationModel.turnSilence)
         #expect(conversation.keepsReply("Yes."), "a turn that is not sent leaves the answer alone")
+        #expect(conversation.keepsReply("No pa-3f9c0a12be."))
         #expect(!conversation.keepsReply("Yes, and also milk"))
+        #expect(!conversation.keepsReply("No thanks."))
         #expect(ConversationModel.turnSilence > VoiceConversation.defaultTurnSilence)
         #expect(ConversationModel.turnSilence <= .milliseconds(2_500), "the limit that the package names")
     }
@@ -358,6 +360,22 @@ struct ConversationModelTests {
         #expect(model.drafts.map(\.text) == ["so far"])
         try await listen()
         #expect(model.notices.isEmpty)
+        await model.stop()
+    }
+
+    @Test func aReplyGivenUpWithoutASoundSaysThatTheRestWasSkipped() async throws {
+        try await listen()
+        let cause = DictationError.Cause(Refusal())
+        for part in ["One.", "Two.", "Three."] { service.stream.send(.replyPartFailed(.init(text: part, reason: .failed(cause)))) }
+        service.stream.send(.replyEnded(.init(end: .gaveUp, failedParts: 3, unheard: .noSound(nil))))
+        try await until { model.notices.count == 4 }
+        #expect(model.notices.last?.text == "The reply stopped: too many parts could not be spoken. Any parts after them were skipped.")
+        // One part and nothing after it: its own message is enough.
+        service.stream.send(.replyPartFailed(.init(text: "Four.", reason: .noAudio)))
+        service.stream.send(.replyEnded(.init(end: .playbackFailed(.init(UnheardReply.noSound(nil))), failedParts: 1, unheard: .noSound(nil))))
+        service.stream.send(.text("next"))
+        try await until { model.liveText == "next" }
+        #expect(model.notices.count == 5)
         await model.stop()
     }
 

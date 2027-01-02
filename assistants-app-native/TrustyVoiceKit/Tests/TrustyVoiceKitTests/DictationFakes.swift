@@ -168,14 +168,15 @@ final class ManualClock: DictationClock, @unchecked Sendable {
     func sleep(for duration: Duration) async throws {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                let cancelled = Task.isCancelled
-                let wakes = state.withLock { state in
+                // Asked inside the lock: a cancel after it finds the sleeper.
+                let (wakes, cancelled) = state.withLock { state -> (Bool, Bool) in
+                    let cancelled = Task.isCancelled
                     if cancelled || state.advanced {
                         state.advanced = false
-                        return true
+                        return (true, cancelled)
                     }
                     state.sleeper = continuation
-                    return false
+                    return (false, false)
                 }
                 guard wakes else { return }
                 if cancelled { continuation.resume(throwing: CancellationError()) } else { continuation.resume() }

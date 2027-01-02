@@ -146,6 +146,13 @@ pub fn published(state: &Path) -> Option<String> {
     value.rsplit_once('+').map(|(_, s)| s.to_owned())
 }
 
+/// True when the folder that Chrome loads is the one this program installs, by its stamp.
+///
+/// Test: `a_reload_is_not_the_action_before_setup` in `tests/link_check.rs`.
+pub fn holds_own(state: &Path) -> bool {
+    published(state) == Some(stamp(&embedded()))
+}
+
 fn hash_name(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -168,15 +175,37 @@ fn private_directory(path: &Path) -> io::Result<()> {
     }
 }
 
+fn version_name(manifest: &Json, stamp: &str) -> Option<String> {
+    let version = manifest.get("version")?.as_str()?;
+    Some(format!("{version}+{stamp}"))
+}
+
+/// The `version_name` of the extension this program installs (#14980).
+///
+/// Test: `the_installed_version_is_the_published_version_name` in `tests/install.rs`.
+pub fn installed_version() -> Option<String> {
+    let files = embedded();
+    let manifest = Json::parse(files.get(Path::new("manifest.json"))?).ok()?;
+    version_name(&manifest, &stamp(&files))
+}
+
+/// The `CODE_ID` of the extension this program installs, read from its worker.js (#15003).
+///
+/// Test: `the_programs_code_id_is_the_hash_of_its_extension_files` in `tests/install.rs`.
+pub fn code_id() -> Option<String> {
+    let files = embedded();
+    let worker = std::str::from_utf8(files.get(Path::new("worker.js"))?).ok()?;
+    let mut lines = worker.lines();
+    let id = lines.find_map(|l| l.strip_prefix("const CODE_ID = \"")?.strip_suffix("\";"))?;
+    crate::versions::code(Some(&Json::from(id))).map(str::to_owned)
+}
+
 /// The published manifest: `version_name = "<version>+<stamp>"`, `indent=2` + newline.
 fn stamped_manifest(raw: &[u8], stamp: &str) -> io::Result<Vec<u8>> {
     let mut body = Json::parse(raw).map_err(|e| other(e.to_string()))?;
-    let version = body
-        .get("version")
-        .and_then(Json::as_str)
-        .ok_or_else(|| other("extension manifest has no version".to_owned()))?
-        .to_owned();
-    body.insert(STAMP, Json::from(format!("{version}+{stamp}").as_str()));
+    let name = version_name(&body, stamp)
+        .ok_or_else(|| other("extension manifest has no version".to_owned()))?;
+    body.insert(STAMP, Json::from(name));
     let text = body
         .dumps_indent2_ascii()
         .map_err(|e| other(e.to_string()))?;

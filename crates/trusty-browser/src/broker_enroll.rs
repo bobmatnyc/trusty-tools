@@ -255,6 +255,10 @@ async fn operate(core: &Arc<Core>, stream: &mut UnixStream) -> Result<Json, Faul
     if op == Some("attest_panel_row") {
         return Ok(crate::panel::attest(core, &request));
     }
+    // #14980: names no account, profile or key.
+    if op == Some(crate::versions::VERSION) && pairing::key_set_is(&request, &["op"]) {
+        return Ok(crate::versions::reply(core));
+    }
     if op.is_some_and(|o| OPERATOR_OPS.contains(&o)) {
         let mut inner = core.lock();
         return Ok(core.grant_operator(&mut inner, &request, None)?);

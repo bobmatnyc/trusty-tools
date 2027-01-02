@@ -4,7 +4,7 @@ import TrustyVoiceKit
 @testable import TrustyVoice
 
 /// Why: the answer to an old question must not be spoken once the user has corrected it.
-/// What: a finished turn with words that comes before the answer is heard, and a bare "yes", which replaces nothing. The
+/// What: a finished turn with words that comes before the answer is heard, and a bare "yes" or a decline, which replace nothing. The
 /// package's half is `aCorrectionBeforeTheAnswerReplacesIt`. The waits are short, so that a missing rule fails and does not hang.
 @MainActor @Suite(.timeLimit(.minutes(1)))
 struct ReplacedAnswerTests {
@@ -170,8 +170,8 @@ struct ReplacedAnswerTests {
     private static let early = "Not sent: said before the question"
 
     /// It is no reply to an answer that was not heard yet.
-    @Test(arguments: ["Yes.", "yes please"])
-    func aYesBeforeTheAnswerIsHeldAndTheAnswerIsSpoken(words: String) async throws {
+    @Test(arguments: ["Yes.", "yes please", "No pa-3f9c0a12be."])
+    func aYesOrADeclineBeforeTheAnswerIsHeldAndTheAnswerIsSpoken(words: String) async throws {
         replies.isHeld = true
         let model = try await listening(to: replies)
         say("one")

@@ -486,6 +486,11 @@ fn every_service_start_goes_through_the_sign_gate() {
             "upgrade_finish.rs",
             format!("browser_service::{}(", "restart_broker"),
         ),
+        // #14979: the broker an interrupted upgrade left behind.
+        (
+            "upgrade_browser.rs",
+            format!("browser_service::{}(", "restart_broker"),
+        ),
     ];
     for (file, start) in &starts {
         let text = read(file);

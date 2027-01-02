@@ -41,6 +41,11 @@ pub fn is_assistant_role(role: &str) -> bool {
     role == ASSISTANT_ROLE
 }
 
+/// The generic instance: the base `assistant`, which holds no custom settings
+/// (#14908). #14066: the channels save refuses it first.
+/// Test: `crate::settings::channels::tests::the_generic_assistant_cannot_save_channels`.
+pub const GENERIC_ID: &str = "assistant";
+
 /// The one instance reached only through the Architect relay (#14124).
 /// The console mirrors it: `assistants_uds::RELAY_ONLY_ID`.
 /// Test: `crate::ask::tests::state_tests::a_relay_only_engine_refuses_before_the_model`.

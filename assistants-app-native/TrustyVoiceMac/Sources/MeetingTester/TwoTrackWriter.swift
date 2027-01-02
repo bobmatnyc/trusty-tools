@@ -32,7 +32,7 @@ final class TwoTrackWriter: @unchecked Sendable {
         var lastPiece: Double?
     }
 
-    private let start: Double
+    let start: Double
     private let maximumFrames: Int
     private let heard: @Sendable ([MeetingTrack]) -> Void
     private var lanes: [MeetingTrack: Lane]
@@ -96,6 +96,11 @@ final class TwoTrackWriter: @unchecked Sendable {
 
     /// Also fills a track whose device sends nothing.
     func report(at now: Double) -> Report { queue.sync { look(at: now) } }
+
+    /// The same, but the caller's thread does not wait.
+    func laterReport(at now: Double) async -> Report {
+        await withCheckedContinuation { done in queue.async { done.resume(returning: self.look(at: now)) } }
+    }
 
     private func look(at now: Double) -> Report {
         do { try fill(to: frame(at: now - Self.patience)) } catch { hasFailed = true }
