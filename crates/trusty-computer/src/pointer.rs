@@ -20,7 +20,10 @@
 //! ([`crate::window_order::on_top`], #11756); [`DRAG_ENABLED`] is the switch.
 //! #13163: [`SCROLL_AT_TOOL`] is a wheel scroll at a window coordinate, by line
 //! or page ([`scroll_opts`]); it needs the window-on-top gate at its point
-//! ([`needs_on_top`]), with the drag's refusal codes.
+//! ([`needs_on_top`]), with the drag's refusal codes. A [`CLICK_AT_TOOL`]
+//! call may name [`ALLOWED_MODIFIERS`] only, and only under a grant carrying
+//! [`MODIFIED_CLICK_FLAG`] (off by default); the driver delivers a modified
+//! click as foreground input, so it activates the app and is gated the same.
 //! Test: `tests/pointer.rs`; live: `tests/live_pointer.rs`.
 
 use serde_json::{Map, Value, json};
@@ -35,6 +38,17 @@ pub const DRAG_TOOL: &str = "drag_at";
 pub const SCROLL_AT_TOOL: &str = "scroll_at";
 /// The coordinate tools, as an operator never names them in a grant.
 pub const TOOLS: [&str; 3] = [CLICK_AT_TOOL, DRAG_TOOL, SCROLL_AT_TOOL];
+/// The modifiers a coordinate click may hold, in [`crate::policy::canonical_key`] form.
+///
+/// #13163: `ctrl` is left out: a ctrl-click is a secondary click, which
+/// `right_click` already serves by element.
+pub const ALLOWED_MODIFIERS: [&str; 3] = ["cmd", "shift", "option"];
+/// The grant flag a modified click needs on top of [`GRANT_FLAG`] (#13163).
+///
+/// Why: a cmd- or shift-click can open, select or extend more than a plain
+/// click, so a grant naming `coordinate_input` alone, including one
+/// persisted before the flag existed, never gains it.
+pub const MODIFIED_CLICK_FLAG: &str = "modified_click";
 /// Scroll directions the driver takes.
 pub const SCROLL_DIRECTIONS: [&str; 4] = ["up", "down", "left", "right"];
 /// Scroll units: wheel notches (`line`) or larger steps (`page`).
@@ -106,6 +120,7 @@ fn bad(code: &'static str, detail: impl Into<String>) -> PolicyError {
 /// The non-coordinate arguments `tool` takes besides `pid` and `window_id`.
 fn option_keys(tool: &str) -> &'static [&'static str] {
     match tool {
+        CLICK_AT_TOOL => &["modifiers"],
         SCROLL_AT_TOOL => &["direction", "by", "amount"],
         _ => &[],
     }
@@ -144,6 +159,44 @@ pub fn scroll_opts(args: &Map<String, Value>, _: &Scope) -> Result<(), PolicyErr
     Ok(())
 }
 
+/// The canonical modifiers of a click, `None` when it names none.
+///
+/// The one predicate of a modified click: [`activates_app`] and
+/// [`driver_args`] both key on `modifiers(args).is_some()`.
+/// Test: `click_at_modifiers_are_allowlisted`.
+pub fn modifiers(args: &Map<String, Value>) -> Option<Vec<String>> {
+    let list = args.get("modifiers")?.as_array()?;
+    list.iter()
+        .map(|m| m.as_str().map(crate::policy::canonical_key))
+        .collect()
+}
+
+/// `modifiers`, when named, is 1 to 3 distinct [`ALLOWED_MODIFIERS`] (#13163).
+fn modifiers_shape(args: &Map<String, Value>) -> Result<(), PolicyError> {
+    let Some(raw) = args.get("modifiers") else {
+        return Ok(());
+    };
+    let shape = "modifiers must be a list of 1 to 3 distinct key names";
+    let len = raw.as_array().map_or(0, Vec::len);
+    let Some(keys) = modifiers(args).filter(|_| (1..=3).contains(&len)) else {
+        return Err(bad("bad_modifiers", shape));
+    };
+    if let Some(k) = keys
+        .iter()
+        .find(|k| !ALLOWED_MODIFIERS.contains(&k.as_str()))
+    {
+        return Err(bad(
+            "modifier_not_allowed",
+            format!("{k} is not one of cmd, shift, option"),
+        ));
+    }
+    let distinct: std::collections::BTreeSet<&String> = keys.iter().collect();
+    if distinct.len() != keys.len() {
+        return Err(bad("bad_modifiers", shape));
+    }
+    Ok(())
+}
+
 /// `args` names an integer `pid` and `window_id` and `pairs`, each a number >= 0.
 fn shape(args: &Map<String, Value>, tool: &str) -> Result<(), PolicyError> {
     if !args.get("window_id").is_some_and(Value::is_u64) {
@@ -176,13 +229,17 @@ fn shape(args: &Map<String, Value>, tool: &str) -> Result<(), PolicyError> {
     Ok(())
 }
 
-/// FILTER check of [`CLICK_AT_TOOL`]: exactly `pid`, `window_id`, `x`, `y`.
+/// FILTER check of [`CLICK_AT_TOOL`]: exactly `pid`, `window_id`, `x`, `y`,
+/// and optional allowlisted `modifiers`.
 ///
-/// Why: a `modifier`, `delivery_mode`, `scope`, `from_zoom` or `debug_image_out`
-/// would change what the click does or where it lands; the broker sets them.
-/// Test: `coordinate_args_are_checked`.
+/// Why: a `delivery_mode`, `scope`, `from_zoom` or `debug_image_out` would
+/// change what the click does or where it lands; the broker sets them. The
+/// driver's own `modifier` key is refused; `modifiers` is checked (#13163),
+/// and the broker also needs [`MODIFIED_CLICK_FLAG`] in the grant.
+/// Test: `coordinate_args_are_checked`, `click_at_modifiers_are_allowlisted`.
 pub fn click_args(args: &Map<String, Value>, _: &Scope) -> Result<(), PolicyError> {
-    shape(args, CLICK_AT_TOOL)
+    shape(args, CLICK_AT_TOOL)?;
+    modifiers_shape(args)
 }
 
 /// FILTER check of [`SCROLL_AT_TOOL`]: `pid`, `window_id`, `x`, `y` and the
@@ -286,12 +343,13 @@ pub fn within(frame: Frame, points: &[(f64, f64)]) -> Result<(), Refusal> {
 
 /// The daemon tool and arguments of a checked coordinate call.
 ///
-/// What: `click_at` becomes a left `click` at `x`, `y`; `drag_at` a left `drag` from
+/// What: `click_at` becomes a left `click` at `x`, `y`, with the driver's
+/// `modifier` list when [`modifiers`] is `Some`; `drag_at` a left `drag` from
 /// `from_x`, `from_y` to `to_x`, `to_y`; `scroll_at` a `scroll` at `x`, `y`
 /// with its named options. Each names the pid and window and a
 /// `delivery_mode` from [`activates_app`]; no other daemon argument is set.
 /// Test: `click_at_reaches_driver_inside_the_frame`, `drag_at_reaches_driver_when_on_top`,
-/// `scroll_at_reaches_the_driver_when_on_top`.
+/// `scroll_at_reaches_the_driver_when_on_top`, `modified_click_needs_its_grant_flag`.
 pub fn driver_args(tool: &str, args: &Map<String, Value>) -> (&'static str, Value) {
     let mut out = Map::new();
     for key in ["pid", "window_id"]
@@ -307,7 +365,10 @@ pub fn driver_args(tool: &str, args: &Map<String, Value>) -> (&'static str, Valu
             }
         }
     }
-    let mode = if activates_app(tool) {
+    if let (CLICK_AT_TOOL, Some(mods)) = (tool, modifiers(args)) {
+        out.insert("modifier".into(), json!(mods));
+    }
+    let mode = if activates_app(tool, args) {
         "foreground"
     } else {
         "background"
@@ -327,8 +388,8 @@ pub fn driver_args(tool: &str, args: &Map<String, Value>) -> (&'static str, Valu
 /// point, and a wheel event is hit-tested at its screen point, so a covered
 /// granted window could pass the input to another app.
 /// Test: `covered_scroll_at_is_refused_before_the_driver`.
-pub fn needs_on_top(tool: &str) -> bool {
-    activates_app(tool) || tool == SCROLL_AT_TOOL
+pub fn needs_on_top(tool: &str, args: &Map<String, Value>) -> bool {
+    activates_app(tool, args) || tool == SCROLL_AT_TOOL
 }
 
 /// True when `tool` brings the target app to the front for the event.
@@ -337,7 +398,10 @@ pub fn needs_on_top(tool: &str) -> bool {
 /// (`background_unavailable`), so a drag is delivered `foreground`: the
 /// driver fronts the app, drags, then restores the prior front app. A click
 /// stays background. The audit records `activates_app` as for `invoke_menu`.
-/// Test: `drag_at_reaches_driver_when_on_top`.
-pub fn activates_app(tool: &str) -> bool {
-    tool == DRAG_TOOL
+/// #13163: a click whose [`modifiers`] is `Some` is foreground too; the
+/// driver refuses a background modified click, since only HID delivery
+/// carries modifier state. The same predicate adds the driver's `modifier`.
+/// Test: `drag_at_reaches_driver_when_on_top`, `modified_click_needs_its_grant_flag`.
+pub fn activates_app(tool: &str, args: &Map<String, Value>) -> bool {
+    tool == DRAG_TOOL || (tool == CLICK_AT_TOOL && modifiers(args).is_some())
 }

@@ -172,6 +172,16 @@ pub(crate) fn window_scope_only(args: &Map<String, Value>, _: &Scope) -> Result<
     Ok(())
 }
 
+/// Refuse a `modifier` or `modifiers` argument on an element-addressed tool.
+///
+/// #13163: element input stays unmodified (the driver posts it to the pid,
+/// which carries no modifier state). A modified click is served only by the
+/// coordinate `click_at` ([`crate::pointer::click_args`]) under the
+/// [`crate::pointer::MODIFIED_CLICK_FLAG`] grant flag: its `modifiers` must be
+/// [`crate::pointer::ALLOWED_MODIFIERS`], and the click is delivered in the
+/// foreground behind the window-on-top gate. The driver's `modifier` key is
+/// refused there too.
+/// Test: `click_at_modifiers_are_allowlisted`.
 pub(crate) fn no_modifiers(args: &Map<String, Value>, _: &Scope) -> Result<(), PolicyError> {
     if ["modifier", "modifiers"]
         .iter()
