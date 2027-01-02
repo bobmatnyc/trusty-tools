@@ -126,7 +126,13 @@ connectButton.addEventListener("click", () => {
       await load();
     } catch (error) {
       render({connected:null});
-      statusLine.textContent = errorMessage(error);
+      // #11529: a Connect that waited in vain for the acknowledgement shows the pairing failure when the
+      //   service still answers `status` with one; a service that does not answer keeps the unreachable text.
+      // Test: tests/js/popup.test.mjs `Connect while pairing keeps failing shows the pairing failure, not an unreachable service`.
+      const state = error.message === "BrowserDisconnected"
+        ? await request({type:"status"}).catch(() => null) : null;
+      statusLine.textContent = typeof state?.pairing_error === "string" && state.pairing_error
+        ? state.pairing_error : errorMessage(error);
     }
   })();
 });

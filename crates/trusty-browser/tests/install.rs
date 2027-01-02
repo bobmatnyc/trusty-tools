@@ -95,9 +95,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #14815: the panel names the session a page was handed to and sends the words it shows, and pages.js drops the giver's
 /// held DOM;
 /// #11529: worker.js hands a pairing that failed before the acknowledgement without a refusal to the popup, which
-/// shows it, and an unpair clears it;
+/// shows it, also after a Connect that waited in vain, and an unpair clears it;
 /// #14980: pages.js answers the loaded version, and setup.js names the README's install command.
-const EMBEDDED_SIGNATURE: &str = "b71ddaf3070d256905d4a7c082ff6e9fe9eb04726c914a3164ffaa36fc9fe160";
+const EMBEDDED_SIGNATURE: &str = "4accc82bdd90b1e57d79d9c52c1a47072d1b03978de98658b28bd0989fa8b7e8";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

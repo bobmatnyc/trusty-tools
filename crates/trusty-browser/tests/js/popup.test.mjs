@@ -330,3 +330,24 @@ test("an unreachable service outranks a pairing failure, which shows once the se
     assert.equal(ctx.el("status").textContent, pairing_error, cause);
   }
 });
+
+// #11529: Connect while pairing keeps failing waits for an acknowledgement that never comes, and the worker answers
+//   `BrowserDisconnected`; the service still answers `status`, so the pairing failure is the line, not the
+//   unreachable-service text. A service that does not answer `status` keeps that text.
+test("Connect while pairing keeps failing shows the pairing failure, not an unreachable service", async () => {
+  const pairing_error = "Pairing failed: the broker closed the connection before acknowledging.";
+  for (const statusUp of [true, false]) {
+    const ctx = popup({runtime:{getManifest:() => structuredClone(manifest), sendMessage:async message =>
+      message.type === "connect" ? {ok:false, error:"BrowserDisconnected"}
+      : statusUp ? {ok:true, connected:null, email:"qa@example.org", pairing_error}
+      : {ok:false, error:"Specified native messaging host not found."}},
+    permissions:{contains:async () => true, request:async () => true}});
+    await settle();
+    ctx.el("connect").on.click();
+    await settle();
+    const text = ctx.el("status").textContent;
+    if (statusUp) assert.equal(text, pairing_error);
+    else assert.match(text, /^Trusty Browser could not reach its local service\. /);
+    assert.equal(ctx.el("connect").disabled, false, String(statusUp));
+  }
+});
