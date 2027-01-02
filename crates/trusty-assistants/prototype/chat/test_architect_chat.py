@@ -186,7 +186,7 @@ class ArchitectTests(ChatCase):
 
     def test_rejects_indirect_requests(self):
         for extra in [{"kind": "digest"}, {"attachments": ["file"]}, {"text": "x"*3701},
-                      {"device_inference": "bedrock-converse-v1"}]:
+                      {"device_inference": "bedrock-converse-v1"}, {"spoken": True}]:  # #14811
             code, _ = self.call("/api/assistants/architect/chat/turn", {"text": "x", **extra})
             self.assertEqual(code, 400)
         self.assertEqual(self.call("/api/assistants/architect/chat/turn", {"text": "x"},

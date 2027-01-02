@@ -44,7 +44,7 @@ struct ReplyFeedback: View {
                 .disabled(sending)
                 .accessibilityLabel(title)
                 .accessibilityValue(selected ? "Selected" : "Not selected")
-                .help(selected ? "Remove feedback" : "\(title) · Tell \(key.assistant)")
+                .help(selected ? "Remove feedback" : "\(title) · Tell \(AssistantName.display(key.assistant))") // #14907
             }
             if let notice {
                 Text(notice).font(.caption).fixedSize(horizontal: false, vertical: true)

@@ -20,6 +20,11 @@ use std::path::{Path, PathBuf};
 use crate::core::doctor::{CheckStatus, DoctorCheck};
 use crate::session_manager::store_integrity::validate;
 
+// #14317: the automatic-resume counter beside this store.
+#[path = "doctor_resume_breaker.rs"]
+mod doctor_resume_breaker;
+pub(super) use doctor_resume_breaker::check_resume_breaker;
+
 /// Where the managed-session store lives under a framework root.
 ///
 /// Why: three call sites (the daemon's `SessionManager`, `tm supervisor`, this

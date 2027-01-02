@@ -44,15 +44,19 @@ pub const RETRY_FROM_FLEET: &str = "tm fleet init --no-launch";
 /// The retry when the content step failed and this step did not run.
 pub const RETRY_FROM_CONTENT: &str = "tm content update && tm install && tm fleet init --no-launch";
 
-/// The retry when `tm install` could not build or register trusty-browser.
+/// The retry when `tm install` could not build trusty-browser.
 /// #13504: only the opt-in flag builds it.
 pub const RETRY_BROWSER_BUILD: &str = "tm install --install-mcp-servers";
+
+/// The retry after the person repaired a broken Claude Code config. #14991: no
+/// opt-in flag, so it reads the file again and connects nothing.
+pub const RETRY_AFTER_CONFIG: &str = "tm install";
 
 /// The retry when `tm` built trusty-browser but could not sign it.
 pub const RETRY_BROWSER_SIGN: &str = "tctl sign trusty-browser";
 
-/// How long one setup command may run. `tm install` may `cargo install`
-/// trusty-browser, which tm itself bounds at 10 minutes.
+/// How long one setup command may run. An older `tm install` may `cargo
+/// install` trusty-browser, which tm itself bounds at 10 minutes.
 pub const SETUP_DEADLINE: Duration = Duration::from_secs(20 * 60);
 
 /// The prefix of every report line this step prints.
@@ -281,7 +285,8 @@ pub(crate) fn run_step(
 
 /// The report line for the browser part, and its retry when it failed.
 ///
-/// What: with a retry, a `Failed` line naming it; without one (#12894, no
+/// What: with a retry, a `Failed` line naming it, and for a broken config the
+/// file to repair (#14991); without one (#12894, no
 /// cargo on PATH), a `Skipped` line, which [`say`] prints as info and
 /// [`finish`] does not count against `ok`.
 fn browser_line(
@@ -290,6 +295,15 @@ fn browser_line(
     from: &str,
 ) -> (SetupLine, Option<&'static str>) {
     let (status, line) = match again {
+        Some(RETRY_AFTER_CONFIG) => (
+            SetupStatus::Failed,
+            format!(
+                "{LINE_PREFIX} the browser entry could not be read: {why}; nothing was changed \
+                 and the Architect is set up — {} must be repaired; repair it, then run \
+                 `{RETRY_AFTER_CONFIG}`, which does not connect the browser",
+                broken_config(&why).unwrap_or("the file named here")
+            ),
+        ),
         Some(again) => (
             SetupStatus::Failed,
             format!(
@@ -322,6 +336,20 @@ fn browser_line(
     (line, again)
 }
 
+/// The config file a `registration FAILED` row names (#14991).
+///
+/// What: the path between the words tm puts around it
+/// (`auto_setup::read_root_readonly`, `read_entry_strict`); `None` when the row
+/// names no `.claude.json`.
+/// Test: `the_broken_config_is_named_in_each_wording_14991`.
+fn broken_config(row: &str) -> Option<&str> {
+    const FILE: &str = ".claude.json";
+    let (_, why) = row.split_once("registration FAILED: ")?;
+    let path = &why[..why.find(FILE)? + FILE.len()];
+    let path = path.strip_prefix("cannot read ").unwrap_or(path);
+    Some(path.strip_prefix("`mcpServers` in ").unwrap_or(path))
+}
+
 /// Narrates `line` at the level of its status.
 fn say(line: &SetupLine, emit: &mut dyn FnMut(Level, &str)) {
     let level = match line.status {
@@ -349,22 +377,17 @@ fn run_tm_install(
     emit: &mut dyn FnMut(Level, &str),
 ) -> (SetupLine, Browser) {
     let command = command_line(tm, &TM_INSTALL_ARGS);
-    // #12443 ruling 03:43Z: announce it; the browser build can take minutes.
-    emit(
-        Level::Info,
-        &format!(
-            "{LINE_PREFIX} starting `{command}`; it may build trusty-browser, which can take \
-             several minutes"
-        ),
-    );
+    // #12443 ruling 03:43Z: announce it. #14847: it builds no browser (#13504).
+    emit(Level::Info, &format!("{LINE_PREFIX} starting `{command}`"));
     let run = runner.run(tm, &TM_INSTALL_ARGS);
     let browser = run.as_ref().map_or(Browser::Silent, browser_part);
     let (status, line) = match run {
         Ok(out) if out.success || only_browser_unsigned(&out) => (
             SetupStatus::Done,
             format!(
-                "{LINE_PREFIX} `{command}` set up (or confirmed) tm's Claude Code hooks, MCP \
-                 server entries, agents and skills"
+                // #14847: it registers no browser MCP server, so it names none.
+                "{LINE_PREFIX} `{command}` set up (or confirmed) tm's Claude Code hooks, \
+                 agents and skills"
             ),
         ),
         other => (
@@ -467,13 +490,15 @@ enum Browser {
 /// [`BROWSER_ROW`] on stdout naming a failed build or registration is `Failed`
 /// with [`RETRY_BROWSER_BUILD`], unless it names [`BROWSER_ROW_NO_CARGO`],
 /// which is `NoCargo` (#12894), or [`BROWSER_ROW_OPT_IN`], which is `OptIn`
-/// (#13504); a row saying [`BROWSER_ROW_REBUILT`] is
-/// `Rebuilt`; other rows are `Present`; no row is `Silent`.
+/// (#13504); a failed registration is `Failed` with [`RETRY_AFTER_CONFIG`]
+/// beside either (#14847, #14991); a row
+/// saying [`BROWSER_ROW_REBUILT`] is `Rebuilt`; other rows are `Present`; no row is `Silent`.
 /// Test: `a_browser_build_failure_fails_the_step_and_the_architect_is_still_set_up`,
 /// `a_browser_sign_failure_still_sets_up_the_architect`,
 /// `no_browser_warn_when_the_browser_ended_up_set_up`,
 /// `an_unsigned_browser_that_fleet_init_found_present_fails_the_install`,
-/// `an_opt_in_browser_skip_keeps_the_step_ok_and_names_the_flag_13504`.
+/// `an_opt_in_browser_skip_keeps_the_step_ok_and_names_the_flag_13504`,
+/// `a_failed_registration_is_never_read_as_a_skipped_build_14847`.
 fn browser_part(out: &RunOutput) -> Browser {
     if let Some(l) = out
         .stderr
@@ -493,6 +518,11 @@ fn browser_part(out: &RunOutput) -> Browser {
         .iter()
         .find(|l| BROWSER_ROW_FAILED.iter().any(|m| l.contains(m)))
     {
+        // #14847: a malformed config fails the step also when the build was skipped.
+        // #14991: tctl never asks for the connection, so its retry does not either.
+        Some(l) if l.contains(BROWSER_ROW_FAILED[1]) => {
+            Browser::Failed((*l).to_owned(), RETRY_AFTER_CONFIG)
+        }
         // #12894: no cargo is an optional skip, like trusty-summarizer's.
         Some(l) if BROWSER_ROW_NO_CARGO.iter().any(|m| l.contains(m)) => {
             Browser::NoCargo((*l).to_owned())

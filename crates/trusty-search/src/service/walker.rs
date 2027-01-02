@@ -875,6 +875,18 @@ fn hides_content(error: &ignore::Error) -> bool {
         .is_some_and(|e| e.kind() != std::io::ErrorKind::NotFound)
 }
 
+/// #13873: the path a walk error is about, or `None` when it names none.
+fn error_path(error: &ignore::Error) -> Option<&Path> {
+    match error {
+        ignore::Error::WithPath { path, .. } => Some(path.as_path()),
+        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => {
+            error_path(err)
+        }
+        ignore::Error::Partial(errors) => errors.iter().find_map(error_path),
+        _ => None,
+    }
+}
+
 /// Walk `root` recursively and return every source file under it.
 ///
 /// Why: most callers want the standard, default-excluding walk (no Markdown,
@@ -941,8 +953,15 @@ pub fn walk_source_files(root: &Path) -> WalkResult {
 /// `test_walker_honors_dot_ignore`,
 /// `test_walker_still_skips_hardcoded_dirs`.
 pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkResult {
+    walk_noting_unread(root, opts).0
+}
+
+/// #13873: [`walk_source_files_with_options`], plus where each `unreadable`
+/// error was met, so a refusal can name it.
+pub(crate) fn walk_noting_unread(root: &Path, opts: &WalkOptions) -> (WalkResult, Vec<PathBuf>) {
     let mut files = Vec::new();
     let (mut skipped_dirs, mut unreadable) = (0usize, 0usize);
+    let mut unread_paths = Vec::new();
     let (mut oversized, mut cloud_only, mut unsupported_ext) = (Vec::new(), Vec::new(), 0usize);
 
     // Resolve any symlink components so emitted file paths never carry a
@@ -970,7 +989,12 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
             Ok(e) => e,
             Err(e) => {
                 skipped_dirs += 1;
-                unreadable += usize::from(hides_content(&e));
+                if hides_content(&e) {
+                    unreadable += 1;
+                    // #13873: an error with no path is charged to the root.
+                    let at = error_path(&e).unwrap_or(canonical_root.as_path());
+                    unread_paths.push(at.to_path_buf());
+                }
                 continue;
             }
         };
@@ -993,14 +1017,15 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
         }
     }
 
-    WalkResult {
+    let result = WalkResult {
         files,
         skipped_dirs,
         unreadable,
         oversized,
         cloud_only,
         unsupported_ext,
-    }
+    };
+    (result, unread_paths)
 }
 
 /// Shared path checks for walker and live events (#7379).

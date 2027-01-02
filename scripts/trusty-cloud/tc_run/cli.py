@@ -113,6 +113,7 @@ def new_state(args: argparse.Namespace, run_id: str, chosen: template.Template |
         "upstream": {"live": "bedrock", "fake-upstream": "fake"}.get(args.model, "none"),  # #14140
         "signer_url": args.signer_url, "signer_port": signer_port,
         "signer_log": os.path.abspath(args.signer_log) if args.signer_log else None,
+        "signer_held": False, "signer_other": None,                 # #14692: whose signer it is; see `signer_end.claim`
         "fwd_image": args.fwd_image, "fwd_idle_s": args.fwd_idle_s, "region": args.region, "cpus": args.cpus, "memory": args.memory,
         "deadline_s": int(args.deadline_min * 60), "budget_usd": args.budget_usd,
         "pm_max_turns": args.pm_max_turns, "follow_up_wait_s": args.follow_up_wait_s,
@@ -340,8 +341,10 @@ def cmd_stop(args: argparse.Namespace) -> int:
     """End the run and wait for its agent's end. With no live agent, remove what carries the run's name in-process."""
     rd, record = _existing(args.run_id), None
     up = _agent_up(rd)
-    if up:
-        record = _ask(rd, "stop")["result"]
+    if up and (answer := ctl.ask_to_end(rd.ctl_sock, "stop")):
+        if not answer.get("ok"):
+            raise UsageError(answer.get("error", "the agent refused"))
+        record = answer["result"]
         for error in record.get("errors") or []:            # e.g. the agent could not save run.json
             print(f"tc-run: {error}", file=sys.stderr)
     if not _wait_agent_gone(rd, cut=True, asked=up):
@@ -461,7 +464,7 @@ def cmd_teardown(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
     up = _agent_up(rd)
     if up:
-        ctl.request(rd.ctl_sock, "shutdown")
+        ctl.ask_to_end(rd.ctl_sock, "shutdown")
     if not _wait_agent_gone(rd, cut=True, asked=up):
         return 1
     state, _ = records.load(rd)

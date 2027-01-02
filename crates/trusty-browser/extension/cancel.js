@@ -94,6 +94,7 @@ globalThis.TrustyCancel = (() => {
     // #13580: a running capture, and what a finished one still holds for the broker.
     attempt(() => globalThis.TrustyNetCapture?.cancelTab(tab)).catch(() => {});
     attempt(() => globalThis.TrustyConsoleRead?.cancelTab(tab)).catch(() => {}); // #11213
+    globalThis.TrustyPageDom?.cancelTab(tab); // #14814: the DOM it holds for the next page.
     // #14102: a removal Chrome does not confirm keeps the tab refused by headers.js `free`, so nothing waits here.
     attempt(() => globalThis.TrustyHeaders?.cancelled(tab)).catch(() => {});
     owe(tab, attempt(() => globalThis.TrustyEmulation?.reset(tab)));
@@ -127,6 +128,6 @@ globalThis.TrustyCancel = (() => {
     busy:tab => running.has(tab),
     // page_tab, which the broker sends only for browser_select, is about to run; a Cancel during it stays.
     selected(tab, run) { if (SELECT_ENDS_CANCEL && !run.stopped) cancelled.delete(tab); },
-    closed(tab) { cancelled.delete(tab); aims.delete(tab); },
-    reset() { cancelled.clear(); aims.clear(); }};
+    closed(tab) { cancelled.delete(tab); aims.delete(tab); globalThis.TrustyPageDom?.cancelTab(tab); },
+    reset() { cancelled.clear(); aims.clear(); globalThis.TrustyPageDom?.cancelAll(); }};
 })();

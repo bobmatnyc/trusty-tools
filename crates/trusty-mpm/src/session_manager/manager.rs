@@ -153,6 +153,17 @@ pub enum ManagedError {
     #[error("{0}")]
     AutoResumeRecorded(String),
 
+    /// The resume counter refused an auto-resume before anything moved (#14317).
+    ///
+    /// Why: a used total or an unreadable counter file is not a failed resume;
+    /// marking the record errored would hide it from automatic resume after
+    /// the file is repaired, and append a note to its task.
+    /// What: carries the operator alert, which names the hand-resume command.
+    /// Raised only by `SessionManager::resume_auto`.
+    /// Test: `a_refused_auto_resume_names_the_counter_file_and_the_hand_resume_command`.
+    #[error("{0}")]
+    AutoResumeRefused(String),
+
     /// Adoption was requested for a tmux session that does not exist on the host.
     ///
     /// Why: adoption CONNECTS to a pre-existing, unmanaged pane — there is nothing
@@ -426,10 +437,10 @@ impl SessionManager {
             tmux,
             data_dir: data_dir.to_owned(),
             slots: RwLock::new(SlotRegistry::new()),
-            // #6568: a missing or unreadable sidecar starts empty — see
-            // `ResumeBreakerStore::load` for why that can only ever delay a
-            // park. Every later read reloads from disk, because the process
-            // that writes the stamp is not the one that reads it.
+            // #6568: a missing sidecar starts empty; #14317: an unreadable one
+            // refuses automatic resume — see `ResumeBreakerStore::load`. Every
+            // later read reloads from disk, because the process that writes
+            // the stamp is not the one that reads it.
             resume_breaker: RwLock::new(
                 super::resume_breaker::ResumeBreakerStore::load(data_dir).await,
             ),

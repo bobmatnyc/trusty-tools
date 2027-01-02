@@ -53,7 +53,8 @@
 /// #2462 cross-warning). Only takes effect when `reset_agents` is `Some`.
 ///
 /// `install_mcp_servers` (#13504) lets the MCP auto-setup `cargo install` a
-/// missing trusty-browser; without it the auto-setup builds nothing and says so.
+/// missing trusty-browser and register it (#14847); without it the auto-setup
+/// does neither and says so.
 /// What: resolves `FrameworkPaths::default`, calls [`install_to`], removes a
 /// stale pre-#4752 `instructions/INSTRUCTIONS.md`, deploys agents and skills,
 /// optionally resets the requested agent scope (user-level, then every intact
@@ -281,9 +282,11 @@ pub(crate) async fn install(
 
     // See G0b auto-setup: a server failure prints and never aborts the install.
     // #11587: a failed trusty-browser sign does fail it, after the hooks verdict.
-    // #13504: `cargo install` runs only with `--install-mcp-servers`.
+    // #13504, #14847: `--install-mcp-servers` gates the `cargo install` and the
+    // trusty-browser registration.
     use crate::commands::auto_setup::{CargoInstall, run_and_print};
-    let signing = run_and_print(CargoInstall::for_install(install_mcp_servers));
+    let cargo = CargoInstall::for_install(install_mcp_servers);
+    let signing = run_and_print(cargo, install_mcp_servers);
 
     let done = finish_install(hooks, signing)?;
     println!("{done}");

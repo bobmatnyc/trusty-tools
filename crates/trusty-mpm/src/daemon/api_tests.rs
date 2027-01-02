@@ -1471,6 +1471,8 @@ async fn doctor_endpoint_returns_report() {
         "content_requires",
         // #5007: `sessions.json` integrity — a corrupt store blocks every write.
         "session_store",
+        // #14317: a counter the daemon cannot read or write stops auto-resume.
+        "resume_breaker",
         // #8980: an untrusted `session-claudes.json` seals the registry.
         "session_claudes",
         // #6556: undelivered SubagentStop records waiting on disk, or a spool

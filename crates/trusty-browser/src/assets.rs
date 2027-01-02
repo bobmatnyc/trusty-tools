@@ -36,7 +36,8 @@ macro_rules! embed {
 }
 
 /// Every extension file as `(relative path, bytes)`.
-pub const EMBEDDED: [(&str, &[u8]); 31] = embed![
+pub const EMBEDDED: [(&str, &[u8]); 35] = embed![
+    "architect_page.js",
     "architect_panel.css",
     "architect_panel.html",
     "architect_panel.js",
@@ -57,10 +58,13 @@ pub const EMBEDDED: [(&str, &[u8]); 31] = embed![
     "manifest.json",
     "netcapture.js",
     "pages.js",
+    "pages_dom.js", // #14814
     "pages_frames.js",
+    "pages_pin.js",
     "pages_read.js",
     "pages_text.js",
     "panel_link.js",
+    "panel_page.js",
     "reload_gate.js",
     "secret_text.js",
     "setup.css",
@@ -142,6 +146,13 @@ pub fn published(state: &Path) -> Option<String> {
     value.rsplit_once('+').map(|(_, s)| s.to_owned())
 }
 
+/// True when the folder that Chrome loads is the one this program installs, by its stamp.
+///
+/// Test: `a_reload_is_not_the_action_before_setup` in `tests/link_check.rs`.
+pub fn holds_own(state: &Path) -> bool {
+    published(state) == Some(stamp(&embedded()))
+}
+
 fn hash_name(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -164,15 +175,26 @@ fn private_directory(path: &Path) -> io::Result<()> {
     }
 }
 
+fn version_name(manifest: &Json, stamp: &str) -> Option<String> {
+    let version = manifest.get("version")?.as_str()?;
+    Some(format!("{version}+{stamp}"))
+}
+
+/// The `version_name` of the extension this program installs (#14980).
+///
+/// Test: `the_installed_version_is_the_published_version_name` in `tests/install.rs`.
+pub fn installed_version() -> Option<String> {
+    let files = embedded();
+    let manifest = Json::parse(files.get(Path::new("manifest.json"))?).ok()?;
+    version_name(&manifest, &stamp(&files))
+}
+
 /// The published manifest: `version_name = "<version>+<stamp>"`, `indent=2` + newline.
 fn stamped_manifest(raw: &[u8], stamp: &str) -> io::Result<Vec<u8>> {
     let mut body = Json::parse(raw).map_err(|e| other(e.to_string()))?;
-    let version = body
-        .get("version")
-        .and_then(Json::as_str)
-        .ok_or_else(|| other("extension manifest has no version".to_owned()))?
-        .to_owned();
-    body.insert(STAMP, Json::from(format!("{version}+{stamp}").as_str()));
+    let name = version_name(&body, stamp)
+        .ok_or_else(|| other("extension manifest has no version".to_owned()))?;
+    body.insert(STAMP, Json::from(name));
     let text = body
         .dumps_indent2_ascii()
         .map_err(|e| other(e.to_string()))?;

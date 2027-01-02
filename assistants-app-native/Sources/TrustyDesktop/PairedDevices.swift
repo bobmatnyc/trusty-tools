@@ -30,9 +30,10 @@ struct MobileDevice: Decodable, Identifiable, Sendable {
         return [files].compactMap(\.self) + (names + okg_assistants.filter { !names.contains($0) }).map {
             // #14438: the switch belongs to the name. An empty list is one that is not read yet.
             let gone = !names.contains($0) && !assistants.isEmpty
-            return Access(name: "Read knowledge (OKG): \($0)", operation: "okg", assistant: $0, on: okg_assistants.contains($0),
+            let shown = AssistantName.display($0) // #14907: `assistant:` keeps the id.
+            return Access(name: "Read knowledge (OKG): \(shown)", operation: "okg", assistant: $0, on: okg_assistants.contains($0),
                           note: gone ? "No assistant has this name now. This device could read a new assistant with this name."
-                              : "This device can browse and open what \($0) knows, including text from your messages and files.")
+                              : "This device can browse and open what \(shown) knows, including text from your messages and files.")
         }
     }
 

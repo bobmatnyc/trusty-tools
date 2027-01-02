@@ -13,7 +13,7 @@
 //! What: [`tcode_exe::resolve`] (locate the running binary so it can
 //! re-spawn itself as `tcode serve --stdio`), [`session::list`]/
 //! [`session::status`], [`run_task::run`] (create + `task.run` + attach +
-//! stream — the M1 cut-line "replay via thin CLI" verb), [`attach::run`],
+//! stream through [`run_follow::follow_until_done`] — the M1 cut-line "replay via thin CLI" verb), [`attach::run`],
 //! [`cancel::run`], [`transcript::run`] — since #10169 the session, attach,
 //! cancel and transcript handlers dial the running daemon's socket through
 //! [`daemon_client::connect`] instead of a `serve --stdio` child — and (#3296)
@@ -57,6 +57,7 @@ pub mod daemon_autospawn;
 pub mod daemon_client;
 pub mod legacy_run_task;
 pub mod paths;
+pub mod run_follow;
 pub mod run_task;
 pub mod session;
 pub mod tcode_exe;

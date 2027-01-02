@@ -90,6 +90,33 @@ pub fn store_is_live(dir: &str) -> bool {
     Path::new(dir).join(STORE_DB_NAME).exists()
 }
 
+/// Refuse a target the import would have to create under a reserved id.
+///
+/// Why (#14581): the create refuses it too, but only a real run gets there; a
+/// `--dry-run` must not promise an import that cannot happen.
+/// What: `Ok` for an ordinary id, and for a reserved one that is already a
+/// palace or an alias. A probe that cannot answer is an error.
+/// Test: `import_refuses_a_reserved_palace_id`,
+/// `import_into_an_existing_palace_with_a_reserved_id_proceeds`,
+/// `check_target_id_reports_a_probe_that_cannot_answer`.
+pub fn check_target_id(data_root: &Path, palace: &str) -> Result<(), KuzuImportError> {
+    let Err(reserved) = trusty_common::palace_reserved::check_new_palace_id(palace) else {
+        return Ok(());
+    };
+    let err = |e: String| KuzuImportError::Palace(format!("look up palace {palace}: {e}"));
+    let present = data_root
+        .join(palace)
+        .join("palace.json")
+        .try_exists()
+        .map_err(|e| err(e.to_string()))?;
+    let alias = trusty_common::palace_alias::try_alias_target_if_absent(data_root, palace)
+        .map_err(|e| err(format!("{e:#}")))?;
+    if present || alias.is_some() {
+        return Ok(());
+    }
+    Err(KuzuImportError::PalaceResolve(reserved.to_string()))
+}
+
 /// Open (creating only if genuinely absent) `palace` for writing.
 ///
 /// Why (#277 H1, H3): only a missing `palace.json` means "create". Every

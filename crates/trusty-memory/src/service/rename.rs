@@ -69,6 +69,7 @@ impl RenameError {
             Self::Palace(e) => match e {
                 PalaceRenameError::NotFound(_) => error_codes::NOT_FOUND,
                 PalaceRenameError::SourceIsAlias { .. }
+                | PalaceRenameError::SourceHoldsPalaces { .. }
                 | PalaceRenameError::InvalidTarget { .. }
                 | PalaceRenameError::TargetIsAlias { .. }
                 | PalaceRenameError::TargetExists { .. }
@@ -158,9 +159,9 @@ impl MemoryService {
     ///
     /// Why: see the module docs.
     /// What: validates `old` (before any lock); refuses `new == old` or an
-    /// invalid `new`; takes the write mutexes of every id the rename touches
-    /// ([`rename_lock_set`]) in sorted order; drops both ids' chat-session
-    /// stores and BM25 indexes; counts `old`; runs
+    /// invalid or reserved `new` (#14581); takes the write mutexes of every id
+    /// the rename touches ([`rename_lock_set`]) in sorted order; drops both
+    /// ids' chat-session stores and BM25 indexes; counts `old`; runs
     /// `PalaceRegistry::rename_palace` on the blocking pool with
     /// `unaccounted_legacy_data` as the legacy probe; drops both ids' BM25
     /// indexes again (no flush into a moved dir) and the old id's cached
@@ -186,6 +187,10 @@ impl MemoryService {
                 new,
                 "not a valid palace id ([a-z0-9][a-z0-9-]{0,62})",
             ));
+        }
+        // #14581: refused here too, before the palaces' caches are dropped.
+        if let Err(e) = trusty_common::palace_reserved::check_new_palace_id(new) {
+            return Err(invalid_target(new, &e.to_string()));
         }
         let _guards = lock_rename_set(&self.state, old, new).await?;
         let state = &self.state;

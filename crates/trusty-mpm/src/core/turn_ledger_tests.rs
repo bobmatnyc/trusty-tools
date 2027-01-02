@@ -1,7 +1,7 @@
 //! Unit tests for [`super`] — the per-turn ledger (#12897).
 
 use super::*;
-use crate::core::turn_ledger_read::{list_turns, render_turns};
+use crate::core::turn_ledger_read::{list_turns, list_turns_with, render_turns};
 
 /// One assistant transcript line in Claude Code's shape.
 fn assistant(id: &str, stop: &str, input: u64, output: u64) -> String {
@@ -53,9 +53,11 @@ fn pm_turn(root: &Path, cfg: &Path, transcript: &Path, lines: &[&str]) -> TurnOu
     record_pm_stop(root, Some(cfg), "s1", Some(raw)).expect("a PM row")
 }
 
-/// Criterion 1: three tool calls, one row, output summed per message id.
+/// Criterion 1: three tool calls, output summed per message id. #14808: these
+/// lines carry no `requestId`, so each message is its own row, and the rows
+/// sum to the turn total the single row held before.
 #[test]
-fn a_pm_turn_with_three_tool_calls_writes_one_row_summed_per_message() {
+fn a_pm_turn_with_three_tool_calls_writes_one_row_per_message_summing_to_the_turn() {
     let root = tempfile::tempdir().expect("root");
     let (cfg, transcript) = config_with_transcript();
     // An earlier turn the offset must exclude.
@@ -86,19 +88,43 @@ fn a_pm_turn_with_three_tool_calls_writes_one_row_summed_per_message() {
     let outcome = pm_turn(root.path(), cfg.path(), &transcript, &lines);
     assert!(outcome.written(), "{outcome:?}");
     let listing = list_turns(root.path(), None, 0);
-    assert_eq!(listing.rows.len(), 1, "{listing:?}");
-    let row = &listing.rows[0];
+    assert_eq!(listing.rows.len(), 4, "one row per message: {listing:?}");
     assert_eq!(
-        row.tokens.output_tokens,
-        5 + 7 + 11 + 13,
-        "per id, not per line"
+        listing.rows, outcome.records,
+        "the rows on disk are the rows built"
     );
-    assert_eq!(row.tokens.input_tokens, 8);
-    assert_eq!(row.tokens.cache_read_input_tokens, 40);
-    assert_eq!(row.turn, 1);
-    assert_eq!(row.kind, TurnKind::Pm);
-    assert_eq!(row.task.as_deref(), Some("zz-T00@0101"));
-    assert!(!row.incomplete && !row.truncated && row.error.is_none());
+    let total = summed(&listing.rows);
+    assert_eq!(total.output_tokens, 5 + 7 + 11 + 13, "per id, not per line");
+    assert_eq!(total.input_tokens, 8);
+    assert_eq!(total.cache_read_input_tokens, 40);
+    assert_eq!(total, outcome.record.tokens, "rows sum to the turn total");
+    let ids: Vec<_> = listing
+        .rows
+        .iter()
+        .map(|r| r.message_id.as_deref())
+        .collect();
+    assert_eq!(ids, [Some("m-1"), Some("m-2"), Some("m-3"), Some("m-4")]);
+    for row in &listing.rows {
+        assert_eq!(row.turn, 1);
+        assert_eq!(row.kind, TurnKind::Pm);
+        assert_eq!(row.task.as_deref(), Some("zz-T00@0101"));
+        assert!(!row.incomplete && !row.truncated && row.error.is_none());
+        assert_eq!(
+            row.gap,
+            [GAP_ATTEMPT_IDS_NOT_EXPOSED, GAP_REQUEST_ID_MISSING]
+        );
+    }
+}
+
+/// The token sums of `rows`, as a per-turn reader adds them up.
+fn summed(rows: &[TurnRecord]) -> TurnTokens {
+    rows.iter().fold(TurnTokens::default(), |mut sum, row| {
+        sum.input_tokens += row.tokens.input_tokens;
+        sum.cache_creation_input_tokens += row.tokens.cache_creation_input_tokens;
+        sum.cache_read_input_tokens += row.tokens.cache_read_input_tokens;
+        sum.output_tokens += row.tokens.output_tokens;
+        sum
+    })
 }
 
 /// Criterion 2: tool-result, meta and shell-output lines neither split the
@@ -129,7 +155,14 @@ fn tool_result_meta_and_shell_lines_do_not_split_a_turn() {
         next.record.turn, 2,
         "the meta and shell lines started no turn"
     );
-    assert_eq!(list_turns(root.path(), Some("s1"), 0).rows.len(), 2);
+    // #14808: rows are per request now; the turns they name are still 1 and 2.
+    let mut turns: Vec<u64> = list_turns(root.path(), Some("s1"), 0)
+        .rows
+        .iter()
+        .map(|r| r.turn)
+        .collect();
+    turns.dedup();
+    assert_eq!(turns, [1, 2]);
 }
 
 /// A last assistant line that is not `end_turn` still writes, marked incomplete.
@@ -532,4 +565,393 @@ fn a_turn_larger_than_the_cap_is_marked_truncated() {
 fn a_stamp_yields_its_task_id() {
     assert_eq!(task_from_stamp("Task: zz-T00@0101"), "zz-T00@0101");
     assert_eq!(task_from_stamp("zz-T00"), "zz-T00");
+}
+
+/// The archive fixture: a real Claude Code transcript shape with `requestId`
+/// `r-1` on two lines of message `m-1` and `r-2` on message `m-2`.
+const TWO_REQUEST_TRANSCRIPT: &str = include_str!("archive/testdata/transcript.jsonl");
+
+/// One assistant line carrying a `requestId`, `timestamp` and `model`.
+fn requested(id: &str, request: &str, stop: &str, output: u64) -> String {
+    format!(
+        r#"{{"type":"assistant","isSidechain":false,"requestId":"{request}","timestamp":"2026-12-03T10:00:00.000Z","message":{{"id":"{id}","model":"claude-opus-5-5","role":"assistant","stop_reason":"{stop}","usage":{{"input_tokens":1,"output_tokens":{output}}}}}}}"#
+    )
+}
+
+/// #14808: a turn of two model requests writes two rows, one per `requestId`,
+/// each with its message id, model and timestamp, and their tokens sum to the
+/// turn total the fold computes.
+#[test]
+fn a_two_request_turn_writes_one_row_per_request() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, transcript) = config_with_transcript();
+    let lines: Vec<&str> = TWO_REQUEST_TRANSCRIPT.lines().collect();
+    let outcome = pm_turn(root.path(), cfg.path(), &transcript, &lines);
+    assert!(outcome.written(), "{outcome:?}");
+    let listing = list_turns(root.path(), None, 0);
+    let requests: Vec<_> = listing
+        .rows
+        .iter()
+        .map(|r| r.request_id.as_deref())
+        .collect();
+    assert_eq!(requests, [Some("r-1"), Some("r-2")], "{listing:?}");
+    let messages: Vec<_> = listing
+        .rows
+        .iter()
+        .map(|r| r.message_id.as_deref())
+        .collect();
+    assert_eq!(messages, [Some("m-1"), Some("m-2")]);
+    let times: Vec<_> = listing
+        .rows
+        .iter()
+        .map(|r| r.request_ts.as_deref())
+        .collect();
+    assert_eq!(
+        times,
+        [
+            Some("2026-12-03T10:00:02.000Z"),
+            Some("2026-12-03T10:00:05.000Z")
+        ],
+        "the request's first counted line"
+    );
+    for row in &listing.rows {
+        assert_eq!(row.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(row.gap, [GAP_ATTEMPT_IDS_NOT_EXPOSED]);
+        assert_eq!((row.turn, row.task.as_deref()), (1, Some("zz-T00@0101")));
+        assert_eq!(
+            row.tokens.output_tokens, 1,
+            "m-1 counted once over two lines"
+        );
+    }
+    let whole = fold_turn(&transcript, 0, true).expect("fold");
+    assert_eq!(
+        summed(&listing.rows),
+        whole.tokens,
+        "per-turn total unchanged"
+    );
+    assert_eq!(summed(&listing.rows), outcome.record.tokens);
+    assert!(render_turns(&listing).contains("req=r-1 model=claude-opus-5-5"));
+}
+
+/// #14808 fail-open: a line without `requestId` is never merged into another
+/// request's row; it gets its own row with the `request_id_missing` gap.
+#[test]
+fn a_line_without_a_request_id_gets_its_own_row_marked_missing() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, transcript) = config_with_transcript();
+    let (first, last) = (
+        requested("m-1", "r-1", "tool_use", 2),
+        requested("m-4", "r-2", "end_turn", 5),
+    );
+    let (bare_a, bare_b) = (
+        assistant("m-2", "tool_use", 1, 3),
+        assistant("m-3", "tool_use", 1, 4),
+    );
+    let lines: [&str; 6] = [PROMPT, &first, &bare_a, TOOL_RESULT, &bare_b, &last];
+    let outcome = pm_turn(root.path(), cfg.path(), &transcript, &lines);
+    assert!(outcome.written(), "{outcome:?}");
+    let rows = list_turns(root.path(), None, 0).rows;
+    let shape: Vec<(Option<&str>, u64)> = rows
+        .iter()
+        .map(|r| (r.request_id.as_deref(), r.tokens.output_tokens))
+        .collect();
+    let expected: [(Option<&str>, u64); 4] =
+        [(Some("r-1"), 2), (None, 3), (None, 4), (Some("r-2"), 5)];
+    assert_eq!(shape, expected);
+    for row in &rows {
+        let missing = row.gap.iter().any(|g| g == GAP_REQUEST_ID_MISSING);
+        assert_eq!(missing, row.request_id.is_none(), "{row:?}");
+        assert!(row.gap.iter().any(|g| g == GAP_ATTEMPT_IDS_NOT_EXPOSED));
+    }
+    assert_eq!(rows[1].message_id.as_deref(), Some("m-2"));
+    let flagged: Vec<_> = rows.iter().map(|r| (r.truncated, r.incomplete)).collect();
+    assert_eq!(flagged, [(false, false); 4], "a finished turn flags no row");
+}
+
+/// #14808: dedup stays on `message.id`; a request whose lines carry two
+/// message ids is one row summing both, named by the first id; a repeated
+/// message line under another `requestId` is not counted again.
+#[test]
+fn a_request_with_two_message_ids_is_one_row_summing_both() {
+    let (_cfg, transcript) = config_with_transcript();
+    let (a, b) = (
+        requested("m-1", "r-1", "tool_use", 5),
+        requested("m-2", "r-1", "end_turn", 7),
+    );
+    let repeat = requested("m-1", "r-9", "tool_use", 5);
+    append(&transcript, &[a.as_str(), repeat.as_str(), b.as_str()]);
+    let fold = fold_turn(&transcript, 0, true).expect("fold");
+    assert_eq!(fold.requests.len(), 1, "{fold:?}");
+    let request = &fold.requests[0];
+    assert_eq!(request.request_id.as_deref(), Some("r-1"));
+    assert_eq!(request.message_id.as_deref(), Some("m-1"));
+    assert_eq!(request.tokens.output_tokens, 12);
+    assert_eq!(fold.tokens, request.tokens, "the turn total is unchanged");
+    assert_eq!(fold.messages, 2);
+}
+
+/// #14808: every row the hook path writes carries the attempt gap and no
+/// attempt id key, the zero-token error row included.
+#[test]
+fn every_hook_row_carries_the_attempt_gap() {
+    let root = tempfile::tempdir().expect("root");
+    begin_turn(root.path(), "s1", 0, None).expect("begin");
+    let outcome = record_pm_stop(root.path(), None, "s1", Some("/x.jsonl")).expect("row");
+    assert!(outcome.written(), "{outcome:?}");
+    assert_eq!(outcome.records.len(), 1, "an error turn is one zero row");
+    let row = &outcome.records[0];
+    assert_eq!(row.error.as_deref(), Some(ERROR_TRANSCRIPT_REFUSED));
+    assert_eq!(row.gap, [GAP_ATTEMPT_IDS_NOT_EXPOSED]);
+    assert_eq!(
+        (row.request_id.as_deref(), row.tokens),
+        (None, TurnTokens::default())
+    );
+    let dir = turns_dir_in(root.path());
+    let text = std::fs::read_to_string(dir.join(format!("{}.jsonl", &row.ts[..10]))).expect("r");
+    assert!(
+        text.contains(r#""gap":["attempt_ids_not_exposed"]"#),
+        "{text}"
+    );
+    for key in [r#""attempt_id""#, r#""response_attempt_id""#] {
+        assert!(!text.contains(key), "no invented id: {text}");
+    }
+}
+
+/// #14808: a row written before the request fields parses with them empty and
+/// re-serializes byte-equal, so `tm turns --json` still matches the raw line.
+#[test]
+fn an_old_row_without_request_fields_parses_and_reserializes_unchanged() {
+    let old = r#"{"ts":"2026-12-07T10:00:00Z","session_id":"s1","turn":3,"kind":"agent","agent_id":"a1","task":"zz-T00@0101","input_tokens":1,"cache_creation_input_tokens":2,"cache_read_input_tokens":3,"output_tokens":4,"truncated":false,"incomplete":true,"error":null}"#;
+    let row: TurnRecord = serde_json::from_str(old).expect("an old row parses");
+    assert_eq!(row.tokens.output_tokens, 4);
+    assert!(row.request_id.is_none() && row.model.is_none() && row.message_id.is_none());
+    assert!(row.request_ts.is_none() && row.gap.is_empty());
+    assert_eq!(serde_json::to_string(&row).expect("json"), old);
+}
+
+/// #14808: a day at its cap drops every row of a turn, never part of one.
+#[test]
+fn a_full_day_drops_every_row_of_a_turn() {
+    let root = tempfile::tempdir().expect("root");
+    let dir = turns_dir_in(root.path());
+    let mut first = TurnRecord::new("s1", 1, TurnKind::Pm);
+    first.ts = "2026-12-07T10:00:00Z".into();
+    first.request_id = Some("r-1".into());
+    let mut second = first.clone();
+    second.request_id = Some("r-2".into());
+    let turn = [first, second];
+    assert_eq!(append_turns_bounded(&dir, &turn, 10, 14), Stored::Written);
+    let mut next = turn.clone();
+    for row in &mut next {
+        row.turn = 2;
+    }
+    assert_eq!(append_turns_bounded(&dir, &next, 10, 14), Stored::DayFull);
+    let listing = list_turns(root.path(), None, 0);
+    assert_eq!(
+        listing.rows, turn,
+        "the whole first turn, none of the second"
+    );
+    assert_eq!(listing.undercounted_days, ["2026-12-07"]);
+}
+
+/// #14808: per-request rows do not move credit. An agent whose handback names
+/// another task keeps the bound task on every row, as the single row did.
+#[test]
+fn an_agent_row_keeps_the_bound_task_when_the_handback_names_another() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, _) = config_with_transcript();
+    let dir = cfg.path().join("projects/p/s1/subagents");
+    std::fs::create_dir_all(&dir).expect("mkdir subagents");
+    let agent = dir.join("agent-a1.jsonl");
+    let handback = r#"{"type":"assistant","requestId":"r-2","message":{"id":"m-2","content":[{"type":"text","text":"Task: zz-T09@0101 | done: other work"}],"stop_reason":"end_turn","usage":{"output_tokens":2}}}"#;
+    let work = requested("m-1", "r-1", "tool_use", 3);
+    std::fs::write(&agent, format!("{work}\n{handback}\n")).expect("agent transcript");
+    begin_turn(root.path(), "s1", 0, None).expect("begin");
+    let raw = agent.to_str().expect("utf-8");
+    let bound = Some("zz-T01@0101");
+    let outcome = record_agent_stop(
+        root.path(),
+        Some(cfg.path()),
+        "s1",
+        Some("a1"),
+        bound,
+        Some(raw),
+    )
+    .expect("an agent row");
+    assert!(outcome.written(), "{outcome:?}");
+    assert_eq!(outcome.records.len(), 2);
+    assert_eq!(outcome.record.task.as_deref(), bound);
+    for row in list_turns(root.path(), None, 0).rows {
+        assert_eq!(row.task.as_deref(), bound, "credit stays on the binding");
+        assert_eq!(row.agent_id.as_deref(), Some("a1"));
+    }
+}
+
+/// #14808: a day of request rows at the planned volume fits twice under the
+/// day cap. The row is a full per-request row with long ids and both gaps;
+/// the volume is the measured busy day's estimate in `TURNS_DAY_CAP_BYTES`.
+#[test]
+fn a_busy_day_of_request_rows_fits_twice_under_the_day_cap() {
+    const PLANNED_ROWS_PER_DAY: u64 = 128_700;
+    const ROW_BUDGET_BYTES: u64 = 600;
+    let mut row = TurnRecord::new(
+        "0f8c2a4e-1b2d-4c6e-9a7b-3d5f7e9a1c2b",
+        1234,
+        TurnKind::Agent,
+    );
+    row.agent_id = Some("a0123456789abcdef".into());
+    row.task = Some("zz-T00@0101".into());
+    row.requested_task = row.task.clone();
+    row.tokens = TurnTokens {
+        input_tokens: 123_456,
+        cache_creation_input_tokens: 123_456,
+        cache_read_input_tokens: 12_345_678,
+        output_tokens: 123_456,
+    };
+    row.request_id = Some("req_011CWabcdefghijklmnopqrstu".into());
+    row.request_ts = Some("2026-12-29T23:59:59.123Z".into());
+    row.model = Some("claude-opus-5-5".into());
+    row.message_id = Some("msg_01ABCDEFGHIJKLMNOPQRSTUVWX".into());
+    row.gap = vec![
+        GAP_ATTEMPT_IDS_NOT_EXPOSED.into(),
+        GAP_REQUEST_ID_MISSING.into(),
+    ];
+    let line = serde_json::to_string(&row).expect("json").len() as u64 + 1;
+    assert!(line <= ROW_BUDGET_BYTES, "a request row is {line} B");
+    // The larger of the measured row and its budget, so the check moves with the row.
+    let day = PLANNED_ROWS_PER_DAY * line.max(ROW_BUDGET_BYTES);
+    assert!(
+        2 * day <= TURNS_DAY_CAP_BYTES,
+        "the cap holds the planned day ({day} B) twice"
+    );
+}
+
+/// #14808: `requested_task` and the credited `task` are both set, to the
+/// stamp on a PM row and to the binding on an agent row.
+#[test]
+fn pm_and_agent_rows_carry_the_requested_and_the_credited_task() {
+    let root = tempfile::tempdir().expect("root");
+    let (cfg, transcript) = config_with_transcript();
+    let fin = requested("m-1", "r-1", "end_turn", 2);
+    let pm = pm_turn(
+        root.path(),
+        cfg.path(),
+        &transcript,
+        &[PROMPT, fin.as_str()],
+    );
+    let agent_dir = cfg.path().join("projects/p/s1/subagents");
+    std::fs::create_dir_all(&agent_dir).expect("mkdir subagents");
+    let agent_path = agent_dir.join("agent-a1.jsonl");
+    std::fs::write(&agent_path, format!("{fin}\n")).expect("agent transcript");
+    let raw = agent_path.to_str().expect("utf-8");
+    let bound = Some("zz-T01@0101");
+    let agent = record_agent_stop(
+        root.path(),
+        Some(cfg.path()),
+        "s1",
+        Some("a1"),
+        bound,
+        Some(raw),
+    )
+    .expect("an agent row");
+    let rows = list_turns(root.path(), None, 0).rows;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows, [pm.records, agent.records].concat());
+    let tasks: Vec<_> = rows
+        .iter()
+        .map(|r| (r.kind, r.requested_task.as_deref(), r.task.as_deref()))
+        .collect();
+    let expected = [
+        (TurnKind::Pm, Some("zz-T00@0101"), Some("zz-T00@0101")),
+        (TurnKind::Agent, bound, bound),
+    ];
+    assert_eq!(tasks, expected);
+}
+
+/// #14808: `limit` counts whole turns, so the listing never starts partway
+/// through one; the row-count limit returned half of the oldest turn shown.
+#[test]
+fn a_turn_limit_never_returns_half_a_turn() {
+    let root = tempfile::tempdir().expect("root");
+    let dir = turns_dir_in(root.path());
+    for turn in 1..=3 {
+        let mut first = TurnRecord::new("s1", turn, TurnKind::Pm);
+        first.ts = "2026-12-07T10:00:00Z".into();
+        first.request_id = Some(format!("r-{turn}a"));
+        let mut second = first.clone();
+        second.request_id = Some(format!("r-{turn}b"));
+        let rows = [first, second];
+        assert_eq!(
+            append_turns_bounded(&dir, &rows, TURNS_DAY_CAP_BYTES, TURNS_KEEP_DAYS),
+            Stored::Written
+        );
+    }
+    for (limit, want) in [
+        (1, vec![3, 3]),
+        (2, vec![2, 2, 3, 3]),
+        (3, vec![1, 1, 2, 2, 3, 3]),
+    ] {
+        let turns: Vec<u64> = list_turns(root.path(), Some("s1"), limit)
+            .rows
+            .iter()
+            .map(|r| r.turn)
+            .collect();
+        assert_eq!(turns, want, "limit {limit}");
+    }
+    assert_eq!(
+        list_turns(root.path(), None, 0).rows.len(),
+        6,
+        "0 keeps all"
+    );
+}
+
+/// #14808 read bound: with four days on disk, a small limit opens only the
+/// newest day(s) its whole turns need; `0` opens every day.
+#[test]
+fn a_small_limit_reads_only_the_newest_days() {
+    let root = tempfile::tempdir().expect("root");
+    let dir = turns_dir_in(root.path());
+    let days = ["2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07"];
+    for (turn, day) in (1..).zip(days) {
+        let mut first = TurnRecord::new("s1", turn, TurnKind::Pm);
+        first.ts = format!("{day}T10:00:00Z");
+        first.request_id = Some(format!("r-{turn}a"));
+        let mut second = first.clone();
+        second.request_id = Some(format!("r-{turn}b"));
+        let rows = [first, second];
+        assert_eq!(
+            append_turns_bounded(&dir, &rows, TURNS_DAY_CAP_BYTES, TURNS_KEEP_DAYS),
+            Stored::Written
+        );
+    }
+    let opened = std::cell::RefCell::new(Vec::new());
+    let counting = |path: &Path| -> std::io::Result<String> {
+        opened.borrow_mut().push(path.to_path_buf());
+        std::fs::read_to_string(path)
+    };
+    for (limit, want_days, want_turns) in [
+        (1, 1, vec![4, 4]),
+        (2, 2, vec![3, 3, 4, 4]),
+        (0, 4, vec![1, 1, 2, 2, 3, 3, 4, 4]),
+    ] {
+        opened.borrow_mut().clear();
+        let listing = list_turns_with(root.path(), Some("s1"), limit, &counting);
+        let turns: Vec<u64> = listing.rows.iter().map(|r| r.turn).collect();
+        assert_eq!(turns, want_turns, "limit {limit}");
+        let read = opened.borrow().len();
+        assert_eq!(
+            read,
+            want_days,
+            "limit {limit} opened {:?}",
+            opened.borrow()
+        );
+    }
+    assert_eq!(
+        opened
+            .borrow()
+            .last()
+            .map(|p| p.ends_with("2026-12-04.jsonl")),
+        Some(true),
+        "newest first, so the oldest day is read last"
+    );
 }

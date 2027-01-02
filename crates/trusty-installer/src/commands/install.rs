@@ -66,6 +66,12 @@ use install_report::{
 mod install_member;
 #[path = "install_start.rs"]
 mod install_start;
+// #14979: a current trusty-browser stays in place.
+#[path = "install_keep.rs"]
+mod install_keep;
+// #14979: what an install ends with for the browser.
+#[path = "install_browser.rs"]
+mod install_browser;
 // #14016: the running installer keeps itself in a bulk install.
 #[path = "install_self.rs"]
 mod install_self;
@@ -106,6 +112,10 @@ use install_member::{install_one, is_integrity_failure};
 /// (see `super::verify_tail`); the install itself (binaries + services) is
 /// unaffected — only the final verification pass is skipped.
 ///
+/// #14979: a typed `trusty-browser` ends with `trusty-browser setup` on this
+/// terminal; every other run with the browser asks nothing and ends with the
+/// one command that connects Chrome (`super::browser_setup::finish`).
+///
 /// Test: `tests::run_unknown_member_is_error`, `tests::run_dry_run_exits_zero`,
 /// `tests::dry_run_full_set_when_no_members_named`. The non-TTY refusal gate
 /// itself is TTY-independent and exhaustively covered by
@@ -122,6 +132,8 @@ pub fn run(
     force: bool,
     no_verify: bool,
 ) -> i32 {
+    // #14979: only a typed name asks for the guided setup, never the picker.
+    let browser = install_browser::caller(members);
     // Phase 4: interactive component picker.
     // Only activates when: no explicit members, stdin is a TTY, not --json,
     // and not --dry-run (a preview must behave identically regardless of TTY).
@@ -193,6 +205,7 @@ pub fn run(
     // prerequisite detection, prompting, or install side effect. Behaves
     // identically in TTY, non-TTY, and `--json` contexts.
     if dry_run {
+        install_browser::preview(browser, service_enabled, json);
         return print_dry_run(&selected, service_enabled, json);
     }
 
@@ -353,7 +366,13 @@ pub fn run(
         }
     }
 
-    let (mut report, placements) = block_on(install_all(&selected, json, service_enabled, force));
+    let (mut report, placements) = block_on(install_all(
+        &selected,
+        json,
+        service_enabled,
+        force,
+        browser,
+    ));
 
     // #12487: hold each socket daemon's data dir at 0700 before the verify
     // tail resolves (and would create) it at the umask mode; failure fails the run.
@@ -380,6 +399,8 @@ pub fn run(
     // #12485: the audit asks no daemon under --no-service.
     let finish = super::deployment_record::finisher_for(service_enabled);
     report = report.finish_deployment(&placements, no_verify, finish);
+    // #14979: what this run may still do about Chrome.
+    let chrome = install_browser::Chrome::of(&mut report, &placements, browser);
 
     if json {
         // A failed machine-readable write must not exit 0: automation would
@@ -400,7 +421,7 @@ pub fn run(
             .iter()
             .for_each(super::deployment_record::print_human);
     }
-    report.exit_code()
+    chrome.finish(yes, json, service_enabled, report.exit_code())
 }
 
 /// Install every selected member in order, returning the aggregate report.
@@ -442,6 +463,7 @@ async fn install_all(
     json: bool,
     service_enabled: bool,
     force: bool,
+    browser: super::browser_service::Caller,
 ) -> (InstallReport, Vec<super::deployment_record::Placement>) {
     let narr = narrator(json);
     let _ = narr.info(&format!("installing {} component(s)", selected.len()));
@@ -515,6 +537,7 @@ async fn install_all(
                     checklist: &checklist,
                     service_enabled,
                     force,
+                    browser,
                 };
                 // #13675: the attested gate, so the browser broker restarts
                 // only over attested binaries, or unsigned ones on a host with

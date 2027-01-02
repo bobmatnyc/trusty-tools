@@ -488,7 +488,8 @@ async fn drain(
 /// project root, not merely unlikely.
 /// Test: `memory_sink::tests::ensure_palace_creates_missing_palace_once`,
 /// `memory_sink::tests::ensure_palace_skips_create_when_palace_exists`,
-/// `memory_sink::tests::forbidden_creation_never_creates_a_palace`.
+/// `memory_sink::tests::forbidden_creation_never_creates_a_palace`,
+/// `memory_sink::tests::a_reserved_palace_id_is_never_sent_as_a_create`.
 pub(crate) async fn ensure_palace(
     socket: &std::path::Path,
     palace: &str,
@@ -501,6 +502,16 @@ pub(crate) async fn ensure_palace(
         return true;
     }
     if creation == PalaceCreation::Forbidden {
+        return false;
+    }
+    // #14581: the daemon refuses these ids. Its own error text is never logged
+    // here (#2425), so the shared rule names the reason and saves the call.
+    if let Err(reserved) = trusty_common::palace_reserved::check_new_palace_id(palace) {
+        warn!(
+            failure_category = "palace_ensure",
+            "turn_recorder: palace not created: {reserved}; set another id in the project's \
+             palace pin or in TRUSTY_MEMORY_PALACE"
+        );
         return false;
     }
     let create_params = json!({

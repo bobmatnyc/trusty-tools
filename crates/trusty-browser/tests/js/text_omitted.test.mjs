@@ -9,7 +9,7 @@ import vm from "node:vm";
 
 import {plain} from "./fixture.mjs";
 
-const files = ["pages_read.js", "cancel.js", "emulation.js", "pages_frames.js", "timing.js", "pages.js"];
+const files = ["pages_read.js", "cancel.js", "emulation.js", "pages_frames.js", "timing.js", "pages_pin.js", "pages.js"];
 const sources = await Promise.all(files.map(f => readFile(new URL("../../extension/" + f, import.meta.url), "utf8")));
 const TOP = "https://a.test", CHILD = "https://b.test", GONE = "https://c.test", MAIL = "qa@example.org";
 const omitted = (closed_shadow, hidden_frame, unreadable_frame, unplaced_frame = 0, offscreen_text = 0) => Object.entries({

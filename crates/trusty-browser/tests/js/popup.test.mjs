@@ -51,6 +51,19 @@ test("other refusal reasons keep the reason code text", () => {
   assert.equal(ctx.errorMessage(new Error("AuditUnavailable")), "AuditUnavailable");
 });
 
+// #14980: a missing service is repaired by the README's own commands.
+test("an unreachable service names the install command of the README", async () => {
+  const readme = await readFile(new URL("../../README.md", import.meta.url), "utf8");
+  const block = readme.split("\n## Install\n")[1].split("```sh\n")[1].split("```")[0];
+  const command = block.trim().split("\n").join(" && ");
+  assert.match(command, /trusty-browser setup$/);
+  for (const cause of ["Specified native messaging host not found.", "Enrollment disconnected", "BrowserDisconnected"]) {
+    const text = popup().errorMessage(new Error(cause));
+    assert.match(text, /could not reach its local service/);
+    assert.ok(text.endsWith(": " + command), text);
+  }
+});
+
 // #12619: one Connect per profile reaches every page it can open, loopback http included.
 const manifest = JSON.parse(await readFile(new URL("../../extension/manifest.json", import.meta.url), "utf8"));
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
@@ -282,4 +295,59 @@ test("the version lines are plain text after the controls, wrap inside the popup
   assert.match(html, /<p id="build" hidden><\/p>/);
   assert.doesNotMatch(html.slice(at("version") - 80, at("build") + 40), /aria-hidden/);
   assert.match(css, /\.about p \{[^}]*overflow-wrap: anywhere;/);
+});
+
+// #11529 GAP: the worker's `pairing_error` (a handshake that timed out or closed with no refusal) reaches the status
+//   line as text; without one the line stays empty.
+test("a pairing that failed without a refusal is shown in the status line", async () => {
+  const text = "Pairing timed out: the broker did not answer. After an upgrade, reload the extension at chrome://extensions.";
+  for (const connected of [null, "g-1"]) {
+    const ctx = await buildPopup(LOADED, {connected, email:"qa@example.org", pairing_error:text});
+    assert.equal(ctx.el("status").textContent, text, String(connected));
+  }
+  for (const pairing_error of [null, "", undefined, 7]) {
+    const ctx = await buildPopup(LOADED, {connected:null, email:"qa@example.org", pairing_error});
+    assert.equal(ctx.el("status").textContent, "", String(pairing_error));
+  }
+});
+
+// #11529 with #14980: with no service there is no status to read, so the install command is the line; once the
+//   service answers again, a pairing that still fails is.
+test("an unreachable service outranks a pairing failure, which shows once the service answers", async () => {
+  const pairing_error = "Pairing failed: the broker closed the connection before acknowledging.";
+  for (const cause of ["Specified native messaging host not found.", "Enrollment disconnected"]) {
+    let up = false;
+    const ctx = popup({runtime:{getManifest:() => structuredClone(manifest), sendMessage:async () =>
+      up ? {ok:true, connected:null, email:"qa@example.org", pairing_error} : {ok:false, error:cause, pairing_error}},
+    permissions:{contains:async () => true}});
+    await settle();
+    assert.match(ctx.el("status").textContent,
+      /^Trusty Browser could not reach its local service\. .*trusty-browser setup$/, cause);
+    assert.equal(ctx.el("retry").hidden, false);
+    up = true;
+    ctx.el("retry").on.click();
+    await settle();
+    assert.equal(ctx.el("status").textContent, pairing_error, cause);
+  }
+});
+
+// #11529: Connect while pairing keeps failing waits for an acknowledgement that never comes, and the worker answers
+//   `BrowserDisconnected`; the service still answers `status`, so the pairing failure is the line, not the
+//   unreachable-service text. A service that does not answer `status` keeps that text.
+test("Connect while pairing keeps failing shows the pairing failure, not an unreachable service", async () => {
+  const pairing_error = "Pairing failed: the broker closed the connection before acknowledging.";
+  for (const statusUp of [true, false]) {
+    const ctx = popup({runtime:{getManifest:() => structuredClone(manifest), sendMessage:async message =>
+      message.type === "connect" ? {ok:false, error:"BrowserDisconnected"}
+      : statusUp ? {ok:true, connected:null, email:"qa@example.org", pairing_error}
+      : {ok:false, error:"Specified native messaging host not found."}},
+    permissions:{contains:async () => true, request:async () => true}});
+    await settle();
+    ctx.el("connect").on.click();
+    await settle();
+    const text = ctx.el("status").textContent;
+    if (statusUp) assert.equal(text, pairing_error);
+    else assert.match(text, /^Trusty Browser could not reach its local service\. /);
+    assert.equal(ctx.el("connect").disabled, false, String(statusUp));
+  }
 });

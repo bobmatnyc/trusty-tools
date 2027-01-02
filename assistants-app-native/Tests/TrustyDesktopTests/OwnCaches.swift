@@ -10,15 +10,23 @@ import XCTest
 @MainActor final class OwnCaches {
     let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
     private let key = SymmetricKey(size: .bits256)
+    private let keychain = FakeKeychain()
     private var made: [ConversationCache] = []
     private var stores: [ChatStore] = []
 
     func gate() -> SessionGate {
-        SessionGate(record: SignInRecord(root: root), cache: { [self] identity in
-            let cache = ConversationCache(identity: identity, root: root, key: key, draftRoot: root)
-            made.append(cache)
-            return cache
-        })
+        let root = self.root, discard = keychain.discardSaved
+        let connect = ServiceConnect(storage: { ServiceStorage($0, caches: root, support: root, discardSaved: discard) },
+                                     prodOrigin: nil)
+        return SessionGate(connect: connect, cache: { [self] in cache(in: $0, identity: $1) })
+    }
+
+    /// The cache that the app makes in `storage`, with the key of this test in place of one from the Keychain.
+    func cache(in storage: ServiceStorage, identity: String) -> ConversationCache {
+        let cache = ConversationCache(identity: identity, root: storage.cacheRoot, key: key, draftRoot: storage.draftRoot,
+                                      service: storage.cacheService)
+        made.append(cache)
+        return cache
     }
 
     /// The store of a started gate; `remove` waits for its turns.

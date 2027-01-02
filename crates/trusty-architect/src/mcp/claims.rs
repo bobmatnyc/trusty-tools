@@ -37,14 +37,36 @@ pub(super) fn may_name(row: &PyValue, thread: &str) -> bool {
     as_str(get(row, "thread")).is_none_or(|t| t == thread)
 }
 
+/// Whether a reply waits for `--send-held`: held because its thread was not known
+/// to be pinned, or refused by the hook at the delivery (#14516).
+pub(super) fn is_held(row: &PyValue) -> bool {
+    matches!(as_str(get(row, "state")), Some("held" | "refused"))
+}
+
 /// Whether the command of a claim never started: only then did nothing arrive.
 pub(super) fn never_started(row: &PyValue) -> bool {
     as_str(get(row, "state")) == Some("failed") && get(row, "form").is_some()
 }
 
+/// The proof a retry needs, as the failed try left it: when Codex was asked about
+/// the pin, and the time it gave for it.
+pub(super) fn first_question(row: &PyValue) -> Option<(f64, Option<i64>)> {
+    let asked = match get(row, "asked") {
+        Some(PyValue::Float(f)) => *f,
+        Some(PyValue::Int(PyInt::Small(n))) => *n as f64,
+        _ => return None,
+    };
+    let entered = match get(row, "entered") {
+        Some(PyValue::Int(PyInt::Small(n))) => Some(*n),
+        _ => None,
+    };
+    Some((asked, entered))
+}
+
 /// Why: the one decision that keeps a reply from being sent twice.
 /// What: reads the claim of `event`, now to be sent to `to`. `Ok` is the number of
-/// tries already used, all of them commands that never started; `Err` says why
+/// tries already used, all of them commands that never started, `held` or not (none
+/// for a `refused` one, which reached nobody); `Err` says why
 /// nothing may be queued, whichever thread it went to. A claim with an unknown
 /// state or a bad `tries` is an error, not a free slot.
 /// Test: `a_command_that_cannot_start_allows_one_retry`,
@@ -71,6 +93,11 @@ pub(super) fn tries_used(outbox: &PyValue, event: &str, to: &str) -> Result<i64,
             "the queue command for {event} could not be started {n} times; there is no further attempt"
         )),
         (Some("failed"), Some(PyValue::Int(PyInt::Small(n)))) if *n >= 1 => Ok(*n),
+        (Some("held"), Some(PyValue::Int(PyInt::Small(n)))) if (0..MAX_TRIES).contains(n) => Ok(*n),
+        // #14516: the hook refused it, so it reached nobody: a new event, no try used.
+        (Some("refused"), Some(PyValue::Int(PyInt::Small(n)))) if (1..=MAX_TRIES).contains(n) => {
+            Ok(0)
+        }
         _ => Err(format!(
             "the claim for {event} in codex-outbox.json is malformed"
         )),

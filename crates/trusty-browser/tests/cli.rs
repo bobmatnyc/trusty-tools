@@ -31,6 +31,8 @@ fn cli_verbs_match_python_names_and_exit_codes() {
     let home = common::state_dir();
     let help = text(&run(home.path(), &["--help"]).stdout);
     for verb in [
+        "setup",
+        "check",
         "serve",
         "revoke",
         "extension-path",
@@ -58,6 +60,8 @@ fn cli_verbs_match_python_names_and_exit_codes() {
         run(home.path(), &["grants", "extra"]).status.code(),
         Some(2)
     );
+    // #14847: clap refuses this before the verb starts.
+    assert_eq!(run(home.path(), &["setup", "x"]).status.code(), Some(2));
     assert_eq!(
         run(home.path(), &["migrate-keychain"]).status.code(),
         Some(2)

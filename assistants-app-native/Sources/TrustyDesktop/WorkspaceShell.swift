@@ -16,7 +16,7 @@ struct WorkspaceShell<Chat: View>: View {
     @ViewBuilder let chat: (_ assets: @escaping () -> Void, _ settings: @escaping () -> Void) -> Chat
     @State private var page = Page.chat
     @State private var canvas: WorkspaceFile?
-    private enum Page { case chat, assets, settings }
+    enum Page { case chat, assets, settings }
 
     #if os(iOS)
     @Environment(\.dynamicTypeSize) private var textSize
@@ -59,7 +59,19 @@ struct WorkspaceShell<Chat: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Foundry.canvas)
         .onDisappear { editingCanvas(false) }
+        #if os(macOS)
+        // #14907: published here, not by the chat, so ⌘, works on every page.
+        .focusedSceneValue(\.openTrustySettings, { page = Self.settingsPage(from: page) })
+        #endif
     }
+
+    #if os(macOS)
+    /// Why: #14907 ⌘, opens Settings from chat and must do nothing inside Settings, where
+    /// leaving would skip a pane's unsaved-edit guard.
+    /// What: chat goes to the Settings workspace; every other page stays where it is.
+    /// Test: `SettingsGearTests.testCommandCommaOpensSettingsOnlyFromChat`.
+    static func settingsPage(from page: Page) -> Page { page == .chat ? .assets : page }
+    #endif
 
     private var conversation: some View { chat({ page = .assets }, { page = .settings }) }
 
@@ -73,6 +85,7 @@ struct WorkspaceShell<Chat: View>: View {
                 editingCanvas(true)
             }, close: { page = .chat })
             .opacity(canvas == nil ? 1 : 0)
+            .disabled(canvas != nil) // #14909: the canvas's Back alone holds Escape
             .allowsHitTesting(canvas == nil)
             .accessibilityHidden(canvas != nil)
             if let canvas {

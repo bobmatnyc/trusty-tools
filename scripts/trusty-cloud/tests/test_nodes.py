@@ -9,6 +9,7 @@ Test: this file.
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ TC_RUN = HERE.parent / "tc-run"
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from tc_run import nodes  # noqa: E402
+from tc_run import nodes, rundir  # noqa: E402
 from pinned import pin_known_hosts  # noqa: E402
 from tc_run.rundir import RunDir, now_iso  # noqa: E402
 
@@ -165,12 +166,31 @@ class LinkTest(unittest.TestCase):
     def test_tunnel_is_the_studio_side_ssh_with_forward_failure_and_keepalive(self):
         argv = live().tunnel_argv()
         self.assertEqual(argv[0], "ssh")
-        self.assertEqual(argv[-2:], ["--", "node.example.invalid"])
-        for opt in ("ExitOnForwardFailure=yes", "ServerAliveInterval=5", "ServerAliveCountMax=3"):
+        folder = "/home/user/tc-runs/r20261223-220000-abcd"
+        self.assertEqual(argv[-3:-1], ["--", "node.example.invalid"])
+        limit_s = int(re.search(r"timeout (\d+) cat", argv[-1])[1])            # #14692
+        self.assertEqual(argv[-1], rundir.tunnel_text(folder, limit_s))
+        self.assertAlmostEqual(limit_s, nodes.container_deadline_s(live().state) + 20, delta=2)
+        for opt in ("ExitOnForwardFailure=yes", "ServerAliveInterval=5", "ServerAliveCountMax=3", "ControlMaster=no", "ControlPath=none"):
             self.assertIn(opt, argv)
-        self.assertIn("-N", argv)
-        self.assertEqual(argv[argv.index("-R") + 1],
-                         "/home/user/tc-runs/r20261223-220000-abcd/signer.sock:127.0.0.1:8711")
+        self.assertNotIn("-N", argv)
+        self.assertEqual(argv[argv.index("-R") + 1], f"{folder}/signer.sock:127.0.0.1:8711")
+
+    def test_the_tunnel_gets_a_pipe_that_only_this_process_holds(self):
+        """#14692: with /dev/null the tunnel would end at once; a pipe that a child inherits would keep it after a crash."""
+        node = live()
+        node.run_dir = mock.Mock(path=Path(self.enterContext(tempfile.TemporaryDirectory())))
+        node.tunnel_argv = lambda: ["cat"]
+        proc = node.spawn_tunnel()
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.stdin.close)
+        self.assertIsNone(proc.poll())
+        self.assertFalse(os.get_inheritable(proc.stdin.fileno()))
+        other = nodes.gate.start(["sleep", "30"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        proc.stdin.close()
+        self.assertEqual(proc.wait(5), 0)
 
     def test_sidecar_runs_the_forwarder_as_root_in_the_coders_netns_with_only_the_socket_dir(self):
         node = live()
@@ -178,7 +198,7 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("--network") + 1], "container:tc-r20261223-220000-abcd")
         self.assertEqual(argv[argv.index("--user") + 1], "0:0")
         mounts = [argv[i + 1] for i, a in enumerate(argv) if a in ("-v", "--volume", "--mount")]
-        self.assertEqual(mounts, ["/home/user/tc-runs/r20261223-220000-abcd:/run/tc-signer"])
+        self.assertEqual(mounts, ["type=bind,src=/home/user/tc-runs/r20261223-220000-abcd,dst=/run/tc-signer"])
         self.assertIn(f"{nodes.RUN_LABEL}=r20261223-220000-abcd", argv)
         self.assertEqual(argv[-6:], ["--socket", "/run/tc-signer/signer.sock", "--port", "8711",
                                      "--idle-timeout", "300.0"])

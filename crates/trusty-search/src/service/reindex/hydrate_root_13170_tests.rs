@@ -37,7 +37,13 @@ fn handle_for(root: &Path) -> Arc<IndexHandle> {
 /// One reindex's walk: the pre-permit phase, then the walk.
 async fn walk_root(
     handle: &Arc<IndexHandle>,
-) -> Result<(crate::service::walker::WalkResult, Result<(), String>), BoundedError> {
+) -> Result<
+    (
+        crate::service::index_admission::RootsWalk,
+        Result<(), String>,
+    ),
+    BoundedError,
+> {
     let prepared = prepare_walk(handle).await;
     walk_and_budget(Arc::clone(handle), prepared).await
 }

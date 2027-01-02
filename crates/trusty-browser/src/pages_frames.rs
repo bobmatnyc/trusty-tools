@@ -118,7 +118,7 @@ fn omitted_ok(list: &Json) -> Result<bool, Refusal> {
 }
 
 /// Exactly [`MARKER_LEN`] lowercase hex digits, so it holds no page text (#14812).
-fn marker_ok(value: &Json) -> bool {
+pub(crate) fn marker_ok(value: &Json) -> bool {
     value.as_str().is_some_and(|m| {
         m.len() == MARKER_LEN && m.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     })

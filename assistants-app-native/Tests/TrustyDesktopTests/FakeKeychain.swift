@@ -23,8 +23,10 @@ final class FakeKeychain: Sendable {
     }
 
     /// For `SignInRecord`.
-    var discardSaved: @Sendable (URL) -> Void {
-        return { root in ConversationCache.discardTranscripts(root: root, deleteKey: { self.delete($0) }) }
+    var discardSaved: SignInRecord.Discard {
+        return { root, service in
+            ConversationCache.discardTranscripts(root: root, service: service, deleteKey: { self.delete($0) })
+        }
     }
 
     private func delete(_ query: CFDictionary) -> OSStatus {
