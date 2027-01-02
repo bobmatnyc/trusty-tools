@@ -17,6 +17,7 @@
 //! | `pending` | `dashboard::pyanswers` | none | none |
 //! | `effective`, `record_signal`, `sync_signal` | [`super::live_signal`] | overlay in the shadow | `meta/settings` in the store |
 //! | `level` | `technical_level::normalize` over the store | none | none |
+//! | `user_level` (#13855) | `technical_level::read_user` over `local/users` | none | none |
 //! | `inject_block` | `inbox::escalate` | escalation state in the shadow; no sync | `inbox/pm-escalation.json`; `dashboard-db.py` sync |
 //! | `resolve_names` | `writers::aliases` | none | none |
 //! | `intake` | `instructions::intake_line` | none | none |
@@ -287,6 +288,12 @@ impl Sources for LiveSources<'_> {
             Err(e) => return Err(store_err(&e)),
         }
         .to_owned())
+    }
+
+    fn user_level(&self, name: &str) -> Result<String, PyErr> {
+        // #13855: the bundled USERS_DIR, `<checkout>/local/users`.
+        let users = self.d.checkout.join("local").join("users");
+        Ok(crate::technical_level::read_user(name, &users).to_owned())
     }
 
     fn inject_block(&self, now: f64) -> Result<String, PyErr> {

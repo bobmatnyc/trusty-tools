@@ -4,14 +4,15 @@
 //! Why: the hook ran after every tool call and repeated the same pending line
 //! about 130 times a session; each line now speaks on change or every
 //! [`REMIND_SECS`], per session, through one state file.
-//! What: [`decide`] (pending items and user state), [`level_line`],
-//! [`throttle`] (the `unread_block` and `intake_line` shape) and
-//! [`owner_prompt`]. The state file is whatever path the caller passes; the
-//! port never resolves the live `inbox/pending-hook-state.json` itself. A
-//! state file that cannot be read is empty and a failed save is ignored, as
-//! in the script; a raise is a [`PyErr`] named as Python names it.
-//! Test: `pending_dedupe_matches_python_goldens`, `owner_prompt_matches_python_goldens`
-//! (tests/hooks_w3c2_parity.rs).
+//! What: [`decide`] (pending items and user state), [`turn_speaker`] and
+//! [`level_line`] (#13855: a secondary user's own level), [`throttle`] (the
+//! `unread_block` and `intake_line` shape) and [`owner_prompt`]. The state
+//! file is whatever path the caller passes; the port never resolves the live
+//! `inbox/pending-hook-state.json` itself. A state file that cannot be read
+//! is empty and a failed save is ignored, as in the script; a raise is a
+//! [`PyErr`] named as Python names it.
+//! Test: `pending_dedupe_matches_python_goldens`, `owner_prompt_matches_python_goldens`,
+//! `secondary_user_level_line_matches_the_bundled_python` (tests/hooks_w3c2_parity.rs).
 
 use std::path::Path;
 
@@ -383,10 +384,14 @@ pub(crate) fn decide(
 }
 
 /// Why: the technical level rides beside the user state, on the same throttle.
-/// What: `level_line(state_path, session, level, now)`: `None` for the same
-/// normalized level within [`REMIND_SECS`]; else the entry gains `tl` and
-/// `tl_last`, is saved, and the `TECH LEVEL:` line returns (#12291: the bundled label).
-/// Test: `pending_dedupe_matches_python_goldens` (`level` cases).
+/// What: `level_line(state_path, session, level, now, who)`: the throttle key
+/// `tl` is the normalized level, `<who>:<level>` for a secondary user `who`
+/// (#13855), so a change of level or of reader speaks at once. `None` for the
+/// same key within [`REMIND_SECS`]; else the entry gains `tl` and `tl_last`,
+/// is saved, and the `TECH LEVEL:` line returns (#12291: the bundled label),
+/// naming `who` when set.
+/// Test: `pending_dedupe_matches_python_goldens` (`level` cases),
+/// `secondary_user_level_line_matches_the_bundled_python`.
 ///
 /// # Errors
 /// A session entry that is not a dict, a `tl_last` that is not a number.
@@ -395,19 +400,60 @@ pub fn level_line(
     session: &str,
     level: &str,
     now: f64,
+    who: Option<&str>,
 ) -> Result<Option<String>, PyErr> {
     let level = crate::technical_level::normalize(level);
+    // #13855: the bundled key is `f"{who}:{level}" if who else level`.
+    let who = who.filter(|w| !w.is_empty());
+    let key = who.map_or_else(|| level.to_owned(), |w| format!("{w}:{level}"));
     let mut state = load(state_path);
     let prev = entry(&state, session)?;
-    if same(&prev, "tl", level) && recent(&prev, "tl_last", now)? {
+    if same(&prev, "tl", &key) && recent(&prev, "tl_last", now)? {
         return Ok(None);
     }
     let mut new = prev.unwrap_or_default();
-    set(&mut new, "tl", PyValue::Str(level.to_owned()));
+    set(&mut new, "tl", PyValue::Str(key));
     set(&mut new, "tl_last", PyValue::Float(now));
     set(&mut state, session, PyValue::Dict(new));
     save(state_path, &state);
-    Ok(Some(crate::technical_level::line(level)))
+    Ok(Some(crate::technical_level::line_for(level, who)))
+}
+
+/// Why: #13855 (TL-8): a tool call carries no prompt, so the turn's reader is
+/// kept from the prompt that began it.
+/// What: `turn_speaker(state_path, session, d)`: a UserPromptSubmit stores
+/// [`crate::technical_level::speaker`] of its prompt (`""` for the owner) as
+/// the session's `tl_who`, saved only when it changed; any other event returns
+/// the stored `tl_who` when truthy. `None` is the owner; a stored value that is
+/// not a string comes back as it is, and reads [`crate::technical_level::DEFAULT`].
+/// Test: `secondary_user_level_line_matches_the_bundled_python`.
+///
+/// # Errors
+/// A session entry that is not a dict.
+pub(crate) fn turn_speaker(
+    state_path: &Path,
+    session: &str,
+    d: &PyValue,
+) -> Result<Option<PyValue>, PyErr> {
+    let mut state = load(state_path);
+    let prev = entry(&state, session)?;
+    if !is_str(get(d, "hook_event_name"), "UserPromptSubmit") {
+        return Ok(field(&prev, "tl_who").filter(|v| truthy(v)).cloned());
+    }
+    let prompt = match get(d, "prompt") {
+        Some(v) if truthy(v) => py_str(v),
+        _ => String::new(),
+    };
+    let who = crate::technical_level::speaker(&prompt).unwrap_or_default();
+    // `who != prev.get("tl_who", "")`
+    let kept = field(&prev, "tl_who").map_or(who.is_empty(), |v| is_str(Some(v), &who));
+    if !kept {
+        let mut new = prev.unwrap_or_default();
+        set(&mut new, "tl_who", PyValue::Str(who.clone()));
+        set(&mut state, session, PyValue::Dict(new));
+        save(state_path, &state);
+    }
+    Ok((!who.is_empty()).then_some(PyValue::Str(who)))
 }
 
 /// Why: the unread-message block and the intake line share one throttle.

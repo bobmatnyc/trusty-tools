@@ -247,7 +247,7 @@ fn pending_dedupe_matches_python_goldens() {
                     &s(&a["reason"]),
                     &queued,
                 ),
-                "level" => level_line(&p, "s1", &s(&a["level"]), now),
+                "level" => level_line(&p, "s1", &s(&a["level"]), now, None),
                 "unread" => throttle(&p, "unread:s1", &s(&a["text"]), a["force"] == true, now),
                 _ => throttle(&p, "intake:s1", &s(&a["text"]), false, now),
             };
@@ -335,6 +335,32 @@ fn secondary_user_level_line_matches_the_bundled_python() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// Why: #13855: the profile pattern is hand-matched in the port, so its edges
+/// (case folds, line ends, backticks) and the name rule need the script's answers.
+/// What: every `read_user` case of `golden_level_bundled.json`: `read_user`
+/// over a users directory holding only that profile (or nothing) gives the
+/// bundled level.
+/// Test: this test.
+#[test]
+fn read_user_matches_the_bundled_python() {
+    let g = level_golden();
+    let cases = g["read_user"].as_array().expect("read_user cases");
+    assert!(cases.len() >= 15, "{} cases", cases.len());
+    let mut bad = Vec::new();
+    for case in cases {
+        let dir = tempfile::tempdir().expect("tmp");
+        let name = s(&case["name"]);
+        if let Some(text) = case["profile"].as_str() {
+            std::fs::write(dir.path().join(format!("{name}.md")), text).expect("profile");
+        }
+        let got = trusty_architect::technical_level::read_user(&name, dir.path());
+        if Some(got) != case["level"].as_str() {
+            bad.push(format!("{name:?} {}: got {got}", case["profile"]));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 /// Why: an owner prompt records presence and acks reminders; a machine
 /// prompt must never count as the owner (shared `NON_OWNER`).
 /// What: every `owner` case of the golden.
@@ -408,6 +434,14 @@ impl Sources for Fake {
     }
     fn level(&self) -> Result<String, PyErr> {
         self.text("level", "pm")
+    }
+    fn user_level(&self, name: &str) -> Result<String, PyErr> {
+        // #13855: the users directory a `hook` case writes; without one no user is known.
+        Ok(match self.src.get("users_dir").and_then(Value::as_str) {
+            Some(dir) => trusty_architect::technical_level::read_user(name, Path::new(dir)),
+            None => trusty_architect::technical_level::DEFAULT,
+        }
+        .to_owned())
     }
     fn inject_block(&self, _: f64) -> Result<String, PyErr> {
         self.text("inject", "")
