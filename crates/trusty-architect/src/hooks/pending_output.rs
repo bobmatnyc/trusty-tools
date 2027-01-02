@@ -30,6 +30,7 @@ use std::path::Path;
 
 use crate::hooks::pending_dedupe::{
     REMIND_SECS, decide, entry, level_line, load, owner_prompt, pop, save, set, throttle,
+    turn_speaker,
 };
 use crate::hooks::py::{PyErr, py_float};
 use crate::hooks::{HookError, Outcome};
@@ -53,6 +54,9 @@ pub trait Sources {
     fn effective(&self, now: f64) -> Result<(String, String), PyErr>;
     /// `technical_level.read(qroot)`.
     fn level(&self) -> Result<String, PyErr>;
+    /// #13855: `technical_level.read_user(name)`: a secondary user's level,
+    /// never the owner's.
+    fn user_level(&self, name: &str) -> Result<String, PyErr>;
     /// `pm_cursor.inject_block(now=now)`, `""` for none.
     fn inject_block(&self, now: f64) -> Result<String, PyErr>;
     /// `aliases.resolve_line(prompt)`, `""` for none.
@@ -197,7 +201,8 @@ fn reminder_lines(
     Ok(lines)
 }
 
-/// The first block of `build_output`: owner signal, pending line, level line.
+/// The first block of `build_output`: owner signal, pending line, level line
+/// (the owner's level, or a secondary user's own, #13855).
 fn state_lines(
     d: &PyValue,
     owner: bool,
@@ -243,10 +248,17 @@ fn state_lines(
     )? {
         parts.push(line);
     }
-    match src
-        .level()
-        .and_then(|l| level_line(ctx.state_path, &session, &l, ctx.now))
-    {
+    // #13855: a secondary user's turn reads that user's level, never the owner's.
+    let tline = turn_speaker(ctx.state_path, &session, d).and_then(|who| {
+        let level = match &who {
+            None => src.level()?,
+            Some(PyValue::Str(name)) => src.user_level(name)?,
+            Some(_) => crate::technical_level::DEFAULT.to_owned(),
+        };
+        let who = who.as_ref().map(py_str);
+        level_line(ctx.state_path, &session, &level, ctx.now, who.as_deref())
+    });
+    match tline {
         Ok(Some(t)) => parts.push(t),
         Ok(None) => {}
         Err(e) => out

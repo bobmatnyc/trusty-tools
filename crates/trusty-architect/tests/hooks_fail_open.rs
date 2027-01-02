@@ -516,6 +516,10 @@ impl trusty_architect::hooks::pending_output::Sources for Quiet {
     fn level(&self) -> Result<String, trusty_architect::hooks::py::PyErr> {
         Ok("pm".into())
     }
+    // #13855: the secondary user's level source.
+    fn user_level(&self, _: &str) -> Result<String, trusty_architect::hooks::py::PyErr> {
+        Ok("pm".into())
+    }
     fn inject_block(&self, _: f64) -> Result<String, trusty_architect::hooks::py::PyErr> {
         Ok(String::new())
     }

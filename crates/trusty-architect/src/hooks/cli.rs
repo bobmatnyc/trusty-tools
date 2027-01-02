@@ -111,6 +111,10 @@ impl Sources for NoSources {
     fn level(&self) -> Result<String, PyErr> {
         Ok(String::new())
     }
+    // #13855: no user is known, so a secondary user reads `pm`.
+    fn user_level(&self, _: &str) -> Result<String, PyErr> {
+        Ok(String::new())
+    }
     fn inject_block(&self, _: f64) -> Result<String, PyErr> {
         Ok(String::new())
     }

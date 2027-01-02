@@ -247,7 +247,7 @@ fn pending_dedupe_matches_python_goldens() {
                     &s(&a["reason"]),
                     &queued,
                 ),
-                "level" => level_line(&p, "s1", &s(&a["level"]), now),
+                "level" => level_line(&p, "s1", &s(&a["level"]), now, None),
                 "unread" => throttle(&p, "unread:s1", &s(&a["text"]), a["force"] == true, now),
                 _ => throttle(&p, "intake:s1", &s(&a["text"]), false, now),
             };
@@ -262,6 +262,100 @@ fn pending_dedupe_matches_python_goldens() {
                     case["name"]
                 ));
             }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The `additionalContext` of a hook run's stdout, `Null` for no output.
+fn context_of(stdout: &str) -> Value {
+    if stdout.is_empty() {
+        return Value::Null;
+    }
+    let v: Value = serde_json::from_str(stdout).expect("hook json");
+    v["hookSpecificOutput"]["additionalContext"].clone()
+}
+
+/// Why: #13855: a `[SECONDARY USER <name> via` prompt printed the owner's
+/// technical level; the bundled hook prints that user's own, or `pm`.
+/// What: every `hook` case of `golden_level_bundled.json` (the bundled
+/// `build_output`, step by step, over a synthetic users directory): the port's
+/// `additionalContext` after each step (no error, no stderr line) and the
+/// state file after the case.
+/// Test: this test.
+#[test]
+fn secondary_user_level_line_matches_the_bundled_python() {
+    let g = level_golden();
+    let now = g["now"].as_f64().expect("now");
+    let cases = g["hook"].as_array().expect("hook cases");
+    assert!(cases.len() >= 15, "{} cases", cases.len());
+    let mut bad = Vec::new();
+    for case in cases {
+        let dir = tempfile::tempdir().expect("tmp");
+        let users = dir.path().join("users");
+        std::fs::create_dir(&users).expect("users");
+        for (name, text) in case["users"].as_object().expect("users") {
+            std::fs::write(users.join(name), s(text)).expect("user file");
+        }
+        let p = dir.path().join("state.json");
+        let fake = Fake {
+            src: serde_json::json!({"level": case["owner_level"],
+                "users_dir": users.to_string_lossy()}),
+            calls: RefCell::new(Vec::new()),
+        };
+        let ctx = pending_output::Context {
+            state_path: &p,
+            now,
+            owner_name: OWNER,
+        };
+        for (i, step) in case["steps"].as_array().expect("steps").iter().enumerate() {
+            let out = pending_output::run(step["d"].to_string().as_bytes(), &fake, &ctx);
+            let got = (
+                context_of(&out.stdout),
+                out.error.clone(),
+                out.warning.clone(),
+            );
+            let want = (step["context"].clone(), None, None);
+            if got != want {
+                bad.push(format!(
+                    "{} step {i}: got {got:?}\n   want {want:?}",
+                    case["name"]
+                ));
+            }
+        }
+        if read_opt(&p) != case["after"] {
+            bad.push(format!(
+                "{} state: got {:?}\n   want {:?}",
+                case["name"],
+                read_opt(&p),
+                case["after"]
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Why: #13855: the profile pattern is hand-matched in the port, so its edges
+/// (case folds, line ends, backticks) and the name rule need the script's answers.
+/// What: every `read_user` case of `golden_level_bundled.json`: `read_user`
+/// over a users directory holding only that profile (or nothing) gives the
+/// bundled level.
+/// Test: this test.
+#[test]
+fn read_user_matches_the_bundled_python() {
+    let g = level_golden();
+    let cases = g["read_user"].as_array().expect("read_user cases");
+    assert!(cases.len() >= 15, "{} cases", cases.len());
+    let mut bad = Vec::new();
+    for case in cases {
+        let dir = tempfile::tempdir().expect("tmp");
+        let name = s(&case["name"]);
+        if let Some(text) = case["profile"].as_str() {
+            std::fs::write(dir.path().join(format!("{name}.md")), text).expect("profile");
+        }
+        let got = trusty_architect::technical_level::read_user(&name, dir.path());
+        if Some(got) != case["level"].as_str() {
+            bad.push(format!("{name:?} {}: got {got}", case["profile"]));
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
@@ -340,6 +434,14 @@ impl Sources for Fake {
     }
     fn level(&self) -> Result<String, PyErr> {
         self.text("level", "pm")
+    }
+    fn user_level(&self, name: &str) -> Result<String, PyErr> {
+        // #13855: the users directory a `hook` case writes; without one no user is known.
+        Ok(match self.src.get("users_dir").and_then(Value::as_str) {
+            Some(dir) => trusty_architect::technical_level::read_user(name, Path::new(dir)),
+            None => trusty_architect::technical_level::DEFAULT,
+        }
+        .to_owned())
     }
     fn inject_block(&self, _: f64) -> Result<String, PyErr> {
         self.text("inject", "")
