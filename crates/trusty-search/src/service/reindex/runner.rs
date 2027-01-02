@@ -708,7 +708,7 @@ pub(super) async fn run_reindex(
         progress,
         index_id,
         canonical_root,
-        walked_files: walk.files,
+        walked_files: walk.result.files,
         hashes,
         total,
         started,

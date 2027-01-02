@@ -6,6 +6,8 @@
 //! id [`NO_TAB`], which does not exist. The extension asks Chrome for that tab
 //! and Chrome says no, so `TabNotFound` is the success signal. The extension
 //! refuses before it draws a banner, and no title or address comes back.
+//! Then [`crate::versions`] names the loaded extension and the running broker;
+//! an outdated one is told and is no failure (#14980).
 //!
 //! Effect on the grant: none in every normal answer. Two answers end it, as
 //! they do for any agent's call, because it was already dead: the extension no
@@ -19,6 +21,7 @@ use std::path::Path;
 use crate::mcp_session::CodeSession;
 use crate::pyjson::Json;
 use crate::refusal::REPLY_TIMEOUT;
+use crate::versions::{self, Extension, Running};
 
 /// The largest tab id Chrome's API takes; no real tab has it.
 pub const NO_TAB: i64 = i32::MAX as i64;
@@ -84,21 +87,24 @@ fn cause(reply: &Json) -> LinkError {
 /// Prove the round trip to one connected profile.
 ///
 /// Why: the one call that reaches Chrome and returns nothing about a page.
-/// What: attach, `select` [`NO_TAB`], detach. `TabNotFound` is success. A plain
-/// success means that a tab really has that id: Chrome answered too, and the
-/// reply is dropped unread.
+/// What: attach, `select` [`NO_TAB`], ask the extension's version, detach.
+/// `TabNotFound` is success. A plain success means that a tab really has that id:
+/// Chrome answered too, and the reply is dropped unread. What comes of the version
+/// question does not change the proof.
 /// Test: `a_connected_profile_is_proven_and_nothing_of_a_page_is_told`,
 /// `each_failure_has_its_own_message`.
-pub fn prove(state: &Path, profile: &str) -> Result<(), LinkError> {
+pub fn prove(state: &Path, profile: &str) -> Result<Extension, LinkError> {
     let mut session = CodeSession::new(state.join("agent.sock"));
     session.connect(Some(profile)).map_err(|r| cause(&r))?;
     let reply = session.call("select", vec![("tab", Json::Int(NO_TAB))]);
-    session.disconnect();
-    match reply {
+    let proof = match reply {
         Ok(_) => Ok(()),
         Err(r) if r.get("error").and_then(Json::as_str) == Some("TabNotFound") => Ok(()),
         Err(r) => Err(cause(&r)),
-    }
+    };
+    let extension = proof.map(|()| versions::extension(&mut session));
+    session.disconnect();
+    extension
 }
 
 /// The result for one profile; `Display` is the line a person reads.
@@ -106,19 +112,28 @@ pub fn prove(state: &Path, profile: &str) -> Result<(), LinkError> {
 pub struct Row {
     /// The profile's account, or its id when no grant names an account.
     pub who: String,
-    /// The proof, or why there is none.
-    pub result: Result<(), LinkError>,
+    /// The extension that answered, or why there is no proof.
+    pub result: Result<Extension, LinkError>,
+    /// The broker that answered; `None` when none did.
+    pub broker: Option<Running>,
+    /// The folder that Chrome loads holds this program's extension.
+    pub folder: bool,
 }
 
 impl fmt::Display for Row {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.result {
-            Ok(()) => write!(
+            Ok(extension) => write!(
                 f,
-                "{}: connected. The broker, the extension and Chrome answered. The Trusty Browser popup shows the extension's version.",
-                self.who
-            ),
-            Err(e) => write!(f, "{}: not proven. {e}", self.who),
+                "{}: connected. The broker, the extension and Chrome answered. {}",
+                self.who,
+                extension.told(self.folder && self.broker.as_ref().is_some_and(Running::set_up))
+            )?,
+            Err(e) => write!(f, "{}: not proven. {e}", self.who)?,
+        }
+        match &self.broker {
+            Some(broker) => write!(f, " {broker}"),
+            None => Ok(()),
         }
     }
 }
@@ -129,17 +144,21 @@ impl fmt::Display for Row {
 /// What: the connected profiles come from `profiles` on `agent.sock`; none is one failed row.
 /// Test: `several_profiles_are_each_checked`, `without_a_grant_the_check_fails`.
 pub fn check(state: &Path, profile: Option<&str>) -> Vec<Row> {
-    let failed = |who: &str, e: LinkError| {
+    let folder = crate::assets::holds_own(state);
+    let failed = |who: &str, e: LinkError, broker: Option<Running>| {
         vec![Row {
             who: who.to_owned(),
             result: Err(e),
+            broker,
+            folder,
         }]
     };
     let listed = CodeSession::new(state.join("agent.sock")).profiles();
     let reply = match listed {
         Ok(reply) => reply,
-        Err(r) => return failed(profile.unwrap_or("Trusty Browser"), cause(&r)),
+        Err(r) => return failed(profile.unwrap_or("Trusty Browser"), cause(&r), None),
     };
+    let broker = versions::running(state);
     let listed = match reply.get("profiles") {
         Some(Json::Array(list)) => list.as_slice(),
         _ => &[],
@@ -152,10 +171,16 @@ pub fn check(state: &Path, profile: Option<&str>) -> Vec<Row> {
         .map(|(id, email)| Row {
             result: prove(state, &id),
             who: email.unwrap_or(id),
+            broker: Some(broker.clone()),
+            folder,
         })
         .collect();
     if rows.is_empty() {
-        return failed(profile.unwrap_or("Trusty Browser"), LinkError::NoGrant);
+        return failed(
+            profile.unwrap_or("Trusty Browser"),
+            LinkError::NoGrant,
+            Some(broker),
+        );
     }
     rows
 }

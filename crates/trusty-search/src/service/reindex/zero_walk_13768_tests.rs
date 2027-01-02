@@ -474,7 +474,7 @@ async fn a_forced_check_refuses_a_corpus_that_is_taken_out() {
 async fn a_zero_file_check_refuses_a_corpus_that_is_taken_out() {
     let index = Index::seeded("ts-14545-zero").await;
     index.remove_files();
-    let walk = crate::service::index_admission::walk(&index.handle);
+    let walk = crate::service::index_admission::walk_roots(&index.handle).0;
     assert!(walk.files.is_empty(), "setup");
     let evicted = index.handle.indexer.read().await.reclaim_memory_now().await;
     assert!(evicted > 0, "setup: the maps held rows");
@@ -497,7 +497,7 @@ async fn an_index_that_never_had_a_corpus_passes_both_checks() {
     let id = "ts-14545-no-corpus";
     let indexer = Arc::new(tokio::sync::RwLock::new(CodeIndexer::new(id, &root)));
     let handle = Arc::new(IndexHandle::bare(IndexId::new(id), indexer, root));
-    let walk = crate::service::index_admission::walk(&handle);
+    let walk = crate::service::index_admission::walk_roots(&handle).0;
 
     let zero = super::zero_walk::check_zero_walk(&handle, true, &walk).await;
     assert_eq!(zero, Ok(()));

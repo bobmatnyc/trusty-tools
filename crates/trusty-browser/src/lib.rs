@@ -24,6 +24,7 @@ pub mod broker;
 mod broker_agent;
 mod broker_enroll;
 mod broker_service;
+pub mod build_id; // #14980
 pub mod casefold;
 // #12436: the parent Chrome's signature proof behind a probe seam.
 pub mod chrome_signature;
@@ -113,6 +114,7 @@ pub mod setup_machine;
 // #13767: `serve` rotates its own launchd stderr log.
 pub mod stderr_rotation;
 pub mod vault;
+pub mod versions; // #14980
 pub mod wire;
 
 /// The Python package version this crate reproduces.

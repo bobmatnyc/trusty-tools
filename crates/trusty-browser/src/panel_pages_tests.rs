@@ -99,6 +99,7 @@ fn every_op_is_classified_for_an_attached_page() {
     // Ops that take no lease, so none can be fixed.
     const NO_LEASE: &[&str] = &[
         "tabs",
+        "link_check", // #14980: asks no page.
         "select",
         "panel_page",
         "accept_handoff",
