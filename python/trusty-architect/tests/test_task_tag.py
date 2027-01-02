@@ -230,18 +230,19 @@ class RelayCase(unittest.TestCase):
             return task_tag.mode()
 
     def test_mode_reads_task_tag_mode_when_the_setting_is_unset(self):
-        self.assertEqual(self.mode_with("", TASK_TAG_MODE="refuse"), "refuse")
-        self.assertEqual(self.mode_with("", TASK_TAG_MODE="bogus"), "warn")
+        # #13308: warn differs from the default, so it proves the variable is read; a bogus word is the default.
+        self.assertEqual(self.mode_with("", TASK_TAG_MODE="warn"), "warn")
+        self.assertEqual(self.mode_with("", TASK_TAG_MODE="bogus"), "refuse")
         self.assertEqual(self.mode_with('[pm]\ntask_ref_mode = "warn"\n', TASK_TAG_MODE="refuse"), "warn")
 
     def test_mode_reads_local_task_mode_after_the_env(self):
         os.makedirs(os.path.join(self.tmp.name, "local"))
         with open(os.path.join(self.tmp.name, "local", "task-mode"), "w", encoding="utf-8") as f:
-            f.write("refuse\n")
+            f.write("warn\n")   # #13308: not the default, so it proves the file is read
         with mock.patch.object(task_tag, "ROOT", self.tmp.name):
-            self.assertEqual(self.mode_with(""), "refuse")
-            self.assertEqual(self.mode_with("", TASK_TAG_MODE="warn"), "warn")
-            self.assertEqual(self.mode_with('[pm]\ntask_ref_mode = "warn"\n'), "warn")
+            self.assertEqual(self.mode_with(""), "warn")
+            self.assertEqual(self.mode_with("", TASK_TAG_MODE="refuse"), "refuse")
+            self.assertEqual(self.mode_with('[pm]\ntask_ref_mode = "refuse"\n'), "refuse")
 
 
 class LegacyGrammarCase(unittest.TestCase):
