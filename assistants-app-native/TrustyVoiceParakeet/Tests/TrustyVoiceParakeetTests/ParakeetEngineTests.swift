@@ -15,6 +15,20 @@ import TrustyVoiceParakeet
         #expect(ParakeetRecognizer(.current).minimumSamples > 0)
     }
 
+    /// Parakeet can give word times, so only the model is missing. It is not downloaded.
+    @Test func textWhileTheUserSpeaksNeedsTheModel() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "ParakeetEngineTests-\(UUID().uuidString)")
+        let engine = ModelEngine.parakeet(in: folder)
+        let (audio, microphone) = AsyncStream.makeStream(of: [Float].self)
+        microphone.yield([Float](repeating: 0.1, count: 32_000))
+        microphone.finish()
+        var events: [TranscriptEvent] = []
+        for await event in RollingLoop.parakeet(sharing: engine).start(audio) { events.append(event) }
+        #expect(events == [.started(engine: "Parakeet", model: "Parakeet TDT 0.6B v2", language: "en"), .failed(.modelMissing)])
+        #expect(engine.state == .notDownloaded(bytes: 464_413_247))
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
     /// Trusty Voice for the Mac has the model at this place inside its folder for models. Another place would download it again.
     private static let place = "Parakeet/parakeet-tdt-0.6b-v2-coreml-ee09c569"
 
