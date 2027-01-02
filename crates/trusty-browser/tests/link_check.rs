@@ -12,7 +12,10 @@ use std::process::{Command, Output, Stdio};
 
 use chrome::{Answer, Profile, Service, once};
 use trusty_browser::link_check::{LinkError, NO_TAB, check, prove, proven};
+use trusty_browser::mcp_session::CodeSession;
 use trusty_browser::pyjson::Json;
+use trusty_browser::versions::{Extension, OWN, Running};
+use trusty_browser::{assets, build_id};
 
 fn run_check(state: &Path, more: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_trusty-browser"))
@@ -51,8 +54,8 @@ fn a_connected_profile_is_proven_and_nothing_of_a_page_is_told() {
     assert_eq!(text.lines().count(), 1, "{text}");
     assert!(out.stderr.is_empty(), "{out:?}");
 
-    // Chrome was asked once, for no tab list and with no banner names.
-    assert_eq!(*alpha.ops.lock().expect("ops"), ["page_tab"]);
+    // Chrome was asked once, for no tab list and with no banner names; the version asks no tab.
+    assert_eq!(*alpha.ops.lock().expect("ops"), ["page_tab", "link_check"]);
     assert_eq!(NO_TAB, 2_147_483_647);
     assert_eq!(grants(state), before, "the check keeps the grant");
 
@@ -186,4 +189,182 @@ fn a_malformed_profile_id_is_a_usage_error() {
     let dir = common::state_dir();
     let out = run_check(dir.path(), &["--profile", "nope"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
+/// What `check` finds for a broker of this very build; elsewhere no program has a build id.
+fn this_build() -> Running {
+    if cfg!(target_os = "macos") {
+        Running::Current(OWN.to_owned())
+    } else {
+        Running::Unsure(OWN.to_owned())
+    }
+}
+
+/// #14980: each side from before and from after the version questions.
+#[test]
+fn old_and_new_sides_work_together() {
+    let installed = assets::installed_version().expect("version");
+    for (old_broker, old_extension, extension, broker) in [
+        (false, false, Extension::Current(installed), this_build()),
+        (false, true, Extension::Older, this_build()),
+        (true, false, Extension::Unasked, Running::Older),
+        (true, true, Extension::Unasked, Running::Older),
+    ] {
+        let case = format!("old broker {old_broker}, old extension {old_extension}");
+        let dir = common::state_dir();
+        let state = dir.path();
+        let _broker = if old_broker {
+            Service::start_older(state)
+        } else {
+            Service::start(state)
+        };
+        let alpha = Profile::alpha();
+        if old_extension {
+            alpha.tells(None);
+        }
+        alpha.connect(state);
+        let before = grants(state);
+        let rows = check(state, None);
+        assert!(proven(&rows), "{case}: {rows:?}");
+        assert_eq!(rows[0].result, Ok(extension), "{case}");
+        assert_eq!(rows[0].broker, Some(broker), "{case}");
+        let line = rows[0].to_string();
+        assert!(
+            line.starts_with("alpha@example.com: connected."),
+            "{case}: {line}"
+        );
+        let action = "click Reload on Trusty Browser at chrome://extensions, then Connect.";
+        assert_eq!(
+            line.contains(action),
+            old_extension && !old_broker,
+            "{case}: {line}"
+        );
+        assert_eq!(
+            line.contains("run `trusty-browser setup`"),
+            old_broker,
+            "{case}: {line}"
+        );
+        assert_eq!(grants(state), before, "{case}: the grant stays");
+    }
+}
+
+/// #14980: the real program names both sides, and an outdated one does not change the exit code.
+#[test]
+fn an_outdated_extension_is_named_and_still_passes() {
+    let dir = common::state_dir();
+    let state = dir.path();
+    let exe = Path::new(env!("CARGO_BIN_EXE_trusty-browser"));
+    let broker = Service::start_build(state, build_id::of_file(exe));
+    let alpha = Profile::alpha();
+    alpha.connect(state);
+    let printed = |code: i32| {
+        let out = run_check(state, &[]);
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        let text = if code == 0 { out.stdout } else { out.stderr };
+        String::from_utf8(text).expect("utf8")
+    };
+    let installed = assets::installed_version().expect("version");
+    let line = printed(0);
+    assert!(
+        line.contains(&format!(" Extension {installed}: current. Broker {OWN}: ")),
+        "{line}"
+    );
+    if cfg!(target_os = "macos") {
+        assert!(
+            line.ends_with(&format!("Broker {OWN}: current.\n")),
+            "{line}"
+        );
+    }
+
+    // Another version, and the same version with other files.
+    for other in ["0.2.3+0123456789abcdef", "0.2.4+0123456789abcdef", "0.2.4"] {
+        alpha.tells(Some(&format!(r#"{{"version":"{other}"}}"#)));
+        let line = printed(0);
+        let want = format!(" Extension {other}: not the one this program installs; click Reload");
+        assert!(line.contains(&want), "{line}");
+        assert!(
+            !line.contains(&format!("Extension {other}: current")),
+            "{line}"
+        );
+    }
+
+    // The same version number and another build is another broker.
+    drop(broker);
+    let _broker = Service::start_build(state, Some("0".repeat(32)));
+    alpha.wake(state);
+    let line = printed(0);
+    if cfg!(target_os = "macos") {
+        let want = format!("Broker {OWN}: another build than this program");
+        assert!(line.contains(&want), "{line}");
+    }
+    assert!(!line.contains(&format!("Broker {OWN}: current")), "{line}");
+
+    // A failed connection names the broker too, and keeps its exit code.
+    alpha.answers(Answer::Refuse("ProfileMismatch"));
+    let line = printed(1);
+    assert!(line.contains(&format!(" Broker {OWN}: ")), "{line}");
+    assert!(!line.contains(" Extension "), "{line}");
+}
+
+/// #14980: the extension's text is untrusted; what is no version is unknown and never printed.
+#[test]
+fn a_version_that_is_none_is_unknown_and_never_printed() {
+    let dir = common::state_dir();
+    let state = dir.path();
+    let _broker = Service::start(state);
+    let alpha = Profile::alpha();
+    alpha.connect(state);
+    let long = format!(r#"{{"version":"1{}"}}"#, "CANARY".repeat(20));
+    for bad in [
+        r#"{"version":"CANARY title"}"#,
+        r#"{"version":"1 CANARY"}"#,
+        r#"{"version":"1\nCANARY"}"#,
+        r#"{"version":"1\u001b[2JCANARY"}"#,
+        r#"{"version":"1/CANARY"}"#,
+        r#"{"version":["1","CANARY"]}"#,
+        r#"{"title":"CANARY"}"#,
+        r#""CANARY""#,
+        "null",
+        long.as_str(),
+    ] {
+        alpha.tells(Some(bad));
+        let rows = check(state, None);
+        assert_eq!(rows[0].result, Ok(Extension::Unknown), "{bad}");
+        let line = rows[0].to_string();
+        assert!(!line.contains("CANARY"), "{line}");
+        assert!(line.contains("Extension: version not known."), "{line}");
+    }
+    // The broker itself relays no more than the version.
+    alpha.tells(Some(r#"{"version":"0.2.4","title":"CANARY"}"#));
+    let mut session = CodeSession::new(state.join("agent.sock"));
+    session.connect(Some(alpha.id)).expect("attached");
+    let reply = session.call("link_check", vec![]).expect("answer");
+    assert_eq!(
+        reply.dumps(false).expect("dump"),
+        r#"{"ok":true,"version":"0.2.4"}"#
+    );
+    alpha.tells(Some(r#"{"version":"CANARY"}"#));
+    let reply = session.call("link_check", vec![]).expect("answer");
+    assert_eq!(
+        reply.dumps(false).expect("dump"),
+        r#"{"ok":true,"version":null}"#
+    );
+}
+
+/// #14980: the broker tells its version and build and nothing of a profile.
+#[test]
+fn the_broker_tells_its_version_and_build_only() {
+    let dir = common::state_dir();
+    let state = dir.path();
+    let _broker = Service::start_build(state, Some("ab".repeat(16)));
+    Profile::alpha().connect(state);
+    let reply = once(state, "operator.sock", r#"{"op":"version"}"#);
+    let want = format!(
+        r#"{{"ok":true,"version":"{OWN}","build":"{}"}}"#,
+        "ab".repeat(16)
+    );
+    assert_eq!(reply.dumps(false).expect("dump"), want);
+    // Any other shape is refused as every unknown request.
+    let reply = once(state, "operator.sock", r#"{"op":"version","x":1}"#);
+    assert_eq!(reply.get("ok"), Some(&Json::Bool(false)));
 }

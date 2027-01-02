@@ -26,6 +26,7 @@ use crate::launchd::{self, LABEL, Layout, Presence};
 use crate::link_check::{self, LinkError};
 use crate::pyjson::Json;
 use crate::setup_machine::{Machine, changed};
+use crate::versions;
 
 /// How often a started broker is looked for, [`START_PAUSE`] apart (20 s).
 pub const START_TRIES: u32 = 40;
@@ -132,15 +133,24 @@ fn ask_broker(state: &Path, verb: &str) -> Result<Option<Json>, SetupError> {
 }
 
 /// A broker answers, and it runs `layout.exe` as that file was at `since`.
+///
+/// Why: a file's change time can move without a new build, and a broker that
+/// tells its build needs no restart for that (#14980). One that tells none is
+/// known by its age alone.
+/// What: the start time or the build is enough. A new build has both against it,
+/// also one with the same version number.
+/// Test: `a_broker_of_the_same_build_is_not_restarted_for_a_new_file_time`,
+/// `a_broker_without_a_build_is_known_by_its_age`.
 fn current(layout: &Layout, mac: &dyn Machine, since: SystemTime) -> bool {
-    mac.broker(&layout.state)
-        .is_ok_and(|p| p.runs(&layout.exe, since))
+    let (state, exe) = (&layout.state, &layout.exe);
+    mac.broker(state)
+        .is_ok_and(|p| p.runs(exe, since) || (p.exe == *exe && versions::runs_build(state, exe)))
 }
 
 /// Step 2: the native hosts, the extension folder and a broker on this build.
 ///
-/// Why: a new binary beside an old broker looks installed, so the age of the
-/// running process decides, not the files alone.
+/// Why: a new binary beside an old broker looks installed, so the running
+/// process decides ([`current`]), not the files alone.
 /// What: returns whether a broker was started or restarted. All files ours and a
 /// current broker: no write, no `launchctl`. A current broker with a missing
 /// file: only the file is written. Otherwise [`launchd::register_as_is`], which

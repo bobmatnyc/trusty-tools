@@ -51,7 +51,9 @@ These steps stay with you, because Chrome or your consent needs them:
   the extension is out of date.
 
 An upgrade restarts a broker of an old build at once. Attached agents lose
-their browser session and must connect again; your Chrome connections stay.
+their browser session and must connect again; your Chrome connections stay. A
+broker of the same build keeps running, also when the program file was signed
+or put in place again.
 
 **Without a signing certificate.** `setup` works on any Mac. It never signs: a
 program without the release signature is used as it is, and macOS can then ask
@@ -61,8 +63,22 @@ have the certificate, run `trusty-browser install-service` before `setup`. See
 
 `trusty-browser check` proves the connection again at any time, for each
 connected profile or for one (`--profile ID`). It prints no page title, address
-or tab list, and exits 1 with the next step when something does not answer. It
-cannot see which version of the extension Chrome runs; the popup shows that.
+or tab list, and exits 1 with the next step when something does not answer.
+
+Each line also names the version of the extension that Chrome has loaded and of
+the broker that runs. `current` means that they are exactly the ones this
+program installs:
+
+```text
+alpha@example.com: connected. The broker, the extension and Chrome answered. Extension 0.2.4+0123456789abcdef: current. Broker 0.14.0: current.
+```
+
+An outdated extension or broker is a working connection, so `check` names it
+with the action and still exits 0. The action for the extension is **Reload** at
+`chrome://extensions`, then **Connect**; for the broker it is
+`trusty-browser setup`. One from before this question cannot give its version
+and is named as older. With an older broker the extension's version stays
+unknown. `setup` ends with the same lines.
 
 The single steps remain as verbs:
 

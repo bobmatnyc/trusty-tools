@@ -168,15 +168,26 @@ fn private_directory(path: &Path) -> io::Result<()> {
     }
 }
 
+fn version_name(manifest: &Json, stamp: &str) -> Option<String> {
+    let version = manifest.get("version")?.as_str()?;
+    Some(format!("{version}+{stamp}"))
+}
+
+/// The `version_name` of the extension this program installs (#14980).
+///
+/// Test: `the_installed_version_is_the_published_version_name` in `tests/install.rs`.
+pub fn installed_version() -> Option<String> {
+    let files = embedded();
+    let manifest = Json::parse(files.get(Path::new("manifest.json"))?).ok()?;
+    version_name(&manifest, &stamp(&files))
+}
+
 /// The published manifest: `version_name = "<version>+<stamp>"`, `indent=2` + newline.
 fn stamped_manifest(raw: &[u8], stamp: &str) -> io::Result<Vec<u8>> {
     let mut body = Json::parse(raw).map_err(|e| other(e.to_string()))?;
-    let version = body
-        .get("version")
-        .and_then(Json::as_str)
-        .ok_or_else(|| other("extension manifest has no version".to_owned()))?
-        .to_owned();
-    body.insert(STAMP, Json::from(format!("{version}+{stamp}").as_str()));
+    let name = version_name(&body, stamp)
+        .ok_or_else(|| other("extension manifest has no version".to_owned()))?;
+    body.insert(STAMP, Json::from(name));
     let text = body
         .dumps_indent2_ascii()
         .map_err(|e| other(e.to_string()))?;

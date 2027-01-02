@@ -347,11 +347,13 @@ fn setup(state: &Path) -> Result<ExitCode, String> {
 }
 
 /// `check`: one line per profile, exit 0 only when every checked one answered (#14847).
+///
+/// An outdated extension or broker is named in the line and is no failure (#14980).
 fn check(state: &Path, profile: Option<&str>) -> ExitCode {
     let rows = crate::link_check::check(state, profile);
     for row in &rows {
         match row.result {
-            Ok(()) => println!("{row}"),
+            Ok(_) => println!("{row}"),
             Err(_) => eprintln!("{row}"),
         }
     }

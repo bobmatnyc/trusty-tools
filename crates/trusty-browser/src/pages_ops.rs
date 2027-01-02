@@ -315,6 +315,9 @@ pub async fn run(
     if op == "tabs" {
         return Ok(tabs(core, grant).await?);
     }
+    if op == crate::versions::LINK_CHECK {
+        return Ok(crate::versions::loaded(core, grant).await?); // #14980
+    }
     if op == "select" {
         let Some(Json::Int(tab)) = request.get("tab").cloned() else {
             return Err(Refusal::new("InvalidRequest").into());

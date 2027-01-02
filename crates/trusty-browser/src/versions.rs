@@ -1,0 +1,292 @@
+//! The versions behind a connection: the loaded extension and the running broker (#14980).
+//!
+//! Why: after an upgrade Chrome can keep the old extension loaded and launchd
+//! the old broker; the connection works, and nothing said so.
+//! What: two questions, each new in this release. [`LINK_CHECK`] on
+//! `agent.sock` goes through the broker to the extension, which answers the
+//! `version_name` of the manifest Chrome loaded; that text ends in the stamp of
+//! the extension's files. [`VERSION`] on `operator.sock` answers the broker's
+//! version and its [`crate::build_id`]. An older extension or broker refuses the
+//! question it does not know, which names it as older. Anything unclear is
+//! unknown, and only an exact match is ever called current.
+//! No page is asked. The extension's text is untrusted: [`text`] bounds it in
+//! the broker and again before it is printed.
+//! Test: `tests/link_check.rs`; the unit tests below.
+
+use std::fmt;
+use std::io;
+use std::path::Path;
+
+use crate::broker::Core;
+use crate::cli_operator::{exchange, reply_ok};
+use crate::grants::Grant;
+use crate::mcp_session::CodeSession;
+use crate::pages_ops::{Ran, peer_of, send};
+use crate::pyjson::Json;
+use crate::refusal::Refusal;
+
+/// The `agent.sock` op, and the worker op behind it, that answers the loaded version.
+pub const LINK_CHECK: &str = "link_check";
+/// The `operator.sock` op that answers the broker's version and build.
+pub const VERSION: &str = "version";
+/// This program's version.
+pub const OWN: &str = env!("CARGO_PKG_VERSION");
+/// Longest version text in bytes; `0.2.4+` and a 16-character stamp take 22.
+const LONGEST: usize = 48;
+
+/// A version text that may be relayed and printed.
+///
+/// What: 1 to [`LONGEST`] ASCII letters, digits, `.`, `-` and `+`, a digit first.
+/// Test: `only_a_short_plain_version_is_read`.
+fn text(value: Option<&Json>) -> Option<String> {
+    let s = value.and_then(Json::as_str)?;
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+');
+    let fits = s.len() <= LONGEST && s.starts_with(|c: char| c.is_ascii_digit());
+    (fits && s.bytes().all(plain)).then(|| s.to_owned())
+}
+
+/// The extension that Chrome has loaded, against the files this program installs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Extension {
+    /// It is the one this program installs.
+    Current(String),
+    /// It names another version or another stamp.
+    Other(String),
+    /// It does not know the question.
+    Older,
+    /// An older broker did not pass the question on.
+    Unasked,
+    /// No usable answer.
+    Unknown,
+}
+
+impl fmt::Display for Extension {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const RELOAD: &str = "click Reload on Trusty Browser at chrome://extensions, then Connect.";
+        match self {
+            Extension::Current(v) => write!(f, "Extension {v}: current."),
+            Extension::Other(v) => write!(
+                f,
+                "Extension {v}: not the one this program installs; {RELOAD}"
+            ),
+            Extension::Older => write!(f, "Extension: older, it cannot give its version; {RELOAD}"),
+            Extension::Unasked => write!(
+                f,
+                "Extension: version not known, because the older broker cannot ask for it."
+            ),
+            Extension::Unknown => write!(
+                f,
+                "Extension: version not known. Run `trusty-browser check` again; if it repeats, {RELOAD}"
+            ),
+        }
+    }
+}
+
+/// The broker that answers, against this program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Running {
+    /// It is this build.
+    Current(String),
+    /// It names another version or another build.
+    Other(String),
+    /// The version is the same, and one side has no build id to compare.
+    Unsure(String),
+    /// It does not know the question.
+    Older,
+    /// No usable answer.
+    Unknown,
+}
+
+impl fmt::Display for Running {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const SETUP: &str = "run `trusty-browser setup`, which restarts it.";
+        match self {
+            Running::Current(v) => write!(f, "Broker {v}: current."),
+            Running::Other(v) => write!(
+                f,
+                "Broker {v}: another build than this program ({OWN}); {SETUP}"
+            ),
+            Running::Unsure(v) => write!(
+                f,
+                "Broker {v}: the version of this program; whether it is the same build is not known."
+            ),
+            Running::Older => write!(f, "Broker: older, it cannot give its version; {SETUP}"),
+            Running::Unknown => write!(
+                f,
+                "Broker: version not known. Run `trusty-browser check` again."
+            ),
+        }
+    }
+}
+
+/// Ask the extension behind `session`, which has proven its connection.
+///
+/// What: never a failure, because an outdated extension is a working connection.
+/// Test: `old_and_new_sides_work_together`, `an_outdated_extension_is_named_and_still_passes`.
+pub(crate) fn extension(session: &mut CodeSession) -> Extension {
+    match session.call(LINK_CHECK, Vec::new()) {
+        Ok(reply) => match text(reply.get("version")) {
+            Some(v) if Some(&v) == crate::assets::installed_version().as_ref() => {
+                Extension::Current(v)
+            }
+            Some(v) => Extension::Other(v),
+            None => Extension::Unknown,
+        },
+        Err(r) => match r.get("error").and_then(Json::as_str) {
+            Some("InvalidOperation") => Extension::Older,
+            // The broker's own word for an op it does not know.
+            Some("InvalidRequest") => Extension::Unasked,
+            _ => Extension::Unknown,
+        },
+    }
+}
+
+fn ask(state: &Path) -> io::Result<Json> {
+    let frame = Json::object([("op", Json::from(VERSION))]);
+    exchange(&state.join("operator.sock"), &frame)
+}
+
+/// Ask the broker on `state` which one it is.
+///
+/// Test: `old_and_new_sides_work_together`, `another_broker_is_never_current`.
+pub(crate) fn running(state: &Path) -> Running {
+    ask(state).map_or(Running::Unknown, |reply| {
+        judged(&reply, crate::build_id::own().as_deref())
+    })
+}
+
+/// What `reply` says to a program of [`OWN`] and build `own`.
+fn judged(reply: &Json, own: Option<&str>) -> Running {
+    if reply.get("ok") == Some(&Json::Bool(false)) {
+        return Running::Older;
+    }
+    let Some(version) = text(reply.get("version")).filter(|_| reply_ok(reply)) else {
+        return Running::Unknown;
+    };
+    let build = reply.get("build").and_then(Json::as_str);
+    match (build, own) {
+        _ if version != OWN => Running::Other(version),
+        (Some(theirs), Some(own)) if theirs == own => Running::Current(version),
+        (Some(_), Some(_)) => Running::Other(version),
+        _ => Running::Unsure(version),
+    }
+}
+
+/// True when the broker on `state` says that it is the build in the file `exe`.
+///
+/// Why: a file's change time moves without a new build (#14980).
+/// What: false for a broker that does not tell its build and for a file without one.
+/// Test: `a_broker_of_the_same_build_is_not_restarted_for_a_new_file_time` in `tests/setup.rs`.
+pub(crate) fn runs_build(state: &Path, exe: &Path) -> bool {
+    let Some(want) = crate::build_id::of_file(exe) else {
+        return false;
+    };
+    ask(state).is_ok_and(|r| r.get("build").and_then(Json::as_str) == Some(want.as_str()))
+}
+
+/// The broker's answer to [`VERSION`].
+pub(crate) fn reply(core: &Core) -> Json {
+    let build = core.build.as_deref().map_or(Json::Null, Json::from);
+    Json::object([
+        ("ok", Json::Bool(true)),
+        ("version", Json::from(OWN)),
+        ("build", build),
+    ])
+}
+
+/// The broker's half of [`LINK_CHECK`]: ask the profile's worker, relay a checked text or null.
+pub(crate) async fn loaded(core: &Core, grant: &Grant) -> Result<Ran, Refusal> {
+    let peer = peer_of(core, grant)?;
+    let result = send(core, grant, None, &peer, LINK_CHECK, Vec::new()).await?;
+    let version = text(result.get("version")).map_or(Json::Null, Json::from);
+    let reply = Json::object([("ok", Json::Bool(true)), ("version", version)]);
+    Ok((reply, None, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_short_plain_version_is_read() {
+        let longest = "1".repeat(LONGEST);
+        for good in [
+            "0.2.4",
+            "0.2.4+0123456789abcdef",
+            "1.0.0-rc.1",
+            longest.as_str(),
+        ] {
+            assert_eq!(text(Some(&Json::from(good))).as_deref(), Some(good));
+        }
+        let long = "1".repeat(LONGEST + 1);
+        for bad in [
+            "",
+            "CANARY",
+            "1 CANARY",
+            "1\n2",
+            "1\u{1b}[2J",
+            "1\u{202e}",
+            "1/2",
+            "1@example.com",
+            "1é",
+            long.as_str(),
+        ] {
+            assert_eq!(text(Some(&Json::from(bad))), None, "{bad:?}");
+        }
+        assert_eq!(text(Some(&Json::Int(1))), None);
+        assert_eq!(text(None), None);
+    }
+
+    #[test]
+    fn another_broker_is_never_current() {
+        let told = |version: &str, build: Json| {
+            Json::object([
+                ("ok", Json::Bool(true)),
+                ("version", Json::from(version)),
+                ("build", build),
+            ])
+        };
+        let own = OWN.to_owned();
+        for (reply, mine, want) in [
+            (
+                told(OWN, Json::from("aa")),
+                Some("aa"),
+                Running::Current(own.clone()),
+            ),
+            // The same version number and another build.
+            (
+                told(OWN, Json::from("bb")),
+                Some("aa"),
+                Running::Other(own.clone()),
+            ),
+            (
+                told("0.0.1", Json::from("aa")),
+                Some("aa"),
+                Running::Other("0.0.1".to_owned()),
+            ),
+            (
+                told(OWN, Json::Null),
+                Some("aa"),
+                Running::Unsure(own.clone()),
+            ),
+            (told(OWN, Json::from("aa")), None, Running::Unsure(own)),
+            (told(OWN, Json::Null), None, Running::Unsure(OWN.to_owned())),
+            (
+                told("CANARY", Json::from("aa")),
+                Some("aa"),
+                Running::Unknown,
+            ),
+            (
+                Refusal::new("RevokeFailed").response(),
+                Some("aa"),
+                Running::Older,
+            ),
+            (Json::Null, Some("aa"), Running::Unknown),
+        ] {
+            let got = judged(&reply, mine);
+            assert_eq!(got, want, "{reply:?}");
+            let current = matches!(got, Running::Current(_));
+            assert_eq!(got.to_string().contains(": current."), current, "{got}");
+        }
+    }
+}
