@@ -1,0 +1,1 @@
+../../../Sources/TrustyDesktop/PairingWire.swift

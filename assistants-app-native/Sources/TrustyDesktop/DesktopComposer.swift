@@ -58,6 +58,8 @@ struct DesktopComposer: View {
     var dictationChanged: (Bool) -> Void = { _ in }
     /// #14631: this view shows the dictation, or has closed; its last words may still be on their way.
     var dictationShown: (DesktopDictation, Bool) -> Void = { _, _ in }
+    /// #14811: dictated words joined the box, so its next send goes marked spoken.
+    var noteDictated: () -> Void = {}
     var selection: Binding<NSRange?> = .constant(nil)
     /// True while the larger centred editor is open; `ComposerStage` places it.
     var expanded: Binding<Bool> = .constant(false)
@@ -228,7 +230,8 @@ struct DesktopComposer: View {
                 .accessibilityLabel(dictation.buttonLabel)
         }
         WakeDialogue(enabled: handsFree, muted: muted, wakeOnly: wakeOnly, acceptingMessage: $acceptingMessage, parkVoice: parkVoice, draft: $draft, available: voiceAvailable && !imports.busy,
-                     speaking: speaking, speech: speech, submit: sendVoice, report: report, microphone: dialogueMicrophone, cancelFromEditor: cancelFromEditor)
+                     speaking: speaking, speech: speech, submit: sendVoice, report: report, microphone: dialogueMicrophone, cancelFromEditor: cancelFromEditor,
+                     noteDictated: noteDictated)
         if case .stop(let enabled) = action, let replyStarted {
             ReplyClock(start: replyStarted, status: replyStatus, canStop: enabled,
                        stopLabel: speaking ? "Stop speaking" : "Stop reply", stop: stop)
@@ -316,5 +319,6 @@ struct DesktopComposer: View {
 
     private func keepWords(_ words: String) {
         draft = VoiceDelivery.appending(words, to: draft)
+        if !words.allSatisfy(\.isWhitespace) { noteDictated() } // #14811
     }
 }

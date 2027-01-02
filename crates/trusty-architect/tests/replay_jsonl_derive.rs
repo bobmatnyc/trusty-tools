@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path};
 use std::time::Duration;
 
-use trusty_architect::replay::{Recording, Target, load, replay};
+use trusty_architect::replay::{Channel, Recording, Target, load, replay};
 
 mod replay_support;
 
@@ -45,9 +45,15 @@ fn replay_dir(dir: &str, port: &str) -> Vec<String> {
     let parent = BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap_or_default())]);
     let mut failed = Vec::new();
     let recs = fixtures(dir);
+    let stale = replay_support::stale(dir);
     for (name, rec) in &recs {
         let found = replay(rec, &target, &parent, Duration::from_secs(30)).unwrap();
-        if !found.is_empty() {
+        if stale.contains(name) {
+            // #14221: awaits a run of the live script; only stdout may differ.
+            if found.len() != 1 || found[0].channel != Channel::Stdout {
+                failed.push(format!("{name} is listed as stale: {found:?}"));
+            }
+        } else if !found.is_empty() {
             failed.push(format!("{name}: {found:?}"));
         }
     }

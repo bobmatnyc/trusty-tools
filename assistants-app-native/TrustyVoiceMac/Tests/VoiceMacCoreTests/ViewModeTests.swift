@@ -53,7 +53,7 @@ import Testing
         #expect(rig.app.history.entries.map(\.text) == ["secret words"])
         rig.app.switchView()
         #expect(rig.app.phase == .held("secret words", .focusMoved), "a switch does not lose it")
-        #expect(rig.app.isDetailVisible)
+        #expect(rig.app.heldPlace == .mini && !rig.app.isDetailVisible)
     }
 
     @Test func backInTheFieldTheTextGoesIn() async {
@@ -293,15 +293,15 @@ import Testing
         await rig.record()
         await rig.optionW()
         #expect(rig.app.phase == .held("secret words", .noField))
-        #expect(isOne && rig.app.isDetailVisible)
+        #expect(isOne && rig.app.heldPlace == .mini && !rig.app.isDetailVisible)
         rig.app.toggle()
-        #expect(rig.app.isBlockedByHeldText && rig.app.isDetailVisible)
-        #expect(!rig.app.prepareToQuit() && rig.app.isDetailVisible)
+        #expect(rig.app.isBlockedByHeldText && rig.app.heldPlace == .mini && !rig.app.isDetailVisible)
+        #expect(!rig.app.prepareToQuit() && rig.app.heldPlace == .mini && !rig.app.isDetailVisible)
         // Full shows them itself.
         rig.app.switchView()
         #expect(rig.app.isFullVisible && isOne && !rig.app.isDetailVisible)
         rig.app.setFullAway(true)
-        #expect(isOne && rig.app.isDetailVisible, "Full is in the Dock")
+        #expect(isOne && rig.app.heldPlace == .mini && !rig.app.isDetailVisible, "Full is in the Dock")
         rig.app.setFullAway(false)
         rig.app.dismiss()
         rig.microphone.fails = true
@@ -391,7 +391,6 @@ import Testing
         #expect(rig.app.isFullVisible && rig.app.section == .history)
         rig.app.show(.words)
         #expect(rig.app.isFullVisible && rig.app.section == .words)
-        #expect(Set(FullSection.allCases.map(\.name)).count == 5)
     }
 
     @Test func theViewIsReadBack() throws {

@@ -3,14 +3,14 @@ import { AssistantsApiError, BUSY_TEXT, UNREACHABLE_TEXT, createApi, errorLines 
 import { fakeConsole, planView } from './fake.js';
 
 describe('createApi', () => {
-  test('ask is a same-origin JSON POST carrying only the question', async () => {
+  test('ask is a same-origin JSON POST carrying the question marked typed', async () => {
     const fake = fakeConsole();
     const answer = await createApi(fake.fetchImpl).ask('izzie', 'what is on fire');
     expect(answer.answer).toBe('answer to what is on fire');
     const [call] = fake.calls;
     expect(call.route).toBe('ask');
     expect(call.method).toBe('POST');
-    expect(call.body).toEqual({ question: 'what is on fire' });
+    expect(call.body).toEqual({ question: 'what is on fire', input: 'typed' }); // #14811
     expect(call.init.headers['Content-Type']).toBe('application/json');
     // The default credentials mode only; no cross-origin URL.
     expect(call.init.credentials).toBeUndefined();

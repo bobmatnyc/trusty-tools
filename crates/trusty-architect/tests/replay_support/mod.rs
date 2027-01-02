@@ -85,3 +85,23 @@ pub fn build_with(target_dir: &Path, name: &str, build: impl FnOnce() -> PathBuf
     })
     .clone()
 }
+
+/// #14221: `fixtures/dashboard-db/awaiting.json`, the recordings that wait for a Python run.
+#[allow(dead_code)] // #14221: read by the dashboard replays only.
+pub fn awaiting() -> serde_json::Value {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dashboard-db/awaiting.json");
+    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+}
+
+/// The recordings under `fixtures/replay/<dir>` that [`awaiting`] lists as stale.
+#[allow(dead_code)] // #14221: read by the dashboard replays only.
+pub fn stale(dir: &str) -> Vec<String> {
+    awaiting()["stale"][dir]
+        .as_array()
+        .map_or_else(Vec::new, |a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+}

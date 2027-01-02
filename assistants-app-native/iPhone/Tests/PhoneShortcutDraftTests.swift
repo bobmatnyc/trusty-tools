@@ -87,6 +87,18 @@ import XCTest
         XCTAssertNil(runner.draftNote)
     }
 
+    /// #14811: a dictated "yes" put back after a new start must not go typed. The copy has the format of the
+    /// previous app version, key and text only, so the restore cannot know how the words came and marks them spoken.
+    func testARestoredDraftGoesSpokenSinceTheCopyKeepsNoMark() async throws {
+        store.draftBox.append("yes", to: key)
+        XCTAssertEqual(store.draftBox.input(of: key, voice: false), .spoken)
+        try await tap()
+        await restart()
+        await runner.putBack(in: store)
+        XCTAssertEqual(store.drafts, [key: "yes"])
+        XCTAssertEqual(store.draftBox.input(of: key, voice: false), .spoken, "a new start lost the dictated mark")
+    }
+
     // MARK: 3. No copy stays
 
     func testTheCopyIsDeletedOnEveryReturn() async throws {

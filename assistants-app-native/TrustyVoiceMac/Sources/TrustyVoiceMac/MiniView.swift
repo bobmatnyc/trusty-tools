@@ -1,27 +1,40 @@
+import SoundScope
 import SwiftUI
 import VoiceMacCore
 
 /// Why: the user wants the dictation as a small round instrument that is in nobody's way.
-/// What: the state, the time and the wave in the upper half, one large button and five small ones in the lower half.
-/// Dragging the face moves the window.
+/// What: the state, the time and the wave in the upper half, or a kept text with its buttons (`HeldFace`), one large button with the version above it and five small ones in the lower half.
+/// Dragging the face moves the window. A right click or Control click opens the menu of the robot (`MiniWindow`), and for
+/// VoiceOver each button has the action Show Menu, because this window never has the keyboard.
 /// Test: by hand on a Mac; `FaceLayoutTests`, `ViewModeTests`.
 struct MiniView: View {
     static let foldSeconds = 0.28
     let app: DictationController
+    let menu: NSMenu
+    let held: HeldControls
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var isVisible = true
+    @State private var anchor = MenuAnchor()
 
     var body: some View {
         ZStack {
             face
             if app.isFaceOpen {
                 Group {
-                    words.at(FaceLayout.words)
-                    Trace(app: app, isRound: true).at(FaceLayout.trace)
-                        .frame(width: FacePlace.diameter, height: FacePlace.diameter)
-                        .clipShape(Circle().inset(by: FacePlace.diameter / 2 - FaceLayout.traceRadius))
+                    if let kept = app.heldWords {
+                        HeldFace(words: kept, isReady: held.isReady(app.heldSignals), wasEarly: held.wasEarly, actions: actions)
+                    } else {
+                        words.at(FaceLayout.words)
+                        Trace(app: app, isRound: true, isVisible: isVisible).at(FaceLayout.trace)
+                            .frame(width: FacePlace.diameter, height: FacePlace.diameter)
+                            .clipShape(Circle().inset(by: FacePlace.diameter / 2 - bandRadius))
+                    }
                 }
                 .transition(.opacity)
             }
+            if app.isReadyToDictate { ReadyCaret().at(FaceLayout.ready) }
+            VersionMark(.running).at(FaceLayout.version)
             buttons
         }
         .frame(width: FacePlace.diameter, height: FacePlace.diameter)
@@ -34,14 +47,25 @@ struct MiniView: View {
         .geometryGroup()
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .environment(\.colorScheme, .dark)
+        .onWindowVisibility { isVisible = $0 }
         // This window is never the active one, so each click on it is a first click.
         .allowsWindowActivationEvents()
     }
 
     private var isRecording: Bool { app.phase == .recording }
 
+    /// The wave keeps away from the red edge; the lines after it reach the ring. `Trace` shows the same band.
+    private var bandRadius: CGFloat {
+        FaceLayout.radius(of: isCalm ? app.calmBand : app.band, hasMoreContrast: contrast == .increased)
+    }
+
     private static let recordingSymbol = Color(red: FaceGlass.recordingSymbol.x, green: FaceGlass.recordingSymbol.y,
                                                blue: FaceGlass.recordingSymbol.z)
+
+    /// `MiniWindow` lets a click through to them only when it counts.
+    private var actions: HeldFace.Actions {
+        .init(insert: { app.insertHeldText() }, copy: { app.copyHeldTextAndTell() }, discard: { app.dismiss() }, openMenu: { anchor.open(menu) })
+    }
 
     private var words: some View {
         HStack(spacing: 5) {
@@ -59,18 +83,22 @@ struct MiniView: View {
     }
 
     private var face: some View {
-        FaceGround(isRecording: isRecording, isOpen: app.isFaceOpen)
+        FaceGround(isRecording: isRecording, isOpen: app.isFaceOpen, clearness: app.clearness, isReady: app.isReadyToDictate)
             .contentShape(FaceShape(openness: app.isFaceOpen ? 1 : 0))
             .gesture(WindowDragGesture())
     }
 
     private var buttons: some View {
         ZStack {
-            MainControl(app: app, size: FaceLayout.main.width, isOnGlass: true).at(FaceLayout.main)
+            MainControl(app: app, size: FaceLayout.main.width, isOnGlass: true)
+                .accessibilityAction(.showMenu) { anchor.open(menu) }
+                .background(MenuPlace(anchor: anchor))
+                .at(FaceLayout.main)
             ForEach(Array(small.enumerated()), id: \.offset) { index, button in
                 let place = FaceLayout.small(index)
                 RoundButton(name: button.name, symbol: button.symbol, size: place.width, isOnGlass: true, action: button.action)
                     .disabled(!button.isEnabled)
+                    .accessibilityAction(.showMenu) { anchor.open(menu) }
                     .at(place)
             }
         }
@@ -90,76 +118,14 @@ struct MiniView: View {
     }
 }
 
-/// The circle, or its lower half with round corners, and all between.
-private struct FaceShape: Shape {
-    /// 0 is folded, 1 is the whole circle.
-    var openness: Double
-    var animatableData: Double {
-        get { openness }
-        set { openness = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        let radius = min(rect.width, rect.height) / 2, part = min(max(openness, 0), 1)
-        guard part < 0.999 else { return Path(ellipseIn: rect) }
-        func point(_ angle: Double) -> CGPoint { CGPoint(x: rect.midX + cos(angle) * radius, y: rect.midY + sin(angle) * radius) }
-        // Where the upper edge meets the circle at the right; angles go down from there.
-        let edge = -asin(part), right = point(edge), left = point(.pi - edge)
-        let bend = 0.16 * (1 - part), start = edge + bend, end = .pi - edge - bend
-        let inset = min(22, (right.x - left.x) / 2)
-        var path = Path()
-        path.addLines((0...120).map { point(start + (end - start) * Double($0) / 120) })
-        path.addQuadCurve(to: CGPoint(x: left.x + inset, y: left.y), control: left)
-        path.addLine(to: CGPoint(x: right.x - inset, y: right.y))
-        path.addQuadCurve(to: point(start), control: right)
-        path.closeSubpath()
-        return path
-    }
-}
-
-/// Why: the whole face is one piece of Liquid Glass, and the desktop shows through it.
-/// What: the glass of macOS, a weak dark film, and a thin bright edge. Words, symbols and the wave bring their own shadow.
-/// With Increase Contrast the film is strong and the edge white; with Reduce Transparency the face is solid.
-/// Test: by hand on a Mac; its numbers in `FaceGlassTests`.
-private struct FaceGround: View {
-    let isRecording: Bool
-    let isOpen: Bool
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var isSolid
-
-    var body: some View {
-        let shape = FaceShape(openness: isOpen ? 1 : 0), hasMoreContrast = contrast == .increased
-        ZStack {
-            if isSolid {
-                shape.fill(Color(white: 0.06))
-            } else {
-                Color.clear.glassEffect(.regular, in: shape)
-                shape.fill(.black.opacity(1 - (hasMoreContrast ? FaceGlass.clearnessWithMoreContrast : FaceGlass.clearness)))
-            }
-            // Inside the shape, because the window ends at its edge.
-            shape.stroke(edge(hasMoreContrast), lineWidth: 2 * edgeWidth(hasMoreContrast)).clipShape(shape)
-        }
-    }
-
-    private func edgeWidth(_ hasMoreContrast: Bool) -> CGFloat {
-        if isRecording { return FaceLayout.recordingEdge }
-        return hasMoreContrast ? 2 : 1
-    }
-
-    private func edge(_ hasMoreContrast: Bool) -> AnyShapeStyle {
-        if isRecording { return AnyShapeStyle(Color.red) }
-        if hasMoreContrast { return AnyShapeStyle(Color.white) }
-        return AnyShapeStyle(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.15), .white.opacity(0.45)],
-                                            startPoint: .topLeading, endPoint: .bottomTrailing))
-    }
-}
-
 private extension View {
     /// `place` is measured from the middle of the face.
     func at(_ place: CGRect) -> some View {
         frame(width: place.width, height: place.height).offset(x: place.midX, y: place.midY)
     }
+}
 
+extension View {
     /// Keeps white words and symbols clear where the desktop behind the glass is white.
     func shadowOnGlass() -> some View {
         shadow(color: .black.opacity(FaceGlass.shadow), radius: FaceGlass.shadowRadii.close)
@@ -213,7 +179,7 @@ struct MainControl: View {
             RoundButton(name: "Stop and write", symbol: "stop.fill", size: size, tint: Color(red: 0.8, green: 0.1, blue: 0.12),
                         isOnGlass: isOnGlass) { app.toggle() }
         case .busy:
-            RoundButton(name: "\(app.statusWord), please wait", symbol: "hourglass", size: size, isOnGlass: isOnGlass) {}
+            RoundButton(name: "\(app.statusWord), please wait", symbol: app.busySymbol, size: size, isOnGlass: isOnGlass) {}
                 .disabled(true)
         }
     }

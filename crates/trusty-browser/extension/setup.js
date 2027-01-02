@@ -4,7 +4,7 @@ const badge = $("badge");
 // #14662: Chrome loads this file fresh, but after an upgrade it can still run the worker code it kept. The same id
 //   stands in worker.js; a `status` answer with another id, or none (0.2.3), comes from older code.
 // Test: tests/js/assets_status.test.mjs `CODE_ID in worker.js and setup.js is the hash of the extension files`.
-const CODE_ID = "470909c81db2efb8";
+const CODE_ID = "7585146415b38cd3";
 let olderCode = false;
 // #11239 owner ruling 03:37Z: one Connect click, no code. The worker pairs the profile when needed and asks
 // the broker for a standing profile grant; Disconnect revokes it at once. Contract "Popup states".
@@ -34,8 +34,10 @@ const REMEDIES = {
 // #14980: the same commands as the README's Install section, on one line.
 // Test: tests/install.rs `the_popup_names_the_install_command_of_the_readme`.
 const INSTALL = "cargo install trusty-browser --locked && trusty-browser setup";
+// #14996: a stopped broker makes the native host exit, and Chrome reports that in words of its own.
+// Test: tests/js/popup.test.mjs `a stopped broker names the install command of the README, paired or not`.
 function errorMessage(error) {
-  if (/native messaging host|enrollment disconnected|BrowserDisconnected/i.test(error.message)) {
+  if (/native messaging host|native host has exited|enrollment disconnected|BrowserDisconnected/i.test(error.message)) {
     return "Trusty Browser could not reach its local service. To install or repair it, run in Terminal: " + INSTALL;
   }
   if (typeof error.reason === "string" && Object.hasOwn(REMEDIES, error.reason)) {

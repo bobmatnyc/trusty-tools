@@ -67,13 +67,13 @@ import os
         let thread = ThreadKey(assistant: "offline-test", thread: "t")
         func turns() -> Int { GatewayStub.state.withLock { $0.others } }
         let before = turns()
-        _ = try? await api.submit("yes", to: thread) // The stub's reply is no receipt, but the turn went out.
+        _ = try? await api.submit("yes", to: thread, input: .typed) // The stub's reply is no receipt, but the turn went out.
         XCTAssertEqual(turns(), before + 1, "the stub sees a yes before the lock")
 
         gate.enteredBackground()
         time.advance(SignInWindow.away)
         do {
-            _ = try await api.submit("yes", to: thread)
+            _ = try await api.submit("yes", to: thread, input: .typed)
             XCTFail("a yes was sent after five minutes away")
         } catch { XCTAssertEqual(error as? SignInExpiry, .away) }
         XCTAssertThrowsError(try session.signed(URLRequest(url: session.base.appending(path: "probe"))))

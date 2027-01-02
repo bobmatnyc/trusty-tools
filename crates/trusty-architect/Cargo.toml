@@ -219,6 +219,10 @@ tracing = { workspace = true }
 flate2 = { workspace = true }
 # #12146: the cross-process lock around the replay tests' example build.
 fd-lock = { workspace = true }
+# #14806: the ledger state storage bench (examples/ledger_store_bench) only;
+# no backend is wired into the library.
+redb = { workspace = true }
+rusqlite = { workspace = true }
 # Temporary transcript and quiet-list directories in the ported tests.
 tempfile = { workspace = true }
 # Parses this crate's own Cargo.toml in `tests/dependency_boundary.rs`.

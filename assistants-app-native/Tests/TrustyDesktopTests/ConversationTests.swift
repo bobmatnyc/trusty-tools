@@ -10,11 +10,13 @@ import XCTest
 final class ConversationTests: XCTestCase {
     func testTurnReportsClientSeparatelyFromPrompt() throws {
         let turn = ChatAPI.TurnSubmission(text: "Which client?", thread_id: "t1",
-                                          attachments: [], client_surface: ChatAPI.clientSurface)
+                                          attachments: [], client_surface: ChatAPI.clientSurface, input: .typed)
         let data = try JSONEncoder().encode(turn)
         let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(fields["client_surface"] as? String, "macos")
         XCTAssertEqual(fields["text"] as? String, "Which client?")
+        XCTAssertEqual(fields["input"] as? String, "typed") // #14811: the chat server's exact values
+        XCTAssertEqual(ChatAPI.TurnInput.spoken.rawValue, "spoken")
     }
 
     func testTypingKeepsInsertionPointInsideComposer() async throws {

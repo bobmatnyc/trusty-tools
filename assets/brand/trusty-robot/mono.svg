@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-labelledby="title">
+  <title id="title">Trusty Tools robot in one color</title>
+  <g transform="rotate(-8 32 35)" fill="currentColor">
+    <path d="M28 7h4v12h-4z"/>
+    <rect x="24" y="1" width="12" height="11" rx="3"/>
+    <path fill-rule="evenodd" d="M16 15h32q12 0 12 12v21q0 12-12 12H16Q4 60 4 48V27Q4 15 16 15Zm1 5q-8 0-8 8v19q0 8 8 8h27q8 0 8-8V28q0-8-8-8Z"/>
+    <rect x="16" y="28" width="9" height="9" rx="2"/>
+    <rect x="36" y="28" width="9" height="9" rx="2"/>
+    <path d="M21 43q9.5 8 19 0" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</svg>

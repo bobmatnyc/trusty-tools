@@ -65,6 +65,7 @@ final class AssistantLink {
     @ObservationIgnored private let configuration: () -> URLSessionConfiguration
     @ObservationIgnored private let pollPause: Duration
     @ObservationIgnored private let clock: SignInClock
+    @ObservationIgnored private let surface: String
     @ObservationIgnored private var attempt = UUID()
     @ObservationIgnored private var context: LAContext?
     @ObservationIgnored private var handshake: SessionTransport?
@@ -81,12 +82,14 @@ final class AssistantLink {
          authorize: @escaping @MainActor (LAContext) async throws -> Void = AssistantLink.confirmOwner,
          configuration: @escaping () -> URLSessionConfiguration = { .ephemeral },
          pollPause: Duration = .seconds(1),
-         clock: SignInClock = .live) {
+         clock: SignInClock = .live,
+         surface: String = "ios") {
         self.store = store
         self.authorize = authorize
         self.configuration = configuration
         self.pollPause = pollPause
         self.clock = clock
+        self.surface = surface
         do { show(try store.load()) } catch {
             // Never act as if unpaired: there may be a pairing that cannot be read now.
             phase = .locked
@@ -271,8 +274,12 @@ final class AssistantLink {
 
     /// Sends the text and returns the assistant's answer. Cancelling the calling task, or `cancelTurn`, also stops
     /// the assistant on the Mac. One turn at a time: the next one waits, also while the one before it is cancelled.
-    func ask(_ text: String) async throws -> String {
-        guard !SpokenApproval.matches(text) else { throw LinkError.approval }
+    /// `growing` gets the answer so far each time it grows.
+    /// #14811: `marked` marks the turn as spoken, so the assistant takes no approval from it. A Mac that does not confirm the
+    /// mark gets a cancel and no stream. Without it only `HeldTurn` stands between a spoken "yes" and an action, so it
+    /// has no default value. The iPhone app does not mark its turns yet.
+    func ask(_ text: String, marked: Bool, growing: AsyncThrowingStream<String, any Error>.Continuation? = nil) async throws -> String {
+        guard !HeldTurn.matches(text) else { throw LinkError.approval }
         guard let session else { throw notConnected }
         let id = UUID()
         let task = Task {
@@ -283,7 +290,7 @@ final class AssistantLink {
             } catch { throw LinkError.cancelledBeforeSending }
             // Never to another session than the one it was meant for.
             guard self.session === session else { throw notConnected }
-            return try await turn(text, session)
+            return try await turn(text, spoken: marked, session, growing)
         }
         asks.append(Ask(id: id, task: task))
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
@@ -324,14 +331,31 @@ final class AssistantLink {
         }
     }
 
+    /// Why: #14811: a conversation marks its turns only for an assistant that knows the mark.
+    /// What: asks the Mac anew, for the assistant that gets the next turn. The session ends as in `speak`.
+    /// Test: `aClearYesGivesTheGuardOfTheServer`, `aFailedCheckIsNamed` of Trusty Voice for the Mac
+    func spokenMark() async throws -> SpokenMark {
+        guard let session else { throw notConnected }
+        do {
+            let mark = try await AssistantClient(session: session, surface: surface).spokenMark(of: chat?.assistant)
+            guard self.session === session else { throw CancellationError() }
+            return mark
+        } catch {
+            guard self.session === session else { throw CancellationError() }
+            guard (error as? AssistantClient.Refusal)?.status == 401 || error is SignInExpiry else { throw error }
+            end(session)
+            throw LinkError.expired
+        }
+    }
+
     // MARK: The voice
 
     /// Asks the Mac for the sound of an answer. It uses the session of the turns, so a lock ends it. A session that the
     /// Mac no longer accepts, or whose sign-in window ended, is over for the turns too: the app asks for the unlock and sends nothing more.
     /// A request that this app closed, by a lock or by leaving the screen, throws `CancellationError`: nothing has failed.
     /// Of `controls` only what the Mac named is sent. The Mac may need a while to name it, so `isAllowed`, the user's yes to
-    /// Marin, is read after that wait.
-    func speak(_ answer: String, with controls: MarinControls = .today, receive: MarinClient.Receive,
+    /// Marin, is read after that wait. `conversation` is the id from the gateway (#14837); the iPhone app has none.
+    func speak(_ answer: String, with controls: MarinControls = .today, conversation: String? = nil, receive: MarinClient.Receive,
                isAllowed: MarinClient.Allowed = { true }) async throws {
         guard let session else { throw notConnected }
         var sent = MarinControls.today
@@ -339,7 +363,7 @@ final class AssistantLink {
             sent = try await limited(controls, session)
             guard await isAllowed() else { throw MarinProblem.turnedOff }
         }
-        do { try await MarinClient(session: session).speak(answer, controls: sent, receive: receive) } catch {
+        do { try await MarinClient(session: session).speak(answer, controls: sent, conversation: conversation, receive: receive) } catch {
             // The closed connection reports it as an error of the network.
             guard self.session === session else { throw CancellationError() }
             if MarinProblem(error) == .sessionEnded { end(session) }
@@ -350,6 +374,26 @@ final class AssistantLink {
     func warmVoice() async {
         guard let session else { return }
         await MarinClient(session: session).warm()
+    }
+
+    /// Why: Trusty Voice for the Mac asks the gateway before a conversation with Marin (#14837), in the session of the turns.
+    /// What: one request without a body under `api/speech`, sent once. Any status but 401 is returned. The session ends as in `speak`.
+    /// Test: `MarinConversationsTests` of Trusty Voice for the Mac
+    func speechRequest(_ method: String, _ parts: [String], timeout: TimeInterval) async throws -> (status: Int, data: Data) {
+        guard let session else { throw notConnected }
+        let url = parts.reduce(session.base.appending(path: "speech")) { $0.appending(path: $1) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        request.httpMethod = method
+        do {
+            let (data, response) = try await session.transport.data(for: session.signed(request))
+            guard let http = response as? HTTPURLResponse else { throw MarinProblem.broken }
+            guard http.statusCode != 401 else { throw MarinProblem.sessionEnded }
+            return (http.statusCode, data)
+        } catch {
+            guard self.session === session else { throw CancellationError() }
+            if MarinProblem(error) == .sessionEnded { end(session) }
+            throw error
+        }
     }
 
     /// Why: an old voice service ignores the settings without a word, so nothing is sent before it has named them.
@@ -382,8 +426,9 @@ final class AssistantLink {
 
     private var notConnected: LinkError { phase == .unpaired ? .unpaired : .locked }
 
-    private func turn(_ text: String, _ session: NativeSession) async throws -> String {
-        let client = AssistantClient(session: session)
+    private func turn(_ text: String, spoken: Bool, _ session: NativeSession,
+                      _ growing: AsyncThrowingStream<String, any Error>.Continuation?) async throws -> String {
+        let client = AssistantClient(session: session, surface: surface)
         let chat = try await prepare(client)
         // In its own task: a cancel must not lose the id of the turn, which the cancel on the Mac needs.
         let id: String
@@ -392,10 +437,12 @@ final class AssistantLink {
             id = try await Task {
                 // A lock since `prepare`: nothing has left yet.
                 guard self.session === session else { throw notConnected }
-                return try await client.post(text, to: chat)
+                return try await client.post(text, to: chat, spoken: spoken)
             }.value
         } catch let error as LinkError {
             throw error
+        } catch let receipt as AssistantClient.Unmarked {
+            throw LinkError.spokenUnmarked(cancelled: await stop(receipt.turn, in: chat, client) == .stopped)
         } catch let refusal as AssistantClient.Refusal where Self.isCertain(refusal.status) {
             if refusal.status == 404, self.chat == chat { self.chat = nil }
             throw notSent(refusal, session)
@@ -405,7 +452,7 @@ final class AssistantLink {
         } catch { throw LinkError.notConfirmed }
         do {
             try Task.checkCancellation()
-            return try await client.answer(to: id, in: chat)
+            return try await client.answer(to: id, in: chat, spoken: spoken, growing: growing)
         } catch {
             if Task.isCancelled { throw await stop(id, in: chat, client) }
             if let error = error as? LinkError { throw error }

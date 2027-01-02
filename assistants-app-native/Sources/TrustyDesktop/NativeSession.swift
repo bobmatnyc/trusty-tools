@@ -138,6 +138,9 @@ final class SessionGate {
     private var record: SignInRecord { givenRecord ?? storage.record(clock: clock) }
     private let defaults: UserDefaults
     private let connect: ServiceConnect
+    /// Makes the cache of an enrollment in the storage of `target`. No default: a test that forgets its own would use
+    /// the login Keychain (#14631).
+    private let cache: @MainActor (ServiceStorage, String) -> ConversationCache
 
     /// What a relaunch would lose, also behind a lock (#13703).
     var unsentWork: String? {
@@ -150,8 +153,10 @@ final class SessionGate {
     }
 
     init(clock: SignInClock = .live, record: SignInRecord? = nil, model: (any SpeechModel)? = SpeechModels.builtIn,
-         defaults: UserDefaults = .standard, connect: ServiceConnect = .live) {
+         defaults: UserDefaults = .standard, connect: ServiceConnect = .live,
+         cache: @escaping @MainActor (ServiceStorage, String) -> ConversationCache) {
         self.clock = clock
+        self.cache = cache
         modelMemory = model.map { ModelMemory($0) }
         givenRecord = record
         self.defaults = defaults
@@ -227,7 +232,7 @@ final class SessionGate {
         authority.onExpiry { [weak self] reason in
             Task { @MainActor [weak self] in self?.expire(reason, from: authority) }
         }
-        store = ChatStore(api: ChatAPI(session: session), cache: owner.map { storage.cache(identity: $0) }, draftBox: draftBox)
+        store = ChatStore(api: ChatAPI(session: session), cache: owner.map { cache(storage, $0) }, draftBox: draftBox)
     }
 
     /// Every few seconds, also behind a lock: gives the memory of an unused speech model back.
@@ -332,7 +337,7 @@ final class SessionGate {
 }
 
 struct SessionView: View {
-    @State private var gate = SessionGate()
+    @State private var gate = SessionGate(cache: { $0.cache(identity: $1) })
     @State private var update = BuildUpdate()
     @State private var editingCanvas = false
 

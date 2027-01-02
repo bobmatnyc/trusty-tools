@@ -13,6 +13,9 @@ struct HistoryView: View {
         if app.history.entries.isEmpty {
             Text("No transcriptions since the app started.").font(.callout).foregroundStyle(.secondary)
         } else {
+            if let line = app.quitLine {
+                Text(line).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(app.history.entries) { row($0) }
@@ -33,7 +36,14 @@ struct HistoryView: View {
         return HStack(alignment: .top, spacing: 8) {
             Text(time).font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 58, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.text).font(.callout).lineLimit(4)
+                Text(entry.shown).font(.callout).lineLimit(4)
+                if let kept = entry.kept {
+                    Label(kept == .unconfirmed ? "May not have arrived" : "Not inserted",
+                          systemImage: entry.isWaiting ? "circle.fill" : "circle")
+                        .font(.caption).foregroundStyle(entry.isWaiting ? Color.orange : Color.secondary)
+                        .accessibilityLabel((kept == .unconfirmed ? "May not have arrived" : "Not inserted")
+                                            + (entry.isWaiting ? ", not copied yet" : ""))
+                }
                 Text(entry.detail).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     .help("Engine, and the time from Stop to the text")
             }

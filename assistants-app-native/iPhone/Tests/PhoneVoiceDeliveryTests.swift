@@ -46,6 +46,7 @@ import XCTest
             store.selection = ThreadKey(assistant: "fixture", thread: "other")
             end(chat)
             XCTAssertEqual(store.drafts, [key: "Typed two words"], name)
+            XCTAssertEqual(store.draftBox.input(of: key, voice: false), .spoken, "#14811: " + name)
         }
     }
 

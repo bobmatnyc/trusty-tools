@@ -8,7 +8,7 @@
 //! and `$DATG_SESSION` as `datg.py` reads them) is no line. Otherwise one
 //! bounded `datg --project <dir> reminders --due --json` (found on `PATH`,
 //! stdin closed) lists the rows, and `il_remind.footer_line` formats them:
-//! at most five `<task>#<n> <msg_limits.short(note, 120)>` joined by ` · `
+//! at most five `<task>#<n>[@<at>] <msg_limits.short(note, 120)>` joined by ` · `
 //! (a note over 120 characters is cut at a word and ends with `…`), then `+N more`. A
 //! failure is `Reminders: check failed (<Type>: <msg[:80]>)`.
 //! Intended divergence (#12029 P2g): the frozen script imports `datg` and
@@ -31,7 +31,7 @@ use crate::hooks::pending_dedupe::short;
 use crate::process::{RunFailure, run_bounded};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::py_repr;
-use crate::pyval::{get, py_str};
+use crate::pyval::{get, has, py_str};
 
 /// How long the `datg` read may run.
 const DATG_TIMEOUT: Duration = Duration::from_secs(10);
@@ -181,10 +181,12 @@ fn field(x: &PyValue, k: &str) -> Result<String, Failure> {
 
 /// Why: a hard 60-character slice ended a footer note mid-word with no sign
 /// it was cut (freeze 2b2096bf06).
-/// What: `il_remind.footer_line(rows)`: `<task>#<n> <msg_limits.short(note,
-/// 120)>` for at most five rows, then `+N more`; a missing key is the
-/// `KeyError` of the first one read (`task`, `n`, then `note`).
-/// Test: `footer_line_matches_the_freeze_il_remind`.
+/// What: `il_remind.footer_line(rows)`: `<ident(x)> <msg_limits.short(note,
+/// 120)>` for at most five rows, then `+N more`. `ident` is `<task>#<n>`,
+/// plus `@<at>` when `x.get("every")` is truthy. A missing key is the
+/// `KeyError` of the first one read (`task`, `n`, `at` if repeating, `note`).
+/// Test: `footer_line_matches_the_freeze_il_remind`,
+/// `footer_line_adds_the_firing_time_to_a_repeating_reminder`.
 fn footer_line(rows: &[PyValue]) -> Result<String, Failure> {
     if rows.is_empty() {
         return Ok(String::new());
@@ -192,7 +194,11 @@ fn footer_line(rows: &[PyValue]) -> Result<String, Failure> {
     let mut parts = Vec::new();
     for x in rows.iter().take(FOOTER_MAX) {
         // #12294: `f"{key(x)} {short(x['note'], 120)}"` reads task, n, note in that order.
-        let key = format!("{}#{}", field(x, "task")?, field(x, "n")?);
+        let mut key = format!("{}#{}", field(x, "task")?, field(x, "n")?);
+        // #14221: `il_remind.ident` names a repeating reminder's firing as `@<at>`.
+        if has(x, "every") {
+            key = format!("{key}@{}", field(x, "at")?);
+        }
         // #12294: `msg_limits.short`, the one copy `il::fit::short_word` also calls.
         let note = short(item(x, "note")?, FOOTER_NOTE);
         parts.push(format!("{key} {note}"));
@@ -269,5 +275,28 @@ mod tests {
             n += 1;
         }
         assert_eq!(n, 15, "every recorded case ran");
+    }
+
+    /// #14221: `il_remind.ident` adds `@<at>` only when `every` is truthy,
+    /// and reads `at` before `note`.
+    #[test]
+    fn footer_line_adds_the_firing_time_to_a_repeating_reminder() {
+        let row = |s: &str| loads(s).unwrap_or_else(|e| panic!("{e:?}: {s}"));
+        let rows = [
+            row(r#"{"task":"sam-T02","n":3,"at":"2026-11-20T12:00Z","every":null,"note":"two-c"}"#),
+            row(
+                r#"{"task":"sam-T01","n":2,"at":"2026-11-26T12:00Z","every":"14d","note":"a note"}"#,
+            ),
+            row(r#"{"task":"sam-T03","n":1,"at":"2026-11-27T12:00Z","every":"","note":"empty"}"#),
+        ];
+        assert_eq!(
+            footer_line(&rows),
+            Ok("Reminders (ack): sam-T02#3 two-c \u{b7} sam-T01#2@2026-11-26T12:00Z a note \u{b7} sam-T03#1 empty".to_owned())
+        );
+        let no_at = row(r#"{"task":"sam-T01","n":2,"every":"14d","note":"a note"}"#);
+        assert_eq!(
+            footer_line(&[no_at]),
+            Err(("KeyError".to_owned(), "'at'".to_owned()))
+        );
     }
 }

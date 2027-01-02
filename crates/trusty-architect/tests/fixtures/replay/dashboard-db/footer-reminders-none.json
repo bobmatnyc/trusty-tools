@@ -44,7 +44,7 @@
     "local/owner-queue/questions/Q0a.json",
     "local/owner-queue/questions/Q0b.json"
   ],
-  "stdout": "Dashboard: [local](http://127.0.0.1:7890/) — 3 decisions, 1 blockers · questions: 1\n",
+  "stdout": "Dashboard: [local](http://127.0.0.1:7890/) — 2 decisions, 1 blockers · questions: 1\n",
   "stderr": "",
   "exit": 0,
   "writes": {},

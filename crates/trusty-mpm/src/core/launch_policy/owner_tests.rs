@@ -209,3 +209,42 @@ fn a_repository_git_cannot_read_is_an_error_not_ownerless_14431() {
     }
     assert_eq!(owner_for(&named, &repos).unwrap().as_deref(), Some("acme"));
 }
+
+/// #14436: one git timeout is retried and the launch gets its owner; two in a
+/// row stay an error, which the launch refuses while an owner file exists.
+#[test]
+fn one_git_timeout_is_retried_and_two_stay_an_error_14436() {
+    use crate::core::harness_root::probe_seam;
+
+    let (_tmp, base) = root();
+    let repos = base.join("repos");
+    std::fs::create_dir_all(repos.join("acme")).unwrap();
+    std::fs::write(
+        repos.join("acme").join(super::super::schema::OWNER_FILE),
+        "",
+    )
+    .unwrap();
+    let project = base.join("outside").join("tool");
+    init(&project);
+    git(
+        &project,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/bobmatnyc/tool.git",
+        ],
+    );
+
+    probe_seam::time_out_next(1);
+    let owner = owner_for(&project, &repos);
+    probe_seam::time_out_next(0);
+    assert_eq!(owner, Ok(Some("bobmatnyc".to_string())), "retried once");
+
+    probe_seam::time_out_next(2);
+    let why = owner_for(&project, &repos).expect_err("a second timeout is an error");
+    probe_seam::time_out_next(0);
+    assert!(names_a_timeout(&why), "{why}");
+    assert!(why.contains("after one retry"), "{why}");
+    assert!(policy_at_risk(&repos).is_some(), "so the launch is refused");
+}
