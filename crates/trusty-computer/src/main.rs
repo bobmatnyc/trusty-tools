@@ -5,7 +5,7 @@
 //! What: `serve --state DIR` runs the supervised bounded daemon (Phase 2 form,
 //! see `trusty_computer::serve`); `broker --state DIR` runs the broker on
 //! `agent.sock` and `operator.sock` until SIGTERM or a `lockout`, with the
-//! real `osascript` consent dialog; `grant`, `grants`, `revoke`, `abort`, `status`,
+//! real `osascript` consent dialog; `grant`, `grants`, `revoke`, `abort`, `resume`, `status`,
 //! `lease`, `lockout` and `unlock` are the operator verbs (`operator_cli`);
 //! `install-service` and `uninstall-service` manage the launchd job (`service_cli`).
 //! Test: `live_bounded_daemon_drives_fixture`, `no_tty_grant_never_reaches_the_broker`.
@@ -23,6 +23,7 @@ commands (issue #11460):
                            confirm in the dialog, type its code, get a one-use tc- code
   revoke <grant-id>        end a grant and its lease
   abort [grant-id]         end one grant, or every live grant; agents then get operator_abort
+  resume <grant-id>        end an agent's handover pause; the agent may act again
   grants | status | lease  operator queries
   lockout                  revoke every grant, drop the lease, stop the daemon and broker;
                            persists across restarts until `unlock`
@@ -48,8 +49,8 @@ fn main() -> ExitCode {
         }
         [verb, ..]
             if [
-                "grant", "grants", "revoke", "abort", "status", "lease", "lockout", "unlock",
-                "--state",
+                "grant", "grants", "revoke", "abort", "resume", "status", "lease", "lockout",
+                "unlock", "--state",
             ]
             .contains(&verb.as_str()) =>
         {
