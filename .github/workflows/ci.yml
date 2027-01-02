@@ -163,7 +163,15 @@ on:
   # it merges, and "deferred to main" would mean "unreachable until merged".
   # `github.event.before` is empty on a dispatch, so the `changes` job's push
   # arm falls through to its fail-closed default and the full suite runs.
+  # #14760: `base` replaces main as the base of the changelog-fragment gates.
+  # The classifiers never read it, so it cannot narrow what runs.
   workflow_dispatch:
+    inputs:
+      base:
+        description: "Optional base for the changelog and content gates: a commit SHA, or a branch or tag on origin, that is tagged and an ancestor of the dispatched ref. Empty compares with main. Not allowed on main."
+        required: false
+        type: string
+        default: ""
 
 # PULL REQUESTS: one run per PR ref — a new push supersedes the previous run,
 # which is what saves the CI minutes this key was added for.
@@ -271,6 +279,14 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+
+      # #14760: on main the diff gates do not run, so a base would be ignored
+      # and the run would pass without the comparison it was asked for.
+      - name: Refuse a dispatch base on main (#14760)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.base != '' && github.ref == 'refs/heads/main' }}
+        run: |
+          echo "::error::the 'base' input is not supported on main; dispatch from a branch"
+          exit 1
 
       # The detector and the notifier's conclusion mapping are both pure shell
       # with fixture-backed selftests; run them here so a regression in either
@@ -3127,19 +3143,26 @@ jobs:
       # `base.sha` snapshot, so the merge base cannot lag behind the merge
       # ref's own first parent. See the ATTRIBUTION note in
       # scripts/check_changelog_fragment.sh (PR #5018 / run 31431273762).
+      # #14760: with a `base` input, ci-dispatch-base.sh fetches and checks
+      # that base instead, and the steps below compare with its output.
       - name: Refresh the base branch ref
+        id: base-ref
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
         run: |
+          if [ -n "$DISPATCH_BASE" ]; then
+            exec bash scripts/ci-dispatch-base.sh
+          fi
           git fetch --no-tags --quiet origin \
             "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           git rev-parse --verify "refs/remotes/origin/${BASE_REF}"
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
+          DISPATCH_BASE: ${{ inputs.base }}
 
       - name: Enforce per-PR changelog fragment
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
         env:
-          CHANGELOG_GATE_BASE: ${{ github.event.merge_group.base_sha || format('origin/{0}', github.event.pull_request.base.ref || 'main') }}
+          CHANGELOG_GATE_BASE: ${{ inputs.base && (steps.base-ref.outputs.sha || 'refs/dispatch-base-unresolved') || github.event.merge_group.base_sha || format('origin/{0}', github.event.pull_request.base.ref || 'main') }}
         run: bash scripts/check_changelog_fragment.sh
 
       # #8388: content/manifest.toml lists every versioned content member and
@@ -3159,7 +3182,7 @@ jobs:
       - name: Enforce content bundle version bump (#8388)
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
         env:
-          CONTENT_GATE_BASE: ${{ github.event.merge_group.base_sha || format('origin/{0}', github.event.pull_request.base.ref || 'main') }}
+          CONTENT_GATE_BASE: ${{ inputs.base && (steps.base-ref.outputs.sha || 'refs/dispatch-base-unresolved') || github.event.merge_group.base_sha || format('origin/{0}', github.event.pull_request.base.ref || 'main') }}
         run: python3 scripts/check_content.py bump
 
       # Merge-time half of the changelog-assembler gate (#6406); the
@@ -3170,7 +3193,7 @@ jobs:
       - name: Enforce assembled CHANGELOG sections (no stranded fragments)
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
         env:
-          PR_CHANGELOG_ASSEMBLED_BASE: ${{ github.event.merge_group.base_sha || format('origin/{0}', github.event.pull_request.base.ref || 'main') }}
+          PR_CHANGELOG_ASSEMBLED_BASE: ${{ inputs.base && (steps.base-ref.outputs.sha || 'refs/dispatch-base-unresolved') || github.event.merge_group.base_sha || format('origin/{0}', github.event.pull_request.base.ref || 'main') }}
         run: bash scripts/check-pr-changelog-assembled.sh
 
   # --------------------------------------------------------------------------
@@ -3220,7 +3243,8 @@ jobs:
 
   # --------------------------------------------------------------------------
   ci-gate:
-    name: CI gate
+    # #14760: a run with a `base` input must not report the required context.
+    name: ${{ inputs.base != '' && 'CI gate (dispatch base)' || 'CI gate' }}
     needs:
       [
         changes,

@@ -62,6 +62,43 @@ fn rust_skills_off() -> BTreeSet<&'static str> {
     crate::core::skill_overrides::irrelevant_skills(&BTreeSet::from(["rust-engineer".to_owned()]))
 }
 
+/// #13493: a launch keeps every `skillOverrides` entry set by hand in a project
+/// file tm never wrote, the ones tm's table also turns off included, and leaves
+/// those to the file; a second launch changes nothing.
+#[test]
+#[serial_test::serial]
+fn prepare_session_keeps_hand_set_skill_overrides_13493() {
+    let sandbox = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let home = sandbox.home();
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let project = tmp.path();
+    std::fs::write(project.join("Cargo.toml"), "[package]\nname = \"demo\"\n").expect("marker");
+    assert!(rust_skills_off().contains("breeze-voice"));
+    let hand_set = json!({"breeze-voice": "off", "my-skill": "off", "xlsx": "off"});
+    let permissions = json!({"deny": ["Workflow"]});
+    let settings = project.join(".claude").join("settings.json");
+    write_text(
+        &settings,
+        &json!({"skillOverrides": hand_set, "permissions": permissions}).to_string(),
+    );
+    let fw = crate::core::paths::FrameworkPaths::under(&home);
+
+    for launch in ["first", "second"] {
+        super::super::prepare_session_with_home(&fw, project, None, false, Some(home.as_path()))
+            .expect("prep succeeds");
+        let file = read_json(&settings);
+        assert_eq!(file["skillOverrides"], hand_set, "{launch} launch: {file}");
+        assert_eq!(file["permissions"], permissions, "{launch} launch: {file}");
+        let record = read_launch_keys(project)
+            .expect("readable")
+            .expect("recorded");
+        assert!(
+            record["skillOverrides"].get("breeze-voice").is_none(),
+            "{launch} launch: {record:?}"
+        );
+    }
+}
+
 /// #12127: a record written for a dir reads back for it, under the harness
 /// dir; a dir with none reads `None`.
 #[test]
@@ -172,6 +209,8 @@ fn prepare_session_writes_none_of_the_four_keys_12127() {
             "theme": "dark",
             "outputStyle": "trusty-mpm",
             "autoMemoryEnabled": false,
+            // #13493: tm's tips mark the file as one an earlier launch wrote.
+            "spinnerTipsOverride": {"tips": SPINNER_TIPS},
             "skillOverrides": {tm_skill: "off", "my-skill": "on"},
         })
         .to_string(),

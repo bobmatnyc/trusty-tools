@@ -685,8 +685,18 @@ jobs:
       # The contract extractor reads rustdoc JSON, which is a nightly-only
       # output format. Same requirement scripts/check_semver_types.sh already
       # carries, and the reason the shared walk was factored out in #5729.
+      # The date is written only in scripts/check_contracts.sh, which refuses
+      # any other nightly. A floating nightly can change the JSON format.
+      - name: Read the pinned contract nightly
+        id: contract-nightly
+        run: |
+          toolchain="$(bash scripts/check_contracts.sh --print-toolchain)"
+          echo "toolchain=${toolchain}" >> "$GITHUB_OUTPUT"
+
       - name: Install nightly toolchain (rustdoc JSON)
-        uses: dtolnay/rust-toolchain@nightly
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.contract-nightly.outputs.toolchain }}
 
       - name: Install stable toolchain
         uses: dtolnay/rust-toolchain@1.99.1
