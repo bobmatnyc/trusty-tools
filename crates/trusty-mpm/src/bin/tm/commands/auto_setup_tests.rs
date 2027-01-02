@@ -1232,7 +1232,9 @@ fn a_malformed_write_before_removal_is_failed_not_quarantined_11795() {
 /// Test: This is the test.
 #[test]
 fn an_entry_gone_or_changed_before_removal_is_not_added_11795() {
-    let cases: [(&str, fn(&Path), Option<Value>); 2] = [
+    // Case name, the `BEFORE_REMOVE` hook, and the entry the hook leaves.
+    type Case = (&'static str, fn(&Path), Option<Value>);
+    let cases: [Case; 2] = [
         ("gone", write_config_without_the_entry, None),
         (
             "changed",
