@@ -25,6 +25,10 @@
 use super::*;
 use axum::http::StatusCode;
 
+mod chat_tests;
+mod load_failed_tests;
+mod typeahead_tests;
+
 /// Same definition redb keyed the corpus rows under — redb identifies a table
 /// by name, so dropping this one breaks the real reads.
 const CHUNKS_TABLE: redb::TableDefinition<'static, &str, &[u8]> =
@@ -69,8 +73,9 @@ impl Fixture {
             Arc::new(tokio::sync::RwLock::new(indexer)),
             tmp.path().to_path_buf(),
         );
-        // #14488: no watcher. Its start rescan writes to the corpus and could
-        // recreate, empty, the table `break_corpus_reads` drops.
+        // #5917, #14488: no watcher. Its start rescan records the read fault
+        // itself, and writes to the corpus, so it could recreate, empty, the
+        // table `break_corpus_reads` drops.
         handle.serve_only = true;
         let stages = Arc::clone(&handle.stages);
         registry.register(handle);
@@ -104,6 +109,14 @@ impl Fixture {
         let handle = self.state.registry.get(&self.id).expect("registered");
         let evicted = handle.indexer.read().await.reclaim_memory_now().await;
         assert!(evicted > 0, "eviction dropped the in-memory caches");
+    }
+
+    /// Hold the index's corpus reload before its first read until the returned
+    /// guard drops, so it outlasts the query's wait every time.
+    async fn park_reload(&self) -> tokio::sync::OwnedRwLockReadGuard<()> {
+        let handle = self.state.registry.get(&self.id).expect("registered");
+        let gate = handle.indexer.read().await.scan_gate_for_test();
+        gate.read_owned().await
     }
 }
 
@@ -193,6 +206,25 @@ async fn search_over_an_unreadable_corpus_returns_503_naming_the_index() {
         .await
         .expect_err("an unreadable corpus must be refused");
     assert_corpus_unavailable(status, &body, "corpus-read-5917", "search");
+}
+
+/// #5917, reopened: the same `503` when the reload has not failed yet at the
+/// end of the query's wait. This answered `200` with `results: []`.
+#[tokio::test]
+#[serial_test::serial]
+async fn search_during_a_reload_of_an_unreadable_corpus_returns_503() {
+    let fx = Fixture::build("corpus-reload-5917").await;
+    fx.break_corpus_reads().await;
+    let _parked = fx.park_reload().await;
+
+    let (status, body) = search_report(
+        &fx.state,
+        "corpus-reload-5917",
+        search_query("authenticate_user"),
+    )
+    .await
+    .expect_err("an unread corpus must be refused");
+    assert_corpus_unavailable(status, &body, "corpus-reload-5917", "search");
 }
 
 /// #5917: `POST /indexes/:id/grep` over an unreadable corpus is a refusal, not
@@ -326,6 +358,27 @@ async fn global_search_reports_the_index_it_dropped_for_an_unreadable_corpus() {
             .expect("results array")
             .is_empty(),
         "the broken index contributed no lane; body={body:?}"
+    );
+}
+
+/// #5917, reopened: the fan-out reports the index when its reload has not
+/// failed yet. It used to count as searched, with no matches.
+#[tokio::test]
+#[serial_test::serial]
+async fn global_search_reports_an_unreadable_index_whose_reload_still_runs() {
+    let fx = Fixture::build("global-reload-5917").await;
+    fx.break_corpus_reads().await;
+    let _parked = fx.park_reload().await;
+
+    let request = serde_json::from_value(serde_json::json!({ "query": "authenticate_user" }))
+        .expect("default global search request");
+    let body = super::global_search_report(&fx.state, request)
+        .await
+        .expect("the fan-out itself still answers");
+    assert_eq!(
+        body["corpus_read_failed_indexes_skipped"],
+        serde_json::json!(1),
+        "body={body:?}"
     );
 }
 

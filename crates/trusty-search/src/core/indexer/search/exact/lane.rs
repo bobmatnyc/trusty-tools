@@ -192,7 +192,7 @@ impl CodeIndexer {
         // per-index flag and the shared gauge here, because an empty lane is
         // otherwise bit-for-bit indistinguishable from "the literal is absent".
         // This lane makes exactly the same claim and owes the same signal.
-        self.lane_degraded.store(true, Ordering::Relaxed);
+        self.mark_word_lane_gave_up();
         metrics::gauge!("trusty_bm25_lane_degraded", "index" => self.index_id.clone()).set(1.0);
         metrics::counter!("trusty_exact_match_lane_degraded_total", "index" => self.index_id.clone())
             .increment(1);

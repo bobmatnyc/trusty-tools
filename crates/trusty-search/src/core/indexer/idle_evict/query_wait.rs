@@ -44,6 +44,8 @@ struct QueryRehydrate {
     deadline: Instant,
     /// Wall time the lanes spent in [`CodeIndexer::await_corpus_for_query`].
     waited: Cell<Duration>,
+    /// #14425: a word lane of this query gave up waiting for the rehydrate.
+    word_lane_gave_up: Cell<bool>,
 }
 
 tokio::task_local! {
@@ -56,6 +58,14 @@ pub(crate) fn query_rehydrate_waited_ms() -> u64 {
     QUERY_REHYDRATE
         .try_with(|q| u64::try_from(q.waited.get().as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
+}
+
+/// Whether a word lane of the enclosing query gave up; `false` outside
+/// [`CodeIndexer::with_query_rehydrate_deadline`] (#14425).
+pub(crate) fn query_word_lane_gave_up() -> bool {
+    QUERY_REHYDRATE
+        .try_with(|q| q.word_lane_gave_up.get())
+        .unwrap_or(false)
 }
 
 /// The per-query rehydrate budget: [`QUERY_REHYDRATE_WAIT_MS`], or the
@@ -77,8 +87,19 @@ impl CodeIndexer {
         let scope = QueryRehydrate {
             deadline: Instant::now() + query_rehydrate_wait(),
             waited: Cell::new(Duration::ZERO),
+            word_lane_gave_up: Cell::new(false),
         };
         QUERY_REHYDRATE.scope(scope, fut).await
+    }
+
+    /// Record that a word lane gave up: on the index, and on this query.
+    ///
+    /// Why: #14425 — a rehydrate that commits before the reply is built clears
+    /// the per-index `lane_degraded`, so the reply needs a mark of its own.
+    /// Test: `a_reload_that_commits_before_the_reply_does_not_hide_the_give_up`.
+    pub(crate) fn mark_word_lane_gave_up(&self) {
+        self.lane_degraded.store(true, Ordering::Relaxed);
+        let _ = QUERY_REHYDRATE.try_with(|q| q.word_lane_gave_up.set(true));
     }
 
     /// Wait for an evicted corpus to rehydrate, up to the query's deadline.

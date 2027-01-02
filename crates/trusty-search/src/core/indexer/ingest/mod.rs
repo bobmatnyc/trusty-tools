@@ -247,7 +247,10 @@ impl CodeIndexer {
         // #5505: install nothing rather than a graph known to be missing the
         // contributed overlay — the caller reports the failure instead.
         match new_graph {
-            Some(g) => *self.symbol_graph.write().await = g,
+            Some(g) => {
+                *self.symbol_graph.write().await = g;
+                self.clear_symbol_graph_lost();
+            }
             None => tracing::error!(
                 index_id = %self.index_id,
                 "kg: rebuild produced no installable graph — previous serving graph retained"

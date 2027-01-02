@@ -171,11 +171,11 @@ async fn rehydrate_under_the_bm25_cap_reports_no_truncation() {
     assert_eq!(report.corpus_cap, 1000);
 }
 
-/// A reclaim that has emptied BM25 but not yet flagged it — the state a reader
-/// sees when the reclaim lands between its chunk-map and BM25 reads — must not
-/// read as truncation on an under-cap index. Holding the rehydrate-generation
-/// lock parks the eviction exactly there: it empties BM25, then waits on that
-/// lock to set `bm25_entities_evicted`.
+/// An emptied BM25 beside resident chunks and a clear flag must not read as
+/// truncation on an under-cap index. #14498: `clear_bm25_entities` no longer
+/// shows that state to a reader, so the task below makes it by hand: it empties
+/// BM25, releases it, then waits on the held rehydrate-generation lock to set
+/// `bm25_entities_evicted`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::parallel]
 async fn a_reclaim_between_the_reads_does_not_report_truncation_under_the_cap() {
@@ -202,9 +202,16 @@ async fn a_reclaim_between_the_reads_does_not_report_truncation_under_the_cap() 
 
     let evicting = Arc::clone(&idx);
     let evict = tokio::spawn(async move {
+        let emptied = std::mem::take(&mut *evicting.bm25.write().await).len();
+        let mut generation = evicting
+            .rehydrate_generation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         evicting
-            .evict_bm25_entities_if_idle(Duration::from_nanos(1))
-            .await
+            .bm25_entities_evicted
+            .store(true, Ordering::Relaxed);
+        *generation += 1;
+        emptied
     });
     tokio::time::timeout(Duration::from_secs(5), async {
         while !idx.bm25.try_read().is_ok_and(|b| b.is_empty()) {

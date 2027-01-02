@@ -161,6 +161,10 @@ pub struct TypeaheadResponse {
     /// read-lock is acquired, so it reflects BM25 + HNSW time only — not
     /// lock-acquisition wait under contention).
     pub latency_ms: u64,
+    /// #14425: the word lane gave up waiting for a reload, so `hits` may be
+    /// incomplete or empty although the index holds matches.
+    #[serde(default)]
+    pub bm25_lane_degraded: bool,
 }
 
 // ── Unit tests ────────────────────────────────────────────────────────────────

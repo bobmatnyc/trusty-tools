@@ -30,7 +30,7 @@
 //! `indexer::tests::file_lifecycle_8959`; the ticker by
 //! `graph_refresh_tick_rebuilds_a_stale_index_once`.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -84,6 +84,8 @@ pub(crate) struct GraphRefresh {
     /// back only the quiet rebuild; separate from `inflight`, so the #8959
     /// clear rules do not change.
     active_writes: AtomicU64,
+    /// #5917: a failed corpus load left the serving graph never loaded.
+    lost: AtomicBool,
 }
 
 /// What a full rebuild may clear once its graph is persisted (#8959).
@@ -144,6 +146,7 @@ impl Default for GraphRefresh {
             write_gen: AtomicU64::new(0),
             inflight: AtomicU64::new(0),
             active_writes: AtomicU64::new(0),
+            lost: AtomicBool::new(false),
         }
     }
 }
@@ -233,6 +236,47 @@ impl CodeIndexer {
     /// Test: `index_file_and_remove_file_defer_the_symbol_graph_rebuild`.
     pub(crate) fn mark_symbol_graph_stale(&self) {
         self.graph_refresh.mark_stale();
+    }
+
+    /// Record that a failed corpus load never reached the graph (#5917).
+    pub(crate) fn mark_symbol_graph_lost(&self) {
+        self.graph_refresh.lost.store(true, Ordering::Release);
+    }
+
+    /// Whether the serving graph is still the empty one a failed load left.
+    pub(crate) fn symbol_graph_lost(&self) -> bool {
+        !self.skip_kg && self.graph_refresh.lost.load(Ordering::Acquire)
+    }
+
+    /// Clear the mark once a graph is installed or a load was attempted.
+    pub(super) fn clear_symbol_graph_lost(&self) {
+        self.graph_refresh.lost.store(false, Ordering::Release);
+    }
+
+    /// Load the graph a failed corpus load never reached (#5917).
+    ///
+    /// Why: that load stopped before it loaded the graph, and the reload that
+    /// recovers the maps does not load it.
+    /// What: once the maps are back, runs the load a normal load runs
+    /// (persisted graph first, else rebuild). Does nothing while the corpus
+    /// is evicted, so it starts no reload. Returns whether it loaded now.
+    /// Test: `call_chain_shows_callers_after_a_failed_load_and_recovery`,
+    /// `a_normal_park_and_reload_keeps_the_loaded_graph`.
+    pub(crate) async fn restore_lost_symbol_graph(&self) -> bool {
+        if !self.symbol_graph_lost() || self.corpus_evicted() {
+            return false;
+        }
+        let _flush = self.graph_refresh.flush_lock.lock().await;
+        if !self.symbol_graph_lost() {
+            return false; // a concurrent caller loaded it
+        }
+        self.load_or_rebuild_symbol_graph().await;
+        // A rebuild deferred by a new eviction leaves the mark for a retry.
+        if self.corpus_evicted() {
+            return false;
+        }
+        self.clear_symbol_graph_lost();
+        true
     }
 
     /// Count a single-file write as active for its whole run (#10159).

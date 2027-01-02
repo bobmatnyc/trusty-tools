@@ -143,3 +143,111 @@ fn a_recorded_corpus_fault_clears_on_the_next_successful_read() {
         "a successful read clears the fault so the index is not wedged"
     );
 }
+
+/// Evict `idx` and hold its reload before the first read until the returned
+/// guard drops.
+///
+/// Why: the reopened #5917 failure needs a reload that outlasts the query's
+/// wait. The reload takes the scan gate's write side first, so a held read side
+/// parks it with no delay to tune.
+async fn evict_and_park_reload(idx: &CodeIndexer) -> tokio::sync::OwnedRwLockReadGuard<()> {
+    let parked = idx.scan_gate_for_test().read_owned().await;
+    assert!(idx.reclaim_memory_now().await > 0, "the caches were full");
+    assert!(idx.corpus_evicted(), "precondition: the corpus is evicted");
+    parked
+}
+
+/// Run `query`, bounded only so that a search waiting for the parked reload
+/// fails the test instead of hanging it.
+async fn search_beside_parked_reload(
+    idx: &CodeIndexer,
+    query: &SearchQuery,
+) -> anyhow::Result<Vec<CodeChunk>> {
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(20), idx.search(query))
+        .await
+        .expect("a search must not wait for the reload to end");
+    assert!(idx.corpus_evicted(), "the reload was parked throughout");
+    assert!(
+        idx.rehydrate_inflight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some(),
+        "the reload was still running when the search answered"
+    );
+    answer
+}
+
+/// #5917, reopened: the reload has not failed yet when the query's wait ends,
+/// so no fault is recorded; the search must still refuse.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_search_during_a_reload_of_an_unreadable_corpus_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = make_indexer_with_corpus(&dir.path().join("index.redb"));
+    idx.index_files_batch(&[("src/a.rs".into(), "fn authenticate_user() {}".into())])
+        .await
+        .expect("index batch");
+    break_corpus_reads(&idx);
+    let _parked = evict_and_park_reload(&idx).await;
+
+    let err = search_beside_parked_reload(&idx, &search_for("authenticate_user"))
+        .await
+        .expect_err("an unread corpus must not answer as an empty one");
+    let unavailable = err
+        .downcast_ref::<CorpusReadUnavailable>()
+        .expect("the typed corpus-read error");
+    assert_eq!(unavailable.index_id, idx.index_id);
+}
+
+/// #5917: the vector-only path has its own last check, and owes the same
+/// refusal for an empty page.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_semantic_search_during_a_reload_of_an_unreadable_corpus_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = make_indexer_with_corpus(&dir.path().join("index.redb")).with_components(
+        Arc::new(MockEmbedder::new(32)),
+        Arc::new(UsearchStore::new(32).expect("usearch")),
+    );
+    idx.index_files_batch(&[("src/a.rs".into(), "fn authenticate_user() {}".into())])
+        .await
+        .expect("index batch");
+    break_corpus_reads(&idx);
+    let _parked = evict_and_park_reload(&idx).await;
+
+    // The prefix matches no file, so the vector lane itself finds nothing.
+    let query = SearchQuery {
+        stage: Some(SearchStage::Semantic),
+        path_prefix: Some("nowhere".into()),
+        ..search_for("authenticate_user")
+    };
+    let err = search_beside_parked_reload(&idx, &query)
+        .await
+        .expect_err("an unread corpus must not answer as an empty one");
+    assert!(err.downcast_ref::<CorpusReadUnavailable>().is_some());
+}
+
+/// #10193 beside #5917: a reload that is slow over a READABLE corpus stays an
+/// answer within the short wait, empty here and flagged degraded, not a refusal.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_search_during_a_slow_healthy_reload_answers_empty_and_degraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = make_indexer_with_corpus(&dir.path().join("index.redb"));
+    idx.index_files_batch(&[("src/a.rs".into(), "fn authenticate_user() {}".into())])
+        .await
+        .expect("index batch");
+    let parked = evict_and_park_reload(&idx).await;
+
+    let page = search_beside_parked_reload(&idx, &search_for("authenticate_user"))
+        .await
+        .expect("a slow reload of a readable corpus is not an error");
+    assert!(page.is_empty(), "no lane had anything to answer from");
+    assert!(idx.lane_degraded(), "the empty page is flagged degraded");
+    assert!(idx.corpus_read_fault.detail().is_none());
+
+    drop(parked);
+    idx.ensure_corpus_rehydrated().await;
+    let page = idx.search(&search_for("authenticate_user")).await;
+    assert!(!page.expect("warm search").is_empty());
+}

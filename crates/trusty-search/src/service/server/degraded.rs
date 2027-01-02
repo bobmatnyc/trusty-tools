@@ -298,6 +298,15 @@ pub(super) async fn migration_refusal(
     ))
 }
 
+/// The corpus-read refusal for a graph a failed load left unloaded (#5917).
+pub(super) fn graph_not_loaded_response(index_id: &str) -> (StatusCode, Json<serde_json::Value>) {
+    let detail = format!(
+        "index '{index_id}': the symbol graph is not loaded yet after a failed \
+         corpus load (#5917); retry"
+    );
+    corpus_read_failure_response(index_id, &detail)
+}
+
 pub(super) fn corpus_read_failure_response(
     index_id: &str,
     detail: &str,

@@ -178,14 +178,13 @@ impl CodeIndexer {
             )
             .await?;
         // #5917: an unreadable corpus is an error, never an empty page.
-        if let Some(err) = self.corpus_read_fault.error(&self.index_id) {
-            return Err(anyhow::Error::new(err));
-        }
+        self.refuse_if_corpus_unread(results.is_empty()).await?;
         Ok(SearchOutcome {
             results,
             dropped,
             exact_match: ExactMatchReport::default(),
             vector_lane_error: None,
+            word_lane_degraded: false, // #14425: no word lane ran
             timings: clock.finish(self.hnsw_promotions(), query_rehydrate_waited_ms()),
         })
     }

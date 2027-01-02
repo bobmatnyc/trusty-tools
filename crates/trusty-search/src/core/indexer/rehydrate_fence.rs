@@ -114,6 +114,18 @@ impl CodeIndexer {
         std::sync::Arc::clone(&self.corpus_scan_gate)
     }
 
+    /// The embedding cache, so a test can hold it and stop a search after its
+    /// lanes ran and before its page is built (#14425).
+    ///
+    /// Test: `a_reload_that_commits_before_the_reply_does_not_hide_the_give_up`
+    /// in `service::server::tests_word_lane_14425`.
+    #[cfg(test)]
+    pub(crate) fn embedding_cache_for_test(
+        &self,
+    ) -> std::sync::Arc<tokio::sync::RwLock<lru::LruCache<String, Vec<f32>>>> {
+        std::sync::Arc::clone(&self.chunk_embeddings)
+    }
+
     /// Chunk ids the corpus holds for `file_path`.
     ///
     /// Why: the corpus is the authority on which of a file's chunks exist.
