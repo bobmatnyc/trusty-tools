@@ -340,10 +340,12 @@ fn wait_secs(v: &PyValue) -> Result<f64, ToolFail> {
 /// deadline (`now + min(wait, 120)`) passes, sleeping 2 s between reads.
 /// Returns the text, with an [`Ack`] when it holds replies. With `ack`, the
 /// event id of a stored reply to this message, it records the ack and answers
-/// at once, without the replies; any other `ack` is refused. `meta` is the
+/// at once, without the replies; a second ack of one event writes nothing and
+/// answers `already acknowledged`; any other `ack` is refused. `meta` is the
 /// call's `_meta`: every read and every ack is refused unless its thread is the
 /// one that gets the replies to the message ([`super::route`]).
 /// Test: `an_ack_is_recorded_and_answered_without_the_body`,
+/// `a_second_ack_of_one_event_writes_nothing`,
 /// `an_ack_for_another_message_or_an_unknown_event_is_refused`, `an_ack_never_waits`, the `serve-get-reply-*` recordings, `get_reply_waits_then_reports_pending`,
 /// `get_reply_records_how_many_replies_it_returned`.
 ///
@@ -386,8 +388,14 @@ pub fn get_reply(
                 ));
             }
         };
-        record_event_ack(inbox, mid, event).map_err(ToolFail::Os)?;
-        return Ok((format!("acknowledged {event}"), None));
+        // #14516: one ack row per event; a repeat writes nothing and says so.
+        let wrote = record_event_ack(inbox, mid, event).map_err(ToolFail::Os)?;
+        let said = if wrote {
+            "acknowledged"
+        } else {
+            "already acknowledged"
+        };
+        return Ok((format!("{said} {event}"), None));
     }
     // `min(float(wait), MAX_WAIT)` keeps the first argument unless the second is smaller (NaN stays).
     let deadline = d.clock.now_unix() + if MAX_WAIT < wait { MAX_WAIT } else { wait };

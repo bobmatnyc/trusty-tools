@@ -12,6 +12,8 @@
 //! or `ARCHITECT_OWNER_NAME`), else `Owner`. Stdin is read only by the
 //! commands that read it. Then `trusty_architect::secondary::cli::run`, and
 //! `trusty_architect::secondary::emit::emit` for its output.
+//! `run-tool` and `run-start` (#13886) go to
+//! `trusty_architect::secondary::run::main` before any of that.
 //! Test: `secondary_guard_binary_allows_without_context`,
 //! `secondary_guard_binary_denies_a_malformed_call`,
 //! `a_line_that_cannot_be_printed_stages_nothing`.
@@ -28,6 +30,11 @@ fn main() -> ExitCode {
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    // #13886: a separate run's hooks come first: they never read the checkout,
+    // the environment or the old guard's state.
+    if let Some(code) = trusty_architect::secondary::run::main(&args) {
+        return ExitCode::from(code);
+    }
     let checkout = std::env::current_dir()
         .ok()
         .as_deref()

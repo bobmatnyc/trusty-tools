@@ -1,4 +1,4 @@
-importScripts("indicator.js", "pages.js", "codes.js", "panel_link.js");
+importScripts("indicator.js", "pages.js", "codes.js", "panel_page.js", "panel_link.js");
 // #14102: header rules outlive the worker that set them, so each start removes them first; connect waits for it.
 void TrustyHeaders.ready().catch(() => {});
 chrome.tabs?.onRemoved?.addListener(tab => { TrustyCancel.closed(tab); TrustyControlIndicator.forget(tab); void TrustyHeaders.closed(tab); });
@@ -16,7 +16,7 @@ const storageReady = chrome.storage.local.setAccessLevel({accessLevel:"TRUSTED_C
 // #13300: the Architect side panel rides the active native port; `send` refuses until the broker acknowledged.
 const panel = TrustyPanelLink({origin, storageReady,
   send:frame => { if (!ready || !connection) return false; connection.postMessage(frame); return true; },
-  architect:tab => TrustyControlIndicator.architect(tab)});
+  architect:tab => TrustyControlIndicator.architect(tab), deniedFrames:tab => pageOps().deniedFrames(tab)});
 // #13300: the side panel is off by default and enabled per tab by the popup's Open Architect click, so it
 //   shows only in the tab the owner opened it for, never in every tab of every window.
 void chrome.sidePanel?.setOptions({enabled:false}).catch(() => {});

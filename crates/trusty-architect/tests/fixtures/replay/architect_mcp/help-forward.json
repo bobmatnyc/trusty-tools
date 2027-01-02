@@ -1,0 +1,18 @@
+{
+  "version": 3,
+  "argv": [
+    "forward",
+    "-h"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "usage: architect-mcp.py forward [-h] --task TASK id message\n\npositional arguments:\n  id           the Codex message id\n  message      the id of the PM message whose text is the reply\n\noptions:\n  -h, --help   show this help message and exit\n  --task TASK  the task id (zz-T0x@0101 or T93) the text is a body of\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

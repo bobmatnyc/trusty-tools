@@ -18,6 +18,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use trusty_common::palace_alias::{PalaceAliasStore, try_alias_target_if_absent};
+use trusty_common::palace_reserved::ReservedPalaceIdError;
 use trusty_common::palace_resolve::{PalaceCreatePlan, PalaceCreatePlanError};
 
 use crate::engine::PalaceCreateOutcome;
@@ -74,6 +75,9 @@ pub enum PalaceCreateError {
     /// `force=true` was not authorized.
     #[error(transparent)]
     Forbidden(anyhow::Error),
+    /// The id names one of the service's own folders (#14581).
+    #[error(transparent)]
+    Reserved(ReservedPalaceIdError),
     /// A lookup or a store write failed.
     #[error(transparent)]
     Store(anyhow::Error),
@@ -94,7 +98,10 @@ pub enum PalaceCreateError {
 /// `create_aliases_the_folder_named_palace`,
 /// `create_aliases_through_a_folder_alias_to_its_target`,
 /// `daemon_palace_env_does_not_change_a_client_create`,
-/// `create_with_a_malformed_pin_is_rejected`.
+/// `create_with_a_malformed_pin_is_rejected`,
+/// `force_create_refuses_every_reserved_id`,
+/// `pinned_create_refuses_a_reserved_id`,
+/// `derived_create_refuses_a_reserved_id`.
 pub fn create_palace(
     state: &AppState,
     req: PalaceCreateRequest<'_>,
@@ -122,7 +129,10 @@ pub fn create_palace(
     let outcome = state
         .registry
         .create_palace_or_existing(&state.data_root, palace)
-        .map_err(|e| PalaceCreateError::Store(e.context("create_palace")))?;
+        .map_err(|e| match e.downcast::<ReservedPalaceIdError>() {
+            Ok(reserved) => PalaceCreateError::Reserved(reserved),
+            Err(e) => PalaceCreateError::Store(e.context("create_palace")),
+        })?;
     let (status, alias_of) = match outcome {
         PalaceCreateOutcome::Created(_) => {
             // Issue #228: keep the in-memory palace-name cache in sync.

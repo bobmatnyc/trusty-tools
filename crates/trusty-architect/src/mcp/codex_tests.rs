@@ -359,11 +359,52 @@ fn a_lock_not_taken_in_time_queues_nothing_and_keeps_the_reply() {
     let (mid, _) = rig.send(&send_params("which branch?", "codex", thread_meta()));
     let calls = rig.dir.path().join("calls");
     let stub = rig.dir.path().join("queue.sh");
-    std::fs::write(&stub, format!("echo call >> '{}'\n", calls.display())).unwrap();
+    // The thread is pinned; every other call is a queue call.
+    let sections = r#"{"id": 2, "result": {"data": [{"id": "s-1", "name": "Pinned"}]}}"#;
+    let cwd = rig.dir.path().display();
+    // #14516: a real row carries `sectionEnteredAt`; a send needs it known and
+    // in an earlier second than the question (`Pin::proven`), here a minute before.
+    let entered = NOW as i64 - 60;
+    let row = format!(
+        r#"{{"id": "{THREAD}", "cwd": "{cwd}", "section": {{"id": "s-1", "name": "Pinned"}}, "sectionEnteredAt": {entered}}}"#
+    );
+    let folder = rig.dir.path().join("architect-hook");
+    let hooks = format!(
+        r#"{{"id": 4, "result": {{"data": [{{"cwd": "{cwd}", "hooks": [{{"eventName": "userPromptSubmit", "handlerType": "command", "command": "{}/guard.sh", "async": false, "timeoutSec": 30, "enabled": true, "trustStatus": "trusted"}}]}}]}}}}"#,
+        folder.display()
+    );
+    std::fs::create_dir(&folder).unwrap();
+    for (name, content) in [
+        ("guard.sh", include_bytes!("codex_hook/guard.sh").as_slice()),
+        (
+            "pin_hook.py",
+            include_bytes!("codex_hook/pin_hook.py").as_slice(),
+        ),
+    ] {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(folder.join(name), content).unwrap();
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(folder.join(name), mode).unwrap();
+    }
+    let script = format!(
+        "if [ \"$1\" = app-server ]; then\n\
+         read -r a; echo '{{\"id\": 1, \"result\": {{}}}}'\n\
+         read -r a; read -r a; echo '{sections}'\n\
+         read -r a; echo '{{\"id\": 3, \"result\": {{\"data\": [{row}]}}}}'\n\
+         read -r a; echo '{hooks}'\n\
+         exit; fi\n\
+         echo call >> '{}'\n",
+        calls.display()
+    );
+    std::fs::write(&stub, script).unwrap();
     let queue = format!("/bin/sh '{}'", stub.display());
     let clock = FakeClock::new(NOW);
     let d = Deps {
-        env: &|k| (k == "CODEX_PUSH_CMD").then(|| queue.clone()),
+        env: &|k| match k {
+            "CODEX_PUSH_CMD" => Some(queue.clone()),
+            "CODEX_HOME" => Some(rig.dir.path().display().to_string()),
+            _ => None,
+        },
         checkout: Some(rig.dir.path().to_path_buf()),
         status: Vec::new(),
         clock: &clock,
@@ -373,7 +414,8 @@ fn a_lock_not_taken_in_time_queues_nothing_and_keeps_the_reply() {
     let args = [
         "reply",
         &mid,
-        "Use main for this PR",
+        // #14516: a typed body, so the send goes in full.
+        "type: progress\ntask: zz-T0x@0101\ndone: use main for this PR",
         "--done",
         "zz-T0x@0101",
     ]
@@ -397,7 +439,7 @@ fn a_lock_not_taken_in_time_queues_nothing_and_keeps_the_reply() {
     );
     assert!(
         rig.text("mcp-replies.jsonl")
-            .contains("Use main for this PR")
+            .contains("use main for this PR")
     );
     assert!(!calls.exists() && !rig.path("codex-outbox.json").exists());
     drop(held);
@@ -427,6 +469,34 @@ fn an_ack_is_recorded_and_answered_without_the_body() {
         rig.call(&get_params(NO_ID))
     );
     assert_eq!(rig.text(ACKS), row + &ack_row(NO_ID, 2).repeat(2));
+}
+
+/// #14516: one ack row per event on the server's record, however often a client
+/// retries; each event still gets its own.
+#[test]
+fn a_second_ack_of_one_event_writes_nothing() {
+    let rig = Rig::new(true);
+    rig.add_reply(NO_ID, "first answer");
+    rig.add_reply(NO_ID, "second answer");
+    let (one, two) = (format!("{NO_ID}-1"), format!("{NO_ID}-2"));
+    let row = |e: &str| format!("{{\"id\": \"{NO_ID}\", \"event\": \"{e}\"}}\n");
+    assert_eq!(
+        rig.call(&ack_params(NO_ID, &json!(one))),
+        (format!("acknowledged {one}"), false, String::new())
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            rig.call(&ack_params(NO_ID, &json!(one))),
+            (format!("already acknowledged {one}"), false, String::new())
+        );
+    }
+    assert_eq!(rig.text(ACKS), row(&one));
+    assert_eq!(
+        rig.call(&ack_params(NO_ID, &json!(two))),
+        (format!("acknowledged {two}"), false, String::new())
+    );
+    rig.call(&ack_params(NO_ID, &json!(two)));
+    assert_eq!(rig.text(ACKS), row(&one) + &row(&two));
 }
 
 #[test]

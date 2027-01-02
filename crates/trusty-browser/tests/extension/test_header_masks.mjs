@@ -160,6 +160,35 @@ test("a page cannot make a scan run long", async () => {
   assert.equal((await masks(["aab"], {patch})).text("a".repeat(100)), MASK);
 });
 
+// #14899: `matchEnd` has a short path for plain characters. `CAP` stands in for MAX_WORK, so an equal answer at every
+//   cap means an equal step count.
+test("the short path answers as the general one does, at every step limit", async () => {
+  const swap = (text, from, to) => { assert.equal(text.split(from).length, 2, from); return text.replace(from, to); };
+  const scanner = async general => (await connected({patch:(name, text) => {
+    if (name !== "header_masks.js") return text;
+    const capped = swap(text, "{left:MAX_WORK}", "{left:globalThis.CAP}");
+    return general ? swap(capped, "reached.length === 1", "false") : capped;
+  }})).ctx;
+  const short = await scanner(false), general = await scanner(true);
+  const cases = [
+    ["aab", "aaaa aab aa"], ["one two", "z one two one+two one%20two one%2520two one\\u0020two on"],
+    ["5% x", "5% x 5%25 x 5%25+x %35% x 5%"], ['a"\\b', 'a"\\b a\\"\\\\b a\\u0022%5Cb a"\\'], ["a+b", "a+b a b a%2Bb a+"],
+    ["one two", "z one two"], ["one two", "z one tw"], ["one two", "z one two%"], ["one two", "z one\\"],
+  ];
+  for (const [value, text] of cases) {
+    const out = [short, general].map(ctx => {
+      ctx.TrustyHeaderMasks.add(7, [value]);
+      const list = ctx.TrustyHeaderMasks.watch();
+      ctx.TrustyHeaderMasks.remove(7);
+      list.end();
+      return Array.from({length:400}, (_, cap) => { ctx.CAP = cap; return list.text(text); });
+    });
+    assert.deepEqual(out[0], out[1], text);
+    assert.equal(out[0][0], MASK); // The sweep starts past the limit and ends short of it.
+    assert.notEqual(out[0].at(-1), MASK);
+  }
+});
+
 test("the pinned output for the broker is what the extension sends", async () => {
   const out = {};
   for (const value of [WORDS, PUNCT]) out[value] = await capture(value);

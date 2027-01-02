@@ -23,7 +23,7 @@ use super::turn_timing::{TurnOutcome, TurnTiming};
 use super::{
     ATTACHMENTS_PROTOCOL_VERSION, AskDaemonError, AskReply, AskRequest, CHECK_PROTOCOL_VERSION,
     FILES_PROTOCOL_VERSION, MAX_LINE_BYTES, MIN_PROTOCOL_VERSION, OWNER_PROTOCOL_VERSION,
-    OwnedSocketPath, ReplyErrorKind, ReplyOutcome, activity,
+    OwnedSocketPath, ReplyErrorKind, ReplyOutcome, SPOKEN_PROTOCOL_VERSION, activity,
 };
 use crate::ask::ask_timing::recording_first_model_event;
 use crate::ask::{AskEngine, AskError, AskOutcome, ReplyDraft, SharedMcp, step_timing};
@@ -502,19 +502,20 @@ fn parse_request(line: &str) -> Result<AskRequest, (ReplyErrorKind, String)> {
     let theirs = value.get("protocol").and_then(serde_json::Value::as_u64);
     // #12453: version 1 (no kind), 2 (kind) and 3 (thread, M23) are accepted;
     // #12832 Dc4: 4 (files_session) too; #12975: 5 (owner_channel).
-    let spoken = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(OWNER_PROTOCOL_VERSION);
+    let older = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(OWNER_PROTOCOL_VERSION);
     // #14330: 7 (attachments); 6 is the status request, answered before this.
     let files = u64::from(ATTACHMENTS_PROTOCOL_VERSION);
-    // #12800: and 8, a routine check's turn.
-    let check = u64::from(CHECK_PROTOCOL_VERSION);
-    if !theirs.is_some_and(|v| spoken.contains(&v) || v == files || v == check) {
+    // #12800: and 8, a routine check's turn; #14811: and 9, a spoken turn.
+    let later = [CHECK_PROTOCOL_VERSION, SPOKEN_PROTOCOL_VERSION].map(u64::from);
+    if !theirs.is_some_and(|v| older.contains(&v) || v == files || later.contains(&v)) {
         let theirs = theirs.map_or_else(|| "none".to_string(), |v| v.to_string());
         return Err((
             ReplyErrorKind::ProtocolMismatch,
             format!(
                 "the client speaks protocol {theirs}, this daemon speaks \
                  {MIN_PROTOCOL_VERSION} to {OWNER_PROTOCOL_VERSION}, \
-                 {ATTACHMENTS_PROTOCOL_VERSION} and {CHECK_PROTOCOL_VERSION}"
+                 {ATTACHMENTS_PROTOCOL_VERSION}, {CHECK_PROTOCOL_VERSION} and \
+                 {SPOKEN_PROTOCOL_VERSION}"
             ),
         ));
     }
@@ -536,7 +537,9 @@ async fn run_ask(
     // #13419: a turn queued behind another ask waits here.
     let _turn = step_timing::timed("ask_lock_wait", shared.ask_lock.lock()).await;
     // #12975: read before the fields move; `chat` plus the flag at 5 only.
+    // #14811: a spoken ask is `chat` at every protocol.
     let origin = request.channel_origin();
+    let input = request.turn_input();
     began.store(true, Ordering::SeqCst);
     // #13441: the handler starts once the ask holds the lock.
     timing.handler_started();
@@ -560,6 +563,9 @@ async fn run_ask(
         .with_feedback(request.reply_feedback)
         // #12453: the request's origin decides whether its turn is the owner's.
         .with_origin(origin)
+        // #14811: a spoken yes gets the fixed reply, with no model; only a
+        // typed mark lets a chat yes grant with no Touch ID.
+        .with_input(input)
         // #12945: display only; `about_me` prints it, no gate reads it.
         .with_client_surface(request.client_surface)
         .under_ask_lock();

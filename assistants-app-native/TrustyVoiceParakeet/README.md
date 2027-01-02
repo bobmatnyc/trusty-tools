@@ -59,11 +59,11 @@ short, set `isHeld` and call `freeMemory()`: then it goes at once.
 - During a rolling transcription the sound lies in a temporary file without a name, 230 MB an hour. The system frees it at the end,
   also after a crash. Without space for it the transcription fails; the confirmed segments stay.
 - `ModelFile.source` and the flags, doubts and numbers of `Recognition` are for Whisper, which Trusty Voice for the Mac runs with the same `ModelEngine`.
-- Trusty Voice for the Mac needs the trait Diarizer of FluidAudio and names it itself. Both packages must name the same revision.
-  The same is true for Trusty Voice on the iPhone, in its `project.yml`.
+- Trusty Voice for the Mac needs the trait Diarizer of FluidAudio and names it itself. Each
+  `Package.swift` pins FluidAudio by `revision`, the commit of 0.18.8. Both must name the same one.
 - On iOS a download runs only while the app does: a lock or another app can stop it, and the next one starts from the beginning.
 
 ## Tests
 
-`swift test`: with fakes, no model, no microphone. It runs on a Mac; the tests of the iPhone app use the same fakes.
+`swift test`: with fakes, no model, no microphone. It runs on a Mac.
 On another Mac: `../TrustyVoiceMac/scripts/remote-test.sh <tar> <sha256> TrustyVoiceParakeet`. The real model: `../TrustyVoiceMac/scripts/remote-model-test.sh`.

@@ -24,7 +24,7 @@ Studio action when the Studio loses the node; the driver's own stop comes
 `driver_lead_s` earlier so the patch is saved first; `recovery` has the script that reads it. `--model fake-upstream`
 opens the same link as `live` (the signer forwards to a loopback fake).
 Live on the remote node (#14140) `EvoNode` also owns the signer link: a per-run directory
-`$HOME/tc-runs/<run-id>/` on the node, the Studio-side `ssh -N -R` tunnel to its
+`$HOME/tc-runs/<run-id>/` on the node, the Studio-side `ssh -R` tunnel to its
 `signer.sock`, and a forwarder sidecar (`uds_forward.py` as container root,
 `--network container:tc-<run-id>`, only that directory mounted). Every ssh
 carries `host_key_opts()`: an unknown or changed host key is refused, and the
@@ -47,7 +47,7 @@ from typing import Any
 
 from . import gate
 from .guard import NO_CREDENTIAL_ENV, PM_HISTORY_ENV
-from .rundir import RunDir, remaining_s
+from .rundir import RunDir, remaining_s, tunnel_text
 from .sample import parse_sample
 
 RUN_LABEL = "trusty-cloud.run"
@@ -74,8 +74,10 @@ NODE_HOST_ENV = "TC_NODE_HOST"   # #14140: the ssh host name of the node, set by
 KNOWN_HOSTS_ENV = "TC_KNOWN_HOSTS"
 KNOWN_HOSTS_DEFAULT = "~/.config/trusty-cloud/known_hosts.evo"
 # #14140: ExitOnForwardFailure makes a failed -R bind exit ssh at once; ServerAlive ends it 15 s into a partition.
-TUNNEL_OPTS = ["-N", "-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
-               "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"]
+# #14692: a connection shared by somebody's ssh config would keep the forward after this ssh has ended.
+TUNNEL_OPTS = ["-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
+               "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", "-o", "ControlMaster=no", "-o", "ControlPath=none"]
+TUNNEL_LATE_S = 20      # #14692: how long after the run's deadline the node ends the tunnel of a Mac that fell silent
 
 # Checkout: a binary diff from the empty tree to the pinned SHA arrives on
 # stdin; `git apply` needs only git (the image has no tar). The base commit
@@ -397,11 +399,13 @@ class EvoNode(Node):
     def tunnel_argv(self) -> list[str]:
         port = int(self.state.get("signer_port") or 8711)
         opts = host_key_opts()                      # #14140: refuse before the $HOME lookup in socket_path
-        return ["ssh", *TUNNEL_OPTS, *opts, "-R", f"{self.socket_path()}:127.0.0.1:{port}", "--", self.host]
+        return ["ssh", *TUNNEL_OPTS, *opts, "-R", f"{self.socket_path()}:127.0.0.1:{port}", "--", self.host,
+                tunnel_text(self.evo_dir(), container_deadline_s(self.state) + TUNNEL_LATE_S)]
 
     def spawn_tunnel(self) -> subprocess.Popen[bytes]:
         err = open(self.run_dir.path / "tunnel.log", "ab")  # noqa: SIM115 - the child owns it
-        return gate.start(self.tunnel_argv(), stdin=subprocess.DEVNULL, stdout=err, stderr=err)
+        # #14692: only this process holds the pipe, so its end, also by SIGKILL, ends the tunnel.
+        return gate.start(self.tunnel_argv(), stdin=subprocess.PIPE, stdout=err, stderr=err)
 
     def wait_socket(self, tunnel: subprocess.Popen[bytes], limit_s: float = 15.0) -> None:
         """Wait until sshd on the node has bound the socket; fail if ssh exits first."""
@@ -417,7 +421,8 @@ class EvoNode(Node):
             "run", "--rm", "--name", f"{self.container}-fwd", "--label", f"{RUN_LABEL}={self.run_id}",
             "--network", f"container:{self.container}", "--user", "0:0", "--read-only", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "--memory", "64m", "--pids-limit", "32",
-            "-v", f"{self.evo_dir()}:{SIGNER_MOUNT}", self.state["fwd_image"],
+            # #14692: unlike `-v`, this makes no folder when it is gone: a late start must not bring it back.
+            "--mount", f"type=bind,src={self.evo_dir()},dst={SIGNER_MOUNT}", self.state["fwd_image"],
             "timeout", "-k", str(KILL_GRACE_S), str(container_deadline_s(self.state)),  # #14140: own limit
             "python3", "-I", f"{SIGNER_MOUNT}/uds_forward.py", "--socket", f"{SIGNER_MOUNT}/signer.sock",
             "--port", str(port), "--idle-timeout", str(self.state.get("fwd_idle_s") or 300)))

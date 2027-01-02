@@ -49,6 +49,14 @@ impl Stamp {
         }
     }
 
+    /// `self + timedelta(seconds=s)` (the offset is kept).
+    pub(crate) fn plus_seconds(self, s: i64) -> Self {
+        Self {
+            wall_us: self.wall_us + s * 1_000_000,
+            offset: self.offset,
+        }
+    }
+
     /// `iso(t)`: `t.strftime("%Y-%m-%dT%H:%M:%SZ")` of the wall clock.
     pub(crate) fn iso(self) -> String {
         let secs = self.wall_us.div_euclid(1_000_000);

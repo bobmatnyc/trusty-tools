@@ -7,7 +7,7 @@ in tcode speaks TCP only, so this process gives it a TCP port on the container's
 network namespace can reach.
 What: each accepted connection is joined to a new connection to the socket, and bytes are copied both ways
 until each side closes. When the socket cannot be reached (the tunnel dropped), the connection is reset, and
-the listener closes and the process exits with code 4. When a connection carries no byte in either direction
+the listener closes and the process exits with code 4; #14692: so it does, within 0.2 s, when the socket file is gone. When a connection carries no byte in either direction
 for --idle-timeout seconds (a silent partition: the node's sshd still holds a dead listener), both ends are reset and
 the process exits with code 5. Either way the call fails, and later calls get connection refused, exactly as
 with a dead signer. The idle bound is the client timeout of a non-streaming call; tcode needs no change.
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
 import struct
 import sys
@@ -134,6 +135,9 @@ def serve(port: int, path: str, idle: float = DEFAULT_IDLE_TIMEOUT) -> int:
     log(event="start", port=listener.getsockname()[1], socket=path, idle_timeout_s=idle)
     try:
         while not idle_hit.is_set():
+            if not os.path.exists(path):                # #14692: an open connection would keep the tunnel's ssh alive
+                log(event="tunnel_down", error="the socket file is gone")
+                return EXIT_TUNNEL_DOWN
             try:
                 client, _ = listener.accept()
             except socket.timeout:

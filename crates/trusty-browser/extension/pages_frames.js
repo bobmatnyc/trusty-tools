@@ -76,6 +76,72 @@ globalThis.TrustyFrameActs = (() => {
     return out;
   }
 
+  // Why: a frame cannot tell that its page hides it, nor a page that a frame inside it was never read (#14810).
+  // What: from the pageFrames `hits` and those of the documents to read (`read`): `state(id)` is "shown", "hidden" or
+  //   "unplaced" for frame `id`, and `unread` counts the shown frames and objects of `read` that no read enters, less
+  //   those whose origin is in `denied`. #14812: a frame is placed by its position under each window above it, never
+  //   by its origin. Frames in the shadow trees of one document share the place "?", so there a frame is shown or
+  //   hidden only when all it could be are. "unplaced" is every other case, a missing record included, and its
+  //   text is withheld: telling such frames apart would mean hiding the agent's marks, and Cancel with them.
+  //   How a document that was not looked into, such as one without permission, shows a frame inside it cannot be
+  //   known. That step hides nothing here, so such a frame is "shown" when every known step shows it.
+  // Test: tests/js/text_omitted.test.mjs `a frame's text is asked for only when every frame it can be is shown`;
+  //   tests/extension/test_read_text_frames.py `test_a_permitted_frame_inside_a_denied_one_follows_the_known_steps`.
+  function textGaps(hits, read, denied) {
+    const records = new Map(), landed = new Map();
+    for (const hit of hits) {
+      const place = hit.result?.place;
+      if (typeof place === "string") landed.set(place, (landed.get(place) ?? 0) + 1);
+      for (const f of hit.result?.frames ?? []) records.set(f.place, [...records.get(f.place) ?? [], f]);
+    }
+    // False when a document above `place` was not looked into, so a record of `place` can be another document's.
+    const complete = place => {
+      const above = place.split("/").slice(0, -1).join("/");
+      return !above || (landed.get(above) ?? 0) >= (records.get(above)?.length ?? 1);
+    };
+    const judge = place => {
+      // A drawn document cannot be the one under display:none.
+      const could = (records.get(place) ?? []).filter(f => f.boxed);
+      if (!complete(place)) return could.every(f => f.shown) ? "shown" : "unplaced";
+      if (!could.length) return records.has(place) ? "hidden" : "unplaced";
+      return could.every(f => f.shown) ? "shown" : could.some(f => f.shown) ? "unplaced" : "hidden";
+    };
+    let unread = read.reduce((sum, hit) => sum + (hit.result.objects ?? 0), 0);
+    const missed = new Map();
+    for (const f of read.flatMap(hit => hit.result.frames ?? [])) {
+      if (f.unread && !denied.has(f.origin)) missed.set(f.place, (missed.get(f.place) ?? 0) + 1);
+    }
+    for (const [place, count] of missed) {
+      unread += Math.min(count, Math.max(0, records.get(place).length - (landed.get(place) ?? 0)));
+    }
+    const answer = id => hits.find(hit => hit.frameId === id)?.result ?? {};
+    return {unread, state(id) {
+      const {place, drawn} = answer(id);
+      if (drawn === false) return "hidden";
+      if (!place) return "unplaced"; // "" is the top's own place.
+      const steps = place.split("/"), states = steps.map((_, i) => judge(steps.slice(0, i + 1).join("/")));
+      return ["hidden", "unplaced"].find(s => states.includes(s)) ?? "shown";
+    }};
+  }
+  // The longest start of `text`, shorter than it, that `fits` accepts; "" when none does (#14810).
+  function longest(text, fits) {
+    let low = 0, high = text.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (fits(text.slice(0, middle))) low = middle; else high = middle - 1;
+    }
+    return text.slice(0, low);
+  }
+  // The `text_omitted` field of a read, summed by kind from the lists of its documents, or no field when all is zero.
+  // `unread`, when given, replaces their unreadable_frame counts (#14810).
+  function tally(lists, unread = null) {
+    const text_omitted = ["closed_shadow", "hidden_frame", "offscreen_text", "unplaced_frame", "unreadable_frame"].map(kind => ({kind,
+      count:kind === "unreadable_frame" && unread !== null ? unread :
+        lists.flatMap(list => list ?? []).reduce((sum, e) => e.kind === kind ? sum + e.count : sum, 0)}))
+      .filter(e => e.count > 0);
+    return text_omitted.length ? {text_omitted} : {};
+  }
+
   // Why: an action on a frame-scoped ref must run only in the child document a read reported, only while the
   //   lease's top document is current and the extension holds host permission for the child's own origin
   //   (#11808); it must never fall back to the top frame, and its refusals must name that child.
@@ -235,5 +301,5 @@ globalThis.TrustyFrameActs = (() => {
     return {of, tag, lost, locate, watch, witnessed};
   }
 
-  return {pageWitness, pageWitnessTop, pageWitnessed, pageSettle, FRAME_REF, worker};
+  return {pageWitness, pageWitnessTop, pageWitnessed, pageSettle, FRAME_REF, textGaps, longest, tally, worker};
 })();

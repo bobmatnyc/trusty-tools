@@ -321,6 +321,8 @@ class FailureTest(CompletionCase):
             with self.subTest(fail=fail):
                 self.launch()
                 (self.evo / "fail").write_text(fail)
+                if fail == "rmdir":
+                    (self.evo / "keeps").touch()        # #14692: else the tunnel's own text removes the folder
                 self.thread.start()
                 self.join()
                 state = self.assert_completed(["done"], cleanup=want)
@@ -494,8 +496,13 @@ class SlowPatchTest(CompletionCase):
     """A patch command that takes longer than one node command may (#14472)."""
 
     def saving(self):
-        """The automatic end is in its first try to save the patch."""
+        """The automatic end is in its first try to save the patch; with a `hold`, that try has taken it.
+
+        #14692: the node notes a step before it takes the hold. A stop between the two left the hold to the second try.
+        """
         self.thread.start()
+        if (self.evo / "hold").exists():
+            self.assertTrue(wait_until((self.evo / "held").exists, LIMIT_S), "no try to save the patch took the hold")
         steps = self.evo / "steps"
         self.assertTrue(wait_until(lambda: steps.exists() and "git diff" in steps.read_text(), LIMIT_S))
 

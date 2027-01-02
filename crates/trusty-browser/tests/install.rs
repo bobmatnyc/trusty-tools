@@ -76,8 +76,26 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #13580: secret_text.js holds the text patterns of netcapture.js, which pages.js loads first;
 /// #11213: console_text.js holds the text rules of the console read in console_read.js, which pages.js
 /// wires in, and which cancel.js and worker.js end as they end a capture; reload_gate.js holds the checked
-/// reload of netcapture.js, moved, which the console read uses too.
-const EMBEDDED_SIGNATURE: &str = "54ac9e8ed87e9f1e5840a481ddcabc26385911da7bacd90efd893478860ab8a7";
+/// reload of netcapture.js, moved, which the console read uses too;
+/// #14810: pages_read.js reads the text of open shadow roots and same-origin frames and counts what it left out,
+/// which pages.js sums over the frames with pages_frames.js, and neither asks a hidden frame for its text;
+/// #14812: pages_frames.js places a frame by its position, not by its origin, withholds one that this leaves open, and
+/// lets a frame without permission hide nothing inside it;
+/// pages_read.js skips a secret field when it reads the drawn text around undrawn SVG text and withholds the secrets
+/// of every root and same-origin frame from the text of each, also when repeated with other white space, gives
+/// no text that its element, slot or frame skips (content-visibility, a closed details), and
+/// pages.js starts each marker line with a random value that the reply names;
+/// #14899: header_masks.js compares plain characters without a list each, with the same answers;
+/// #14938: console_read.js looks at a reloaded page once more when its first look failed;
+/// #13300: the Architect panel's page is redesigned: a compact header, a history in place of the thread tabs, and a
+/// lost answer no longer reads as a message that was not sent;
+/// #14813: pages_pin.js holds the checks of a lease on an attached page, which pages.js wires in;
+/// #14814: pages_dom.js holds page_dom, the full DOM of an attached page in pages, which pages.js wires in and cancel.js
+/// drops;
+/// #14815: the panel names the session a page was handed to and sends the words it shows, and pages.js drops the giver's
+/// held DOM;
+/// #14980: pages.js answers the loaded version, and setup.js names the README's install command.
+const EMBEDDED_SIGNATURE: &str = "189f4224b3ee09fa7ba4a9a054aa76d6fb16ed78f5ca69ab4ec8eaa7ad9afdc1";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
@@ -153,6 +171,37 @@ fn embedded_stamp_is_the_pinned_rust_tree() {
     let files = assets::embedded();
     assert_eq!(assets::signature(&files), EMBEDDED_SIGNATURE);
     assert_eq!(assets::stamp(&files), &EMBEDDED_SIGNATURE[..16]);
+}
+
+/// #14980: what `check` compares the loaded extension with is what Chrome loads.
+#[test]
+fn the_installed_version_is_the_published_version_name() {
+    use trusty_browser::pyjson::Json;
+    let dir = common::state_dir();
+    let state = dir.path().join("state");
+    let folder = assets::extension_path(&state).expect("publish");
+    let raw = fs::read(folder.join("manifest.json")).expect("manifest");
+    let published = Json::parse(&raw).expect("json");
+    let installed = assets::installed_version().expect("version");
+    assert_eq!(common::s(&published, assets::STAMP), installed);
+    assert!(installed.ends_with(&format!("+{}", &EMBEDDED_SIGNATURE[..16])));
+}
+
+/// #14980: the popup's one-line form of the README's Install commands.
+#[test]
+fn the_popup_names_the_install_command_of_the_readme() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let readme = fs::read_to_string(root.join("README.md")).expect("README");
+    let install = readme.split_once("\n## Install\n").expect("Install").1;
+    let block = install.split_once("```sh\n").expect("commands").1;
+    let block = block.split_once("```").expect("end").0;
+    let command = block.lines().collect::<Vec<_>>().join(" && ");
+    assert!(command.ends_with("trusty-browser setup"), "{command}");
+    let popup = fs::read_to_string(root.join("extension/setup.js")).expect("setup.js");
+    assert!(
+        popup.contains(&format!("const INSTALL = \"{command}\";")),
+        "setup.js does not name: {command}"
+    );
 }
 
 #[test]

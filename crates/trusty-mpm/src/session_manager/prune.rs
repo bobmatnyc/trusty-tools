@@ -648,7 +648,15 @@ impl SessionManager {
     /// [`OrphanSweepOutcome::skipped_open_pr`]. The lookup is the manager's
     /// [`Self::pr_state_probe`].
     ///
-    /// Test: `orphan_sweep_keeps_a_worktree_whose_branch_has_an_open_pr_12339`,
+    /// #12224 LIVE-CWD GATE (first, under `dry_run` too, and again before the
+    /// removals): a candidate that is, or holds, a live record's `cwd` is kept
+    /// and reported in [`OrphanSweepOutcome::kept_live_cwd`]. A store that did
+    /// not load, or a live `cwd` that is not an absolute path, keeps every
+    /// candidate ([`super::worktree_live_cwd::LiveCwds`]).
+    ///
+    /// Test: `orphan_sweep_spares_a_live_records_cwd_12224`,
+    /// `orphan_sweep_keeps_every_tree_when_the_store_is_unreadable_12224`,
+    /// `orphan_sweep_keeps_a_worktree_whose_branch_has_an_open_pr_12339`,
     /// `orphan_preview_names_the_open_pr_skip_12339`,
     /// `prune_orphaned_worktrees_removes_orphan`,
     /// `prune_orphaned_worktrees_spares_active`,
@@ -784,6 +792,9 @@ impl SessionManager {
         // #12339: kept for their PR state; the manager's lookup answers.
         let mut skipped_open_pr = Vec::new();
         let pr_probe = self.pr_state_probe();
+        // #12224: a live record's cwd inside a tree keeps it; fails closed.
+        let (live_cwds, mut kept_live_cwd) = (self.live_cwds().await, Vec::new());
+        let candidates = live_cwds.keep_out(candidates, &mut kept_live_cwd);
         // #4323: counted, not logged per path — see `SweepClassification`.
         let mut skipped_live = 0usize;
         let total_candidates = candidates.len();
@@ -916,6 +927,7 @@ impl SessionManager {
                 partially_removed: Vec::new(),
                 cancelled_unstarted,
                 skipped_open_pr,
+                kept_live_cwd,
             });
         }
 
@@ -923,6 +935,11 @@ impl SessionManager {
         // deletion loop (#1845 item 9), then the action-time re-check per
         // candidate — identity, snapshot, dirt (#8782).
         let fresh_in_use = fresh_in_use(self.store.read().await.cached_all());
+        // #12224: re-read with the snapshot above, for the same reason.
+        let reclaimable = self
+            .live_cwds()
+            .await
+            .keep_out(reclaimable, &mut kept_live_cwd);
         let mut removed = Vec::new();
         let mut partially_removed = Vec::new();
         // #8782: a real run reports what the pre-removal re-check discarded.
@@ -971,6 +988,7 @@ impl SessionManager {
             partially_removed,
             cancelled_unstarted,
             skipped_open_pr,
+            kept_live_cwd,
         })
     }
 

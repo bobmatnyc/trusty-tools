@@ -31,6 +31,18 @@ pub const STATUS_PROTOCOL_VERSION: u32 = 6;
 /// The `op` value of a status request.
 pub const STATUS_OP: &str = "status";
 
+/// #14811: the feature a client reads before it sends a spoken turn: this
+/// daemon honours `spoken` and refuses its yes.
+pub const SPOKEN_TURN_FEATURE: &str = "spoken_turn_v1";
+
+/// #14811: this daemon reads a request's `input` mark (`"typed"` or
+/// `"spoken"`): only a typed owner chat yes grants with no Touch ID.
+pub const TURN_INPUT_FEATURE: &str = "turn_input_v1";
+
+/// What this build's daemon supports, as [`StatusReply::features`] names it.
+/// Test: `super::tests::status_tests::status_reply_names_the_spoken_turn_feature`.
+pub const FEATURES: &[&str] = &[SPOKEN_TURN_FEATURE, TURN_INPUT_FEATURE];
+
 /// How long [`query_status`] waits for the reply line.
 const STATUS_BUDGET: Duration = Duration::from_secs(5);
 
@@ -57,6 +69,12 @@ pub struct StatusReply {
     pub dirty: bool,
     /// The serving process's id.
     pub pid: u32,
+    /// #14811: what this daemon supports ([`FEATURES`]). A daemon built
+    /// before #14811 sends no key, which reads as empty: it supports none.
+    /// Test: `super::tests::status_tests::status_reply_names_the_spoken_turn_feature`,
+    /// `super::tests::status_tests::a_status_reply_without_features_parses_as_none`.
+    #[serde(default)]
+    pub features: Vec<String>,
 }
 
 impl StatusReply {
@@ -82,6 +100,7 @@ impl StatusReply {
             commit_date: build_info::GIT_COMMIT_DATE.to_string(),
             dirty: build_info::is_dirty(),
             pid: std::process::id(),
+            features: FEATURES.iter().map(|f| (*f).to_string()).collect(),
         }
     }
 
