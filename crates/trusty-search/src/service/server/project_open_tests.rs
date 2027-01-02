@@ -182,6 +182,12 @@ impl Fixture {
 
 /// A resident index `id` over a main checkout with one indexed file.
 async fn fixture(id: &str) -> Fixture {
+    fixture_stored(id, true).await
+}
+
+/// [`fixture`], with the index data under the root (`colocated`) or in the
+/// test process's own data dir.
+async fn fixture_stored(id: &str, colocated: bool) -> Fixture {
     let tmp = tempfile::tempdir().expect("tempdir");
     let (root_guard, root) =
         crate::service::server::test_support::allowlisted_index_root("ts-14528-open-");
@@ -189,7 +195,7 @@ async fn fixture(id: &str) -> Fixture {
     let source = "pub fn first_symbol() -> u32 { 1 }\n";
     std::fs::write(root.join("a.rs"), source).expect("file");
     let row = PersistedIndex {
-        colocated: true,
+        colocated,
         ..PersistedIndex::new(id, &root)
     };
     let registry = tmp.path().join("indexes.toml");
@@ -677,12 +683,14 @@ async fn a_cancelled_first_use_still_starts_the_watcher() {
 
 /// Why: a watcher start that failed (a root on a disk that is not mounted) was
 /// not tried again by any route but plain search.
-/// What: the root is moved away for the first use, then moved back.
+/// What: the root is moved away for the first use, then moved back. The data
+/// is not colocated: a repair's write under a missing root would make the root
+/// again, so the watcher could start and the root could not move back (#14906).
 /// Test: this test. On the old code the record is gone after the failed start.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn a_first_use_that_fails_leaves_the_work_for_the_next_one() {
-    let fx = fixture("open-retry-14528").await;
+    let fx = fixture_stored("open-retry-14528", false).await;
     fx.unload().await;
     fx.open().await;
     let away = fx.root.with_extension("away");
