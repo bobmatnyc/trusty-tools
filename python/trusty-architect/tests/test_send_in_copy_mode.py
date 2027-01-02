@@ -27,6 +27,9 @@ UTF8 = "en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8"
 ARCHITECT, PM = "tm-architect", "tm-scrolled"
 # Every one of g f F t T is a copy-mode command that opens a prompt.
 TEXT = "[Ada Architect 13:18Z] Architect answer: get the Fix from the Tag, then stop (basis: gate F)"
+# #13308: relay.sh refuses a task-assign relay with no ledger `Task: <id>` token (task_tag.IL_REF_RE).
+TASK = "Task: zz-T0x@0101"
+RELAY_TEXT = f"{TEXT} {TASK}"
 PROMPTS = ("(goto line)", "(jump")
 LIMIT_S = 25   # one send; an unfixed sender blocks on its first prompt
 SLEEP_S = 0.2  # each shell `sleep`; longer than KeepScrolled's 0.1 s, so the Enter still meets copy mode
@@ -201,7 +204,7 @@ def test_a_script_reaches_a_scrolled_up_pane_and_opens_no_prompt(server, tmp_pat
     env = dict(server.inside(sender), ARCHITECT_INBOX_DIR=str(tmp_path / "inbox"),
                TRUSTY_MPM_CONFIG_DIR=str(tmp_path / "cfg"))
     if script == "relay":
-        text, argv = TEXT, ["bash", os.path.join(SCRIPTS, "relay.sh"), receiver, TEXT]
+        text, argv = RELAY_TEXT, ["bash", os.path.join(SCRIPTS, "relay.sh"), receiver, RELAY_TEXT]
     else:   # rc-disconnect.sh, session-relaunch.sh, fleet-restart.sh and usage-probe.sh type through it
         text = "/rename the-Fleet-gate"
         argv = ["bash", "-c", f's={receiver}; t="=$s:"; log() {{ echo "$1"; }}; . "$1"; rc_send_cmd "$2"', "sh",
@@ -246,7 +249,8 @@ for keys in (["-l", sys.argv[3]], ["Enter"]):
 @pytest.mark.parametrize("end", [";", "\\;", ";;"], ids=["semicolon", "escaped", "double"])
 @pytest.mark.parametrize("sender", ["relay", "rc-lib", "poller"])
 def test_a_final_semicolon_arrives_and_no_text_runs_as_a_tmux_command(server, tmp_path, sender, end):
-    text = f"[Ada Architect 13:18Z] stop ; kill-session -t =tm-scrolled: ; then stop{end}"
+    task = f" {TASK}" if sender == "relay" else ""   # #13308: mid-text, so the final `{end}` stays last
+    text = f"[Ada Architect 13:18Z] stop{task} ; kill-session -t =tm-scrolled: ; then stop{end}"
     env = dict(server.inside(PM), ARCHITECT_INBOX_DIR=str(tmp_path / "inbox"),
                TRUSTY_MPM_CONFIG_DIR=str(tmp_path / "cfg"))
     argv = {"relay": ["bash", os.path.join(SCRIPTS, "relay.sh"), ARCHITECT, text],
@@ -273,5 +277,6 @@ def test_the_by_hand_send_a_skill_shows_delivers_a_final_semicolon(server, skill
 def test_a_pane_that_is_not_scrolled_gets_the_same_text(server, tmp_path):
     env = dict(server.inside(PM), ARCHITECT_INBOX_DIR=str(tmp_path / "inbox"),
                TRUSTY_MPM_CONFIG_DIR=str(tmp_path / "cfg"))
-    check(server, ARCHITECT, TEXT, run(server, ["bash", os.path.join(SCRIPTS, "relay.sh"), ARCHITECT, TEXT], env))
+    check(server, ARCHITECT, RELAY_TEXT,
+          run(server, ["bash", os.path.join(SCRIPTS, "relay.sh"), ARCHITECT, RELAY_TEXT], env))
     assert not server.in_mode(ARCHITECT)
