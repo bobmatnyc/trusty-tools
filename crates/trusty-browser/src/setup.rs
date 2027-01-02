@@ -26,6 +26,7 @@ use crate::launchd::{self, LABEL, Layout, Presence};
 use crate::link_check::{self, LinkError};
 use crate::pyjson::Json;
 use crate::setup_machine::{Machine, changed};
+use crate::versions;
 
 /// How often a started broker is looked for, [`START_PAUSE`] apart (20 s).
 pub const START_TRIES: u32 = 40;
@@ -132,15 +133,27 @@ fn ask_broker(state: &Path, verb: &str) -> Result<Option<Json>, SetupError> {
 }
 
 /// A broker answers, and it runs `layout.exe` as that file was at `since`.
+///
+/// Why: a file's change time can move without a new build, and an old build can
+/// start after it (#14980).
+/// What: when the broker and the file both have a build, the build decides; only
+/// without one on either side does the start time.
+/// Test: `a_broker_of_the_same_build_is_not_restarted_for_a_new_file_time`,
+/// `a_broker_of_another_build_is_restarted_whatever_its_start_time`,
+/// `a_broker_without_a_build_is_known_by_its_age`.
 fn current(layout: &Layout, mac: &dyn Machine, since: SystemTime) -> bool {
-    mac.broker(&layout.state)
-        .is_ok_and(|p| p.runs(&layout.exe, since))
+    let (state, exe) = (&layout.state, &layout.exe);
+    mac.broker(state)
+        .is_ok_and(|p| match versions::same_build(state, exe) {
+            Some(same) => same && p.exe == *exe,
+            None => p.runs(exe, since),
+        })
 }
 
 /// Step 2: the native hosts, the extension folder and a broker on this build.
 ///
-/// Why: a new binary beside an old broker looks installed, so the age of the
-/// running process decides, not the files alone.
+/// Why: a new binary beside an old broker looks installed, so the running
+/// process decides ([`current`]), not the files alone.
 /// What: returns whether a broker was started or restarted. All files ours and a
 /// current broker: no write, no `launchctl`. A current broker with a missing
 /// file: only the file is written. Otherwise [`launchd::register_as_is`], which
@@ -153,8 +166,7 @@ fn broker_step(layout: &Layout, mac: &dyn Machine) -> Result<bool, SetupError> {
     let state = &layout.state;
     let (plist, hosts) =
         launchd::registration(layout).map_err(|e| SetupError::Foreign(e.to_string()))?;
-    let stamp = crate::assets::stamp(&crate::assets::embedded());
-    let published = crate::assets::published(state) == Some(stamp);
+    let published = crate::assets::holds_own(state);
     let up = ask_broker(state, "pairings")?.is_some();
     // Read once: a start must not be compared with a change that it caused itself.
     let since = changed(&layout.exe).map_err(register)?;

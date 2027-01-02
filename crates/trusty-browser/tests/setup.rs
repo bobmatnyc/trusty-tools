@@ -24,6 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use chrome::{Answer, Profile, Service, once};
 use trusty_browser::assets;
 use trusty_browser::audit::Audit;
+use trusty_browser::build_id;
 use trusty_browser::install_host;
 use trusty_browser::launchd::{self, Launchctl, Layout, Outcome};
 use trusty_browser::mcp_session::CodeSession;
@@ -32,6 +33,21 @@ use trusty_browser::setup::{
     CONNECT_TRIES, MCP_DECLINED, RECONNECT_TRIES, START_TRIES, SetupError, run,
 };
 use trusty_browser::setup_machine::{BrokerProcess, Machine};
+use trusty_browser::versions::OWN;
+
+/// A program file of the build `uuid`: a Mach-O header with one `LC_UUID` command (#14980).
+fn program(uuid: [u8; 16]) -> Vec<u8> {
+    let words: [u32; 10] = [0xfeed_facf, 0, 0, 2, 1, 24, 0, 0, 0x1b, 24];
+    let mut out: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    out.extend(uuid);
+    out
+}
+
+/// The build of this test, which plays the installed program.
+fn own_build() -> [u8; 16] {
+    let own = hex::decode(build_id::own().expect("a build id")).expect("hex");
+    own.try_into().expect("16 bytes")
+}
 
 /// A Mac whose every effect is recorded.
 struct FakeMac {
@@ -40,6 +56,8 @@ struct FakeMac {
     /// The file launchd loaded the job from.
     job: RefCell<Option<PathBuf>>,
     started: Cell<SystemTime>,
+    /// The brokers that launchd starts cannot tell their version and build (#14980).
+    older: Cell<bool>,
     /// launchd accepts the job, but no broker comes up.
     broken: Cell<bool>,
     /// launchctl refuses to load or restart the job.
@@ -81,7 +99,7 @@ impl FakeMac {
         fs::create_dir_all(&bin).expect("bin");
         for name in ["trusty-browser", "trusty-browser-mcp"] {
             if !bin.join(name).exists() {
-                fs::write(bin.join(name), name).expect("binary");
+                fs::write(bin.join(name), program(own_build())).expect("binary");
             }
         }
         FakeMac {
@@ -94,6 +112,7 @@ impl FakeMac {
             service: RefCell::new(None),
             job: RefCell::new(None),
             started: Cell::new(UNIX_EPOCH),
+            older: Cell::new(false),
             broken: Cell::new(false),
             load_fails: Cell::new(false),
             signed: true,
@@ -143,10 +162,16 @@ impl FakeMac {
         self.lines.borrow().iter().any(|l| l.contains(text))
     }
 
-    /// The old broker outlived an upgrade: same files, new binary.
+    /// The old broker outlived an upgrade: same files, new binary. Each build of
+    /// these tests has the same version number.
     fn upgraded(&self) {
+        self.placed([2; 16]);
+    }
+
+    /// An installer puts a program of the build `uuid` in place, after the broker started.
+    fn placed(&self, uuid: [u8; 16]) {
         let exe = &self.layout.exe;
-        fs::write(exe.with_extension("new"), "next").expect("new binary");
+        fs::write(exe.with_extension("new"), program(uuid)).expect("new binary");
         fs::rename(exe.with_extension("new"), exe).expect("rename");
         self.started.set(UNIX_EPOCH);
     }
@@ -154,7 +179,13 @@ impl FakeMac {
     fn start_service(&self) {
         *self.service.borrow_mut() = None;
         if !self.broken.get() {
-            *self.service.borrow_mut() = Some(Service::start(&self.layout.state));
+            let state = &self.layout.state;
+            let service = if self.older.get() {
+                Service::start_older(state)
+            } else {
+                Service::start_build(state, build_id::of_file(&self.layout.exe))
+            };
+            *self.service.borrow_mut() = Some(service);
             self.started.set(SystemTime::now());
         }
     }
@@ -363,6 +394,10 @@ fn a_clean_install_ends_with_a_proven_connection() {
     assert!(at("Load unpacked") < at(&folder.display().to_string()));
     assert!(at("then Connect, then Allow") < at("Waiting up to 5 minutes"));
     assert!(at("alpha@example.com: connected.") == lines.len() - 1);
+    // #14980: the last line names both versions.
+    let installed = assets::installed_version().expect("version");
+    let versions = format!(" Extension {installed}: current. Broker {OWN}: current.");
+    assert!(lines[lines.len() - 1].ends_with(&versions), "{lines:#?}");
     drop(lines);
     assert!(!mac.said("signature"), "a signed program needs no warning");
     mac.assert_nothing_revoked();
@@ -417,6 +452,65 @@ fn an_old_broker_restarts_with_and_without_agents() {
             assert_eq!(mac.consent(), consent, "{case}: grants and pairings stay");
             mac.assert_nothing_revoked();
         }
+    }
+}
+
+/// #14980: the same program put in place again is no reason to end the agents' sessions.
+#[test]
+fn a_broker_of_the_same_build_is_not_restarted_for_a_new_file_time() {
+    let dir = common::state_dir();
+    let mac = FakeMac::finished(dir.path());
+    mac.placed(own_build());
+    let mut session = CodeSession::new(mac.layout.state.join("agent.sock"));
+    session.connect(None).expect("attached");
+    mac.run().expect("finished");
+    assert!(mac.launchctl.borrow().is_empty(), "{:?}", mac.launchctl);
+    assert!(mac.said("Broker: running on this build."));
+    assert!(
+        session.connect(None).is_err(),
+        "the session is still attached, so a second one is refused"
+    );
+    // A new build with the same version number is noticed.
+    mac.upgraded();
+    mac.run().expect("finished");
+    assert_eq!(mac.verbs(), ["print", "kickstart"]);
+}
+
+/// #14980: an old build that started after the new file was put in place is still the old build.
+#[test]
+fn a_broker_of_another_build_is_restarted_whatever_its_start_time() {
+    let dir = common::state_dir();
+    let mac = FakeMac::finished(dir.path());
+    mac.upgraded();
+    mac.started.set(SystemTime::now() + Duration::from_secs(60));
+    mac.run().expect("finished");
+    assert_eq!(mac.verbs(), ["print", "kickstart"]);
+}
+
+/// #14980: a broker that tells no build, or a file that has none, leaves the start time alone.
+#[test]
+fn a_broker_without_a_build_is_known_by_its_age() {
+    for older in [true, false] {
+        let dir = common::state_dir();
+        let mac = FakeMac::new(dir.path());
+        mac.older.set(older);
+        if !older {
+            fs::write(&mac.layout.exe, "no Mach-O").expect("binary");
+        }
+        mac.registered();
+        mac.chrome.connect(&mac.layout.state);
+        *mac.entry.borrow_mut() = Some("mine".to_owned());
+        mac.run().expect("finished");
+        assert!(mac.launchctl.borrow().is_empty(), "older {older}: young");
+        assert_eq!(mac.said("Broker: older, it cannot give its version"), older);
+        assert!(
+            !mac.said(&format!("Broker {OWN}: current")),
+            "older {older}"
+        );
+        // The file changed after the broker started, and nothing shows that the build did not.
+        mac.started.set(UNIX_EPOCH);
+        mac.run().expect("finished");
+        assert_eq!(mac.verbs(), ["print", "kickstart"], "older {older}: old");
     }
 }
 

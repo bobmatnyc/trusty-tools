@@ -28,8 +28,8 @@ pub struct BrokerProcess {
 impl BrokerProcess {
     /// True when this process runs the file `exe` as it was last changed at `changed`.
     ///
-    /// Why: no broker reply carries a version, and `--version` reads the file on
-    /// disk, so a broker that outlived an upgrade is known only by its age.
+    /// Why: an older broker tells no version, and `--version` reads the file on
+    /// disk, so such a broker that outlived an upgrade is known only by its age.
     /// Test: `a_broker_older_than_its_file_is_an_old_build`.
     pub fn runs(&self, exe: &Path, changed: SystemTime) -> bool {
         self.exe == exe && self.started >= changed
