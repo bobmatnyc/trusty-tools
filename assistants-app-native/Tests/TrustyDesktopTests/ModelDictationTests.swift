@@ -7,6 +7,7 @@ import XCTest
 @MainActor final class ModelDictationTests: XCTestCase {
     private let one = ThreadKey(assistant: "sample", thread: "one")
     private let two = ThreadKey(assistant: "sample", thread: "two")
+    private var caches: OwnCaches!
     private var gate: SessionGate!
     private var store: ChatStore!
     private var model: FakeSpeechModel!
@@ -19,10 +20,11 @@ import XCTest
     override func setUp() async throws {
         _ = NSApplication.shared
         CountingTransport.reset()
-        gate = SessionGate()
+        model = FakeSpeechModel()
+        caches = OwnCaches()
+        gate = caches.gate()
         try unlock()
         store.drafts = [one: "Typed", two: "Other"]
-        model = FakeSpeechModel()
     }
 
     override func tearDown() async throws {
@@ -31,6 +33,7 @@ import XCTest
         window?.contentView = nil
         window?.orderOut(nil)
         gate.lock()
+        await caches.remove()
     }
 
     private func unlock() throws {
@@ -38,7 +41,7 @@ import XCTest
         config.protocolClasses = [CountingTransport.self]
         gate.start(NativeSession(port: 1, signer: .init(), challenge: "dictation", process: Process(),
                                  input: Pipe().fileHandleForWriting, configuration: config), owner: "sample-key")
-        store = try XCTUnwrap(gate.store)
+        store = try caches.store(of: gate)
         store.messages = [one: [], two: []]
         store.selection = one
     }

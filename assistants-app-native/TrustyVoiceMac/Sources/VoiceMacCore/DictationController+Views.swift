@@ -3,21 +3,6 @@ import Foundation
 /// Mini is the round face, Full the window.
 public enum ViewMode: String, Sendable { case mini, full }
 
-/// What Full shows. The names of the parts are here so that the menu and the window agree.
-public enum FullSection: String, CaseIterable, Sendable {
-    case dictation, file, history, words, beta
-
-    public var name: String {
-        switch self {
-        case .dictation: "Voice Typing"
-        case .file: "Sound File"
-        case .history: "Past Transcriptions"
-        case .words: "Words"
-        case .beta: "Beta"
-        }
-    }
-}
-
 /// The one large button of both views.
 /// The small buttons of the face that open a panel; the number is their place in `FaceLayout`.
 public enum PanelButton: Int, Sendable { case engine = 0, shortcut = 1, history = 3 }
@@ -80,12 +65,13 @@ extension DictationController {
     public var isDetailVisible: Bool {
         guard isMiniVisible else { return false }
         switch phase {
-        case .preparing, .notice, .held: return true
-        case .idle, .starting, .recording, .transcribing, .inserting: return draft != nil || isPaneOpen || isHistoryOpen
+        case .preparing, .notice: return true
+        // Mini shows a kept text itself.
+        case .idle, .starting, .recording, .transcribing, .inserting, .held: return draft != nil || isPaneOpen || isHistoryOpen || showsUpdateNotice
         }
     }
 
-    /// Where the pane comes from. Nil for messages and kept text, which no button opened.
+    /// Where the pane comes from. Nil for messages, which no button opened.
     public var panelButton: PanelButton? {
         if draft != nil { return .shortcut }
         if isHistoryOpen { return .history }
@@ -97,6 +83,7 @@ extension DictationController {
     /// count; when it loses the keyboard, the edit ends as with every other app in front.
     public func fullIs(inDock: Bool, hidden: Bool, onThisSpace: Bool, hasKeyboard: Bool, covered: Bool = false) {
         isFullCovered = covered
+        if fullHasKeyboard != hasKeyboard { fullHasKeyboard = hasKeyboard }
         setFullAway(inDock || hidden || !onThisSpace && !(draft != nil && hasKeyboard))
     }
 
@@ -116,6 +103,8 @@ extension DictationController {
     public func switchView() { switchView(to: isFullVisible ? .mini : .full) }
 
     public func switchView(to mode: ViewMode) {
+        // The change to Mini ends the recording of a meeting.
+        guard shownQuitQuestion == nil else { return }
         viewMode = mode
         ports.store.viewMode = mode
         isViewOpen = true
@@ -139,11 +128,20 @@ extension DictationController {
 
     /// Opens Full there.
     public func show(_ section: FullSection) {
-        self.section = section
+        choose(section)
         switchView(to: .full)
     }
 
-    public func choose(_ section: FullSection) { self.section = section }
+    /// Only what Full shows. A dictation, a meeting and a conversation go on.
+    public func choose(_ section: FullSection) {
+        self.section = section
+        ports.store.section = section
+    }
+
+    /// The mode for the View menu, or nil while its lines are off: Full is not seen, or a question or the file panel is open.
+    public var menuSection: FullSection? {
+        isFullVisible && shownQuitQuestion == nil && !isChoosingFile ? section : nil
+    }
 
     /// A dictation goes on; the menu, the shortcut and an event bring a view back.
     public func closeView() {
@@ -200,7 +198,8 @@ extension DictationController {
         case .preparing: "Preparing"
         case .recording: "Recording"
         case .transcribing: "Writing"
-        case .inserting: "Inserting"
+        // After a recording the app writes until macOS took the key press. The Insert button has nothing to write.
+        case .inserting: isPasting ? "Pasting" : pasteRoll == nil ? "Inserting" : "Writing"
         case .notice: "Message"
         case .held: "Text kept"
         }
@@ -238,6 +237,26 @@ public enum FacePlace {
                       y: max(min(frame.minY, screen.maxY - diameter), screen.minY), width: diameter, height: diameter)
     }
 
+    /// The open face, whole in the free part of one screen: the one with the middle of its lower half, else the one that shows most
+    /// of it, else `main`, the free part of the screen for a face that no screen shows. Nil when there is no screen at all.
+    /// Test: `HeldFaceTests`
+    public static func open(at frame: CGRect, screens: [(whole: CGRect, free: CGRect)], main: CGRect?) -> CGRect? {
+        let middle = CGPoint(x: frame.midX, y: frame.minY + diameter / 4)
+        func shown(on screen: CGRect) -> CGFloat {
+            let part = screen.intersection(frame)
+            return part.isNull ? 0 : part.width * part.height
+        }
+        var free = main, most: CGFloat = 0
+        for screen in screens {
+            if screen.whole.contains(middle) { return window(isOpen: true, at: frame, in: screen.free) }
+            let part = shown(on: screen.whole)
+            guard part > most else { continue }
+            free = screen.free
+            most = part
+        }
+        return free.map { window(isOpen: true, at: frame, in: $0) }
+    }
+
     /// `size` is the square around the whole face, with y downwards.
     public static func isOnFace(_ point: CGPoint, in size: CGSize, isOpen: Bool = true) -> Bool {
         guard isOpen || point.y >= size.height / 2 else { return false }
@@ -261,6 +280,11 @@ public enum FacePlace {
         origin.x = max(min(origin.x, screen.maxX - size.width), screen.minX)
         origin.y = max(min(origin.y, screen.maxY - size.height), screen.minY)
         return CGRect(origin: origin, size: size)
+    }
+
+    /// The notice of a kept text while Full is open: in the upper middle of the screen that the user works on.
+    public static func notice(_ size: CGSize, in screen: CGRect) -> CGRect {
+        CGRect(x: screen.midX - size.width / 2, y: max(screen.maxY - size.height - 24, screen.minY), width: size.width, height: size.height)
     }
 
     /// The pane slides from here to its place: a little nearer to the face, and behind it.

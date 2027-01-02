@@ -13,8 +13,23 @@ final class DraftBox {
         didSet {
             if let kept, drafts[kept.key] != kept.text { dropKept(kept.key) }
             untouched = untouched.filter { drafts[$0, default: ""].hasPrefix(sending[$0, default: ""]) }
+            dictated = dictated.filter { !Self.blank(drafts[$0, default: ""]) } // #14811: an emptied box is typed again
         }
     }
+    /// Why: a dictated "yes" that the owner sends from the box must not grant with no Touch ID (#14811).
+    /// What: the threads whose box has held dictated words since it was last empty. Such a box is sent marked
+    /// spoken, even after the owner edits it, since the box cannot tell which words are still dictated ones.
+    /// Test: `testTheBoxIsSpokenFromDictationUntilItIsEmpty`, `testATurnCarriesTypedOrSpokenAsItWasGiven`.
+    @ObservationIgnored private(set) var dictated: Set<ThreadKey> = []
+    /// Notes that dictated words joined the thread's box; `append` notes its own words.
+    func noteDictated(_ key: ThreadKey) {
+        if !Self.blank(drafts[key, default: ""]) { dictated.insert(key) }
+    }
+    /// The mark of a turn: spoken for words heard in a conversation or a box with dictated words, else typed.
+    func input(of key: ThreadKey, voice: Bool) -> ChatAPI.TurnInput {
+        voice || dictated.contains(key) ? .spoken : .typed
+    }
+    private static func blank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
     /// The text of which a sealed copy is on the device, and what deletes that copy (#14459).
     @ObservationIgnored var kept: (key: ThreadKey, text: String, drop: @MainActor () -> Void)?
     /// The text on its way to the Mac. It is still in `drafts` until the receipt, and must not be kept.
@@ -83,6 +98,7 @@ final class DraftBox {
     /// Adds spoken words after any text already in the thread's box.
     func append(_ words: String, to key: ThreadKey) {
         drafts[key] = VoiceDelivery.appending(words, to: drafts[key, default: ""])
+        if !Self.blank(words) { noteDictated(key) } // #14811: no words heard leaves a typed box typed
     }
 }
 

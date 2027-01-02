@@ -1,0 +1,1 @@
+../../../Sources/TrustyDesktop/RequestSigning.swift

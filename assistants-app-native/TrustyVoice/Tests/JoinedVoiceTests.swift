@@ -38,6 +38,7 @@ private final class QuietAudio: VoiceAudio {
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
     let latency = VoiceLatency()
+    let output = VoiceOutput()
     var played: [Float] { state.withLock { $0.played.flatMap { $0 } } }
     func hold() { state.withLock { $0.holds = true } }
     /// Someone speaks in the room. A quiet room has a signal too, but under every limit for a voice (the lowest is 0.003).

@@ -117,14 +117,16 @@ import Testing
         await rig.record()
         rig.mac.focused = 2
         await rig.optionW()
-        await rig.optionW()
+        // The Start button and the menu; the shortcut is in `NewRecordingTests`.
+        rig.app.toggle()
+        await rig.app.settle()
         #expect(rig.app.isBlockedByHeldText)
         #expect(!rig.app.prepareToQuit())
         #expect(rig.microphone.starts == 1)
         rig.app.copyHeldText()
         #expect(rig.mac.clipboardText == "secret words")
         #expect(rig.mac.transient == ["secret words"])
-        #expect(rig.app.phase == .idle)
+        #expect(rig.app.phase == .held("secret words", .focusMoved) && !rig.app.isBlockedByHeldText, "it can be copied again")
         #expect(rig.app.prepareToQuit())
     }
 
@@ -213,6 +215,59 @@ import Testing
         #expect(rig.mac.presses == 0)
     }
 
+    /// The app in front gives no answer, and the text waits for one. The key press must not come after the lock.
+    @Test func sleepOrLockWhileTheFieldIsAskedAgainKeepsTheText() async {
+        await rig.record()
+        rig.mac.emptyLooks = 5
+        rig.pauses.isHeld = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.pauses.isWaiting }
+        rig.app.interrupt()
+        rig.mac.emptyLooks = 0
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.app.phase == .held("secret words", .stoppedEarly))
+        #expect(rig.mac.presses == 0)
+        #expect(rig.mac.hasOldClipboard)
+    }
+
+    /// `isLast`: our text is on the clipboard already, and the old content must be back before the app is gone.
+    @Test(arguments: [false, true]) func aQuitWhileTheFieldIsAskedAgainPastesNothing(isLast: Bool) async {
+        await rig.record()
+        if isLast { rig.mac.whenWritten = { [rig] in rig.mac.emptyLooks = 5 } } else { rig.mac.emptyLooks = 5 }
+        rig.pauses.isHeld = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.pauses.isWaiting }
+        #expect(rig.mac.transient == (isLast ? ["secret words"] : []))
+        #expect(rig.app.prepareToQuit(confirmed: .dictation))
+        #expect(rig.mac.hasOldClipboard)
+        rig.mac.emptyLooks = 0
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.mac.presses == 0)
+        #expect(rig.mac.hasOldClipboard)
+    }
+
+    @Test func aPressAndEscapeWhileTheFieldIsAskedAgainChangeNothing() async {
+        await rig.record()
+        rig.mac.emptyLooks = 5
+        rig.pauses.isHeld = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.pauses.isWaiting }
+        rig.keys.press(13, .option)
+        #expect(!rig.keys.press(53), "Esc belongs to the app in front")
+        rig.app.cancel()
+        #expect(rig.app.phase == .inserting)
+        rig.mac.emptyLooks = 0
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.app.phase == .idle)
+        #expect(rig.mac.fields[1]?.text == "secret words")
+        #expect(rig.mac.presses == 1)
+        #expect(rig.microphone.starts == 1)
+        #expect(rig.log.events == [.started, .stopped, .ignoredPress(.inserting), .inserted])
+    }
+
     @Test func accessibilitySwitchedOnIsNoticed() {
         rig.permissions.accessibility = false
         rig.app.refreshPermissions()
@@ -268,9 +323,39 @@ import Testing
         #expect(!String(describing: rig.log.events).contains("secret"))
     }
 
+    @Test func theLogNamesEachIgnoredPress() async {
+        rig.keys.press(13, .option)
+        rig.keys.press(13, .option)
+        await rig.app.settle()
+        rig.mac.whenPressed = { [rig] in rig.keys.press(13, .option) }
+        rig.keys.press(13, .option)
+        rig.keys.press(13, .option)
+        await rig.app.settle()
+        #expect(rig.log.events == [.ignoredPress(.starting), .started, .stopped, .ignoredPress(.writing),
+                                   .ignoredPress(.inserting), .inserted])
+        rig.log.events = []
+        await rig.record()
+        rig.mac.focused = 2
+        await rig.optionW()
+        rig.app.clearHistory()
+        await rig.optionW()
+        #expect(rig.log.events == [.started, .stopped, .held(.focusMoved), .ignoredPress(.textKept)])
+    }
+
+    @Test func theLogNamesAPressWhileTheEngineIsPrepared() async {
+        rig.transcriber.state = .needsPreparing
+        rig.transcriber.prepareHangs = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.app.phase == .preparing }
+        rig.keys.press(13, .option)
+        #expect(rig.log.events == [.ignoredPress(.preparing)])
+        rig.transcriber.releaseModel()
+        await rig.app.settle()
+    }
+
     @Test func everyReasonSaysWhereTheTextIs() {
         let reasons: [Reason] = [.accessibilityMissing, .noField, .focusMoved, .secureField, .clipboardUnreadable,
-                                 .pasteFailed, .unconfirmed, .stoppedEarly, .tooLong, .uncertain, .noPause]
+                                 .pasteFailed, .unconfirmed, .stoppedEarly, .tooLong, .uncertain, .tooQuiet, .noPause]
         for reason in reasons { #expect(reason.line.contains("copy")) }
     }
 }

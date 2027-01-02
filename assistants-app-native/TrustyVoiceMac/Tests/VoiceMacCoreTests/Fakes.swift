@@ -39,6 +39,14 @@ import Foundation
 /// A Mac with one clipboard and some text fields.
 @MainActor final class FakeMac: FocusReader, Clipboard, PasteKey {
     struct TextField { var text = "", isSecure = false, isEditable = true, isReadable = true }
+    /// Looks for the cue; after so many of them the field shows.
+    var placeLooks = 0, placeLooksUntilShown = 0
+    func focusedPlace() -> FocusedPlace? {
+        placeLooks += 1
+        if isRevealed, let hidden { focused = hidden }
+        guard placeLooks > placeLooksUntilShown, let focused, let field = fields[focused] else { return nil }
+        return FocusedPlace(role: "AXTextArea", isSecure: field.isSecure, canSetValue: field.isEditable, canSetSelection: field.isEditable)
+    }
     var fields: [Int: TextField] = [1: TextField(), 2: TextField()]
     var focused: Int? = 1
     /// The fields in the windows of this app.
@@ -51,6 +59,11 @@ import Foundation
     private var isRevealed = false
     /// Key presses and clicks of the user so far.
     var inputCount = 0
+    /// So many of the next looks get no answer, as from an app that is busy.
+    var emptyLooks = 0
+    var looks = 0
+    /// Run while the app in front looks for its answer.
+    var whenLooked: () -> Void = {}
     var clipboard: ClipboardContent = [[("public.utf8-plain-text", Data("old".utf8)), ("public.html", Data("<b>old</b>".utf8))],
                                        [("public.png", Data([1, 2, 3]))]]
     var changeCount = 5
@@ -66,6 +79,12 @@ import Foundation
     private(set) var transient: [String] = []
 
     func focusedField() -> Field? {
+        looks += 1
+        whenLooked()
+        if emptyLooks > 0 {
+            emptyLooks -= 1
+            return nil
+        }
         if isRevealed, let hidden {
             if looksUntilShown == 0 { focused = hidden } else { looksUntilShown -= 1 }
         }
@@ -74,14 +93,49 @@ import Foundation
                      mark: field.isReadable ? field.text.hashValue : nil,
                      role: field.isEditable ? "AXTextArea" : "AXGroup", isOwn: own.contains(focused))
     }
+    /// The check for a password field gets an error or a time-out from macOS.
+    var checkFails = false
+    /// Run between the two looks of the check.
+    var betweenChecks: () -> Void = {}
+    /// Set to hold the next `askForSecureField` until `answer`, as an app that hangs. Its answer is late then.
+    var hangs = false
+    private var asking: CheckedContinuation<Void, Never>?
+    var isAsked: Bool { asking != nil }
+    func answer() {
+        hangs = false
+        asking?.resume()
+        asking = nil
+    }
+    /// Reads the field in its task, as the real one does, and not at the call.
+    func askForSecureField() -> Task<SecureAnswer, Never> {
+        let isLate = hangs, inputs = inputCount
+        return Task {
+            if isLate { await withCheckedContinuation { asking = $0 } }
+            var isSecond = false
+            return PasswordCheck.answer(elapsed: { isLate ? .seconds(1) : .zero }, inputs: { inputCount - inputs },
+                                        isSame: { $0 == $1 }) {
+                if isSecond { betweenChecks() }
+                isSecond = true
+                return lookForPassword()
+            }
+        }
+    }
+    private func lookForPassword() -> FocusLook<Int> {
+        if checkFails { return .failed }
+        guard emptyLooks == 0, let focused, let field = fields[focused] else { return .nothing }
+        return .found(focused, isPassword: field.isSecure)
+    }
     func frontApp() -> Int32? { app }
     var kind = AppKind.electron
     private(set) var switches: [FieldSwitch] = []
+    /// How long each of them may take.
+    private(set) var switchLimits: [Float] = []
     /// The switch this app understands; nil when any will do.
     var understood: FieldSwitch?
     func frontAppKind() -> AppKind { kind }
-    func reveal(_ method: FieldSwitch) {
+    func reveal(_ method: FieldSwitch, within seconds: Float) {
         switches.append(method)
+        switchLimits.append(seconds)
         if understood == nil || understood == method { isRevealed = true }
     }
 
@@ -90,7 +144,10 @@ import Foundation
         defer { afterRead() }
         return isReadable ? clipboard : nil
     }
+    /// macOS does not take the text.
+    var refusesText = false
     func writeTransient(_ text: String) -> Bool {
+        guard !refusesText else { return false }
         transient.append(text)
         put([[("public.utf8-plain-text", Data(text.utf8))]])
         whenWritten()
@@ -245,6 +302,9 @@ struct FakeError: Error {}
     var clashNoteAnswered = true
     var engine = EngineID.apple
     var viewMode = ViewMode.mini
+    var section = FullSection.dictation
+    var clearness: Double?
+    var noticedBuild = 0
 }
 
 @MainActor final class FakeLog: EventLog {
@@ -252,10 +312,14 @@ struct FakeError: Error {}
     func note(_ event: LogEvent) { events.append(event) }
 }
 
-/// Lets a test decide what happens before the app goes on after a pause.
+/// Lets a test decide what happens before the app goes on after a pause, and how late it is then.
 @MainActor final class FakePause {
+    /// Stands still unless a test moves it, so that a busy Mac changes no result.
+    var now = ContinuousClock.now
     var isHeld = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    var isWaiting: Bool { !waiting.isEmpty }
+    var waits: Int { waiting.count }
     func pause() async {
         if isHeld { await withCheckedContinuation { waiting.append($0) } } else { await Task.yield() }
     }
@@ -285,7 +349,7 @@ struct FakeError: Error {}
         app = DictationController(.init(
             hotKeys: keys, permissions: permissions, focus: mac, clipboard: mac, pasteKey: mac, microphone: microphone,
             transcriber: { [.parakeet: second, .whisper: third][$0] ?? apple }, store: store, vocabulary: vocabulary, log: log,
-            pause: { [pauses] _ in await pauses.pause() }))
+            pause: { [pauses] _ in await pauses.pause() }, now: { [pauses] in pauses.now }))
     }
     /// Time for work that may never end, so that a test fails instead of waiting for ever.
     func wait(until done: () -> Bool) async { await eventually { done() } }

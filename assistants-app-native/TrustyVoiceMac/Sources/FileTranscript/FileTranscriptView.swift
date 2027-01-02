@@ -13,11 +13,15 @@ public struct FileTranscriptView: View {
     private let model: FileTranscriptModel
     private let title: String?
     private let choose: (@MainActor () -> Void)?
+    /// What stands below the first turn of each speaker.
+    private let below: (@MainActor (SpokenTurn) -> AnyView)?
     private enum Focus: Hashable { case name, label(Int) }
     @FocusState private var focus: Focus?
 
     /// A recorded meeting gives a `title` and no `choose`: there is no file to open here, and the view around it has the padding.
-    public init(model: FileTranscriptModel, title: String? = nil, choose: (@MainActor () -> Void)?) {
+    public init(model: FileTranscriptModel, title: String? = nil, below: (@MainActor (SpokenTurn) -> AnyView)? = nil,
+                choose: (@MainActor () -> Void)?) {
+        self.below = below
         self.model = model
         self.title = title
         self.choose = choose
@@ -111,11 +115,12 @@ public struct FileTranscriptView: View {
             line("More than one speaker is called \u{201C}\(label)\u{201D}. They are still different speakers, each with an own colour.")
         }
         LazyVStack(alignment: .leading, spacing: 14) {
-            ForEach(transcript.turns) { row($0) }
+            let firsts = transcript.firstTurns
+            ForEach(transcript.turns) { row($0, isFirst: firsts.contains($0.id)) }
         }
     }
 
-    private func row(_ turn: SpokenTurn) -> some View {
+    private func row(_ turn: SpokenTurn, isFirst: Bool) -> some View {
         let color = Color(SpeakerColor.of(turn.speaker))
         let isCopied = model.copied == .turn(turn.id)
         return HStack(alignment: .top, spacing: 10) {
@@ -132,6 +137,7 @@ public struct FileTranscriptView: View {
                 }
                 .font(.callout)
                 Text(turn.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                if isFirst, let below { below(turn) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button(isCopied ? "Copied" : "Copy") { model.copy(turn) }

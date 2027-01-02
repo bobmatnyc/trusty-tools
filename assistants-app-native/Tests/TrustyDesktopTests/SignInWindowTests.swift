@@ -1,12 +1,11 @@
 import CryptoKit
 import Foundation
-import Security
 import XCTest
 import os
 @testable import TrustyDesktop
 
 /// A clock the test moves by hand; `continuous` and `wall` move apart to fake a clock change.
-private final class FakeSignInClock: Sendable {
+final class FakeSignInClock: Sendable {
     private let state = OSAllocatedUnfairLock(initialState: (continuous: 1000.0, wall: Date(timeIntervalSince1970: 2_000_000_000)))
     var clock: SignInClock {
         SignInClock(continuous: { self.state.withLock { $0.continuous } }, wall: { self.state.withLock { $0.wall } })
@@ -259,69 +258,9 @@ final class SessionRecoveryTests: XCTestCase {
     }
 }
 
-final class SignInRecordTests: XCTestCase {
-    private let time = FakeSignInClock()
-    private let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
-    private let thread = ThreadKey(assistant: "sample", thread: "t")
-    private let secret = SymmetricKey(size: .bits256)
-    private var record: SignInRecord { SignInRecord(clock: time.clock, root: root) }
-    private var cache: ConversationCache { ConversationCache(identity: "sample", root: root, key: secret, draftRoot: root) }
-
-    override func tearDown() { try? FileManager.default.removeItem(at: root) }
-
-    private func save() async { await cache.save(["Held"], thread: thread, version: 1) }
-    private func saved() async -> [String]? { await cache.read([String].self, thread: thread) }
-
-    func testSavedConversationsNeedAFreshSignIn() async throws {
-        let now = time.clock.wall().timeIntervalSince1970
-        let cases: [(name: String, time: String?, kept: Bool)] = [
-            ("fresh", String(now), true), ("just inside", String(now - SignInWindow.cap + 1), true),
-            ("twelve hours", String(now - SignInWindow.cap), false), ("missing", nil, false),
-            ("unreadable", "Held", false), ("not a number", "nan", false), ("future", String(now + 1), false),
-        ]
-        let file = root.appending(path: "TrustyConversationCache/signed-in")
-        for item in cases {
-            await save()
-            try? FileManager.default.removeItem(at: file)
-            if let time = item.time { try Data(time.utf8).write(to: file) }
-            record.discardIfStale()
-            let rows = await saved()
-            XCTAssertEqual(rows != nil, item.kept, item.name)
-        }
-    }
-
-    /// The build before #13125 kept one key for conversations and drafts, as `key` does here, and no sign-in time.
-    func testConversationsOfTheOlderBuildAreDeletedOnce() async throws {
-        let words = ConversationCache.Unsent(key: thread, text: "Held")
-        await save()
-        try await cache.keepUnsent(words)
-        try await cache.writeWorkspaceDraft(Data("Held".utf8), scope: "sample", revision: 1)
-        record.discardIfStale()
-        var rows = await saved()
-        XCTAssertNil(rows)
-        let unsent = try await cache.readUnsent()
-        XCTAssertEqual(unsent, words)
-        let draft = try await cache.readWorkspaceDraft("sample")
-        XCTAssertEqual(draft, Data("Held".utf8))
-
-        record.signedIn()
-        await save()
-        record.discardIfStale()
-        rows = await saved()
-        XCTAssertEqual(rows, ["Held"], "the next start keeps them")
-    }
-
-    func testASignInDoesNotHideTheAgeOfOldConversations() async {
-        record.signedIn()
-        await save()
-        time.advance(SignInWindow.cap)
-        record.signedIn()
-        let rows = await saved()
-        XCTAssertNil(rows)
-    }
-}
-
 @MainActor final class MacSessionCapTests: XCTestCase {
+    private let keychain = FakeKeychain()
+
     private func session(_ time: FakeSignInClock) -> NativeSession {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [HandleStub.self]
@@ -329,16 +268,24 @@ final class SignInRecordTests: XCTestCase {
                              configuration: config, authority: SignInAuthority(clock: time.clock))
     }
 
-    /// Both services keep their files under `root` and no Prod pairing, so a gate keeps its hands off this Mac's own
-    /// saved conversations. `info` names the Keychain services; the default is the production names.
+    /// Both services keep their files under `root`, no Prod pairing and their keys in `keychain`, so a gate keeps its
+    /// hands off this Mac's own saved conversations. `info` names the Keychain services; the default is the production names.
     private func rooted(_ root: URL, prodOrigin: URL? = nil,
                         info: [String: Any]? = Bundle.main.infoDictionary) -> ServiceConnect {
-        ServiceConnect(storage: { ServiceStorage($0, caches: root, support: root, info: info) }, prodOrigin: prodOrigin,
-                       prod: { storage, origin in ProdSignIn(origin: origin, store: .unavailable, unsentFile: storage.unsentFile) })
+        let discard = keychain.discardSaved
+        return ServiceConnect(storage: { ServiceStorage($0, caches: root, support: root, info: info, discardSaved: discard) },
+                              prodOrigin: prodOrigin,
+                              prod: { storage, origin in ProdSignIn(origin: origin, store: .unavailable, unsentFile: storage.unsentFile) })
     }
 
+    private func record(_ time: FakeSignInClock, in root: URL) -> SignInRecord {
+        SignInRecord(clock: time.clock, root: root, discardSaved: keychain.discardSaved)
+    }
+
+    /// A gate that keeps its hands off this Mac's own saved conversations and Keychain.
     private func macGate(_ time: FakeSignInClock, in root: URL) -> SessionGate {
-        SessionGate(clock: time.clock, record: SignInRecord(clock: time.clock, root: root), connect: rooted(root))
+        SessionGate(clock: time.clock, record: record(time, in: root), connect: rooted(root),
+                    cache: { _, _ in preconditionFailure("no owner here") })
     }
 
     /// The Keychain service of `target`'s conversation keys in this build, as the app resolves it.
@@ -346,26 +293,28 @@ final class SignInRecordTests: XCTestCase {
         ServiceStorage(target, caches: URL.temporaryDirectory, support: URL.temporaryDirectory).cacheService
     }
 
-    /// Reads only: whether a transcript key of `account` exists under `target`'s production service.
-    private func productionKeyStatus(_ target: ServiceTarget, account: String) -> OSStatus {
-        SecItemCopyMatching([kSecClass as String: kSecClassGenericPassword,
-                             kSecAttrService as String: productionService(target),
-                             kSecAttrAccount as String: account + "/transcripts"] as CFDictionary, nil)
+    /// The transcript key of `account` under `target`'s production service, as `keychain` names it.
+    private func productionKey(_ target: ServiceTarget, account: String) -> String {
+        FakeKeychain.name(account + "/transcripts", service: productionService(target))
     }
 
     /// The service not chosen has no session, but its saved conversations and their key still go twelve hours after
-    /// its own sign-in, locked or not; the chosen service keeps a fresh one (#14728). Needs the Keychain (#13218).
+    /// its own sign-in, locked or not; the chosen service keeps a fresh one (#14728).
     func testTheCapAlsoDeletesTheOtherServicesConversations() async throws {
         _ = try await capAcrossServices()
     }
 
-    /// Why: a crashed run must not leave test keys under the names resolved from the test process's bundle
-    /// (the neutral default under `swift test`) (#13499).
-    /// What: runs the cap scenario, then reads, never deletes, the production services for the accounts it used.
+    /// Why: the cap must use the Keychain service of its storage, never the names resolved from the test process's
+    /// bundle (the neutral default under `swift test`) (#13499).
+    /// What: runs the cap scenario, then looks for the accounts it used under the production services: no key, no delete.
     func testTheCapTestLeavesNothingUnderTheProductionServiceNames() async throws {
         let account = try await capAcrossServices()
+        let deleted = keychain.take()
+        XCTAssertEqual(deleted.count, 3, "one delete for each of the three steps: \(deleted)")
         for target in ServiceTarget.allCases {
-            XCTAssertEqual(productionKeyStatus(target, account: account), errSecItemNotFound, "\(target)")
+            let name = productionKey(target, account: account)
+            XCTAssertFalse(keychain.holds(name), "\(target)")
+            XCTAssertFalse(deleted.contains(name), "\(target)")
         }
     }
 
@@ -383,7 +332,7 @@ final class SignInRecordTests: XCTestCase {
         let production = ServiceTarget.allCases.map(productionService)
         for target in ServiceTarget.allCases {
             let service = connect.storage(target).cacheService
-            // Throws, so nothing below writes or deletes a Keychain item under another name.
+            // Throws, so nothing below uses a key under another name.
             guard service.contains(".\(testOnly)."), !production.contains(service) else {
                 XCTFail("\(target) resolved \(service), not a test-only name")
                 throw CancellationError()
@@ -394,28 +343,25 @@ final class SignInRecordTests: XCTestCase {
         func file(_ target: ServiceTarget) -> URL {
             storage(target).cacheRoot.appending(path: "TrustyConversationCache/v1/\(account)/index")
         }
-        func key(_ target: ServiceTarget) -> [String: Any] {
-            [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: storage(target).cacheService,
-             kSecAttrAccount as String: account + "/transcripts"]
+        func key(_ target: ServiceTarget) -> String {
+            FakeKeychain.name(account + "/transcripts", service: storage(target).cacheService)
         }
-        defer { for target in ServiceTarget.allCases { SecItemDelete(key(target) as CFDictionary) } }
         func save(_ target: ServiceTarget) throws {
             try FileManager.default.createDirectory(at: file(target).deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("Held".utf8).write(to: file(target))
-            SecItemDelete(key(target) as CFDictionary)
-            let added = SecItemAdd(key(target).merging([kSecValueData as String: Data(count: 32)]) { $1 } as CFDictionary, nil)
-            XCTAssertEqual(added, errSecSuccess, "the transcript key of \(target)")
-            XCTAssertEqual(productionKeyStatus(target, account: account), errSecItemNotFound, "written under the production name")
+            keychain.add(key(target))
+            XCTAssertFalse(keychain.holds(productionKey(target, account: account)), "written under the production name")
         }
         func kept(_ target: ServiceTarget) -> Bool {
             let hasFile = FileManager.default.fileExists(atPath: file(target).path)
-            let hasKey = SecItemCopyMatching(key(target) as CFDictionary, nil) == errSecSuccess
+            let hasKey = keychain.holds(key(target))
             XCTAssertEqual(hasFile, hasKey, "the files and the key of \(target) go together")
             return hasFile && hasKey
         }
         func gate(on target: ServiceTarget) -> SessionGate {
             target.store(in: defaults)
-            return SessionGate(clock: time.clock, model: nil, defaults: defaults, connect: connect)
+            return SessionGate(clock: time.clock, model: nil, defaults: defaults, connect: connect,
+                               cache: { _, _ in preconditionFailure("no owner here") })
         }
 
         // On Dev, locked: Prod's sign-in is twelve hours old.
@@ -462,17 +408,19 @@ final class SignInRecordTests: XCTestCase {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("Held".utf8).write(to: file)
         }
-        SignInRecord(clock: time.clock, root: root).signedIn()
+        record(time, in: root).signedIn()
         try save()
         time.advance(3600)
         macGate(time, in: root).checkExpiry()
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(keychain.take(), [])
         time.advance(SignInWindow.cap)
         macGate(time, in: root).checkExpiry()
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(keychain.take(), ["sample/transcripts"], "the key of the folder that was found")
 
         // An open window whose clock is set back deletes at once.
-        SignInRecord(clock: time.clock, root: root).signedIn()
+        record(time, in: root).signedIn()
         try save()
         let open = macGate(time, in: root)
         open.start(session(time), owner: nil)
@@ -481,6 +429,7 @@ final class SignInRecordTests: XCTestCase {
         open.checkExpiry()
         XCTAssertNil(open.store)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(keychain.take(), ["sample/transcripts"], "the key of the folder that was found")
     }
 
     func testMacSessionGateLocksAtCap() async throws {
@@ -524,7 +473,7 @@ final class SignInRecordTests: XCTestCase {
             }),
             ("cap at the signature", { _, time, api in
                 time.advance(SignInWindow.cap)
-                _ = try? await api.submit("yes", to: thread)
+                _ = try? await api.submit("yes", to: thread, input: .typed)
             }),
         ]
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
@@ -547,7 +496,7 @@ final class SignInRecordTests: XCTestCase {
             gate.start(session, owner: nil)
             let api = ChatAPI(session: session)
             PathLog.paths.withLock { $0 = [] }
-            _ = try? await api.submit("yes", to: thread) // "{}" is no receipt, but the turn went out.
+            _ = try? await api.submit("yes", to: thread, input: .typed) // "{}" is no receipt, but the turn went out.
             XCTAssertEqual(PathLog.paths.withLock { $0 }, [turnPath], "\(trigger.name): the log sees a yes before the lock")
             PathLog.paths.withLock { $0 = [] }
 
@@ -558,7 +507,7 @@ final class SignInRecordTests: XCTestCase {
             XCTAssertFalse(gateway.isRunning, "\(trigger.name): the gateway still runs after the lock")
             XCTAssertThrowsError(try session.signed(URLRequest(url: session.base.appending(path: "assistants"))), trigger.name)
             do {
-                _ = try await api.submit("yes", to: thread)
+                _ = try await api.submit("yes", to: thread, input: .typed)
                 XCTFail("\(trigger.name): a yes was sent after the lock")
             } catch {}
             XCTAssertEqual(PathLog.paths.withLock { $0 }, [], "\(trigger.name): a request reached the gateway after the lock")

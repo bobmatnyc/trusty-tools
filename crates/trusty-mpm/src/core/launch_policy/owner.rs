@@ -29,8 +29,30 @@ use super::schema::is_owner_name;
 /// `a_directory_outside_the_tree_with_no_origin_has_no_owner`,
 /// `every_bare_layout_belongs_to_its_origin_owner_14431`,
 /// `a_damaged_repository_never_takes_the_owner_around_it_14431`,
-/// `a_repository_git_cannot_read_is_an_error_not_ownerless_14431`.
+/// `a_repository_git_cannot_read_is_an_error_not_ownerless_14431`,
+/// `one_git_timeout_is_retried_and_two_stay_an_error_14436`.
 pub fn owner_for(cwd: &Path, repos_root: &Path) -> Result<Option<String>, String> {
+    // #14436: one git timeout on a busy host must not refuse the launch; ask
+    // once more. A second failure is returned as before, so the caller still
+    // refuses or names the reason, never skips the policy silently.
+    match owner_once(cwd, repos_root) {
+        Err(first) if names_a_timeout(&first) => owner_once(cwd, repos_root)
+            .map_err(|second| format!("{second} (after one retry; first try: {first})")),
+        other => other,
+    }
+}
+
+/// Does `reason` report a git call killed at its budget?
+///
+/// What: matches the text both timeout forms share, `BoundedError::TimedOut`'s
+/// `Display` and `git_origin::probe_error`'s timeout arm.
+/// Test: `one_git_timeout_is_retried_and_two_stay_an_error_14436`.
+fn names_a_timeout(reason: &str) -> bool {
+    reason.contains("did not answer within")
+}
+
+/// One attempt at [`owner_for`].
+fn owner_once(cwd: &Path, repos_root: &Path) -> Result<Option<String>, String> {
     let found = crate::core::harness_root::try_harness_root_for(cwd);
     let root = match &found {
         Ok(Some(root)) => canonical(root),

@@ -43,3 +43,8 @@ route, for reference. Do not use them before the Architect runs.
 - Use `rg`, Git, and direct file inspection for exact identifiers, exhaustive
   matches, uncommitted changes, and final verification. Treat the current
   working tree—not the search index—as the source of truth before editing.
+
+## Trusty Tools branding
+
+Use the friendly orange robot for new Trusty Tools brand artwork. See the
+[asset guide](assets/README.md) for the default avatar, icons and illustrations.

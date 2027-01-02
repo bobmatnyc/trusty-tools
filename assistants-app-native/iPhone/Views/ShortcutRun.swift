@@ -341,6 +341,8 @@ import SwiftUI
             if let unsent {
                 let typed = store.drafts[unsent.key, default: ""]
                 store.drafts[unsent.key] = typed.isEmpty || typed == unsent.text ? unsent.text : unsent.text + "\n\n" + typed
+                // #14811: the copy keeps no mark and may hold dictated words, so a restored box goes spoken.
+                store.draftBox.noteDictated(unsent.key)
             }
         } catch {
             guard !looked else { return true }

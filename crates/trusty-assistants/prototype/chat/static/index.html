@@ -3018,7 +3018,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const steps = stepRow(v.thread); // #14098: under the prompt from the send
     let turnId, turnThread = v.threadId;
     try {
-      const body = { text, attachments: atts.map((a) => a.id) };
+      // #14811: this page has no microphone, so every turn is typed; only a typed yes grants with no Touch ID.
+      const body = { text, attachments: atts.map((a) => a.id), input: "typed" };
       if (kind) body.kind = kind; // #13525
       if (v.threadId) body.thread_id = v.threadId; // #12617: the turn lands in the open thread; none makes one
       const d = await api(aid, "/api/chat/turn", body);

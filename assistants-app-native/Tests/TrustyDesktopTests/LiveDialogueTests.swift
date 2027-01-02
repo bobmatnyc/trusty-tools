@@ -11,7 +11,8 @@ import XCTest
     return AVAudioFormat(standardFormatWithSampleRate: rate, channelLayout: layout)
 }
 
-@MainActor private final class RecognitionFixture: DesktopDictation {
+// Internal, not private: `LiveDialogueSpokenMarkTests` shares it and `DialogueState`.
+@MainActor final class RecognitionFixture: DesktopDictation {
     var simulatedOnset: ContinuousClock.Instant?
     override var detectedVoice: ContinuousClock.Instant? { simulatedOnset }
     override var hasVoiceDetector: Bool { true }
@@ -37,12 +38,13 @@ import XCTest
     }
 }
 
-@Observable @MainActor private final class DialogueState {
+@Observable @MainActor final class DialogueState {
     var draft = ""
     var enabled = true
     var muted = false
     var standby = true
     var green = false
+    var noted = 0 // #14811
 }
 
 @MainActor final class LiveDialogueTests: XCTestCase {
@@ -123,7 +125,7 @@ import XCTest
             wakeOnly: $bindings.standby, acceptingMessage: $bindings.green, parkVoice: {},
             draft: $bindings.draft, available: true, speaking: false, speech: nil,
             submit: { _ in XCTFail("Cancelled speech was sent") }, report: { XCTFail($0) },
-            microphone: mic, cancelFromEditor: cancel)
+            microphone: mic, cancelFromEditor: cancel, noteDictated: { model.noted += 1 })
         let host = NSHostingView(rootView: control.environment(\.scenePhase, .active))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 60),
             styleMask: [.borderless], backing: .buffered, defer: false)
@@ -139,6 +141,7 @@ import XCTest
         // Long enough for the change to muted to run, which must not add the words again.
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(model.draft, "Existing words add this")
+        XCTAssertGreaterThan(model.noted, 0, "#14811: heard words in the box make its next send spoken")
     }
 
     func testResumeMidMessageSubmitsBothHalvesWithoutAnotherWakeWord() async throws {

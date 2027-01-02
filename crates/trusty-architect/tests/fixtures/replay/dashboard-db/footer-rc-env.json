@@ -45,7 +45,7 @@
     "local/owner-queue/questions/Q0b.json",
     "state/rc.json"
   ],
-  "stdout": "Dashboard: [local](http://127.0.0.1:7890/) — 3 decisions, 1 blockers · [questions: 1](https://claude.ai/code/session_SampleQna)\n",
+  "stdout": "Dashboard: [local](http://127.0.0.1:7890/) — 2 decisions, 1 blockers · [questions: 1](https://claude.ai/code/session_SampleQna)\n",
   "stderr": "",
   "exit": 0,
   "writes": {},
