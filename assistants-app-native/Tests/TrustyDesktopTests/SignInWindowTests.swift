@@ -359,7 +359,8 @@ final class SignInRecordTests: XCTestCase {
         _ = try await capAcrossServices()
     }
 
-    /// Why: a crashed run must not leave test keys under the names the installed app reads (#13499).
+    /// Why: a crashed run must not leave test keys under the names resolved from the test process's bundle
+    /// (the neutral default under `swift test`) (#13499).
     /// What: runs the cap scenario, then reads, never deletes, the production services for the accounts it used.
     func testTheCapTestLeavesNothingUnderTheProductionServiceNames() async throws {
         let account = try await capAcrossServices()
@@ -376,10 +377,17 @@ final class SignInRecordTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         // #13499: test-only Keychain service, never the production name
-        let info: [String: Any] = ["TAServiceIDPrefix": LocalIdentifiers.service("tests." + UUID().uuidString)]
+        let testOnly = "tests." + UUID().uuidString
+        let info: [String: Any] = ["TAServiceIDPrefix": LocalIdentifiers.service(testOnly)]
         let connect = rooted(root, prodOrigin: URL(string: "https://prod.example.invalid"), info: info)
+        let production = ServiceTarget.allCases.map(productionService)
         for target in ServiceTarget.allCases {
-            XCTAssertNotEqual(connect.storage(target).cacheService, productionService(target), "\(target)")
+            let service = connect.storage(target).cacheService
+            // Throws, so nothing below writes or deletes a Keychain item under another name.
+            guard service.contains(".\(testOnly)."), !production.contains(service) else {
+                XCTFail("\(target) resolved \(service), not a test-only name")
+                throw CancellationError()
+            }
         }
         let account = "cap-" + UUID().uuidString
         func storage(_ target: ServiceTarget) -> ServiceStorage { connect.storage(target) }
