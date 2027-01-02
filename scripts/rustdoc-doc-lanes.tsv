@@ -96,6 +96,8 @@ LANE	features	trusty-memory/daemon,trusty-memory/mcp-schema,trusty-memory/server
 # #9271: the engine's test seams (`engine::retrieval` mock embedder, the
 # `engine::store` format fixtures), formerly trusty-common's.
 LANE	features	trusty-memory/embedder-test-support,trusty-memory/memory-core-test-support
+# #14843: `admin-presence-fake` gates the admin presence test seam (cfg sites).
+LANE	features	trusty-memory/admin-presence-fake
 LANE	features	trusty-mpm/bedrock,trusty-mpm/channels,trusty-mpm/daemon,trusty-mpm/manager-memory,trusty-mpm/mcp,trusty-mpm/memory-test-support,trusty-mpm/slack,trusty-mpm/sm-memory,trusty-mpm/swagger-ui,trusty-mpm/telegram,trusty-mpm/tui
 LANE	features	trusty-okf/extract-worker,trusty-okf/search-feed
 LANE	features	trusty-connectors/loopback-seam,trusty-gworkspace/loopback-seam
