@@ -1,0 +1,50 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Basic
+ ▝▝   ▝▝   /private/tmp/pm-a2.LOcObd/demo-notes
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ say ok
+
+✻ Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED) · retrying in 2s ·
+  attempt 4/10
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt · ← 2 agents
+  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tra…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

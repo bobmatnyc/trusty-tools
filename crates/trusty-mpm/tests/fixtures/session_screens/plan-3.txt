@@ -1,0 +1,55 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Basic
+ ▝▝   ▝▝   /private/tmp/pm-a2.nQxVj4/demo-narrow
+
+  ✉ You've got mail · a letter from the Claude Code team ·
+  /letter to open
+
+❯ Make a very short 3-step plan to add figs to fruit.txt,
+  then present it with ExitPlanMode. Ask no questions.
+
+  Listed 1 directory (ctrl+o to expand)
+
+⏺ Updated plan
+  ⎿  /plan to preview
+
+────────────────────────────────────────────────────────────
+ Ready to code?
+ Here is Claude's plan:
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Context
+
+ Add figs to the fruit list in
+ /private/tmp/pm-a2.nQxVj4/demo-narrow/fruit.txt (currently
+ apples, pears, plums).
+
+ Plan
+
+ 1. Check whether fruit.txt ends with a newline.
+ 2. Append figs on its own line at the end.
+ 3. Verify with cat fruit.txt: four lines, figs last,
+    others unchanged.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+────────────────────────────────────────────────────────────
+ Would you like to proceed?
+
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+
+ ctrl+g to edit in Vim · …d-000000000000.md · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+

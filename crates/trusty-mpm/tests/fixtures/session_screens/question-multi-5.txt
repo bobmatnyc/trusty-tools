@@ -1,0 +1,55 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Basic
+ ▝▝   ▝▝   /private/tmp/pm-a2.L61rG4/demo-narrow
+
+  ✉ You've got mail · a letter from the Claude Code team ·
+  /letter to open
+
+❯ Call AskUserQuestion with one multiSelect question: which
+  garden tools should we clean before the spring planting
+  day? Options: Trowel, Pruning shears, Watering can.
+
+────────────────────────────────────────────────────────────
+  Ask · Garden tools
+
+  │ Which garden tools should we clean before the spring
+  │ planting day?
+    1. [ ] Trowel
+           Clean the hand trowel before planting.
+    2. [✔] Pruning shears
+           Clean the pruning shears before planting.
+    3. [ ] Watering can
+           Clean the watering can before planting.
+    4. [ ] Type something else
+  ❯    Submit
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

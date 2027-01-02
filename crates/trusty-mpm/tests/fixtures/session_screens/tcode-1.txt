@@ -1,0 +1,40 @@
+╭─── tcode v0.8.5 (17608e5e1 2026-12-14) ──────────────────────────────────────────────────────────╮
+                          │  🤖🤖🤖 tcode v0.8.5 (17608e5e1 2026-12-14)
+      user · tcode        │  daemon v0.8.5 (17608e5e1) at
+                          │    /private/tmp/pm-a2.5PXAsS/data/trusty-code/trusty-code.sock
+                          │  project /private/tmp/pm-a2.5PXAsS/project
+                          │  agent solo agent (no delegation), file tools rooted at
+                          │    /private/tmp/pm-a2.5PXAsS/project
+                          │
+                          │  Recent activity
+                          │  Commands
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+[tcode] connected to tcode daemon at /private/tmp/pm-a2.5PXAsS/data/trusty-code/trusty-code.sock —
+home /private/tmp/pm-a2.5PXAsS/project, solo agent (no delegation)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+tcode> Ask anything, or /help for commands
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,50 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Basic
+ ▝▝   ▝▝   /private/tmp/pm-a2.L61rG4/demo-notes
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Call AskUserQuestion with one multiSelect question: which snacks should we pack? Options:
+  Crackers, Grapes, Cheese, Nuts.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Snacks
+
+  Which snacks should we pack?
+    1. [✔] Crackers
+           Pack crackers as a crunchy, shelf-stable snack.
+    2. [ ] Grapes
+           Pack fresh grapes as a fruit option.
+    3. [ ] Cheese
+           Pack cheese as a protein-rich snack.
+    4. [ ] Nuts
+           Pack nuts for a filling, portable snack.
+    5. [ ] Type something else
+  ❯    Submit
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,18 @@
+❯ /model
+  ⎿  Kept model as Haiku 5.5
+
+❯ /permissions
+
+────────────────────────────────────────────────────────────────────────────────
+  Permissions  Recently blocked   Allow   Ask   Deny   Workspace
+
+  Claude Code won't ask before using allowed tools.
+
+  ⌕ type to search
+
+  ❯ Add a new rule…
+    Bash(sort:*)
+    Bash(head:*)
+    ↓ 12 more
+
+  ↓ to navigate · ←/→ to switch · / to search · esc to close

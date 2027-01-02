@@ -1,0 +1,50 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Basic
+ ▝▝   ▝▝   /private/tmp/pm-a2.LOcObd/demo-notes
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Run "sleep 150" with the Bash tool, run_in_background true. Do not wait for it. Then reply only:
+  started
+
+⏺ Bash(sleep 150)
+  ⎿  Running in the background (↓ to manage)
+
+⏺ started
+
+✻ Crunched for 1s · done 10:23 PM
+
+⏺ Background command "Run sleep 150 in background" completed (exit code 0)
+
+⏺ The background sleep 150 finished with exit code 0.
+
+✻ Cogitated for 0s · done 10:25 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← 2 agents
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

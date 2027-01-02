@@ -1,11 +1,11 @@
-//! The prompt an `Active` session is blocked on, as the idle classifier saw it (#8393).
+//! The prompt an `Active` session is blocked on, as the supervisor saw it (#8393).
 //!
-//! Why: the supervisor's classifier catches free-text prompts the `[Y/n]`
+//! Why: the supervisor's screen rules (#14600) catch free-text prompts the `[Y/n]`
 //! regex parser misses, and the fleet metrics must show them. `pending_decision`
 //! is not the place: it is the front gate's field (`decision.rs`), and every
 //! consumer reads a set one as a hold on the session — `front_gate_hold`, the
 //! `/answer` route (409 `not_at_front_gate` off `Provisioning`), `resume`,
-//! reconcile, pane rebind and reactivate. A classifier verdict there wedged the
+//! reconcile, pane rebind and reactivate. A sweep verdict there wedged the
 //! session.
 //! What: [`BlockedPrompt`], the record's `blocked_prompt` value, and
 //! [`SessionManager::sync_blocked_prompt`], its only writer. Nothing but
@@ -20,15 +20,15 @@ use super::decision::locked_get;
 use super::manager::{ManagedError, SessionManager};
 use super::record::{ManagedSessionId, ManagedSessionState};
 
-/// A free-text prompt the classifier saw an `Active` session blocked on.
+/// A free-text prompt the supervisor saw an `Active` session blocked on.
 ///
 /// Why: see the module doc; this is observation, never a gate.
-/// What: the classifier's summary of the prompt and when the supervisor
+/// What: the prompt's question and when the supervisor
 /// recorded it.
 /// Test: `blocked_prompt_tests.rs`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockedPrompt {
-    /// The classifier's summary of what the session is blocked on.
+    /// The question on the screen: one cleaned, redacted line (#14600).
     pub question: String,
     /// When the supervisor recorded `question`.
     pub observed_at: DateTime<Utc>,

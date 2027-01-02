@@ -1,0 +1,55 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Basic
+ ▝▝   ▝▝   /private/tmp/pm-a2.qaWGZE/demo-notes
+
+  ✉ You've got mail · a letter from the Claude Code team ·
+  /letter to open
+
+!  sleep 30
+  ⎿  Running… (8s)
+     (ctrl+b twice to run in background)
+
+────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt · ← 2 agents
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

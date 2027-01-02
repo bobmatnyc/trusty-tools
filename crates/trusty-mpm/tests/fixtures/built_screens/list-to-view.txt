@@ -1,0 +1,12 @@
+⏺ The watering runs.
+
+────────────────────────────────────────────────────────────
+  Background work
+
+  Is the pump on? Look here.
+
+  ❯ shell · water the beds
+    monitor · level of the tank
+
+  ↑/↓ to select · enter to view · ←/esc to go back to the
+  garden

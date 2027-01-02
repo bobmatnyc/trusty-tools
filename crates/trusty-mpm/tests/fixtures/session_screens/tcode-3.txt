@@ -1,0 +1,40 @@
+╭─── tcode v0.8.5 (17608e5e1 2026-12-14) ──────────────────────────────────────────────────────────╮
+                          │  🤖🤖🤖 tcode v0.8.5 (17608e5e1 2026-12-14)
+      user · tcode        │  daemon v0.8.5 (17608e5e1) at
+                          │    /private/tmp/pm-a2.5PXAsS/data/trusty-code/trusty-code.sock
+                          │  project /private/tmp/pm-a2.5PXAsS/project
+                          │  agent solo agent (no delegation), file tools rooted at
+                          │    /private/tmp/pm-a2.5PXAsS/project
+                          │
+                          │  Recent activity
+                          │  Commands
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+[tcode] connected to tcode daemon at /private/tmp/pm-a2.5PXAsS/data/trusty-code/trusty-code.sock —
+home /private/tmp/pm-a2.5PXAsS/project, solo agent (no delegation)
+
+❯ add a greeting note
+
+⏺ Running 1 command  (ctrl+o to expand)
+
+[tcode] permission: pm wants bash — sleep 15 (rule: bash)
+
+[tcode] permission: pm — allow_once (by client)
+
+» bash: {"command":"sleep 15"} · 00:11
+Queue a message — Enter queues a line; queued lines are sent in order after this turn
+────────────────────────────────────────────────────────────────────────────────────────────────────
+tcode> Ctrl-C to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+context 6%
+
+
+
+
+
+
+
+
+
+
+

@@ -24,6 +24,8 @@
 //! [`SupervisorRunStats`]: crate::supervisor::SupervisorRunStats
 //! [`FleetMetrics`]: crate::supervisor::FleetMetrics
 
+// #14600: what a screen verdict does to a session's `blocked_prompt`.
+mod blocked_flag;
 pub mod config;
 pub mod metrics;
 pub mod poller;
@@ -43,10 +45,10 @@ use std::sync::Arc;
 
 use tracing::{error, info, warn};
 
-use crate::activity::monitor::{ActivityMonitor, LlmClassifier};
 use crate::core::paths::FrameworkPaths;
 use crate::session_manager::SessionManager;
 
+pub use blocked_flag::UnknownStreaks;
 pub use config::SupervisorConfig;
 pub use metrics::{FleetMetrics, PendingDecision, SupervisorRunStats};
 pub use poller::{TickReport, resume_sweep, run_tick};
@@ -54,22 +56,22 @@ pub use publish::{PublishedMetrics, SupervisorMetricsStatus};
 
 /// The unattended fleet supervisor.
 ///
-/// Why: bundling the session manager handle, the config, an optional activity
-/// classifier, and the live run stats into one struct gives the loop a single
+/// Why: bundling the session manager handle, the config, the unknown-screen
+/// counts, and the live run stats into one struct gives the loop a single
 /// owner and makes the supervisor straightforward to construct and test.
-/// What: holds an `Arc<SessionManager>`, an immutable [`SupervisorConfig`], an
-/// optional [`ActivityMonitor`] (classification is skipped when `None` or when
-/// `cfg.classify_idle` is false), and the accumulating [`SupervisorRunStats`].
+/// What: holds an `Arc<SessionManager>`, an immutable [`SupervisorConfig`], the
+/// [`UnknownStreaks`] its sweeps share, and the accumulating
+/// [`SupervisorRunStats`]. #14600: it holds no model.
 /// Test: `supervisor_tick_updates_stats`, `supervisor_snapshot_reflects_fleet`.
-pub struct Supervisor<C: LlmClassifier> {
+pub struct Supervisor {
     /// The session manager whose fleet this supervisor watches.
     mgr: Arc<SessionManager>,
     /// Immutable configuration (cadence + policy). #10356: its `auto_resume`
     /// is ignored here; the daemon owns auto-resume.
     cfg: SupervisorConfig,
-    /// Optional activity classifier for idle `active` sessions; shared so the
-    /// sweep can run on the blocking pool (#8335).
-    monitor: Option<Arc<ActivityMonitor<C>>>,
+    /// #14600: unknown screens in a row per session; shared so the sweep can
+    /// run on the blocking pool (#8335).
+    streaks: Arc<UnknownStreaks>,
     /// Cumulative counters across every sweep this run.
     stats: SupervisorRunStats,
     /// #6288: where each sweep's snapshot is published for the daemon to read.
@@ -94,23 +96,17 @@ type CleanupFn = Arc<
     dyn Fn(Arc<SessionManager>) -> std::pin::Pin<Box<dyn Future<Output = usize>>> + Send + Sync,
 >;
 
-impl<C: LlmClassifier + 'static> Supervisor<C> {
+impl Supervisor {
     /// Construct a supervisor over a session manager and config.
     ///
-    /// Why: callers wire the supervisor with whatever classifier they have (a real
-    /// `OpenRouterClassifier` in production, a mock in tests, or `None` to skip
-    /// classification); dependency injection keeps the loop testable offline.
-    /// What: stores the handles and zeroes the run stats.
+    /// What: stores the handles and zeroes the run stats and unknown counts.
+    /// #14600: it takes no classifier; the sweep reads screens with fixed rules.
     /// Test: every `supervisor_*` test constructs via this.
-    pub fn new(
-        mgr: Arc<SessionManager>,
-        cfg: SupervisorConfig,
-        monitor: Option<ActivityMonitor<C>>,
-    ) -> Self {
+    pub fn new(mgr: Arc<SessionManager>, cfg: SupervisorConfig) -> Self {
         Self {
             mgr,
             cfg,
-            monitor: monitor.map(Arc::new),
+            streaks: Arc::default(),
             stats: SupervisorRunStats::default(),
             // #6288: the same `~/.trusty-mpm` root the daemon reads from, so
             // production wiring needs no extra call.
@@ -194,8 +190,8 @@ impl<C: LlmClassifier + 'static> Supervisor<C> {
         };
         // #8335: a sweep blocked in a tmux call held this task, so no timeout
         // around it could fire. It runs on the blocking pool instead.
-        let (mgr, monitor) = (Arc::clone(&self.mgr), self.monitor.clone());
-        let sweep = move || async move { run_tick(&mgr, &cfg, monitor.as_deref()).await };
+        let (mgr, streaks) = (Arc::clone(&self.mgr), Arc::clone(&self.streaks));
+        let sweep = move || async move { run_tick(&mgr, &cfg, &streaks).await };
         let Some(report) = self.fleet_sweep.run(self.cfg.tick_timeout, sweep).await else {
             self.stats.sweeps_abandoned += 1;
             self.stats.consecutive_sweeps_abandoned += 1;

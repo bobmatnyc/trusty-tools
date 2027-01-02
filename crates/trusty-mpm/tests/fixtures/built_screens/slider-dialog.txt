@@ -1,0 +1,8 @@
+❯ /effort
+
+────────────────────────────────────────────────────────────
+  Effort
+
+  low ──────────▲────────── high
+
+  ←/→ to adjust · enter to confirm · esc to go back

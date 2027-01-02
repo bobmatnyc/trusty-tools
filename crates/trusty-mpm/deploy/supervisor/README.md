@@ -6,8 +6,9 @@ fleet running 24/7 with **no live caller attached**. It is a passive
 sessions: the trusty-mpm daemon does, because only the daemon installs the
 runtime relauncher that puts a runtime back in a recreated pane.
 
-- It **observes** session health and classifies idle `active` sessions via the
-  activity monitor (optional; needs `OPENROUTER_API_KEY`, otherwise `unknown`).
+- It **observes** session health: it reads each `active` session's screen with
+  fixed rules and flags a session that waits on a prompt. It calls no model and
+  needs no API key (#14600).
 - It **surfaces** `pending_decision`s for a human or a higher-level fleet manager
   — it **never auto-answers** a decision.
 - It **survives reboots** under launchd (macOS) or systemd (Linux).
@@ -47,9 +48,7 @@ instead of showing a confident zero.
 |---|---|---|
 | `TRUSTY_MPM_AUTO_RESUME` | — | Ignored here since #10356; set it on the **daemon** (see below). |
 | `TRUSTY_MPM_SUPERVISOR_INTERVAL` | `30` | Poll interval, seconds. |
-| `TRUSTY_MPM_SUPERVISOR_CLASSIFY` | `1` (on) | `0`/`false` disables idle classification (no LLM spend). |
-| `TRUSTY_LLM_MODEL` | `openai/gpt-4o-mini` | OpenRouter model used for idle-session activity classification. |
-| `OPENROUTER_API_KEY` | — | Required for real activity classification; absent ⇒ `unknown`. |
+| `TRUSTY_MPM_SUPERVISOR_CLASSIFY` | `1` (on) | `0`/`false` stops the screen reading; every blocked-prompt flag then stays as it is. |
 
 CLI flags (`--interval`, `--no-classify`) override the env vars. `--auto-resume`
 is still accepted, and ignored with a warning.

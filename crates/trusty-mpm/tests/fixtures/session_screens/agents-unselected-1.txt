@@ -1,0 +1,55 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Basic
+ ▝▝   ▝▝   /private/tmp/pm-a2.nQxVj4/demo-notes
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Start two background agents with the Agent tool, run_in_background true: one named "count
+  apples", one named "count pears". Each must only run: sleep 120 ; then say done. After starting
+  them reply "started".
+
+⏺ 2 background agents launched (↓ to manage)
+   ├ count apples
+   └ count pears
+
+⏺ started
+
+✻ Waiting for 2 background agents to finish
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ check on the background agents
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← 2 agents · ↓ to manage
+
+  ⏺ main
+  ◯ general-purpose  count apples                                             23s · ↓ 15.5k tokens
+  ◯ general-purpose  count pears                                              22s · ↓ 15.5k tokens
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
