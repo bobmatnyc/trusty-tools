@@ -366,12 +366,12 @@ fn an_unwritable_config_is_failed_not_added() {
     assert!(!env.config_dir.join(".claude.json").exists());
 }
 
-/// #11795: tm's old entries in a config it cannot write are `Failed` and stay.
+/// #11795: tm's old trusty-computer entry in a config it cannot write is
+/// `Failed` and stays; the browser entry is never a removal candidate.
 #[test]
 fn an_unwritable_config_is_failed_not_removed() {
     let tmp = tempfile::tempdir().unwrap();
     let mut env = env_in(tmp.path(), None);
-    // Without the opt-in, both of tm's old entries are due for removal.
     env.register_opt_in = false;
     place_bins(&env);
     for s in SERVERS {
@@ -380,12 +380,13 @@ fn an_unwritable_config_is_failed_not_removed() {
     std::fs::set_permissions(&env.config_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     let out = ensure(&env);
     std::fs::set_permissions(&env.config_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-    for (o, s) in out.iter().zip(SERVERS) {
-        assert!(
-            matches!(o.register, Register::Failed(_)),
-            "{:?}",
-            o.register
-        );
+    assert_eq!(out[0].register, Register::Unchanged);
+    assert!(
+        matches!(out[1].register, Register::Failed(_)),
+        "{:?}",
+        out[1].register
+    );
+    for s in SERVERS {
         let kept = mcp_config::get_server(&env.config_dir, s.bin).unwrap();
         assert_eq!(kept, Some(entry(&env, &s)));
     }
@@ -973,12 +974,11 @@ fn the_verdict_names_the_first_failed_step_13045() {
 
 /// Why (#11795): a tm session runs at most 3 MCP servers by default, so
 /// `tm install` and `tm fleet init` must never add trusty-computer at user
-/// scope, and without the opt-in must not add trusty-browser.
+/// scope.
 /// What: for every `CargoInstall` choice the two commands make, with the
 /// binaries already in place or left to cargo, and with or without the opt-in,
 /// `ensure` leaves no `trusty-computer-mcp` entry in the user-scope config and
-/// its line names the per-project opt-in; without the opt-in there is no
-/// `trusty-browser-mcp` entry either.
+/// its line names the per-project opt-in.
 /// Test: This is the test.
 #[test]
 fn install_and_fleet_init_write_no_user_scope_computer_entry_11795() {
@@ -999,11 +999,8 @@ fn install_and_fleet_init_write_no_user_scope_computer_entry_11795() {
             }
             let out = ensure(&env);
             let case = format!("{choice:?} placed={placed} opt_in={opt_in}");
-            let get = |bin| mcp_config::get_server(&env.config_dir, bin).unwrap();
-            assert_eq!(get("trusty-computer-mcp"), None, "{case}");
-            if !opt_in {
-                assert_eq!(get("trusty-browser-mcp"), None, "{case}");
-            }
+            let got = mcp_config::get_server(&env.config_dir, "trusty-computer-mcp").unwrap();
+            assert_eq!(got, None, "{case}");
             let lines = report_lines(&out);
             let computer = lines.iter().find(|l| l.starts_with("trusty-computer-mcp: "));
             assert!(
@@ -1014,11 +1011,11 @@ fn install_and_fleet_init_write_no_user_scope_computer_entry_11795() {
     }
 }
 
-/// Why (#11795): configs written before the fix still hold tm's browser entry
-/// at user scope; a server tm did not write is never touched.
-/// What: without the opt-in, the user-scope config holds tm's exact browser
-/// entry, the operator's own computer entry and an unrelated server. `ensure`
-/// removes only the first, says so, and a second run writes nothing.
+/// Why (#11795): configs written before the fix still hold tm's computer
+/// entry at user scope; no other entry is touched, tm's browser entry included.
+/// What: without the opt-in, the user-scope config holds tm's exact computer
+/// and browser entries and an unrelated server. `ensure` removes only the
+/// first, says so, and a second run writes nothing.
 /// Test: This is the test.
 #[test]
 fn a_tm_written_user_scope_entry_is_removed_and_others_kept_11795() {
@@ -1026,27 +1023,21 @@ fn a_tm_written_user_scope_entry_is_removed_and_others_kept_11795() {
     let mut env = env_in(tmp.path(), None);
     env.register_opt_in = false;
     place_bins(&env);
-    let browser = env.cargo_bin.join("trusty-browser-mcp");
-    let tm_wrote = mcp_config::build_stdio_entry(&browser.to_string_lossy(), &[], &Map::new());
-    mcp_config::add_server(&env.config_dir, "trusty-browser-mcp", tm_wrote).unwrap();
-    let mine = serde_json::json!({"type":"stdio","command":"/opt/mine/trusty-computer-mcp"});
-    mcp_config::add_server(&env.config_dir, "trusty-computer-mcp", mine.clone()).unwrap();
+    for s in SERVERS {
+        mcp_config::add_server(&env.config_dir, s.bin, entry(&env, &s)).unwrap();
+    }
     let other = serde_json::json!({"type":"stdio","command":"/opt/gworkspace-mcp"});
     mcp_config::add_server(&env.config_dir, "gworkspace", other.clone()).unwrap();
 
     let lines = report_lines(&ensure(&env));
     let get = |name| mcp_config::get_server(&env.config_dir, name).unwrap();
-    assert_eq!(get("trusty-browser-mcp"), None, "{lines:?}");
-    assert_eq!(get("trusty-computer-mcp"), Some(mine));
+    assert_eq!(get("trusty-computer-mcp"), None, "{lines:?}");
+    assert_eq!(get("trusty-browser-mcp"), Some(entry(&env, &SERVERS[0])));
     assert_eq!(get("gworkspace"), Some(other));
+    assert!(lines[0].contains("already registered"), "{lines:?}");
+    let computer = lines.iter().find(|l| l.starts_with("trusty-computer-mcp: "));
     assert!(
-        lines[0].contains("removed the user-scope entry tm wrote"),
-        "{lines:?}"
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.starts_with("trusty-computer-mcp: ") && l.contains("/opt/mine")),
+        computer.is_some_and(|l| l.contains("removed the user-scope entry tm wrote")),
         "{lines:?}"
     );
     let file = env.config_dir.join(".claude.json");
@@ -1088,68 +1079,6 @@ fn a_tm_written_computer_entry_is_removed_on_every_run_11795() {
         let got = mcp_config::get_server(&env.config_dir, computer.bin).unwrap();
         assert_eq!(got, Some(mine));
     }
-}
-
-/// Why (#11795): a run without the opt-in must not keep a user-scope browser
-/// entry an older tm wrote unasked; the operator's own entry stays.
-/// What: tm's exact browser entry with no opt-in record is `Removed`, the
-/// line names the command that connects it, and the binary stays; with or
-/// without the binary the config keeps every other key.
-/// Test: This is the test.
-#[test]
-fn a_tm_written_browser_entry_is_removed_without_the_opt_in_11795() {
-    for placed in [true, false] {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut env = env_in(tmp.path(), None);
-        env.register_opt_in = false;
-        env.cargo_install = CargoInstall::for_install(false);
-        if placed {
-            place_bins(&env);
-        }
-        let browser = &SERVERS[0];
-        mcp_config::add_server(&env.config_dir, browser.bin, entry(&env, browser)).unwrap();
-        let out = ensure(&env);
-        assert_eq!(out[0].register, Register::Removed, "placed={placed}");
-        let got = mcp_config::get_server(&env.config_dir, browser.bin).unwrap();
-        assert_eq!(got, None, "placed={placed}");
-        let lines = report_lines(&out);
-        let line = &lines[0];
-        assert!(line.contains("removed the user-scope entry tm wrote"), "{line}");
-        assert!(line.contains(&format!("tm install {OPT_IN_FLAG}")), "{line}");
-        assert_eq!(env.cargo_bin.join(browser.bin).is_file(), placed);
-    }
-}
-
-/// Why (#11795, #14847): the opt-in's browser entry has tm's exact shape, so
-/// only the opt-in record tells it from an older tm's; it must survive cleanup.
-/// What: an opt-in run registers the browser and removes tm's computer entry;
-/// later runs without the opt-in leave the browser entry byte for byte.
-/// Test: This is the test.
-#[test]
-fn an_opted_in_browser_entry_survives_cleanup_11795() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut env = env_in(tmp.path(), None);
-    place_bins(&env);
-    let computer = &SERVERS[1];
-    mcp_config::add_server(&env.config_dir, computer.bin, entry(&env, computer)).unwrap();
-    let out = ensure(&env);
-    assert_eq!(out[0].register, Register::Added);
-    assert_eq!(out[1].register, Register::Removed);
-    let file = env.config_dir.join(".claude.json");
-    let before = std::fs::read(&file).unwrap();
-    env.register_opt_in = false;
-    for cargo_install in [
-        CargoInstall::for_install(false),
-        CargoInstall::for_fleet_init(false),
-    ] {
-        env.cargo_install = cargo_install;
-        let again = ensure(&env);
-        assert_eq!(again[0].register, Register::Unchanged);
-        assert_eq!(again[1].register, Register::NotAdded);
-        assert_eq!(std::fs::read(&file).unwrap(), before);
-    }
-    let got = mcp_config::get_server(&env.config_dir, "trusty-browser-mcp").unwrap();
-    assert_eq!(got, Some(entry(&env, &SERVERS[0])));
 }
 
 /// Why (#11795): a project that needs the browser or computer server opts in

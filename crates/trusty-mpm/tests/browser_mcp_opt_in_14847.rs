@@ -121,13 +121,17 @@ fn a_present_browser_is_connected_only_by_the_opt_in_flag() {
     }
 }
 
-/// An existing entry tm did not write survives every command byte for byte.
-/// #11795: tm's exact entry survives only once the opt-in recorded it.
+/// An existing entry, equal or not, survives every command byte for byte.
 #[test]
 fn an_existing_browser_entry_is_never_changed() {
     let host = Host::new(&[BROWSER]);
+    let same = json!({"type": "stdio", "command": host.bin(BROWSER), "args": []});
     let other = json!({"type": "stdio", "command": "/opt/mine", "args": ["--x"], "note": 1});
-    for entry in [other, Value::Null] {
+    for (entry, want) in [
+        (same, "already registered"),
+        (other, "NOT changed"),
+        (Value::Null, "NOT changed"),
+    ] {
         let config = json!({"oauth": "keep", "mcpServers": {BROWSER: entry}}).to_string();
         for args in [INSTALL, INSTALL_OPT_IN, FLEET_INIT] {
             std::fs::write(host.config(), &config).expect("seed config");
@@ -138,37 +142,9 @@ fn an_existing_browser_entry_is_never_changed() {
                 "{args:?}"
             );
             let text = lines.join("\n");
-            assert!(text.contains("NOT changed"), "{args:?}: {text}");
+            assert!(text.contains(want), "{args:?}: {text}");
             assert!(!text.contains("not connected"), "{args:?}: {text}");
         }
-    }
-    // #11795: without the opt-in record, tm's exact entry is an older tm's.
-    // A fresh home: the `INSTALL_OPT_IN` runs above recorded the opt-in.
-    let host = Host::new(&[BROWSER]);
-    let same = json!({"type": "stdio", "command": host.bin(BROWSER), "args": []});
-    let config = json!({"oauth": "keep", "mcpServers": {BROWSER: same}}).to_string();
-    for args in [INSTALL, FLEET_INIT] {
-        std::fs::write(host.config(), &config).expect("seed config");
-        let lines = host.tm(args);
-        assert_eq!(host.entry(BROWSER), None, "{args:?}");
-        let text = std::fs::read_to_string(host.config()).expect("config");
-        let root: Value = serde_json::from_str(&text).expect("valid config");
-        assert_eq!(root["oauth"], "keep", "{args:?}");
-        let line = row(&lines, BROWSER);
-        assert!(line.contains("removed the user-scope entry tm wrote"), "{line}");
-    }
-    // The opt-in records it; no later command changes it.
-    for args in [INSTALL_OPT_IN, INSTALL, FLEET_INIT] {
-        std::fs::write(host.config(), &config).expect("seed config");
-        let lines = host.tm(args);
-        assert_eq!(
-            std::fs::read_to_string(host.config()).expect("config"),
-            config,
-            "{args:?}"
-        );
-        let text = lines.join("\n");
-        assert!(text.contains("already registered"), "{args:?}: {text}");
-        assert!(!text.contains("not connected"), "{args:?}: {text}");
     }
 }
 
@@ -218,7 +194,7 @@ fn a_non_object_mcp_servers_is_a_failure_and_is_left_in_place() {
 }
 
 /// An absent browser keeps its skip row. #11795: trusty-computer is never
-/// registered at user scope, with or without the flag.
+/// registered at user scope.
 #[test]
 fn an_absent_browser_and_the_other_server_behave_as_before() {
     for args in [INSTALL, FLEET_INIT] {
@@ -235,8 +211,4 @@ fn an_absent_browser_and_the_other_server_behave_as_before() {
             "{line}"
         );
     }
-    let host = Host::new(&[BROWSER, COMPUTER]);
-    host.tm(INSTALL_OPT_IN);
-    assert!(host.entry(BROWSER).is_some());
-    assert_eq!(host.entry(COMPUTER), None, "the opt-in registered it");
 }

@@ -2,16 +2,16 @@
 //! [`super::ensure`].
 //!
 //! Why: split from `auto_setup.rs` to keep it under the SLOC cap.
-//! What: read-only entry reads, the removal of an entry an older tm wrote,
-//! and the record of the browser opt-in.
+//! What: read-only entry reads and the removal of the trusty-computer entry
+//! an older tm wrote.
 //! Test: `auto_setup_tests.rs`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{Map, Value};
 use trusty_mpm::core::mcp_config;
 
-use super::{Env, OPT_IN_FLAG, Register, Server, entry};
+use super::{Env, Register, Server, entry};
 
 /// Remove the user-scope entry an older tm wrote for a server tm never registers.
 ///
@@ -36,26 +36,11 @@ pub(super) fn drop_tm_entry(env: &Env, s: &Server) -> Register {
 }
 
 /// `mcp_config::remove_server`, as a [`Register`] outcome.
-pub(super) fn remove_entry(env: &Env, s: &Server) -> Register {
+fn remove_entry(env: &Env, s: &Server) -> Register {
     match mcp_config::remove_server(&env.config_dir, s.bin) {
         Ok(_) => Register::Removed,
         Err(e) => Register::Failed(format!("{e:#}")),
     }
-}
-
-/// #11795: the file an opt-in run writes, beside the managed config dir, so a
-/// later run without the opt-in keeps the browser entry that run registered.
-pub(super) fn opt_in_marker(env: &Env) -> PathBuf {
-    env.config_dir.with_file_name("browser-mcp-opt-in")
-}
-
-/// Write [`opt_in_marker`]; the error names the path.
-pub(super) fn record_opt_in(env: &Env) -> Result<(), String> {
-    let path = opt_in_marker(env);
-    let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)
-        .and_then(|()| std::fs::write(&path, format!("{OPT_IN_FLAG}\n")))
-        .map_err(|e| format!("cannot record the opt-in in {}: {e}", path.display()))
 }
 
 /// Read one `mcpServers` entry without ever writing or renaming the config.

@@ -9,8 +9,8 @@
 //! the core calls `tm mcp add` uses (`mcp_config::build_stdio_entry` +
 //! `add_server`); without it the step prints how to connect it. An existing
 //! entry is never replaced. #11795: trusty-computer is never registered at
-//! user scope, and a run removes only the exact entry an older tm wrote
-//! ([`drop_tm_entry`]); an opted-in browser entry is never removed.
+//! user scope, and a run removes only the exact entry an older tm wrote for
+//! it ([`drop_tm_entry`]); a browser entry is never removed.
 //! #13504: the `cargo install` runs only under [`CargoInstall::Allowed`]:
 //! `tm install --install-mcp-servers` or a launching `tm fleet init`.
 //! [`doctor_rows`] reports each server. Nothing here probes a macOS
@@ -28,10 +28,7 @@ use trusty_mpm::core::mcp_config;
 
 #[path = "auto_setup_config.rs"]
 mod config;
-use config::{
-    drop_tm_entry, opt_in_marker, read_entry_readonly, read_entry_strict, record_opt_in,
-    remove_entry,
-};
+use config::{drop_tm_entry, read_entry_readonly, read_entry_strict};
 
 /// Set to any value to skip [`run_and_print`]; the scratch-HOME integration
 /// tests set it so a `tm fleet init` run never spawns a real `cargo install`.
@@ -207,7 +204,7 @@ pub(crate) enum Register {
     NotConnected,
     /// #11795: a server tm never registers, with no user-scope entry.
     NotAdded,
-    /// #11795: the exact entry an older tm wrote was removed.
+    /// #11795: the exact trusty-computer entry an older tm wrote was removed.
     Removed,
     /// Not registered because the binary is missing.
     Skipped,
@@ -229,10 +226,12 @@ pub(crate) struct Outcome {
 /// Install every server in [`SERVERS`]; register the browser on the opt-in.
 ///
 /// Why: G0b — one call from `tm install` and `tm fleet init`.
-/// What: per server, [`ensure_binary`], then [`browser_step`] for a
-/// [`Server::needs_opt_in`] server and [`drop_tm_entry`] for any other
+/// What: per server, [`ensure_binary`] then [`register`] for a
+/// [`Server::needs_opt_in`] server, and [`drop_tm_entry`] for any other
 /// (#11795: trusty-computer is never registered at user scope). A failure on
 /// one server never stops the other, and nothing here returns an error.
+/// #14847: a malformed config is `Failed` for trusty-browser also without its
+/// binary.
 /// Test: `a_second_run_changes_nothing`, `missing_cargo_is_reported_and_registration_skipped`,
 /// `a_malformed_config_is_failed_with_or_without_the_binary_14847`,
 /// `install_and_fleet_init_write_no_user_scope_computer_entry_11795`.
@@ -241,10 +240,14 @@ pub(crate) fn ensure(env: &Env) -> Vec<Outcome> {
         .iter()
         .map(|s| {
             let install = ensure_binary(env, s);
-            let register = if s.needs_opt_in {
-                browser_step(env, s, &install)
-            } else {
-                drop_tm_entry(env, s)
+            let register = match install {
+                // #11795: never registered at user scope, binary or not.
+                _ if !s.needs_opt_in => drop_tm_entry(env, s),
+                Install::Missing(_) => match read_entry_strict(&env.config_dir, s.bin) {
+                    Err(e) => Register::Failed(e),
+                    Ok(_) => Register::Skipped,
+                },
+                _ => register(env, s),
             };
             Outcome {
                 bin: s.bin,
@@ -365,35 +368,10 @@ fn kill_group_and_reap(child: &mut std::process::Child) {
 }
 
 /// The entry `tm mcp add <bin> <abs path>` writes; an older tm wrote exactly
-/// this at user scope for both servers.
+/// this at user scope for trusty-computer (#11795).
 fn entry(env: &Env, s: &Server) -> Value {
     let cmd = env.cargo_bin.join(s.bin);
     mcp_config::build_stdio_entry(&cmd.to_string_lossy(), &[], &Map::new())
-}
-
-/// The trusty-browser step: remove an older tm's entry, else [`register`].
-///
-/// Why: #11795 — without [`OPT_IN_FLAG`] tm must not keep a user-scope
-/// browser entry it wrote unasked; #14847 — an opted-in entry is kept.
-/// What: the config is read with [`read_entry_strict`]; an error is `Failed`.
-/// Without the opt-in, an entry equal to [`entry`] that [`opt_in_marker`] does
-/// not vouch for is removed. Otherwise a missing binary is `Skipped` and a
-/// present one goes to [`register`].
-/// Test: `a_tm_written_browser_entry_is_removed_without_the_opt_in_11795`,
-/// `the_browser_is_registered_only_on_opt_in_14847`,
-/// `a_malformed_config_is_failed_with_or_without_the_binary_14847`.
-fn browser_step(env: &Env, s: &Server, install: &Install) -> Register {
-    let have = match read_entry_strict(&env.config_dir, s.bin) {
-        Err(e) => return Register::Failed(e),
-        Ok(have) => have,
-    };
-    if !env.register_opt_in && have == Some(entry(env, s)) && !opt_in_marker(env).exists() {
-        return remove_entry(env, s);
-    }
-    match install {
-        Install::Missing(_) => Register::Skipped,
-        _ => register(env, s),
-    }
 }
 
 /// Register one server unless an entry already exists under its name.
@@ -403,7 +381,6 @@ fn browser_step(env: &Env, s: &Server, install: &Install) -> Register {
 /// #14847: a [`Server::needs_opt_in`] server is read first with
 /// [`read_entry_strict`], because `get_server` moves a malformed config aside
 /// and then reports no entry; without the opt-in, no entry is `NotConnected`.
-/// #11795: the opt-in is recorded with [`record_opt_in`] before any write.
 /// Test: `a_user_edited_entry_is_kept_and_reported`,
 /// `an_unwritable_config_is_failed_not_added`,
 /// `the_browser_is_registered_only_on_opt_in_14847`,
@@ -414,11 +391,6 @@ fn register(env: &Env, s: &Server) -> Register {
             Err(e) => return Register::Failed(e),
             Ok(None) if !env.register_opt_in => return Register::NotConnected,
             Ok(_) => {}
-        }
-        if env.register_opt_in
-            && let Err(e) = record_opt_in(env)
-        {
-            return Register::Failed(e);
         }
     }
     let want = entry(env, s);
