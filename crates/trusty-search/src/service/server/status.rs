@@ -517,6 +517,9 @@ pub(crate) async fn index_status_report(
     // embed pass has run yet, or the embedder reports none (nothing counted).
     let embed_window = indexer.embed_window_stats();
     body["walk_refused"] = walk_refused.into();
+    // #12402: files whose rows M006 could not prove stale and nothing has
+    // re-indexed since; `null` when the corpus cannot say.
+    body["m006_files_unproven"] = indexer.m006_files_unproven().await.into();
     // #13137: cloud-only (dataless) files skipped without being read.
     body["skipped_cloud_only_total"] = walk_diag.skipped_cloud_only_total.into();
     // #13170: `{reason: {files, bytes}}` for every skip of the last walk.

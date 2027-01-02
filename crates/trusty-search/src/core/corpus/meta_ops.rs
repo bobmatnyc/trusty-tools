@@ -14,7 +14,7 @@ use anyhow::{Context, Result};
 use redb::{ReadableDatabase, ReadableTable};
 
 use super::store_impl::CorpusStore;
-use super::tables::{CHUNKS_TABLE, ENTITIES_TABLE, FILE_HASHES_TABLE};
+use super::tables::{CHUNKS_TABLE, ENTITIES_TABLE, FILE_HASHES_TABLE, M006_KEPT_TABLE};
 
 impl CorpusStore {
     /// Upsert a batch of relative-path → SHA-256-hex entries into the
@@ -413,7 +413,8 @@ impl CorpusStore {
     /// changed (fresh) + unchanged (copied).
     ///
     /// Tables copied: `CHUNKS_TABLE`, `ENTITIES_TABLE`, `FILE_HASHES_TABLE`,
-    /// and `_meta` (indexed_root, schema_version).
+    /// `M006_KEPT_TABLE` (#12402: a file the run skips stays counted), and
+    /// `_meta` (indexed_root, schema_version).
     ///
     /// The KG tables split in two, and only one half is regenerable. The
     /// DERIVED tables (`kg_nodes`, `kg_edges`) are computed from the chunk
@@ -491,6 +492,21 @@ impl CorpusStore {
                         .insert(key.value(), value.value())
                         .with_context(|| format!("copy file_hash row '{}'", key.value()))?;
                 }
+            }
+
+            // --- files M006 kept (#12402) ---
+            match src_txn.open_table(M006_KEPT_TABLE) {
+                Ok(src_kept) => {
+                    let mut dst_kept = dst_txn.open_table(M006_KEPT_TABLE)?;
+                    for entry in src_kept.iter().context("iterate source m006_kept_files")? {
+                        let (key, value) = entry.context("read source m006_kept_files row")?;
+                        dst_kept
+                            .insert(key.value(), value.value())
+                            .with_context(|| format!("copy kept row '{}'", key.value()))?;
+                    }
+                }
+                Err(redb::TableError::TableDoesNotExist(_)) => {}
+                Err(e) => return Err(anyhow::anyhow!("open source m006_kept_files: {e}")),
             }
 
             // --- _meta (indexed_root + schema_version) ---

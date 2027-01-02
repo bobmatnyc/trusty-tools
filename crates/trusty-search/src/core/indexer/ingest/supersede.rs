@@ -174,8 +174,10 @@ impl CodeIndexer {
     /// the hash forget to the hash save, as `index_file` excludes itself.
     /// What: locks each distinct stripe once, in index order, so two batches
     /// cannot deadlock. A caller must hold no path lock already.
-    /// Test: `a_rescan_batch_waits_for_another_writer_of_the_same_file`.
-    pub(super) async fn lock_paths_for_write<'p>(
+    /// Test: `a_rescan_batch_waits_for_another_writer_of_the_same_file`;
+    /// M006's vector sweep (#12402) by
+    /// `the_vector_sweep_waits_for_a_write_to_a_swept_file`.
+    pub(crate) async fn lock_paths_for_write<'p>(
         &self,
         paths: impl Iterator<Item = &'p str>,
     ) -> Vec<PathWriteGuard<'_>> {

@@ -173,6 +173,19 @@ pub(crate) const KG_EDGES_REV_TABLE: TableDefinition<&str, &[u8]> =
 pub(crate) const FILE_HASHES_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("file_hashes");
 
+/// redb table naming the files migration M006 kept because their rows were not
+/// proven stale (#12402).
+///
+/// Why: the index status counts them, also after a restart.
+/// What: `relative_path (str) → empty`. A path counts only while its file has
+/// chunk rows and no recorded hash (`CorpusStore::count_m006_kept`), so a
+/// reindex or a prune of the file lowers the count without writing here. The
+/// table is created by the first M006 pass that has a candidate file; a
+/// version that does not know it never opens it.
+/// Test: `the_kept_file_count_survives_a_restart_and_falls_at_a_reindex`.
+pub(super) const M006_KEPT_TABLE: TableDefinition<&str, &[u8]> =
+    TableDefinition::new("m006_kept_files");
+
 /// redb table holding persisted Louvain community records (migration tolerance).
 ///
 /// Why: kept for backward-compat with on-disk indexes created before v0.10.0

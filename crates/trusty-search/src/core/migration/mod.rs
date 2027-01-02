@@ -22,6 +22,8 @@ pub mod m002;
 pub mod m003;
 pub mod m004;
 pub mod m005;
+// #12402: drop chunk rows an earlier chunking left beside the current ones.
+pub mod m006;
 // #7923: shared, loss-free absolute → relative rewrite for M002 and M004.
 mod relativize;
 // #8659: a migration waiting on its index permit is logged and reported.
@@ -42,6 +44,7 @@ pub use m002::M002AbsoluteToRelativePaths;
 pub use m003::M003HnswKeyRelativization;
 pub use m004::M004RepairAbsoluteFilePaths;
 pub use m005::M005ChunkIdEndLine;
+pub use m006::M006DropSupersededChunks;
 
 // ── Schema version ────────────────────────────────────────────────────────────
 
@@ -61,7 +64,9 @@ pub use m005::M005ChunkIdEndLine;
 /// the end line). This value is also the per-index marker
 /// `run_migrations` reads to narrow that index's accepted chunk-id shapes —
 /// see [`crate::core::indexer::CodeIndexer::chunk_id_shapes`].
-pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+/// Issue #12402: bump to 6 for M006 (drop chunk rows the current chunker no
+/// longer produces).
+pub const CURRENT_SCHEMA_VERSION: u32 = 6;
 
 // ── redb table for _meta ──────────────────────────────────────────────────────
 
@@ -127,6 +132,17 @@ pub(crate) const META_KEY_REINDEX_CHECKPOINT: &str = "reindex_checkpoint";
 /// entity and KG tables, never `_meta`.
 /// Test: `core::migration::m005::tests::m005_resumes_after_a_crash_before_the_first_batch`.
 pub(crate) const META_KEY_M005_PLAN: &str = "m005_plan";
+
+/// The outstanding-M006-pass marker (#12402).
+///
+/// Why: M006 deletes superseded rows in batches; a pass that stopped part way
+/// must be finished from the ids it planned, not re-planned from a corpus it
+/// already changed, or the vectors of rows it deleted stay in the snapshot.
+/// What: a UTF-8 JSON blob (`core::migration::m006::plan::M006Plan`) written
+/// before the first delete and removed only after the whole pass succeeds.
+/// Not in `CorpusStore::copy_all_from`'s copied-key list.
+/// Test: `core::migration::m006::tests::m006_resumes_after_a_crash_between_the_redb_delete_and_the_vector_drop`.
+pub(crate) const META_KEY_M006_PLAN: &str = "m006_plan";
 
 /// The chunks whose embedding the vector store refused, keyed by content (#8884).
 ///
@@ -288,6 +304,11 @@ impl MigrationRegistry {
             // key and all but the first were dropped. Clears the corpus and
             // re-chunks it; reuses the stored vectors rather than re-embedding.
             Arc::new(M005ChunkIdEndLine),
+            // Issue #12402: a file re-chunked into windows, or edited so its
+            // lines shifted, kept its old rows beside the new ones until
+            // #12315. Re-chunks the affected files and deletes only the
+            // stored ids the current chunker no longer produces.
+            Arc::new(M006DropSupersededChunks),
         ];
         // Defensive sort: ensures chain_from returns migrations in ascending
         // version order even if a future contributor adds them out of order.

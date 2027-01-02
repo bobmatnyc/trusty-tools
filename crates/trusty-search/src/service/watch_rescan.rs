@@ -528,10 +528,14 @@ async fn reconcile_listed<P>(
         detach_hook::at(&index_id.0, detach_hook::Window::RescanCommit).await;
         // #12315: the ids the batch committed (windows), not the parse.
         let mut committed = Vec::with_capacity(recorded.len());
+        let mut settled = Vec::with_capacity(recorded.len());
         for (key, rel) in recorded {
             let ids = indexer.read().await.file_chunk_ids(&rel).await;
             committed.push((key, ids.map_err(index_err)?));
+            settled.push(rel);
         }
+        // #12402: the rows are replaced, and a hash can wait or be withheld.
+        indexer.read().await.settle_unproven_files(settled).await;
         pending.add(indexer, claims, added).await;
         stats.files_reindexed += payload.len();
         stats.chunks_indexed += added;
