@@ -4,7 +4,7 @@ const badge = $("badge");
 // #14662: Chrome loads this file fresh, but after an upgrade it can still run the worker code it kept. The same id
 //   stands in worker.js; a `status` answer with another id, or none (0.2.3), comes from older code.
 // Test: tests/js/assets_status.test.mjs `CODE_ID in worker.js and setup.js is the hash of the extension files`.
-const CODE_ID = "9db5de31917d5be5";
+const CODE_ID = "60cf23ed84947186";
 let olderCode = false;
 // #11239 owner ruling 03:37Z: one Connect click, no code. The worker pairs the profile when needed and asks
 // the broker for a standing profile grant; Disconnect revokes it at once. Contract "Popup states".
@@ -81,14 +81,10 @@ function showBuild(state) {
   const known = !!state?.connected && STAMP.test(loaded ?? "") && typeof expected === "string" && STAMP.test(expected);
   const build = $("build");
   build.hidden = !known && !olderCode;
-  const apart = known && loaded !== expected;
-  // #15003: with the newest code running, a reload loads the same files; the service is the older side.
-  build.textContent = apart && !olderCode
-    ? "Not in step: this profile runs build " + loaded + ", but the Trusty Browser service expects build " + expected
-      + ". In Terminal, run trusty-browser setup. If this line stays, reload the extension at chrome://extensions,"
-      + " then click Connect."
-    : apart ? "Out of date: this profile runs build " + loaded + ", but the Trusty Browser service expects build "
-      + expected + ". Reload the extension at chrome://extensions."
+  // #15003: a reload ends the grant, so each text that asks for it asks for Connect too.
+  build.textContent = known && loaded !== expected
+    ? "Out of date: this profile runs build " + loaded + ", but the Trusty Browser service expects build "
+      + expected + ". Reload the extension at chrome://extensions, then click Connect."
     : olderCode ? "Chrome still runs the older Trusty Browser extension code."
       + " Reload Trusty Browser at chrome://extensions, then click Connect."
     : known ? "This is the build the Trusty Browser service expects." : "";

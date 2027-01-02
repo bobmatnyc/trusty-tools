@@ -97,9 +97,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #14980: pages.js answers the loaded version, and setup.js names the README's install command;
 /// #14662: worker.js returns its CODE_ID in `status`, and setup.js names a worker that still runs older code;
 /// #14662: indicator.js says that it can cancel, and indicator_content.js draws the button only then;
-/// #15003: pages.js also answers the CODE_ID of the code that runs, which worker.js gives it, and setup.js names `setup`
-/// when the service is the older side.
-const EMBEDDED_SIGNATURE: &str = "be34aaaf5b07fe07b70c1856efa48ed2b7d4dcb799e16b10f0705f77770d831d";
+/// #15003: pages.js also answers the CODE_ID of the code that runs, which worker.js gives it, and setup.js asks
+/// for Connect after each reload.
+const EMBEDDED_SIGNATURE: &str = "b75c1ab888961878724edcebe514b552c4f21575f8d59ef6dbc05d0c31ad7b1c";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

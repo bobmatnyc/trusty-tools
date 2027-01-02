@@ -471,6 +471,8 @@ fn check_says_what_the_table_that_the_popup_shares_with_it_says() {
             }
             let setup = service.contains("run `trusty-browser setup`");
             assert_eq!(setup, broker != "current", "{row:?}: {line}");
+            let first = if setup { "setup" } else { row[5] };
+            assert_eq!(first, row[6], "{row:?}: {line}");
         }
     }
 }

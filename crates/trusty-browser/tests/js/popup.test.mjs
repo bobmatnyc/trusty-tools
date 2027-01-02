@@ -385,7 +385,7 @@ test("a missing service, a build mismatch and older code each keep their place w
     ["older code, another build expected", other, NONE, /^Out of date: .*Reload the extension/],
     ["older code, this build expected", same, NONE, OLDER_ONLY],
     ["current code, another build expected", {...other, code:CODE_ID}, NONE,
-      /^Not in step: this profile runs build .* run trusty-browser setup/],
+      /^Out of date: .*Reload the extension .* then click Connect\.$/],
     ["current code, this build expected", {...same, code:CODE_ID}, NONE, CURRENT],
   ]) {
     const ctx = answering(LOADED, async () => structuredClone(answer));
@@ -403,17 +403,26 @@ test("the popup says what the table that check shares with it says", async () =>
   const [NEW, OLD] = ["deadbeefdeadbeef", "fedcba9876543210"];
   const code = {own:CODE_ID, older:"0123456789abcdef", none:undefined, malformed:"x".repeat(5000), unanswered:undefined};
   const says = {expected:CURRENT, older:/^Chrome still runs the older .* Reload .* then click Connect\.$/,
-    outdated:/^Out of date: .* Reload the extension/, setup:/^Not in step: .* service expects build .* run trusty-browser setup/};
+    outdated:/^Out of date: .* Reload the extension at chrome:\/\/extensions, then click Connect\.$/};
+  // The first step a text asks for, read from the text.
+  const stepIn = text => /trusty-browser setup/.test(text) ? "setup" : /reload/i.test(text) ? "reload" : "none";
+  const afterSetup = ([runs, shown]) => rows.find(r => r[0] === runs && r[1] === shown && r[2] === "current");
   for (const row of rows) {
-    const [runs, shown, broker, popup, check, action] = row, name = row.join(" ");
+    const [runs, shown, broker, popup, check, , first, differs] = row, name = row.join(" ");
     const ctx = await buildPopup("9.9.9+" + (shown === "new" ? NEW : OLD), {connected:"g-1", email:"qa@example.org",
-      expected_assets:broker === "current" ? NEW : OLD, code:code[runs]});
-    for (const [kind, words] of Object.entries(says)) assert.equal(words.test(buildText(ctx)), kind === popup, `${name}: ${buildText(ctx)}`);
-    // The two never contradict each other.
-    if (check === "current") assert.ok(["expected", "setup"].includes(popup), name);
-    if (popup === "expected") assert.notEqual(action, "reload", name);
-    if (action === "reload") assert.equal(broker, "current", `${name}: with another broker, setup comes first`);
+      expected_assets:NEW, code:code[runs]});
+    const line = buildText(ctx), step = stepIn(line);
+    // The state: both call it current, or neither does; an old broker lets `check` say only that it is not known.
+    assert.ok(Object.hasOwn(says, popup), name);
+    for (const [kind, words] of Object.entries(says)) assert.equal(words.test(line), kind === popup, `${name}: ${line}`);
+    if (check !== "unknown") assert.equal(check === "current", popup === "expected", name);
+    // The step: the same one, or `setup` for the broker first and then the popup's.
+    assert.equal(step === first, differs === "-", `${name}: the popup asks for ${step}`);
+    if (differs !== "-") assert.deepEqual([first, broker === "current"], ["setup", false], name);
+    assert.equal(afterSetup(row)[6], step, `${name}: once setup has run, check asks for the popup's step`);
   }
+  assert.equal(rows.filter(r => r[7] === "setup_then_reload").length, 27);
+  assert.equal(rows.filter(r => r[7] === "broker_only").length, 3);
 });
 
 test("the version lines are plain text after the controls, wrap inside the popup, and are not #status", () => {

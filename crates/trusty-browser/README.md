@@ -49,8 +49,7 @@ These steps stay with you, because Chrome or your consent needs them:
   run `claude mcp add --scope user trusty-browser-mcp -- "$(which trusty-browser-mcp)"`.
 - After an upgrade, click **Reload** at `chrome://extensions`, then **Connect**,
   if the popup says that the extension is out of date or that Chrome still runs
-  the older code. If it names `trusty-browser setup` instead, run that: the
-  service is still the earlier one.
+  the older code.
 
 Keep Chrome running during an upgrade if you can; the extension then reloads
 itself. If Chrome was closed, click **Reload** and then **Connect** in each
