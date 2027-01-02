@@ -47,8 +47,16 @@ These steps stay with you, because Chrome or your consent needs them:
   it prints the commands for `tm` and for Claude Code. An entry that `tm` already
   has is never changed, and no command appears. For Claude Code, you can always
   run `claude mcp add --scope user trusty-browser-mcp -- "$(which trusty-browser-mcp)"`.
-- After an upgrade, click **Reload** at `chrome://extensions` if the popup says
-  the extension is out of date.
+- After an upgrade, click **Reload** at `chrome://extensions`, then **Connect**,
+  if the popup says that the extension is out of date or that Chrome still runs
+  the older code.
+
+Keep Chrome running during an upgrade if you can; the extension then reloads
+itself. If Chrome was closed, click **Reload** and then **Connect** in each
+profile, whatever the popup says. Chrome shows the new extension version at its
+next start, but it runs the code of the earlier version until you do this. New
+functions start after that, and the banner has no **Cancel** button if the
+earlier version could not cancel.
 
 An upgrade restarts a broker of an old build at once. Attached agents lose
 their browser session and must connect again; your Chrome connections stay. A

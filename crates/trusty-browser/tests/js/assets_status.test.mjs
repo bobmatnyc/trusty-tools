@@ -1,7 +1,11 @@
 // #12982: the worker keeps the asset stamp of its latest handshake and returns it to the popup in `status`.
 // Run: node --test crates/trusty-browser/tests/js/*.test.mjs
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {readFile, readdir} from "node:fs/promises";
+import {join, relative} from "node:path";
 import test from "node:test";
+import {fileURLToPath} from "node:url";
 
 import {codeFixture, connectGrant, settle} from "./fixture.mjs";
 
@@ -93,4 +97,36 @@ test("link_check needs a known grant and no other field", async () => {
     assert.deepEqual(reply, {id:reply.id, ok:false, error});
   }
   assert.equal((await f.command("a_later_op", {grant})).error, "InvalidOperation", "how an older worker answers");
+});
+
+// #14662: CODE_ID proves which files the running worker came from, so it must change with every extension file.
+test("CODE_ID in worker.js and setup.js is the hash of the extension files", async () => {
+  const root = fileURLToPath(new URL("../../extension/", import.meta.url));
+  const line = /^const CODE_ID = "([0-9a-f]{16})";$/m;
+  const entries = await readdir(root, {recursive:true, withFileTypes:true});
+  const paths = entries.filter(e => e.isFile() && e.name !== ".DS_Store")
+    .map(e => relative(root, join(e.parentPath, e.name))).sort();
+  const sha = data => createHash("sha256").update(data).digest("hex");
+  const held = {}, sums = [];
+  for (const path of paths) {
+    let data = await readFile(join(root, path));
+    if (path === "worker.js" || path === "setup.js") {
+      const text = data.toString("utf8");
+      held[path] = text.match(line)?.[1];
+      data = text.replace(line, "");
+    }
+    sums.push(path + "\0" + sha(data) + "\n");
+  }
+  const id = sha(sums.join("")).slice(0, 16);
+  assert.deepEqual(held, {"setup.js":id, "worker.js":id}, `set CODE_ID to "${id}" in worker.js and setup.js`);
+});
+
+test("every status answer carries the worker's CODE_ID, a failed one too, and no other answer does", async () => {
+  const f = await codeFixture({stamp:STAMP});
+  const {code} = await f.popup({type:"status"});
+  assert.match(code ?? "", /^[0-9a-f]{16}$/);
+  assert.equal("code" in await f.popup({type:"grants"}), false);
+  f.setBroker(() => "disconnect");
+  const failed = await f.popup({type:"status"});
+  assert.deepEqual([failed.ok, failed.code], [false, code]);
 });

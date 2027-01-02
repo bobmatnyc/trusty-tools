@@ -94,8 +94,10 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// drops;
 /// #14815: the panel names the session a page was handed to and sends the words it shows, and pages.js drops the giver's
 /// held DOM;
-/// #14980: pages.js answers the loaded version, and setup.js names the README's install command.
-const EMBEDDED_SIGNATURE: &str = "189f4224b3ee09fa7ba4a9a054aa76d6fb16ed78f5ca69ab4ec8eaa7ad9afdc1";
+/// #14980: pages.js answers the loaded version, and setup.js names the README's install command;
+/// #14662: worker.js returns its CODE_ID in `status`, and setup.js names a worker that still runs older code;
+/// #14662: indicator.js says that it can cancel, and indicator_content.js draws the button only then.
+const EMBEDDED_SIGNATURE: &str = "cb9ccd344c645034fdda9cc871ecff780be8abae75c1f1bb138c65f942d1ae51";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
