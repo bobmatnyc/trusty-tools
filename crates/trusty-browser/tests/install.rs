@@ -96,8 +96,12 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// held DOM;
 /// #11529: worker.js hands a pairing that failed before the acknowledgement without a refusal to the popup, which
 /// shows it, also after a Connect that waited in vain, and an unpair clears it;
-/// #14980: pages.js answers the loaded version, and setup.js names the README's install command.
-const EMBEDDED_SIGNATURE: &str = "4accc82bdd90b1e57d79d9c52c1a47072d1b03978de98658b28bd0989fa8b7e8";
+/// #14980: pages.js answers the loaded version, and setup.js names the README's install command;
+/// #14662: worker.js returns its CODE_ID in `status`, and setup.js names a worker that still runs older code;
+/// #14662: indicator.js says that it can cancel, and indicator_content.js draws the button only then;
+/// #15003: pages.js also answers the CODE_ID of the code that runs, which worker.js gives it, and setup.js asks
+/// for Connect after each reload.
+const EMBEDDED_SIGNATURE: &str = "d34790b864e7946bd642a86f9f73a55a44c54b5df23d7dbcd40b6c796713f23e";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
@@ -187,6 +191,30 @@ fn the_installed_version_is_the_published_version_name() {
     let installed = assets::installed_version().expect("version");
     assert_eq!(common::s(&published, assets::STAMP), installed);
     assert!(installed.ends_with(&format!("+{}", &EMBEDDED_SIGNATURE[..16])));
+}
+
+/// #15003: what `check` compares the running code with cannot drift from the extension's files.
+#[test]
+fn the_programs_code_id_is_the_hash_of_its_extension_files() {
+    let id = assets::code_id().expect("CODE_ID");
+    let line = format!("const CODE_ID = \"{id}\";");
+    let mut files: Vec<(String, Vec<u8>)> = assets::embedded()
+        .into_iter()
+        .map(|(p, data)| (p.to_string_lossy().into_owned(), data))
+        .collect();
+    files.sort();
+    let mut sums = String::new();
+    for (path, data) in files {
+        let data = if matches!(path.as_str(), "worker.js" | "setup.js") {
+            let text = String::from_utf8(data).expect("utf8");
+            assert!(text.lines().any(|l| l == line), "{path} has another id");
+            text.replacen(&line, "", 1).into_bytes()
+        } else {
+            data
+        };
+        sums += &format!("{path}\0{}\n", hex::encode(Sha256::digest(data)));
+    }
+    assert_eq!(id, hex::encode(Sha256::digest(sums))[..16]);
 }
 
 /// #14980: the popup's one-line form of the README's Install commands.

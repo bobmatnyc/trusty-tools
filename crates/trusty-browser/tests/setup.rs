@@ -506,6 +506,20 @@ fn a_broker_of_another_build_is_restarted_whatever_its_start_time() {
     assert_eq!(mac.verbs(), ["print", "kickstart"]);
 }
 
+/// #15003: the check at the end names an extension whose older code still runs, and `setup` has done its part.
+#[test]
+fn older_code_under_the_new_manifest_is_named_at_the_end() {
+    let dir = common::state_dir();
+    let mac = FakeMac::finished(dir.path());
+    let installed = assets::installed_version().expect("version");
+    let told = format!(r#"{{"version":"{installed}","code":"0123456789abcdef"}}"#);
+    mac.chrome.tells(Some(&told));
+    mac.run().expect("finished");
+    assert!(mac.said(" Extension: older, Chrome still runs the earlier code"));
+    assert!(mac.said("click Reload on Trusty Browser at chrome://extensions, then Connect."));
+    assert!(!mac.said(&format!("Extension {installed}: current")));
+}
+
 /// #14980: a broker that tells no build, or a file that has none, leaves the start time alone.
 #[test]
 fn a_broker_without_a_build_is_known_by_its_age() {
