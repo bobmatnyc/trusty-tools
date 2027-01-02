@@ -3,7 +3,8 @@
 //! Why: a scan cannot know who wrote a difference, so ta's own writes must
 //! be recorded when they happen; the next scan then finds no difference.
 //! What: [`write_recorded`] takes the record's write lock first (so no scan
-//! runs between a write and its record). It then hashes what is on disk at
+//! commits between a write and its record; #14804: a scan's walk holds no
+//! lock, and its commit keeps this row). It then hashes what is on disk at
 //! the target: a change since the last scan (modify, delete or add) is
 //! recorded as `outside` first, so the previous hash of the assistant's row
 //! is the true one. Then it runs the caller's write, hashes
@@ -67,7 +68,7 @@ pub fn write_recorded<T, E>(
             "the name is excluded from the store",
         )));
     }
-    // The lock first: no scan can see the new content before it is recorded.
+    // The lock first: no scan commits the new content before it is recorded.
     let mut record = Record::open(store.record_dir(), options.busy_timeout).map_err(NotStarted)?;
     let tx = record.begin().map_err(NotStarted)?;
     let recorded = tx.file(rel).map_err(NotStarted)?;

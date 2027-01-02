@@ -3,9 +3,12 @@
 //! Why: every write that does not go through ta (Finder, SMB, scp, jobs) is
 //! seen only by comparing the tree with the record. A scan at start and on an
 //! interval loses no change across restarts.
-//! What: [`scan`] takes the record's write lock first, so ta's writer and a
-//! scan never interleave; [`super::walk`] reads the tree; the diff, a
-//! `scans` row and the log bound are written in the same transaction. Every
+//! What: [`scan`] reads the record under a brief lock, releases it, and
+//! walks and hashes the tree ([`super::walk`]) with no lock held, so ta's
+//! writer never waits on a walk (#14804). It then takes the lock again to
+//! commit: a path whose record changed meanwhile (a ta write, another scan)
+//! keeps that committed state and is compared again by the next scan; the
+//! diff, a `scans` row and the log bound are written in one transaction. Every
 //! [`FileStore::full_rehash_every`]-th scan hashes every file, which finds a
 //! replacement whose stamp did not move. A path or directory that cannot be
 //! read is a [`ScanIssue`]: its recorded state is kept, the scan row says
@@ -80,7 +83,8 @@ impl ScanReport {
 
 /// Scan `store` once.
 /// Test: `super::tests::first_scan_writes_a_baseline_and_a_second_scan_hashes_nothing`,
-/// `super::tests::shell_add_modify_delete_and_rename_give_four_outside_rows`.
+/// `super::tests::shell_add_modify_delete_and_rename_give_four_outside_rows`,
+/// `super::tests::a_ta_write_during_a_scan_walk_is_not_blocked_and_is_recorded_once`.
 pub fn scan(store: &FileStore, options: &Options) -> Result<ScanReport, FileStoreError> {
     scan_with(store, options, &mut |_| Ok(()))
 }
@@ -93,16 +97,31 @@ pub(crate) fn scan_with(
     fault: &mut dyn FnMut(usize) -> Result<(), FileStoreError>,
 ) -> Result<ScanReport, FileStoreError> {
     let mut record = Record::open(store.record_dir(), options.busy_timeout)?;
+    // #14804: the lock is held only to read the record, never across the walk.
+    let (seen, since_full) = {
+        let tx = record.begin()?;
+        (tx.files()?, tx.scans_since_full()?)
+    };
+    let every = store.full_rehash_every();
+    let full = every > 0 && since_full.saturating_add(1) >= every;
+    let mut walk = walk(store.root(), &seen, full)?;
+    // #14804: the lock again, to commit against the record as it is now.
     let tx = record.begin()?;
     let prev = tx.files()?;
     let since_full = tx.scans_since_full()?;
-    let every = store.full_rehash_every();
-    let full = every > 0 && since_full.saturating_add(1) >= every;
-    let walk = walk(store.root(), &prev, full)?;
+    let moved = moved(&seen, &prev);
+    for path in &moved {
+        walk.seen.remove(path.as_str());
+    }
+    let unmoved: BTreeMap<String, FileRow> = prev
+        .iter()
+        .filter(|(path, _)| !moved.contains(path.as_str()))
+        .map(|(path, row)| (path.clone(), row.clone()))
+        .collect();
     let now = chrono::Utc::now().timestamp_millis();
     let scan_id = uuid::Uuid::new_v4().to_string();
     let baseline = !tx.baselined()?;
-    let diff = diff(&prev, &walk);
+    let diff = diff(&unmoved, &walk);
     let mut report = ScanReport {
         scan_id: scan_id.clone(),
         baseline,
@@ -205,6 +224,26 @@ pub(crate) fn scan_with(
     tx.commit()?;
     report.tracked = tracked;
     Ok(report)
+}
+
+/// Paths whose record changed between the walk's snapshot `seen` and the
+/// record `now` at commit (#14804): the walk's view of them may predate a
+/// committed write, so the scan keeps their committed state.
+fn moved(seen: &BTreeMap<String, FileRow>, now: &BTreeMap<String, FileRow>) -> BTreeSet<String> {
+    if seen == now {
+        return BTreeSet::new();
+    }
+    let mut out: BTreeSet<String> = now
+        .iter()
+        .filter(|(path, row)| seen.get(path.as_str()) != Some(*row))
+        .map(|(path, _)| path.clone())
+        .collect();
+    out.extend(
+        seen.keys()
+            .filter(|p| !now.contains_key(p.as_str()))
+            .cloned(),
+    );
+    out
 }
 
 fn count(n: usize) -> u64 {

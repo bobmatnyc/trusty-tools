@@ -931,3 +931,58 @@ fn an_outside_edit_before_a_ta_write_is_recorded_first() {
     );
     assert_eq!(rows[1].prev_sha256, None);
 }
+
+/// One write made from inside a scan's walk, and its result.
+type WalkWrites = std::rc::Rc<std::cell::RefCell<Vec<(String, Result<WriteOutcome, String>)>>>;
+
+// #14804, red-first: on ff2f43e1a8 the scan held the record's lock across
+// the walk, so both writes below waited 100 ms and failed `Locked`. Without
+// the commit-time re-check, `seen.md` would also get an `outside` add and
+// `unseen.md` an `outside` delete.
+#[test]
+fn a_ta_write_during_a_scan_walk_is_not_blocked_and_is_recorded_once() {
+    let f = fixture();
+    put(f.root(), "x/old.md", b"x");
+    put(f.root(), "y/old.md", b"y");
+    scan(&f.store, &opts()).expect("baseline");
+    let store = f.store.clone();
+    let writes = WalkWrites::default();
+    let out = std::rc::Rc::clone(&writes);
+    let mut first: Option<String> = None;
+    super::walk::seam::BEFORE_DIR.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move |rel: &str| {
+            let Some(done) = first.clone() else {
+                first = Some(rel.to_string());
+                return;
+            };
+            // Depth-first: `done` is fully walked, `rel` is about to be.
+            for path in [format!("{done}/unseen.md"), format!("{rel}/seen.md")] {
+                let result =
+                    write_file(&store, &path, path.as_bytes(), &opts()).map_err(|e| e.to_string());
+                out.borrow_mut().push((path, result));
+            }
+        }));
+    });
+    let report = scan(&f.store, &opts());
+    super::walk::seam::BEFORE_DIR.with(|hook| *hook.borrow_mut() = None);
+    let report = report.expect("scan");
+
+    let writes = writes.borrow();
+    assert_eq!(writes.len(), 2, "{writes:?}");
+    for (path, result) in writes.iter() {
+        let outcome = result
+            .as_ref()
+            .expect("a write during a walk is not blocked");
+        assert_eq!(outcome.kind, Some(ChangeKind::Add), "{path}");
+    }
+    assert_eq!(report.changes(), 0, "{report:?}");
+    let rows = changes(&f);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(
+        rows[1..].iter().all(|c| c.who == Who::Assistant),
+        "{rows:?}"
+    );
+    assert_eq!(tracked(&f).len(), 4);
+    assert_eq!(scan(&f.store, &opts()).expect("again").changes(), 0);
+    assert_eq!(changes(&f).len(), 3);
+}

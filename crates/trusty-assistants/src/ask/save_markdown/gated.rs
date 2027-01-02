@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use trusty_code::tools::ToolResult;
 
-use super::category::{ALREADY_SAVED, ProjectTarget, project_root, write_new_recorded};
+use super::category::{ALREADY_SAVED, ProjectTarget, project_root, save_store, write_new_recorded};
 use super::{
     Body, Found, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, found, labelled, provenance,
     read_source, retyped_document, text_arg,
@@ -317,12 +317,15 @@ fn project(
         "bytes": text.len(),
         "content": text,
     });
-    if let Some(proposed) = gate(ctx, KIND_PROJECT_SAVE, &payload, approval)? {
-        return Ok(proposed);
-    }
-    // The save is recorded in the instance's file store as the assistant's.
-    let (path, unrecorded) = write_new_recorded(home, &target, text.as_bytes())
-        .map_err(|e| format!("{e}; the permission was used; a new approval is needed"))?;
+    // #14804: a store that cannot record the save refuses before any approval.
+    let store = save_store(home, &target)?;
+    let Some(id) = approval else {
+        return gate(ctx, KIND_PROJECT_SAVE, &payload, None)?
+            .ok_or_else(|| "the approval request was not recorded".to_string());
+    };
+    // #14804: the approval is used only under the record's lock.
+    let permit = || gate(ctx, KIND_PROJECT_SAVE, &payload, Some(id)).map(|_| ());
+    let (path, unrecorded) = write_new_recorded(store.as_ref(), &target, text.as_bytes(), permit)?;
     tracing::info!(category = %target.category, file = %target.file, bytes = text.len(), "ask: {SAVE_MARKDOWN_TOOL_NAME} wrote an approved project file");
     // #12795: the reply names the doc id, the saved file's stem.
     let mut saved = json!({
