@@ -205,10 +205,19 @@ fn an_absent_browser_and_the_other_server_behave_as_before() {
         assert!(line.ends_with("not registered (binary missing)"), "{line}");
         assert_eq!(host.entry(BROWSER), None);
         assert_eq!(host.entry(COMPUTER), None, "{args:?}: at user scope");
-        let line = row(&lines, COMPUTER);
+        // The status row, then the grant advice row; `row` would count both.
+        let grant = format!("{COMPUTER}: needs the ");
+        let status: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.starts_with(&format!("{COMPUTER}: ")) && !l.starts_with(&grant))
+            .collect();
+        assert_eq!(status.len(), 1, "one {COMPUTER} status row: {lines:#?}");
         assert!(
-            line.starts_with(&format!("{COMPUTER}: installed; not registered at user scope")),
-            "{line}"
+            status[0].starts_with(&format!(
+                "{COMPUTER}: installed; not registered at user scope"
+            )),
+            "{lines:#?}"
         );
+        assert!(lines.iter().any(|l| l.starts_with(&grant)), "{lines:#?}");
     }
 }

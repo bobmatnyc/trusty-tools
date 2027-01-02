@@ -417,7 +417,10 @@ fn report_lines_never_call_a_failure_registered() {
     out[1].install = Install::Present;
     out[1].register = Register::Failed("denied".into());
     let lines = report_lines(&out);
-    assert!(lines[1].contains("user-scope cleanup FAILED: denied"), "{lines:?}");
+    assert!(
+        lines[1].contains("user-scope cleanup FAILED: denied"),
+        "{lines:?}"
+    );
     assert!(!lines[1].contains("registration FAILED"), "{lines:?}");
     assert!(lines[2].contains("Accessibility"), "{lines:?}");
 }
@@ -1002,7 +1005,9 @@ fn install_and_fleet_init_write_no_user_scope_computer_entry_11795() {
             let got = mcp_config::get_server(&env.config_dir, "trusty-computer-mcp").unwrap();
             assert_eq!(got, None, "{case}");
             let lines = report_lines(&out);
-            let computer = lines.iter().find(|l| l.starts_with("trusty-computer-mcp: "));
+            let computer = lines
+                .iter()
+                .find(|l| l.starts_with("trusty-computer-mcp: "));
             assert!(
                 computer.is_some_and(|l| l.contains("tm mcp add --project trusty-computer-mcp")),
                 "{case}: {lines:?}"
@@ -1035,7 +1040,9 @@ fn a_tm_written_user_scope_entry_is_removed_and_others_kept_11795() {
     assert_eq!(get("trusty-browser-mcp"), Some(entry(&env, &SERVERS[0])));
     assert_eq!(get("gworkspace"), Some(other));
     assert!(lines[0].contains("already registered"), "{lines:?}");
-    let computer = lines.iter().find(|l| l.starts_with("trusty-computer-mcp: "));
+    let computer = lines
+        .iter()
+        .find(|l| l.starts_with("trusty-computer-mcp: "));
     assert!(
         computer.is_some_and(|l| l.contains("removed the user-scope entry tm wrote")),
         "{lines:?}"
@@ -1065,12 +1072,17 @@ fn a_tm_written_computer_entry_is_removed_on_every_run_11795() {
         let got = mcp_config::get_server(&env.config_dir, computer.bin).unwrap();
         assert_eq!(got, None, "opt_in={opt_in}");
         let lines = report_lines(&out);
-        let line = lines.iter().find(|l| l.starts_with("trusty-computer-mcp: "));
+        let line = lines
+            .iter()
+            .find(|l| l.starts_with("trusty-computer-mcp: "));
         assert!(
             line.is_some_and(|l| l.contains("removed the user-scope entry tm wrote")),
             "{lines:?}"
         );
-        assert!(line.is_some_and(|l| l.contains("tm mcp add --project")), "{lines:?}");
+        assert!(
+            line.is_some_and(|l| l.contains("tm mcp add --project")),
+            "{lines:?}"
+        );
         // Any other entry is the operator's and is kept.
         let mine = serde_json::json!({"type":"stdio","command":"/opt/mine","args":["--x"]});
         mcp_config::add_server(&env.config_dir, computer.bin, mine.clone()).unwrap();
