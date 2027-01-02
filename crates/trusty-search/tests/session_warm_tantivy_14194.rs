@@ -41,6 +41,34 @@ fn approve(file: &Path, roots: &[&Path]) {
     cfg.save_to(file).expect("seed allowlist");
 }
 
+/// Make `root` its own git repo with one commit named `name`.
+///
+/// Why (#14906): a root with no repo of its own takes the identity of the
+/// checkout around `CARGO_TARGET_TMPDIR`, as in CI, so both roots become
+/// siblings and the pin's warm adds the other one.
+/// What: `git init` and one commit; the distinct message gives each root a
+/// distinct `content:<root-commit>` identity. Redirecting `GIT_*` variables
+/// are removed so `-C root` alone picks the repo.
+fn own_repo(root: &Path, name: &str) {
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?} in {}", root.display());
+    };
+    git(&["init", "-q"]);
+    git(&["add", "lib.rs"]);
+    git(&["commit", "-q", "-m", name]);
+}
+
 /// Call `method` until `done` accepts the answer; the last answer on a timeout.
 async fn poll(
     client: &DaemonClient,
@@ -115,9 +143,10 @@ async fn serve_warms_only_its_own_index_with_both_switches_on() {
     for dir in [&data, &own, &other] {
         std::fs::create_dir_all(dir).expect("mkdir");
     }
-    for root in [&own, &other] {
+    for (root, name) in [(&own, "own"), (&other, "other")] {
         let text = format!("pub fn {WORD}() {{}}\n");
         std::fs::write(root.join("lib.rs"), text).expect("source");
+        own_repo(root, name);
     }
     approve(&data.join("allowlist.toml"), &[&own, &other]);
     let switches = [
