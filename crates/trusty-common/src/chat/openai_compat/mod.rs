@@ -85,11 +85,8 @@ mod tests {
 
     #[tokio::test]
     async fn auto_detect_returns_none_on_unreachable() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-
-        let base = format!("http://127.0.0.1:{port}");
+        // #4930: a released `:0` port can become another test's server.
+        let base = format!("http://{}", crate::test_harness::REFUSED_ADDR);
         let start = std::time::Instant::now();
         let got = auto_detect_local_provider(&base).await;
         let elapsed = start.elapsed();
