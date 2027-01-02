@@ -9,13 +9,15 @@
 //! what `ta plan list --json` shows. `hide_from_older` writes a check
 //! plan's next run into `check_run` and leaves `next_run` null, so a build
 //! that does not know checks lists the plan with no next run and never posts
-//! its instruction as an ordinary turn with write tools.
-//! Test: `super::tests::check_store_tests`.
+//! its instruction as an ordinary turn with write tools. A Slack check keeps
+//! one position per channel ([`super::check_slack_mark::SlackMark`]).
+//! Test: `super::tests::check_store_tests`, `super::tests::check_slack_store_tests`.
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::PlanError;
+use super::check_slack_mark::{SlackMark, checked_exclude};
 use super::rule::Rule;
 use super::store::{Plan, PlanRecord, RunState};
 use super::tick::RETRY_AFTER;
@@ -41,6 +43,8 @@ const MAX_NAME_LEN: usize = 100;
 pub enum CheckSource {
     /// New mail in one mailbox.
     Email,
+    /// New top-level messages in the joined Slack channels.
+    Slack,
     /// A source a later build added. It is never looked at, and it does not
     /// make the rest of the store unreadable.
     #[serde(other)]
@@ -52,11 +56,18 @@ pub enum CheckSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckSpec {
     pub source: CheckSource,
-    /// The one connector profile this check reads as.
+    /// The one connector profile this check reads as; [`SLACK_ACCOUNT`] for a
+    /// Slack check.
     pub account: String,
     /// The mail labels to look in; a message in any of them counts.
     pub selection: Vec<String>,
+    /// The ids of the Slack channels a Slack check does not read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
 }
+
+/// The account of every Slack check: a home has one Slack connection.
+pub const SLACK_ACCOUNT: &str = "slack";
 
 impl CheckSpec {
     /// A mail check of `account` in `selection`; an empty selection is
@@ -76,6 +87,18 @@ impl CheckSpec {
             source: CheckSource::Email,
             account: account.to_string(),
             selection,
+            exclude: Vec::new(),
+        })
+    }
+
+    /// A Slack check of every joined channel but those in `exclude`.
+    /// Test: `super::tests::check_slack_store_tests::an_exclusion_takes_channel_ids_only`.
+    pub fn slack(exclude: Vec<String>) -> Result<Self, PlanError> {
+        Ok(Self {
+            source: CheckSource::Slack,
+            account: SLACK_ACCOUNT.to_string(),
+            selection: Vec::new(),
+            exclude: checked_exclude(exclude)?,
         })
     }
 }
@@ -142,6 +165,9 @@ pub struct Position {
 pub enum CheckResult {
     /// No new item; no turn ran.
     NothingNew,
+    /// No new item in what was read, and not everything could be read
+    /// ([`CheckState::gap`]); no turn ran.
+    Partial,
     /// One turn reported the new items.
     Reported,
     /// The look or its turn failed; the same items come again.
@@ -158,6 +184,25 @@ pub struct CheckNote {
     pub left_out: u32,
     /// The position to continue from. Read only on a `done` record.
     pub position: Position,
+    /// The channel positions of a Slack check; absent when they are still as
+    /// the last record that holds them says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slack: Option<SlackMark>,
+    /// What the look could not read: counts and fixed words, no message text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap: Option<String>,
+}
+
+impl CheckNote {
+    /// Whether this note, in a `fired` record, holds the channels a Slack look
+    /// has just listed and not what is about to be posted (#12800).
+    ///
+    /// Why: no new field or record kind, so every build that knows checks
+    /// still reads the store. A batch that is posted has at least one item.
+    /// Test: `super::tests::check_slack_store_tests::a_stored_batch_keeps_the_start_of_a_channel_listed_after_it`.
+    pub(super) fn is_listing(&self) -> bool {
+        self.items == 0 && self.slack.is_some()
+    }
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -165,12 +210,15 @@ fn is_zero(n: &u32) -> bool {
 }
 
 /// A change made in place by `ta plan edit`; `None` keeps the old value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanEdit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<Rule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection: Option<Vec<String>>,
+    /// The whole new exclusion list of a Slack check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude: Option<Vec<String>>,
 }
 
 /// Where a check stands, folded from its records.
@@ -189,6 +237,17 @@ pub struct CheckState {
     /// The last failure; kept after a later success, with its time.
     pub last_error: Option<String>,
     pub last_error_at: Option<DateTime<Utc>>,
+    /// The channels of a Slack check and how far each was reported; `None`
+    /// before the first successful look and for every other source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slack: Option<SlackMark>,
+    /// What the last successful look could not read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap: Option<String>,
+    /// Channels excluded while a slot runs: that slot looked before, so its
+    /// record must not bring their positions back.
+    #[serde(skip)]
+    dropped: Vec<String>,
     /// How far the mailbox has been reported.
     #[serde(skip)]
     pub position: Position,
@@ -208,12 +267,43 @@ impl CheckState {
             last_thread: None,
             last_error: None,
             last_error_at: None,
+            slack: None,
+            gap: None,
+            dropped: Vec::new(),
             position: Position {
                 after: at,
                 seen: Vec::new(),
             },
             batch: None,
         }
+    }
+
+    /// Take a `fired` record of `at`; `again` when it re-claims the slot in
+    /// flight, which keeps its batch.
+    ///
+    /// What: a record with a `batch` is written at the time of its look, so the
+    /// channels that look listed first start there now. Its `settled` record
+    /// can come much later, from another runner, and a second look of the slot
+    /// can come before it (#12800). A listing ([`CheckNote::is_listing`]) gives
+    /// those starts before any message is read. It keeps the batch in flight,
+    /// and adds them to it, because that batch's map may still be adopted.
+    /// A record without a batch is a new claim: a runner that looked before an
+    /// exclusion has lost the slot, so nothing is left to drop.
+    /// Test: `super::tests::check_slack_tick_tests::a_runner_that_died_in_the_turn_loses_no_message_of_a_new_channel`,
+    /// `super::tests::check_slack_tick_tests::a_look_that_fails_after_the_list_loses_no_message_of_a_new_channel`,
+    /// `super::tests::check_slack_store_tests::a_stored_batch_keeps_the_start_of_a_channel_listed_after_it`.
+    pub(super) fn claim(&mut self, at: DateTime<Utc>, again: bool, batch: Option<&CheckNote>) {
+        if batch.is_none() {
+            self.dropped.clear();
+        }
+        let mut held = self.batch.take().filter(|_| again);
+        if let Some(looked) = batch.and_then(|note| note.slack.as_ref()) {
+            let stored = held.as_mut().and_then(|note| note.slack.as_mut());
+            for map in [self.slack.as_mut(), stored].into_iter().flatten() {
+                map.add_first_listed(looked.clone(), at);
+            }
+        }
+        self.batch = batch.filter(|note| !note.is_listing()).cloned().or(held);
     }
 
     /// Take a `settled` record: the position moves only on `done`.
@@ -231,8 +321,13 @@ impl CheckState {
             (RunState::Done, Some(note)) => {
                 self.position = note.position.clone();
                 self.left_out = note.left_out;
-                self.last_result = Some(match note.items {
-                    0 => CheckResult::NothingNew,
+                if note.slack.is_some() {
+                    self.slack = note.slack.clone();
+                }
+                self.gap = note.gap.clone();
+                self.last_result = Some(match (note.items, &note.gap) {
+                    (0, None) => CheckResult::NothingNew,
+                    (0, Some(_)) => CheckResult::Partial,
                     _ => CheckResult::Reported,
                 });
                 if note.items > 0 {
@@ -246,6 +341,18 @@ impl CheckState {
                 self.last_error = Some(error.unwrap_or("ended without a position").to_string());
                 self.last_error_at = Some(at);
             }
+        }
+        for id in std::mem::take(&mut self.dropped) {
+            self.forget_channel(&id);
+        }
+    }
+
+    /// Drop the position of channel `id`, also from the batch in flight, so
+    /// that it starts anew when it is read again.
+    fn forget_channel(&mut self, id: &str) {
+        let stored = self.batch.as_mut().and_then(|note| note.slack.as_mut());
+        for map in [self.slack.as_mut(), stored].into_iter().flatten() {
+            map.channels.remove(id);
         }
     }
 }
@@ -270,6 +377,10 @@ impl Plan {
     }
 
     /// Take an edit's new values; whether there was one (#12800).
+    ///
+    /// What: a newly excluded channel loses its position, so a later
+    /// re-include starts at that moment, also when no look ran in between.
+    /// Test: `super::tests::check_slack_store_tests::an_exclusion_forgets_the_channel_position`.
     pub(super) fn apply_edit(&mut self, edit: Option<&PlanEdit>) -> bool {
         let Some(edit) = edit else {
             return false;
@@ -279,6 +390,17 @@ impl Plan {
         }
         if let (Some(labels), Some(check)) = (&edit.selection, &mut self.check) {
             check.selection = labels.clone();
+        }
+        if let (Some(exclude), Some(check), Some(state)) =
+            (&edit.exclude, &mut self.check, &mut self.check_state)
+        {
+            for id in exclude.iter().filter(|id| !check.exclude.contains(id)) {
+                state.forget_channel(id);
+                if self.last_state == Some(RunState::Running) {
+                    state.dropped.push(id.clone());
+                }
+            }
+            check.exclude = exclude.clone();
         }
         true
     }

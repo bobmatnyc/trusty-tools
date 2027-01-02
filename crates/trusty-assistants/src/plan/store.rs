@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use super::PlanError;
 use super::catchup::{Decision, decide, resume_records};
 // #12800: the optional check of a plan.
-use super::check::{CheckSpec, CheckState, check_rule, hide_from_older};
+use super::check::{CheckSource, CheckSpec, CheckState, check_rule, hide_from_older};
 // #12800: the record type lives beside this file, for the SLOC cap.
 pub use super::record::{PLAN_RECORD_VERSION, PlanRecord};
 use super::rule::{Rule, Schedule, next_run, parse_zone};
@@ -39,7 +39,7 @@ pub const PLANS_FILE: &str = "plans.jsonl";
 /// Why a check is refused when another check of the home reads another
 /// account (#12800).
 pub(super) const ONE_ACCOUNT: &str =
-    "this assistant has checks on two mail accounts; all its checks must read the same one";
+    "this assistant has checks on two mail accounts; all its mail checks must read the same one";
 
 /// Hex characters in a minted plan id.
 const PLAN_ID_LEN: usize = 12;
@@ -225,8 +225,8 @@ impl PlanFold {
                     let next_run = check_run.or(*next_run);
                     if let Some(check) = &mut plan.check_state {
                         // #12800: a re-claim of the same slot keeps its batch.
-                        let held = check.batch.take().filter(|_| plan.last_slot == Some(*slot));
-                        check.batch = batch.clone().or(held);
+                        let again = plan.last_slot == Some(*slot);
+                        check.claim(*at, again, batch.as_ref());
                     }
                     plan.fired_at = Some(*at);
                     plan.misses = plan.misses.saturating_add(*skipped);
@@ -297,10 +297,13 @@ impl PlanFold {
             .filter(|p| p.state != PlanState::Deleted)
     }
 
-    /// The account of every check that is not deleted, paused ones included.
-    pub(super) fn check_accounts(&self) -> impl Iterator<Item = &str> {
+    /// The account of every mail check that is not deleted, paused ones
+    /// included. A Slack check has no mail account and does not count.
+    /// Test: `super::tests::check_slack_tick_tests::a_mail_check_and_a_slack_check_of_one_home_both_run`.
+    pub(super) fn mail_accounts(&self) -> impl Iterator<Item = &str> {
         self.live()
             .filter_map(|p| p.check.as_ref())
+            .filter(|check| check.source == CheckSource::Email)
             .map(|check| check.account.as_str())
     }
 
@@ -457,9 +460,10 @@ impl PlanStore {
                 if let Some(paused) = equal.iter().find(|p| p.state == PlanState::Paused) {
                     return Err(PlanError::PausedDuplicate(paused.id.clone()));
                 }
-                // #12800: all checks of one home read one account.
+                // #12800: all mail checks of one home read one account.
                 if let Some(check) = &check
-                    && fold.check_accounts().any(|a| a != check.account)
+                    && check.source == CheckSource::Email
+                    && fold.mail_accounts().any(|a| a != check.account)
                 {
                     return Err(PlanError::Check(ONE_ACCOUNT.to_string()));
                 }

@@ -19,11 +19,11 @@ fn check(words: &[&str]) -> Result<Option<CheckSpec>, PlanError> {
     check_from(&scan(&argv(words)).expect("scan"))
 }
 
-/// Criterion 7: Slack, SMS and WhatsApp are refused with the reason, and any
-/// other name is a usage error; none is saved.
+/// Criterion 7: SMS and WhatsApp are refused with the reason, and any other
+/// name is a usage error; none is saved.
 #[test]
 fn a_source_that_is_not_available_is_refused() {
-    for source in ["slack", "sms", "whatsapp"] {
+    for source in ["sms", "whatsapp"] {
         let refused = check(&["--check", source, "--account", "work"]);
         let Err(PlanError::Check(why)) = refused else {
             panic!("{source}: {refused:?}");
@@ -143,10 +143,11 @@ fn a_check_defaults_to_every_15_minutes() {
 fn an_edit_takes_a_rule_and_labels_only() {
     let words = argv(&["abc", "--every", "30m", "--select", "INBOX,News", "--json"]);
     let flags = scan(&words).expect("scan");
-    let (id, rule, labels) = edit_from(&flags).expect("edit");
+    let (id, change) = edit_from(&flags).expect("edit");
     assert_eq!(id, "abc");
-    assert_eq!(rule, Some(Rule::Every { secs: 1800 }));
-    assert_eq!(labels, Some(argv(&["INBOX", "News"])));
+    assert_eq!(change.rule, Some(Rule::Every { secs: 1800 }));
+    assert_eq!(change.selection, Some(argv(&["INBOX", "News"])));
+    assert_eq!(change.exclude, None);
     for bad in [
         &["abc"][..],
         &["--every", "30m"],

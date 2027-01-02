@@ -361,9 +361,10 @@ fn a_check_is_added_edited_and_listed() {
     for (assistant, check, why) in [
         (
             "demo-a",
-            &["--check", "slack", "--account", "work"][..],
+            &["--check", "sms", "--account", "work"][..],
             "not available",
         ),
+        ("demo-a", &["--check", "slack"], "may not check Slack"),
         (
             "demo-a",
             &["--check", "email", "--account", "other"],

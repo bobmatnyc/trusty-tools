@@ -8,7 +8,9 @@
 //! [`super::tick`] does, then for each claim:
 //! 1. refuses a stopped assistant, an unknown source and an account the home
 //!    may not check ([`super::check_account`]), before any mail call;
-//! 2. looks ([`super::check_mail::look`]) within [`LOOK_LIMIT`];
+//! 2. looks ([`super::check_mail::look`]) within [`LOOK_LIMIT`]; a Slack
+//!    check has its own home rule, look and limit (`super::check_slack_tick`),
+//!    and records the start of each newly listed channel before it reads one;
 //! 3. nothing new, or only list and promotional mail: settles the slot `done`; no thread, no post;
 //! 4. new items: writes a second `fired` record holding the batch, posts one
 //!    turn, and settles.
@@ -19,9 +21,10 @@
 //! [`RETRY_AFTER`]: a turn the daemon finished is settled from the recorded
 //! batch and not posted again; an unfinished one is posted again with its
 //! stored text under its key.
-//! Test: `super::tests::check_tick_tests`.
+//! Test: `super::tests::check_tick_tests`, `super::tests::check_slack_tick_tests`.
 
 use std::collections::BTreeSet;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -31,10 +34,15 @@ use super::PlanError;
 use super::catchup::{Decision, decide};
 use super::check::{CheckNote, CheckSource, CheckSpec};
 use super::check_mail::{MailItem, MailSource, look, start_of};
+use super::check_slack::SlackSource;
 use super::store::{
     ONE_ACCOUNT, PLAN_RECORD_VERSION, Plan, PlanFold, PlanRecord, PlanState, PlanStore, RunState,
 };
-use super::tick::{CANCELLED, NOT_SETTLED, RETRY_AFTER, RunOutcome, slot_key, slot_local};
+use super::tick::{
+    CANCELLED, NOT_SETTLED, POST_TIMEOUT, Poster, RETRY_AFTER, RunOutcome, TickReport, slot_key,
+    slot_local, tick_plans,
+};
+use super::{check_slack_home, check_slack_tick};
 use crate::ask::daemon::AskDaemonError;
 use crate::ask::threads::{TurnState, thread_id};
 use crate::ask::{Origin, ThreadRef, ThreadStore};
@@ -56,7 +64,8 @@ const THREAD_UNREADABLE: &str = "the thread file of this slot could not be read"
 const NO_BATCH: &str = "the thread of this slot has no recorded items";
 
 /// What a check needs from outside: the mailbox, the account list and the
-/// assistant. [`super::tick::DaemonPoster`] is the real one.
+/// assistant. `super::check_live::LiveChecks` is the real one. It is passed in
+/// beside the [`Poster`], which has no way to it.
 #[async_trait]
 pub trait CheckPorts: Send + Sync {
     /// The mailbox reader.
@@ -64,6 +73,12 @@ pub trait CheckPorts: Send + Sync {
 
     /// Whether `home` may read `account` now, or why not.
     fn account_ok(&self, home: &AssistantHome, account: &str) -> Result<(), String>;
+
+    /// `home`'s Slack connection for one look, or why there is none. The
+    /// caller has checked that the home may have one.
+    async fn slack(&self, _home: &AssistantHome) -> Result<Box<dyn SlackSource>, String> {
+        Err(UNKNOWN_SOURCE.to_string())
+    }
 
     /// Post `text` as one check turn; the reply, or a reason that holds no
     /// text of the turn.
@@ -98,8 +113,57 @@ pub(super) fn post_error(error: &AskDaemonError) -> String {
 
 /// `now` plus the whole seconds since `since`: the claim time of work that
 /// starts some way into a tick.
-pub(super) fn later(now: DateTime<Utc>, since: tokio::time::Instant) -> DateTime<Utc> {
+fn later(now: DateTime<Utc>, since: tokio::time::Instant) -> DateTime<Utc> {
     now + TimeDelta::seconds(i64::try_from(since.elapsed().as_secs()).unwrap_or(0))
+}
+
+/// One whole tick: [`tick_plans`], then [`tick_checks`], in one report.
+/// Test: `super::tests::check_tick_tests::a_hanging_mail_service_fails_the_look_and_holds_nobody_up`.
+pub async fn tick_all(
+    homes: &[AssistantHome],
+    poster: &dyn Poster,
+    ports: &dyn CheckPorts,
+    now: DateTime<Utc>,
+) -> TickReport {
+    let since = tokio::time::Instant::now();
+    let mut report = TickReport::default();
+    let readable = tick_plans(homes, poster, now, &mut report).await;
+    let runs = Mutex::new(Vec::new());
+    let errors = tick_checks(&readable, Some(ports), later(now, since), &runs).await;
+    let runs = runs.into_inner().unwrap_or_else(PoisonError::into_inner);
+    report.runs.extend(runs);
+    report.errors.extend(errors);
+    report
+}
+
+/// The due checks of `homes` (#12800), the homes side by side, so a slow
+/// mailbox holds up no other assistant's check. It runs after [`tick_plans`],
+/// so it holds up no ordinary plan either. Without `ports` no check runs.
+/// #14492: `runs` is the caller's and each run is added as it settles, so a
+/// pass dropped midway keeps them; the errors are returned.
+/// Test: `super::tests::check_tick_tests::a_hanging_mail_service_fails_the_look_and_holds_nobody_up`,
+/// `super::tests::check_slack_tick_tests::a_stop_during_a_look_keeps_the_line_of_a_settled_check`.
+pub(super) async fn tick_checks(
+    homes: &[&AssistantHome],
+    ports: Option<&dyn CheckPorts>,
+    now: DateTime<Utc>,
+    runs: &Mutex<Vec<RunOutcome>>,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    if let Some(ports) = ports {
+        let mut passes = Vec::new();
+        for home in homes {
+            let limits = (LOOK_LIMIT, POST_TIMEOUT);
+            passes.push(check_home(home, ports, now, limits, runs));
+        }
+        let passes = futures::future::join_all(passes).await;
+        for (home, pass) in homes.iter().zip(passes) {
+            if let Err(e) = pass {
+                errors.push(format!("{}: {e}", home.id()));
+            }
+        }
+    }
+    errors
 }
 
 /// What the checks of one home run with.
@@ -108,7 +172,7 @@ struct Pass<'a> {
     ports: &'a dyn CheckPorts,
     store: PlanStore,
     threads: ThreadStore,
-    /// The checks of this home read more than one account; none may look.
+    /// The mail checks of this home read more than one account; none may look.
     mixed: bool,
     look_limit: Duration,
     post_limit: Duration,
@@ -116,16 +180,19 @@ struct Pass<'a> {
 
 /// Run every due check of `home` at `now`, one after the other.
 ///
-/// What: see the module doc. The runs returned are the posted and the failed
-/// ones; a look that found nothing is in the store only.
-/// Test: `super::tests::check_tick_tests` — the whole module.
-pub(crate) async fn check_home(
+/// What: see the module doc. The runs added to `runs` are the posted and the
+/// failed ones; a look that found nothing is in the store only. No await
+/// stands between the `settled` record of a run and its push, so a caller that
+/// drops this future still has every settled run (#14492).
+/// Test: `super::tests::check_tick_tests` — the whole module;
+/// `super::tests::check_slack_tick_tests::a_stop_during_a_look_keeps_the_line_of_a_settled_check`.
+async fn check_home(
     home: &AssistantHome,
     ports: &dyn CheckPorts,
     now: DateTime<Utc>,
-    look_limit: Duration,
-    post_limit: Duration,
-) -> Result<Vec<RunOutcome>, PlanError> {
+    (look_limit, post_limit): (Duration, Duration),
+    runs: &Mutex<Vec<RunOutcome>>,
+) -> Result<(), PlanError> {
     let since = tokio::time::Instant::now();
     let mut pass = Pass {
         home,
@@ -138,7 +205,7 @@ pub(crate) async fn check_home(
     };
     let known = pass.store.fold().await?;
     if !known.live().any(|p| p.check.is_some()) {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let mut claimed = Vec::new();
     let fold = pass
@@ -149,15 +216,16 @@ pub(crate) async fn check_home(
             Ok(records)
         })
         .await?;
-    let accounts: BTreeSet<&str> = fold.check_accounts().collect();
+    let accounts: BTreeSet<&str> = fold.mail_accounts().collect();
     pass.mixed = accounts.len() > 1;
-    let mut runs = Vec::new();
     for (id, slot) in claimed {
         if let Some(plan) = fold.get(&id) {
-            runs.extend(pass.run_slot(plan, slot, later(now, since)).await?);
+            let run = pass.run_slot(plan, slot, later(now, since)).await?;
+            let mut runs = runs.lock().unwrap_or_else(PoisonError::into_inner);
+            runs.extend(run);
         }
     }
-    Ok(runs)
+    Ok(())
 }
 
 /// The check slots to run at `now`, and the records that take them.
@@ -301,41 +369,36 @@ impl Pass<'_> {
         if let Some(why) = crate::lifecycle::refusal(self.home) {
             return failed(&why);
         }
-        if spec.source != CheckSource::Email {
-            return failed(UNKNOWN_SOURCE);
-        }
-        if self.mixed {
-            return failed(ONE_ACCOUNT);
-        }
         // Read again on every run: the owner may have changed the settings.
-        if let Err(why) = self.ports.account_ok(self.home, &spec.account) {
+        let may = match spec.source {
+            CheckSource::Email if self.mixed => Err(ONE_ACCOUNT.to_string()),
+            CheckSource::Email => self.ports.account_ok(self.home, &spec.account),
+            CheckSource::Slack => check_slack_home::allowed(self.home),
+            CheckSource::Unknown => Err(UNKNOWN_SOURCE.to_string()),
+        };
+        if let Err(why) = may {
             return failed(&why);
         }
         let (text, note) = match (stored, &state.batch) {
             // The key keeps its first text, so a second look would not match.
             (Stored::Unfinished(text), Some(note)) => (text, note.clone()),
             (Stored::Nothing, _) => {
-                let from = start_of(&state.position, plan.resumed_at);
-                let looking = look(self.ports.mail(), spec, &from, now);
-                let found = match tokio::time::timeout(self.look_limit, looking).await {
-                    Ok(Ok(found)) => found,
-                    Ok(Err(why)) => return failed(&why),
-                    Err(_) => {
-                        let secs = self.look_limit.as_secs_f32();
-                        return failed(&format!("the mail service gave no answer in {secs} s"));
-                    }
+                let found = match spec.source {
+                    CheckSource::Slack => self.look_at_slack(plan, slot, now, claim).await,
+                    _ => self.look_at_mail(plan, spec, slot, now).await,
                 };
-                if found.items.is_empty() {
-                    return Ok(End::Done(found.note));
+                let (text, note) = match found {
+                    Ok(found) => found,
+                    Err(why) => return failed(&why),
+                };
+                if note.items == 0 {
+                    return Ok(End::Done(note));
                 }
-                if !self
-                    .record_batch(plan, slot, &found.note, now, *claim)
-                    .await?
-                {
+                if !self.record_batch(plan, slot, &note, now, *claim).await? {
                     return Ok(End::Cancelled);
                 }
                 *claim = Some(now);
-                (turn_text(plan, spec, slot, &found.items), found.note)
+                (text, note)
             }
             _ => return failed(NO_BATCH),
         };
@@ -356,8 +419,65 @@ impl Pass<'_> {
         }
     }
 
-    /// Record what is about to be posted; false when the plan was paused,
-    /// deleted or claimed by another tick since the look began.
+    /// The turn text of the new mail and what to record once it is reported.
+    async fn look_at_mail(
+        &self,
+        plan: &Plan,
+        spec: &CheckSpec,
+        slot: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> Result<(String, CheckNote), String> {
+        let state = plan.check_state.as_ref().ok_or(UNKNOWN_SOURCE)?;
+        let from = start_of(&state.position, plan.resumed_at);
+        let looking = look(self.ports.mail(), spec, &from, now);
+        match tokio::time::timeout(self.look_limit, looking).await {
+            Ok(found) => {
+                let found = found?;
+                Ok((turn_text(plan, spec, slot, &found.items), found.note))
+            }
+            Err(_) => Err(format!(
+                "the mail service gave no answer in {} s",
+                self.look_limit.as_secs_f32()
+            )),
+        }
+    }
+
+    /// The turn text of the new Slack messages and what to record once it is
+    /// reported.
+    ///
+    /// Why: a channel is read from the look that first lists it. A failure
+    /// after the list, or a runner that dies before the batch is recorded,
+    /// must not move that start to the next look (#12800).
+    /// What: the starts are recorded before any message is read. When they
+    /// cannot be, the look fails with that reason and reads nothing.
+    /// Test: `super::tests::check_slack_tick_tests::a_look_that_fails_after_the_list_loses_no_message_of_a_new_channel`,
+    /// `super::tests::check_slack_tick_tests::a_start_that_cannot_be_recorded_fails_the_check_in_sight`.
+    async fn look_at_slack(
+        &self,
+        plan: &Plan,
+        slot: DateTime<Utc>,
+        now: DateTime<Utc>,
+        claim: &mut Option<DateTime<Utc>>,
+    ) -> Result<(String, CheckNote), String> {
+        let look = check_slack_tick::open(self.home, self.ports, plan, now).await?;
+        if let Some(note) = look.first_listed(plan) {
+            match self.record_batch(plan, slot, &note, now, *claim).await {
+                Ok(true) => *claim = Some(now),
+                // Not this runner's slot any more, so this is never recorded.
+                Ok(false) => return Err(NOT_SETTLED.to_string()),
+                Err(e) => {
+                    return Err(format!(
+                        "the start of a newly listed channel could not be recorded: {e}"
+                    ));
+                }
+            }
+        }
+        look.read(plan, slot, now).await
+    }
+
+    /// Record what is about to be posted, or the channels a Slack look has
+    /// just listed; false when the plan was deleted or claimed by another tick
+    /// since the look began, and for a post also when it was paused.
     ///
     /// Why: after a crash between the post and its `settled` record, this
     /// batch is the only record of what the finished turn reported.
@@ -372,8 +492,9 @@ impl Pass<'_> {
         let mut wanted = false;
         self.store
             .apply_many(|fold| {
-                let Some(fresh) =
-                    held(fold, &plan.id, slot, claim).filter(|p| p.state == PlanState::Active)
+                // #12800: a pause is no reason to lose the start of a channel.
+                let Some(fresh) = held(fold, &plan.id, slot, claim)
+                    .filter(|p| p.state == PlanState::Active || note.is_listing())
                 else {
                     return Ok(Vec::new());
                 };

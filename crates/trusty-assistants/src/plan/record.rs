@@ -90,7 +90,9 @@ pub enum PlanRecord {
         /// #12837: earlier due slots this one run stood in for.
         #[serde(default, skip_serializing_if = "is_zero")]
         skipped: u32,
-        /// #12800: the new items this slot posts, written before the post.
+        /// #12800: the new items this slot posts, written before the post;
+        /// with no item, the channels a Slack look has just listed for the
+        /// first time (`super::check::CheckNote::is_listing`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         batch: Option<CheckNote>,
         /// #12800: a check plan's next run; `next_run` is then null

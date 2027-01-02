@@ -20,7 +20,8 @@
 //! claim is not posted; see [`tick_store_hooked`]. #12797: after a home's
 //! slots, [`Poster::notify_finished`] posts one turn per newly finished
 //! keyed handoff (`crate::handoff::notify`); the tick holds no client that
-//! dispatches, cancels or sends.
+//! dispatches, cancels or sends. #12800: plans with a check are not run here;
+//! `super::check_tick` runs them with ports the poster does not hold.
 //! Test: `super::tests::tick_tests`, `super::tests::late_reply_tests`;
 //! `crate::handoff::tests::notify_tests` for the finished-handoff pass.
 
@@ -31,14 +32,11 @@ use serde::Serialize;
 
 use super::PlanError;
 use super::catchup::{Decision, decide};
-use super::check_mail::{LiveMail, MailSource};
-use super::check_tick::{CheckPorts, LOOK_LIMIT, check_home, later, post_error};
 use super::store::{
     PLAN_RECORD_VERSION, Plan, PlanFold, PlanRecord, PlanState, PlanStore, RunState,
 };
 use crate::ask::{Origin, ThreadRef, ThreadStore};
 use crate::assistants::AssistantHome;
-use crate::channels::accounts::ConfigAccountBinding;
 use crate::handoff::architect_answers::post_live;
 use crate::handoff::notify::{FinishPoster, NotifyPass, TcFinishReader, notify_home};
 
@@ -86,17 +84,12 @@ pub trait Poster: Send + Sync {
     async fn notify_finished(&self, _home: &AssistantHome) -> NotifyPass {
         NotifyPass::default()
     }
-
-    /// What plans with a check need (#12800); a poster without it runs none.
-    /// Test: `super::tests::check_tick_tests::one_turn_carries_only_the_new_items_as_data`.
-    fn checks(&self) -> Option<&dyn CheckPorts> {
-        None
-    }
 }
 
 /// The real poster: `ask::daemon::post_to_thread` under the default root.
 /// #12797: it also holds the finish reader, a tcode socket path; no client
-/// that dispatches, cancels or sends.
+/// that dispatches, cancels or sends. #12800: it has no part in the checks;
+/// their connections are `super::check_live`'s.
 /// Test: `tests/plan_cli.rs` (`tick_with_nothing_due_posts_nothing`),
 /// `crate::handoff::tests::notify_tests::the_tick_path_holds_no_send_route_and_no_credential`.
 pub struct DaemonPoster {
@@ -149,34 +142,6 @@ impl Poster for DaemonPoster {
         pass.posted.extend(answers.posted);
         pass.errors.extend(answers.errors);
         pass
-    }
-
-    fn checks(&self) -> Option<&dyn CheckPorts> {
-        Some(self)
-    }
-}
-
-// #12800: the live mailbox, account list and check turn.
-#[async_trait::async_trait]
-impl CheckPorts for DaemonPoster {
-    fn mail(&self) -> &dyn MailSource {
-        &LiveMail
-    }
-
-    fn account_ok(&self, home: &AssistantHome, account: &str) -> Result<(), String> {
-        super::check_account::usable(home, &ConfigAccountBinding::for_home(home), account)
-    }
-
-    async fn post_check(
-        &self,
-        assistant: &str,
-        text: &str,
-        thread: &ThreadRef,
-    ) -> Result<String, String> {
-        let origin = crate::ask::AskOrigin::Check;
-        crate::ask::daemon::post_to_thread(None, assistant, text, thread, origin, &self.launcher)
-            .await
-            .map_err(|e| post_error(&e))
     }
 }
 
@@ -564,19 +529,16 @@ async fn settle(
     Ok(())
 }
 
-/// One whole tick: [`tick_plans`], then [`tick_checks`], in one report.
-/// Test: `super::tests::check_tick_tests::a_hanging_mail_service_fails_the_look_and_holds_nobody_up`.
+/// [`tick_plans`] in one report. It runs no plan with a check;
+/// [`super::check_tick::tick_all`] runs both.
+/// Test: `super::tests::tick_tests`, `super::tests::late_reply_tests`.
 pub async fn tick_homes(
     homes: &[AssistantHome],
     poster: &dyn Poster,
     now: DateTime<Utc>,
 ) -> TickReport {
-    let since = tokio::time::Instant::now();
     let mut report = TickReport::default();
-    let readable = tick_plans(homes, poster, now, &mut report).await;
-    let checks = tick_checks(&readable, poster, later(now, since)).await;
-    report.runs.extend(checks.runs);
-    report.errors.extend(checks.errors);
+    tick_plans(homes, poster, now, &mut report).await;
     report
 }
 
@@ -584,8 +546,9 @@ pub async fn tick_homes(
 /// [`TickReport::errors`] and the others still run. #12797: then each
 /// home's [`Poster::notify_finished`] pass, into [`TickReport::handoffs`]
 /// and [`TickReport::handoff_errors`]. Returns the homes whose store
-/// could be used, for [`tick_checks`]. #14492: `report` is the caller's and
-/// each run is added as it settles, so a pass dropped midway keeps them.
+/// could be used, for [`super::check_tick::tick_checks`]. #14492: `report` is
+/// the caller's and each run is added as it settles, so a pass dropped midway
+/// keeps them.
 /// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
 /// `super::tests::run_tests::a_stop_during_the_handoff_notices_keeps_the_line_of_a_settled_plan`,
 /// `crate::handoff::tests::notify_tests::the_tick_posts_a_finished_handoff_after_the_plan_slots`.
@@ -609,32 +572,6 @@ pub(super) async fn tick_plans<'a>(
         report.handoff_errors.extend(finished.errors);
     }
     readable
-}
-
-/// The due checks of `homes` (#12800), the homes side by side, so a slow
-/// mailbox holds up no other assistant's check. It runs after [`tick_plans`],
-/// so it holds up no ordinary plan either.
-/// Test: `super::tests::check_tick_tests::a_hanging_mail_service_fails_the_look_and_holds_nobody_up`.
-pub(super) async fn tick_checks(
-    homes: &[&AssistantHome],
-    poster: &dyn Poster,
-    now: DateTime<Utc>,
-) -> TickReport {
-    let mut report = TickReport::default();
-    if let Some(ports) = poster.checks() {
-        let mut passes = Vec::new();
-        for home in homes {
-            passes.push(check_home(home, ports, now, LOOK_LIMIT, POST_TIMEOUT));
-        }
-        let passes = futures::future::join_all(passes).await;
-        for (home, pass) in homes.iter().zip(passes) {
-            match pass {
-                Ok(runs) => report.runs.extend(runs),
-                Err(e) => report.errors.push(format!("{}: {e}", home.id())),
-            }
-        }
-    }
-    report
 }
 
 /// Every instance home under `root`.

@@ -229,6 +229,8 @@ pub async fn look(
             items: u32::try_from(items.len()).unwrap_or(u32::MAX),
             left_out,
             position,
+            slack: None,
+            gap: None,
         },
         items,
     })
