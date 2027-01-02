@@ -1,6 +1,7 @@
 # Gitleaks configuration, loaded from the repository root.
-# Keeps every default rule. Allows only the token ledger golden fixtures,
-# which record git blob ids of the Python reference script, not credentials.
+# Keeps every default rule. Allows only two token ledger golden fixtures,
+# named exactly, which record git blob ids of the Python reference script,
+# not credentials.
 # See #14806.
 [extend]
 useDefault = true
@@ -8,5 +9,6 @@ useDefault = true
 [allowlist]
 description = "Token ledger golden fixtures record git blob ids, not secrets"
 paths = [
-  '''^crates/trusty-architect/tests/fixtures/(tasks_track|token_state)/[^/]+\.json$''',
+  '''^crates/trusty-architect/tests/fixtures/tasks_track/token_reread\.json$''',
+  '''^crates/trusty-architect/tests/fixtures/token_state/token_state\.json$''',
 ]
