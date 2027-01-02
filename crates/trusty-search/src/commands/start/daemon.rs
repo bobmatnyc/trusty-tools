@@ -272,8 +272,7 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
     // /dev/null, so check here that it can read and write daemon.env. This
     // writes nothing to the file; the child's save is the only write.
     if !foreground {
-        crate::service::preflight_daemon_env()
-            .context("could not persist settings to daemon.env")?;
+        crate::commands::daemon_env_gate::check(crate::service::daemon_env_path().as_deref())?;
     }
 
     // Background self-spawn path: when invoked without `--foreground`, fork a
@@ -439,7 +438,10 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
     // launchd restarts pick them up via `daemon.env`.
     // #14541: only the owned keys change, and a failed save refuses the start
     // instead of running with settings the next restart would not see.
-    crate::service::save_daemon_env().context("could not persist settings to daemon.env")?;
+    // #14541: logged too, so the refusal reaches the service log.
+    crate::service::save_daemon_env()
+        .inspect_err(|e| tracing::error!("could not persist settings to daemon.env: {e}"))
+        .context("could not persist settings to daemon.env")?;
 
     // Source daemon.env into the current environment (env var > file > default).
     crate::service::load_daemon_env();

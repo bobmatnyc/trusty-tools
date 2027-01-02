@@ -14,14 +14,41 @@ use std::future::Future;
 use std::path::Path;
 
 use anyhow::Result;
+use trusty_search::service::{preflight_daemon_env_at, DaemonEnvSaveError};
+
+/// The `daemon.env` preflight for `daemon_env`, logged and returned on refusal.
+///
+/// Why: the caller's output and the log must both carry the refusal.
+/// What: creates the file's directory (as the daemon's own data-dir
+/// resolution does), runs `preflight_daemon_env_at`, and on refusal emits a
+/// `tracing::error!` and returns the error naming the file and the cause.
+/// `None` (no resolvable data dir) is refused as the save would refuse it.
+/// Test: `auto_start_with_a_bad_daemon_env_names_it_and_spawns_nothing`.
+pub(crate) fn check(daemon_env: Option<&Path>) -> Result<()> {
+    let result = match daemon_env {
+        Some(path) => {
+            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                // A create failure surfaces as the preflight's write error.
+                let _ = std::fs::create_dir_all(dir);
+            }
+            preflight_daemon_env_at(path)
+        }
+        None => Err(DaemonEnvSaveError::NoPath),
+    };
+    result.map_err(|e| {
+        tracing::error!("could not persist settings to daemon.env: {e}");
+        anyhow::Error::new(e).context("could not persist settings to daemon.env")
+    })
+}
 
 /// Run `spawn` (the auto-start's spawn) only after the `daemon.env` preflight.
 ///
 /// Test: `auto_start_with_a_bad_daemon_env_names_it_and_spawns_nothing`.
 pub(crate) fn spawn_after_preflight<T>(
-    _daemon_env: Option<&Path>,
+    daemon_env: Option<&Path>,
     spawn: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
+    check(daemon_env)?;
     spawn()
 }
 
@@ -31,12 +58,13 @@ pub(crate) fn spawn_after_preflight<T>(
 /// Test: `restart_with_a_bad_daemon_env_stops_nothing_and_returns_the_error`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) async fn restart_after_preflight<T, F>(
-    _daemon_env: Option<&Path>,
+    daemon_env: Option<&Path>,
     restart: impl FnOnce() -> F,
 ) -> Result<T>
 where
     F: Future<Output = Result<T>>,
 {
+    check(daemon_env)?;
     restart().await
 }
 

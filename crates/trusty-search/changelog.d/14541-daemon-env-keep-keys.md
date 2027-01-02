@@ -8,5 +8,8 @@ Fixed
   atomically. A `daemon.env` that exists but cannot be read, or cannot be
   written, now stops every start with an error that names the file and the
   cause, in the service log and in the `trusty-search start` output, instead
-  of being overwritten or skipped with a warning. A first start with no
+  of being overwritten or skipped with a warning. The same check runs
+  before a command auto-starts the daemon and before `trusty-search restart`
+  on Linux stops the running one, so a bad `daemon.env` returns its error to
+  the caller and leaves the running daemon up. A first start with no
   `daemon.env` creates it (Refs #14541).

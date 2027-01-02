@@ -124,8 +124,9 @@ pub fn preflight_daemon_env() -> Result<(), DaemonEnvSaveError> {
     preflight_daemon_env_at(&path)
 }
 
-/// Path-explicit body of [`preflight_daemon_env`].
-pub(crate) fn preflight_daemon_env_at(path: &Path) -> Result<(), DaemonEnvSaveError> {
+/// Path-explicit body of [`preflight_daemon_env`]; #14541: public for the
+/// auto-start and restart paths, which name the file their daemon will read.
+pub fn preflight_daemon_env_at(path: &Path) -> Result<(), DaemonEnvSaveError> {
     let target = resolve_target(path)?;
     if read_existing(path, &target)?.is_some() {
         std::fs::OpenOptions::new()
