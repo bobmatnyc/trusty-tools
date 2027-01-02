@@ -5,14 +5,16 @@
 //! enrollment check; [`Profile`] pairs, connects and answers worker commands.
 #![allow(dead_code)]
 
+use std::fs;
 use std::io::{self, Read, Write};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::runtime::Runtime;
-use trusty_browser::broker::{Broker, BrokerOptions, HostCheck};
+use trusty_browser::assets;
+use trusty_browser::broker::{Broker, BrokerError, BrokerOptions, HostCheck};
 use trusty_browser::peer_darwin::HostRefused;
 use trusty_browser::proof::{Hello, Role, pairing_proof};
 use trusty_browser::pyjson::Json;
@@ -38,6 +40,39 @@ pub struct Service {
 
 impl Service {
     pub fn start(state: &Path) -> Service {
+        Service::begin(state, Broker::start)
+    }
+
+    /// A broker that says it is `build` (#14980).
+    pub fn start_build(state: &Path, build: Option<String>) -> Service {
+        Service::begin(state, |o| Broker::start_with_build(o, build))
+    }
+
+    /// A broker from before the version questions (#14980).
+    ///
+    /// Why: it must refuse them in its own words, not in the words of this test.
+    /// What: a relay stands before the agent and operator sockets and hands the
+    /// real broker each of those ops under a name that it does not know.
+    pub fn start_older(state: &Path) -> Service {
+        let service = Service::start(state);
+        for (name, moved) in [("agent.sock", "a.real"), ("operator.sock", "o.real")] {
+            let (front, back) = (state.join(name), state.join(moved));
+            fs::rename(&front, &back).expect("move the socket");
+            let listener = UnixListener::bind(&front).expect("bind the relay");
+            std::thread::spawn(move || {
+                for client in listener.incoming().map_while(Result::ok) {
+                    let back = back.clone();
+                    std::thread::spawn(move || relay(client, &back));
+                }
+            });
+        }
+        service
+    }
+
+    fn begin(
+        state: &Path,
+        start: impl FnOnce(BrokerOptions) -> Result<Broker, BrokerError>,
+    ) -> Service {
         let store = MemoryKeyStore::new();
         let account = std::fs::canonicalize(state).expect("state exists");
         store
@@ -55,7 +90,7 @@ impl Service {
             .enable_all()
             .build()
             .expect("runtime");
-        let broker = rt.block_on(async { Broker::start(options) });
+        let broker = rt.block_on(async { start(options) });
         Service {
             rt,
             broker: Some(broker.expect("broker starts")),
@@ -82,6 +117,26 @@ fn recv(s: &mut UnixStream) -> io::Result<Json> {
     let mut body = vec![0u8; u32::from_ne_bytes(head) as usize];
     s.read_exact(&mut body)?;
     Json::parse(&body).map_err(io::Error::other)
+}
+
+/// Passes frames both ways until one side ends; see [`Service::start_older`].
+fn relay(mut client: UnixStream, back: &Path) {
+    let Ok(mut broker) = UnixStream::connect(back) else {
+        return;
+    };
+    while let Ok(ask) = recv(&mut client) {
+        let op = ask.get("op").and_then(Json::as_str);
+        let body = if matches!(op, Some("link_check" | "version")) {
+            r#"{"op":"from_a_later_release"}"#.to_owned()
+        } else {
+            ask.dumps(false).expect("dump")
+        };
+        let answer = put(&mut broker, &body).and_then(|()| recv(&mut broker));
+        let Ok(answer) = answer else { return };
+        if put(&mut client, &answer.dumps(false).expect("dump")).is_err() {
+            return;
+        }
+    }
 }
 
 /// One request on `sock`, one reply.
@@ -113,6 +168,8 @@ pub struct Profile {
     pub email: &'static str,
     key: &'static str,
     answer: Arc<Mutex<Answer>>,
+    /// The JSON of the extension's `link_check` result; `None` for an older extension.
+    version: Arc<Mutex<Option<String>>>,
     /// The ops the extension received.
     pub ops: Arc<Mutex<Vec<String>>>,
 }
@@ -124,6 +181,10 @@ impl Profile {
             email,
             key,
             answer: Arc::new(Mutex::new(Answer::NoSuchTab)),
+            version: Arc::new(Mutex::new(Some(format!(
+                r#"{{"version":"{}"}}"#,
+                assets::installed_version().expect("version")
+            )))),
             ops: Arc::default(),
         }
     }
@@ -146,6 +207,11 @@ impl Profile {
 
     pub fn answers(&self, answer: Answer) {
         *self.answer.lock().expect("lock") = answer;
+    }
+
+    /// What `link_check` answers from now on; `None` as an older extension does.
+    pub fn tells(&self, result: Option<&str>) {
+        *self.version.lock().expect("lock") = result.map(str::to_owned);
     }
 
     fn popup(&self, state: &Path, op: &str) {
@@ -215,6 +281,12 @@ impl Profile {
         };
         let no =
             |error: &str| format!(r#"{{"id":"{id}","ok":false,"error":"{error}","tab":{tab}}}"#);
+        if op == "link_check" {
+            return Some(match &*self.version.lock().expect("lock") {
+                Some(result) => ok(result),
+                None => no("InvalidOperation"),
+            });
+        }
         if op != "page_tab" {
             return Some(ok("true"));
         }

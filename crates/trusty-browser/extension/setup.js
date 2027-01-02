@@ -25,9 +25,12 @@ const REMEDIES = {
   // #12436: Test: tests/js/popup.test.mjs `a pending Chrome update says relaunch, then the reason code`.
   host_chrome_update_pending: "Chrome has an update waiting. Relaunch Chrome, then Connect",
 };
+// #14980: the same commands as the README's Install section, on one line.
+// Test: tests/install.rs `the_popup_names_the_install_command_of_the_readme`.
+const INSTALL = "cargo install trusty-browser --locked && trusty-browser setup";
 function errorMessage(error) {
   if (/native messaging host|enrollment disconnected|BrowserDisconnected/i.test(error.message)) {
-    return "Trusty Browser could not reach its local service. Start the service and try again.";
+    return "Trusty Browser could not reach its local service. To install or repair it, run in Terminal: " + INSTALL;
   }
   if (typeof error.reason === "string" && Object.hasOwn(REMEDIES, error.reason)) {
     return REMEDIES[error.reason] + " (" + error.reason + ")";
