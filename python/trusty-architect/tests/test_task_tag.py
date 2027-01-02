@@ -223,26 +223,32 @@ class RelayCase(unittest.TestCase):
         old = dict(self.config('[pm]\ntask_ref_mode = "warn"\n'), TASK_TAG_MODE="refuse")
         self.assertEqual(subprocess.run(cli + ["--kind", "task-assign", "do it"], env=old, capture_output=True).returncode, 0)
 
-    # #12289: the Architect's own copy's sources, kept for mode() callers (datg, its relay.sh); relay-check ignores them.
+    # #13308: mode() (datg's Task and WIP checks) reads only the tm setting; the removed sources never lower refuse.
     def mode_with(self, body, **env):
         cfg = os.path.join(self.config(body)["TRUSTY_MPM_CONFIG_DIR"], ".trusty-mpm", "config.toml")
         with mock.patch.dict(os.environ, env), mock.patch.object(task_tag, "config_file", lambda: cfg):
             return task_tag.mode()
 
-    def test_mode_reads_task_tag_mode_when_the_setting_is_unset(self):
-        # #13308: warn differs from the default, so it proves the variable is read; a bogus word is the default.
-        self.assertEqual(self.mode_with("", TASK_TAG_MODE="warn"), "warn")
-        self.assertEqual(self.mode_with("", TASK_TAG_MODE="bogus"), "refuse")
+    def legacy_file(self, word):
+        os.makedirs(os.path.join(self.tmp.name, "local"), exist_ok=True)
+        with open(os.path.join(self.tmp.name, "local", "task-mode"), "w", encoding="utf-8") as f:
+            f.write(word + "\n")
+
+    def test_mode_ignores_a_legacy_warn_env_when_the_key_is_missing(self):
+        self.assertEqual(self.mode_with("", TASK_TAG_MODE="warn"), "refuse")
         self.assertEqual(self.mode_with('[pm]\ntask_ref_mode = "warn"\n', TASK_TAG_MODE="refuse"), "warn")
 
-    def test_mode_reads_local_task_mode_after_the_env(self):
-        os.makedirs(os.path.join(self.tmp.name, "local"))
-        with open(os.path.join(self.tmp.name, "local", "task-mode"), "w", encoding="utf-8") as f:
-            f.write("warn\n")   # #13308: not the default, so it proves the file is read
+    def test_mode_ignores_a_legacy_warn_file_when_the_key_is_missing(self):
+        self.legacy_file("warn")
         with mock.patch.object(task_tag, "ROOT", self.tmp.name):
-            self.assertEqual(self.mode_with(""), "warn")
-            self.assertEqual(self.mode_with("", TASK_TAG_MODE="refuse"), "refuse")
-            self.assertEqual(self.mode_with('[pm]\ntask_ref_mode = "refuse"\n'), "refuse")
+            self.assertEqual(self.mode_with(""), "refuse")
+
+    def test_mode_ignores_a_legacy_warn_when_the_config_has_a_fault(self):
+        self.legacy_file("warn")
+        bad = '[pm]\ntask_ref_mode = "strict"\n'
+        self.assertEqual(self.mode_with(bad, TASK_TAG_MODE="warn"), "refuse")
+        with mock.patch.object(task_tag, "ROOT", self.tmp.name):
+            self.assertEqual(self.mode_with(bad), "refuse")
 
 
 class LegacyGrammarCase(unittest.TestCase):
