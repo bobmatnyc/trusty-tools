@@ -93,6 +93,7 @@ pub struct Binding {
 
 /// Why a caller is Unknown. Every variant is denied in enforce mode.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum UnknownReason {
     /// The kernel reported no peer, or the request arrived off the socket.
     #[error("no peer pid")]
@@ -262,6 +263,7 @@ impl Decision {
 /// (-32006) and `<method>: refused by project scope`.
 /// Test: `foreign_and_missing_palace_refusals_are_identical`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum ScopeDenied {
     /// A palace outside the caller's scope, or absent.
     #[error("palace not found: {requested}")]

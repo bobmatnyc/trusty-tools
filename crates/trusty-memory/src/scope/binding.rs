@@ -60,6 +60,7 @@ pub struct GrantAnswer {
 
 /// Why a binding or grant answer could not be had. Each one is Unknown.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum BindingError {
     /// No answer within the client's bound.
     #[error("tm lookup timed out")]

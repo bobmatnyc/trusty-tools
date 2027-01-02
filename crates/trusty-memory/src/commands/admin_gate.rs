@@ -63,6 +63,7 @@ pub const TM_SESSION_MARKER: &str = "TM_MANAGED_SESSION_ID";
 
 /// Why `trusty-memory-admin` refused to run.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum AdminRefusal {
     /// A Claude Code process sits at or above this process.
     #[error(
