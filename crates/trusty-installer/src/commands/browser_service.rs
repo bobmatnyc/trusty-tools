@@ -192,6 +192,9 @@ pub enum Caller {
     Upgrade,
 }
 
+/// A runner of `trusty-browser` with arguments; `Err` holds the cause.
+pub type RunBrowser<'a> = dyn Fn(&Path, &[&str]) -> Result<(), String> + 'a;
+
 /// The programs [`converge`] may run; a test stands in for each.
 pub struct Programs<'a> {
     /// [`browser_setup::support`].
@@ -199,7 +202,7 @@ pub struct Programs<'a> {
     /// [`browser_setup::broker_step`].
     pub setup: &'a dyn Fn(&Path) -> Result<BrokerRun, String>,
     /// [`run_install_service`].
-    pub install_service: &'a dyn Fn(&Path, &[&str]) -> Result<(), String>,
+    pub install_service: &'a RunBrowser<'a>,
 }
 
 /// Bring the broker to the installed program (#14979).
