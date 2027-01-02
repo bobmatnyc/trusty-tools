@@ -182,6 +182,8 @@ struct Shared {
     readback_broken_after_zoom: bool,
     /// #13167: `structuredContent` of every later `verify_state`.
     verify: Option<Value>,
+    /// #13511: every later `invoke_menu` gets the driver's unfronted-window refusal.
+    menu_unfronted: bool,
 }
 
 /// A fake daemon serving NDJSON on a Unix socket.
@@ -209,6 +211,7 @@ impl FakeDaemon {
             zoom_refused: false,
             readback_broken_after_zoom: false,
             verify: None,
+            menu_unfronted: false,
         }));
         let (state, version_owned) = (Arc::clone(&shared), version.to_owned());
         thread::spawn(move || {
@@ -286,6 +289,11 @@ impl FakeDaemon {
     /// Answer every later `verify_state` with `structured` (#13167).
     pub fn set_verify(&self, structured: Value) {
         self.lock().verify = Some(structured);
+    }
+
+    /// Refuse every later `invoke_menu` as cua-driver does when the window is not fronted (#13511).
+    pub fn refuse_unfronted_menu(&self) {
+        self.lock().menu_unfronted = true;
     }
 
     /// The fixture's current state.
@@ -409,6 +417,12 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
             _ => {}
         }
         return json!({"ok": true, "result": snap});
+    }
+    if name == "invoke_menu" && state.menu_unfronted {
+        // #13511: the 0.23.2 shape (`/tmp/rtc/mac-rerun-2.log`, release gate #13482).
+        let message = "invoke_menu: target window 57326 did not become stably key and frontmost";
+        return json!({"ok": true, "result": {"content": [{"type": "text", "text": message}], "isError": true,
+            "structuredContent": {"refusal": {"code": "menu_path_unavailable", "message": message}, "status": "refused"}}});
     }
     if let (true, Some(windows)) = (name == "list_windows", &state.windows) {
         return json!({"ok": true, "result": {"structuredContent": {"windows": windows}}});

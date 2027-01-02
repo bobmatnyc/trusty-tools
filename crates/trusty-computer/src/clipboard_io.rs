@@ -86,29 +86,43 @@ fn wait_until(
     }
 }
 
+/// Run `argv` and answer at most `limit` bytes of its stdout.
+///
+/// What: a cleared environment, no stdin; past `timeout` the command is
+/// killed and the call fails, and a failed exit fails the call. An answer of
+/// `limit` bytes may be cut: the command was killed there.
+/// Test: `pasteboard_command_is_killed_at_its_deadline`, `system_hit_tester_fails_closed`.
+pub(crate) fn capture(argv: &[String], limit: usize, timeout: Duration) -> Result<Vec<u8>, String> {
+    let name = argv.first().map_or("", String::as_str);
+    let start = Instant::now();
+    let mut child = spawn(argv, Stdio::null(), Stdio::piped())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| format!("{name}: no stdout"))?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let read = stdout.take(limit as u64).read_to_end(&mut out);
+        let _ = tx.send(read.map(|_| out));
+    });
+    let out = match rx.recv_timeout(timeout) {
+        Ok(read) => read.map_err(|e| format!("{name}: {e}"))?,
+        Err(_) => return Err(timed_out(&mut child, name, timeout)),
+    };
+    if out.len() >= limit {
+        // #11696 Phase C: never hold more than the cap; the rest is refused anyway.
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(out);
+    }
+    wait_until(&mut child, name, start, timeout)?;
+    Ok(out)
+}
+
 impl Pasteboard for SystemPasteboard {
     fn read(&self, limit: usize) -> Result<Vec<u8>, String> {
-        let start = Instant::now();
-        let mut child = spawn(&self.paste, Stdio::null(), Stdio::piped())?;
-        let stdout = child.stdout.take().ok_or("pbpaste: no stdout")?;
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut out = Vec::new();
-            let read = stdout.take(limit as u64).read_to_end(&mut out);
-            let _ = tx.send(read.map(|_| out));
-        });
-        let out = match rx.recv_timeout(self.timeout) {
-            Ok(read) => read.map_err(|e| format!("pbpaste: {e}"))?,
-            Err(_) => return Err(timed_out(&mut child, "pbpaste", self.timeout)),
-        };
-        if out.len() >= limit {
-            // #11696 Phase C: never hold more than the cap; the rest is refused anyway.
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(out);
-        }
-        wait_until(&mut child, "pbpaste", start, self.timeout)?;
-        Ok(out)
+        capture(&self.paste, limit, self.timeout)
     }
 
     fn write(&self, text: &str) -> Result<(), String> {

@@ -56,6 +56,7 @@ pub mod codesign;
 pub mod consent;
 pub mod driver;
 pub mod grants;
+pub mod hit_test;
 pub mod host;
 pub mod journal;
 pub mod launchd;

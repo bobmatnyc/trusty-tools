@@ -1,14 +1,18 @@
 //! The window-on-top gate of `drag_at` (issue #11756): the path mapping from
 //! capture pixels to desktop points, the covering test against every window
 //! in front of the granted one, and the fail-closed refusals; the naming of a
-//! cover made only of system notifications (#11813).
+//! cover made only of system notifications (#11813); the display-sized
+//! Notification Center overlay that is no cover in this gate, and the window order a
+//! refused menu call records (#13511).
 
 use std::collections::HashMap;
 
+use trusty_computer::host::Display;
 use trusty_computer::pointer::Frame;
 use trusty_computer::window_order::{
-    DOCK_BAND, DOCK_LAYER, NOTIFICATION, NOTIFICATION_CENTER, REFUSAL, SystemWindowLister,
-    UNAVAILABLE, WindowLister, WindowRecord, is_notification, on_top, on_top_with, window_clear,
+    DOCK, DOCK_BAND, DOCK_LAYER, Extent, NOTIFICATION, NOTIFICATION_CENTER, ORDER_REPORT_MAX,
+    REFUSAL, SystemWindowLister, UNAVAILABLE, WindowLister, WindowRecord, extent,
+    is_display_overlay, is_notification, on_top, on_top_with, order_report, window_clear,
 };
 
 const PID: u32 = 100;
@@ -104,9 +108,15 @@ fn capture_and_bounds_must_share_one_scale() {
 }
 
 #[test]
-fn dock_layer_window_covers_only_its_edge_bands() {
+fn dock_window_covers_only_its_edge_bands() {
+    let code = |list: &[WindowRecord], frame: Frame, path: &[(f64, f64)]| {
+        on_top_with(list, PID, WID, frame, path, &is_nc, &dock_at_its_layer)
+            .err()
+            .map(|(c, _)| c)
+    };
     let display = (0.0, 0.0, 3440.0, 1440.0);
-    let dock = win(27, 55, DOCK_LAYER, display);
+    // Not the pid `NC`, whose covers refuse with the notification code.
+    let dock = win(27, 56, DOCK_LAYER, display);
     // The granted window spans the display's lower edge band.
     let low = win(WID, PID, 0, (100.0, 1000.0, 800.0, 400.0));
     let frame = Frame {
@@ -116,14 +126,14 @@ fn dock_layer_window_covers_only_its_edge_bands() {
     let top = 1440.0 - DOCK_BAND - 1000.0;
     // Inside the display, clear of every band: admitted.
     let clear = [(400.0, 20.0), (1200.0, 2.0 * top - 2.0)];
-    assert!(on_top(&[dock, low], PID, WID, frame, &clear).is_ok());
+    assert_eq!(code(&[dock, low], frame, &clear), None);
     // Into the bottom band, or the left band.
     let bottom = [(400.0, 20.0), (400.0, 2.0 * top + 2.0)];
     assert_eq!(code(&[dock, low], frame, &bottom), Some(REFUSAL));
     let left = [(400.0, 20.0), (2.0 * (DOCK_BAND - 100.0) - 2.0, 20.0)];
     assert_eq!(code(&[dock, low], frame, &left), Some(REFUSAL));
     // Any other layer covers its whole frame.
-    let overlay = win(27, 55, DOCK_LAYER + 1, display);
+    let overlay = win(27, 56, DOCK_LAYER + 1, display);
     assert_eq!(code(&[overlay, low], frame, &clear), Some(REFUSAL));
 }
 
@@ -177,7 +187,7 @@ fn notification_cover_refuses_with_its_own_code() {
     assert!(detail.contains("window 9 of pid 7"), "{detail}");
     // Off the path: the drag is admitted as before.
     let aside = win(37, NC, 21, (600.0, 0.0, 300.0, 80.0));
-    assert!(on_top_with(&[aside, granted()], PID, WID, FRAME, &PATH, &is_nc).is_ok());
+    assert!(on_top_with(&[aside, granted()], PID, WID, FRAME, &PATH, &is_nc, &whole).is_ok());
     // `on_top` names no notification: the #11756 refusal stands.
     assert_eq!(code_of(&[banner(NC, 21), granted()]), Some(REFUSAL));
 }
@@ -191,9 +201,23 @@ fn is_nc(w: &WindowRecord) -> bool {
     w.pid == NC
 }
 
+/// Every window covers its whole frame (#13511).
+fn whole(_: &WindowRecord, _: &WindowRecord) -> Extent {
+    Extent::Frame
+}
+
+/// A window at [`DOCK_LAYER`] is the Dock's; any other covers its frame.
+fn dock_at_its_layer(_: &WindowRecord, w: &WindowRecord) -> Extent {
+    if w.layer == DOCK_LAYER {
+        Extent::DockEdges
+    } else {
+        Extent::Frame
+    }
+}
+
 /// The refusal of a drag along [`PATH`] over `list`, [`is_nc`] naming notifications.
 fn refused(list: &[WindowRecord]) -> (&'static str, String) {
-    on_top_with(list, PID, WID, FRAME, &PATH, &is_nc).expect_err("covered")
+    on_top_with(list, PID, WID, FRAME, &PATH, &is_nc, &whole).expect_err("covered")
 }
 
 /// #11813: only a raised window of the process running the system
@@ -249,7 +273,11 @@ fn system_lister_reads_the_executable_of_a_pid() {
 /// cover and a missing granted window fail closed.
 #[test]
 fn window_clear_refuses_any_overlap_of_the_granted_frame() {
-    let clear = |list: &[WindowRecord]| window_clear(list, PID, WID, &is_nc).err().map(|(c, _)| c);
+    let clear = |list: &[WindowRecord]| {
+        window_clear(list, PID, WID, &is_nc, &dock_at_its_layer)
+            .err()
+            .map(|(c, _)| c)
+    };
     assert_eq!(clear(&[granted()]), None);
     let corner = win(9, 7, 0, (490.0, 290.0, 50.0, 50.0));
     assert_eq!(clear(&[corner, granted()]), Some(REFUSAL));
@@ -281,5 +309,146 @@ fn window_clear_refuses_any_overlap_of_the_granted_frame() {
     assert_eq!(
         clear(&[win(WID, 8, 0, (100.0, 100.0, 400.0, 200.0))]),
         Some(REFUSAL)
+    );
+}
+
+/// The main display of these tests: 3440 x 1440 points at the origin (#13511).
+fn display(x: f64, y: f64, width: f64, height: f64) -> Display {
+    Display {
+        id: 1,
+        main: true,
+        x,
+        y,
+        width,
+        height,
+        pixel_width: width as u64,
+        pixel_height: height as u64,
+    }
+}
+
+/// The widget overlay of `pid` at `layer`, the size of [`display`] at the origin.
+fn overlay(pid: u32, layer: i64) -> WindowRecord {
+    win(19, pid, layer, (0.0, 0.0, 3440.0, 1440.0))
+}
+
+/// #13511: only a raised window of the process running the system
+/// executable whose bounds hold the whole display of the granted window is
+/// the overlay. A lookalike executable, a failed lookup, a layer at or below
+/// 0, a banner-sized window, a window one point short of the display, a
+/// display other than the granted window's, and no display list are not.
+#[test]
+fn display_overlay_needs_the_system_owner_a_raised_layer_and_the_display() {
+    let lister = Executables(HashMap::from([
+        (NC, NOTIFICATION_CENTER),
+        (
+            66,
+            "/Applications/NotificationCenter.app/Contents/MacOS/NotificationCenter",
+        ),
+    ]));
+    let main = [display(0.0, 0.0, 3440.0, 1440.0)];
+    assert!(is_display_overlay(
+        &lister,
+        &main,
+        &granted(),
+        &overlay(NC, 21)
+    ));
+    let larger = win(19, NC, 21, (-10.0, -10.0, 3460.0, 1460.0));
+    assert!(is_display_overlay(&lister, &main, &granted(), &larger));
+    let short = win(19, NC, 21, (0.0, 0.0, 3439.0, 1440.0));
+    let side = [
+        display(0.0, 0.0, 3440.0, 1440.0),
+        display(3440.0, 0.0, 1920.0, 1080.0),
+    ];
+    let on_side = win(WID, PID, 0, (3500.0, 100.0, 400.0, 200.0));
+    for (label, displays, g, w) in [
+        ("another process", &main[..], granted(), overlay(66, 21)),
+        ("lookup fails", &main[..], granted(), overlay(68, 21)),
+        ("normal layer", &main[..], granted(), overlay(NC, 0)),
+        ("below normal", &main[..], granted(), overlay(NC, -1)),
+        ("banner", &main[..], granted(), banner(NC, 21)),
+        ("one point short", &main[..], granted(), short),
+        (
+            "granted on another display",
+            &side[..],
+            on_side,
+            overlay(NC, 21),
+        ),
+        ("no display list", &[][..], granted(), overlay(NC, 21)),
+    ] {
+        assert!(!is_display_overlay(&lister, displays, &g, &w), "{label}");
+    }
+}
+
+/// #13511: only a window at the Dock's layer whose owner runs the system Dock
+/// executable is reduced to its edge bands; a lookalike, a failed lookup and
+/// the Dock's window at another layer cover their whole frame.
+#[test]
+fn dock_edges_need_the_system_dock_owner() {
+    let lister = Executables(HashMap::from([
+        (56, DOCK),
+        (66, "/Applications/Dock.app/Contents/MacOS/Dock"),
+        (NC, NOTIFICATION_CENTER),
+    ]));
+    let main = [display(0.0, 0.0, 3440.0, 1440.0)];
+    for (label, w, want) in [
+        ("Dock", overlay(56, DOCK_LAYER), Extent::DockEdges),
+        ("lookalike", overlay(66, DOCK_LAYER), Extent::Frame),
+        ("lookup fails", overlay(68, DOCK_LAYER), Extent::Frame),
+        ("Dock, other layer", overlay(56, 21), Extent::Frame),
+        ("widget overlay", overlay(NC, 21), Extent::Nothing),
+    ] {
+        assert_eq!(extent(&lister, &main, &granted(), &w), want, "{label}");
+    }
+}
+
+/// #13511: both gates skip a window `extent` empties and nothing else; with
+/// no overlay the same list refuses as before.
+#[test]
+fn overlay_is_skipped_by_both_gates_and_nothing_else_is() {
+    let is_overlay = |_: &WindowRecord, w: &WindowRecord| {
+        if w.window_id == 19 {
+            Extent::Nothing
+        } else {
+            Extent::Frame
+        }
+    };
+    let list = [overlay(NC, 21), granted()];
+    assert!(on_top_with(&list, PID, WID, FRAME, &PATH, &is_nc, &is_overlay).is_ok());
+    assert!(window_clear(&list, PID, WID, &is_nc, &is_overlay).is_ok());
+    assert_eq!(refused(&list).0, NOTIFICATION);
+    // A cover beside the overlay still refuses on both gates.
+    let app = win(9, 7, 0, (140.0, 100.0, 20.0, 10.0));
+    let list = [overlay(NC, 21), app, granted()];
+    let drag = on_top_with(&list, PID, WID, FRAME, &PATH, &is_nc, &is_overlay);
+    assert_eq!(drag.err().map(|(c, _)| c), Some(REFUSAL));
+    let scroll = window_clear(&list, PID, WID, &is_nc, &is_overlay);
+    assert_eq!(scroll.err().map(|(c, _)| c), Some(REFUSAL));
+}
+
+/// #13511: the report lists pid, layer and bounds of each window in front
+/// of the target, never a title; the first layer-0 window is named; an
+/// unlisted target lists the whole order, capped.
+#[test]
+fn order_report_lists_the_windows_in_front_without_titles() {
+    let app = win(9, 7, 0, (140.0, 100.0, 20.0, 10.0));
+    let report = order_report(&[overlay(NC, 21), app, granted()], WID);
+    assert_eq!(report["target_listed"], true);
+    let in_front = report["in_front"].as_array().expect("in_front");
+    assert_eq!(in_front.len(), 2);
+    assert_eq!(
+        in_front[0],
+        serde_json::json!({"window_id": 19, "pid": NC, "layer": 21,
+            "x": 0.0, "y": 0.0, "width": 3440.0, "height": 1440.0})
+    );
+    assert_eq!(report["front_normal"]["window_id"], 9);
+    assert!(!report.to_string().contains("title"), "{report}");
+    let many: Vec<WindowRecord> = (0..40)
+        .map(|i| win(100 + i, 7, 0, (0.0, 0.0, 1.0, 1.0)))
+        .collect();
+    let report = order_report(&many, WID);
+    assert_eq!(report["target_listed"], false);
+    assert_eq!(
+        report["in_front"].as_array().map(Vec::len),
+        Some(ORDER_REPORT_MAX)
     );
 }

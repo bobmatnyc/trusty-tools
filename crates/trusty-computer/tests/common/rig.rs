@@ -24,6 +24,7 @@ use trusty_computer::broker::{Broker, Clock, Inner};
 use trusty_computer::broker_server::BrokerServer;
 use trusty_computer::clipboard::Pasteboard;
 use trusty_computer::grants::Grant;
+use trusty_computer::hit_test::{HitTester, Point};
 use trusty_computer::host::{Display, HostProbe};
 use trusty_computer::supervisor::Supervisor;
 use trusty_computer::window_order::{WindowLister, WindowRecord};
@@ -89,6 +90,8 @@ pub struct Rig {
     pub windows: Arc<FakeWindowLister>,
     /// #13161: the host facts the broker reads itself.
     pub host: Arc<FakeHost>,
+    /// #13511: who takes a mouse event.
+    pub hits: Arc<FakeHitTester>,
     codes: Mutex<HashMap<String, String>>,
 }
 
@@ -231,6 +234,37 @@ impl Quitter for FakeQuitter {
     }
 }
 
+/// The answer a [`FakeHitTester`] gives for the points asked.
+pub type HitAnswer = Box<dyn Fn(&[Point]) -> Result<Vec<u64>, String> + Send>;
+
+/// Names the window under each point; the rig's granted window until set (#13511).
+pub struct FakeHitTester {
+    pub answer: Mutex<HitAnswer>,
+    /// The points of each query so far.
+    pub asked: Mutex<Vec<Vec<Point>>>,
+}
+
+impl FakeHitTester {
+    fn granting(window: u64) -> FakeHitTester {
+        FakeHitTester {
+            answer: Mutex::new(Box::new(move |p: &[Point]| Ok(vec![window; p.len()]))),
+            asked: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Answer every later query with `answer`.
+    pub fn set(&self, answer: impl Fn(&[Point]) -> Result<Vec<u64>, String> + Send + 'static) {
+        *self.answer.lock().expect("answer") = Box::new(answer);
+    }
+}
+
+impl HitTester for FakeHitTester {
+    fn windows_at(&self, points: &[Point]) -> Result<Vec<u64>, String> {
+        self.asked.lock().expect("asked").push(points.to_vec());
+        (self.answer.lock().expect("answer"))(points)
+    }
+}
+
 /// Host facts the test sets (#13161); no display until set.
 pub struct FakeHost {
     pub displays: Mutex<Result<Vec<Display>, String>>,
@@ -313,6 +347,7 @@ impl Rig {
         let quitter = Arc::new(FakeQuitter::default());
         let windows = Arc::new(FakeWindowLister::default());
         let host = Arc::new(FakeHost::default());
+        let hits = Arc::new(FakeHitTester::granting(window));
         let broker = Broker::new(sup, &state, clock, dialog.clone()).expect("broker");
         let broker = broker
             .with_dialog_timeout(timeout)
@@ -320,7 +355,8 @@ impl Rig {
             .with_pasteboard(pasteboard.clone())
             .with_quitter(quitter.clone())
             .with_window_lister(windows.clone())
-            .with_host(host.clone());
+            .with_host(host.clone())
+            .with_hit_tester(hits.clone());
         let broker = Arc::new(broker);
         let mut server = BrokerServer::bind(&state).expect("bind");
         server.spawn(Arc::clone(&broker));
@@ -349,6 +385,7 @@ impl Rig {
             quitter,
             windows,
             host,
+            hits,
             codes: Mutex::new(HashMap::new()),
         }
     }

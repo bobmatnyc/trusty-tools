@@ -16,16 +16,23 @@
 //! desktop points and refuses [`REFUSAL`] unless the granted window is listed
 //! once, under the granted pid, and no window in front of it, of any app or
 //! layer, touches the path. The Dock's display-sized window counts only along
-//! the display edges where the Dock can be ([`DOCK_BAND`]).
+//! the display edges where the Dock can be ([`DOCK_BAND`]), and only when its
+//! owner runs the system Dock executable ([`DOCK`], #13511).
 //! #11813: [`on_top_with`] names a path covered only by system notifications
 //! ([`is_notification`]) [`NOTIFICATION`], so the broker can wait for a
 //! banner to clear ([`NotificationWait`]); such a cover still refuses.
+//! #13511: a display-sized Notification Center window above layer 0
+//! ([`is_display_overlay`]) is not a cover here, and does not admit the
+//! input: [`crate::hit_test::check`] runs next and refuses where that window
+//! takes the mouse event. [`order_report`] records the window order for a
+//! menu the driver could not front.
 //! Test: `tests/window_order.rs`; live: `tests/live_pointer.rs`.
 
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::host::Display;
 use crate::pointer::{Frame, Refusal};
 
 /// The refusal code of a drag whose path the granted window does not own.
@@ -39,7 +46,9 @@ pub const UNAVAILABLE: &str = "window_order_unavailable";
 pub const SCALE_TOLERANCE: f64 = 0.02;
 /// The window layer of the Dock (`kCGDockWindowLevel`).
 pub const DOCK_LAYER: i64 = 20;
-/// The width, in points, of the display-edge bands a Dock-layer window covers.
+/// The executable of the Dock, on the sealed system volume (#13511).
+pub const DOCK: &str = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock";
+/// The width, in points, of the display-edge bands the Dock's window covers.
 ///
 /// The largest Dock tile is 128 points; the band adds room for its margin.
 pub const DOCK_BAND: f64 = 160.0;
@@ -113,8 +122,10 @@ impl WindowLister for SystemWindowLister {
 /// What: `w` is above normal windows (layer > 0) and its owner runs exactly
 /// [`NOTIFICATION_CENTER`], read from the kernel (`proc_pidpath`), not from a
 /// name or bundle id the app declares. A failed lookup is `false`, so the
-/// window is an ordinary cover. The answer never admits a drag: it picks the
-/// refusal code and whether the broker waits.
+/// window is an ordinary cover. For a window that covers, the answer picks the
+/// refusal code and whether the broker waits; [`is_display_overlay`] also
+/// uses it to leave a display-sized window out of the window-order gate, and
+/// [`crate::hit_test::check`] to name the window that takes the event (#13511).
 /// Test: `notification_needs_the_system_executable_and_a_raised_layer`.
 pub fn is_notification(lister: &dyn WindowLister, w: &WindowRecord) -> bool {
     w.layer > 0
@@ -123,18 +134,107 @@ pub fn is_notification(lister: &dyn WindowLister, w: &WindowRecord) -> bool {
             .is_ok_and(|path| path == NOTIFICATION_CENTER)
 }
 
+/// True when `w` is the Notification Center overlay over the granted window's display (#13511).
+///
+/// Why: macOS can keep one display-sized NotificationCenter window at layer
+/// 21; taken whole, it covers every point, so every drag and coordinate
+/// scroll was refused.
+/// The list does not say whether that window shows anything (a banner, the
+/// panel), so this answer does not decide alone: [`crate::hit_test::check`]
+/// follows it.
+/// What: true only when all hold: `w` is a system notification window
+/// ([`is_notification`]: layer > 0 and its owner runs [`NOTIFICATION_CENTER`]
+/// by `proc_pidpath`), and `w`'s bounds contain the whole display that holds
+/// the centre of `granted`. A smaller window of that process (a banner), any
+/// window of another process at any layer, a failed owner lookup, and a
+/// granted window on no listed display answer `false`: the window covers.
+/// Test: `display_overlay_needs_the_system_owner_a_raised_layer_and_the_display`,
+/// `full_display_notification_overlay_admits_the_drag`.
+pub fn is_display_overlay(
+    lister: &dyn WindowLister,
+    displays: &[Display],
+    granted: &WindowRecord,
+    w: &WindowRecord,
+) -> bool {
+    // #13511: geometry first, so a window that is not display-sized asks the kernel nothing.
+    display_of(displays, granted).is_some_and(|d| contains_display(w, d))
+        && is_notification(lister, w)
+}
+
+/// The display holding the centre of `w`; `None` when none does.
+fn display_of<'a>(displays: &'a [Display], w: &WindowRecord) -> Option<&'a Display> {
+    let (cx, cy) = (w.x + w.width / 2.0, w.y + w.height / 2.0);
+    displays.iter().find(|d| {
+        d.width > 0.0
+            && d.height > 0.0
+            && cx >= d.x
+            && cx < d.x + d.width
+            && cy >= d.y
+            && cy < d.y + d.height
+    })
+}
+
+/// True when the finite bounds of `w` contain all of display `d`.
+fn contains_display(w: &WindowRecord, d: &Display) -> bool {
+    [w.x, w.y, w.width, w.height, d.x, d.y, d.width, d.height]
+        .iter()
+        .all(|v| v.is_finite())
+        && w.x <= d.x
+        && w.y <= d.y
+        && w.x + w.width >= d.x + d.width
+        && w.y + w.height >= d.y + d.height
+}
+
+/// How much of its frame a window in front of the granted one covers (#13511).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extent {
+    /// The Notification Center overlay ([`is_display_overlay`]); whether it takes
+    /// the mouse event is for [`crate::hit_test::check`] to say.
+    Nothing,
+    /// The Dock's own window: the [`DOCK_BAND`] edge bands.
+    DockEdges,
+    /// Any other window.
+    Frame,
+}
+
+/// The [`Extent`] of `w` in front of `granted`, by its kernel-read owner (#13511).
+///
+/// Why: any app can open a window at [`DOCK_LAYER`], so the layer alone must
+/// not shrink a cover to the Dock's edge bands.
+/// What: [`Extent::DockEdges`] needs [`DOCK_LAYER`] and an owner that runs
+/// exactly [`DOCK`]; [`Extent::Nothing`] needs [`is_display_overlay`]; every
+/// other window, and one whose owner cannot be read, is [`Extent::Frame`].
+/// Test: `dock_edges_need_the_system_dock_owner`,
+/// `overlay_geometry_of_another_process_still_refuses_at_any_layer`.
+pub fn extent(
+    lister: &dyn WindowLister,
+    displays: &[Display],
+    granted: &WindowRecord,
+    w: &WindowRecord,
+) -> Extent {
+    if w.layer == DOCK_LAYER && lister.executable(w.pid).is_ok_and(|path| path == DOCK) {
+        Extent::DockEdges
+    } else if is_display_overlay(lister, displays, granted, w) {
+        Extent::Nothing
+    } else {
+        Extent::Frame
+    }
+}
+
 /// The rectangles of `w` that take mouse events, as far as the list shows.
 ///
 /// Why: the Dock owns one display-sized window at [`DOCK_LAYER`] that is
 /// transparent except for the Dock itself, so taking it whole would refuse
 /// every drag; its position and size are not in the list.
-/// What: a window at [`DOCK_LAYER`] covers the [`DOCK_BAND`]-wide bands
-/// along its left, right and bottom edges, where the Dock can sit or pop up;
-/// any other window covers its whole frame.
-/// Test: `dock_layer_window_covers_only_its_edge_bands`.
-fn cover_rects(w: &WindowRecord) -> Vec<WindowRecord> {
-    if w.layer != DOCK_LAYER {
-        return vec![*w];
+/// What: [`Extent::DockEdges`] is the [`DOCK_BAND`]-wide bands along the left,
+/// right and bottom edges, where the Dock can sit or pop up;
+/// [`Extent::Frame`] is the whole frame; [`Extent::Nothing`] is no rectangle.
+/// Test: `dock_window_covers_only_its_edge_bands`.
+fn cover_rects(w: &WindowRecord, extent: Extent) -> Vec<WindowRecord> {
+    match extent {
+        Extent::Nothing => return Vec::new(),
+        Extent::Frame => return vec![*w],
+        Extent::DockEdges => {}
     }
     let band = |x: f64, y: f64, width: f64, height: f64| WindowRecord {
         x,
@@ -188,7 +288,7 @@ fn touches(w: &WindowRecord, a: (f64, f64), b: (f64, f64)) -> bool {
 /// path between consecutive points ([`cover_rects`] of that window). Refuses [`UNAVAILABLE`] when the x and y
 /// scales differ by more than [`SCALE_TOLERANCE`].
 /// Postcondition: `Ok` means no window in front of the granted one meets the
-/// mapped path; the value is the audit record.
+/// mapped path; the value is the audit record. Every window covers its frame here.
 /// Test: `covered_path_is_refused_and_clear_path_admitted`,
 /// `granted_window_must_be_listed_once_under_its_pid`,
 /// `capture_and_bounds_must_share_one_scale`.
@@ -206,6 +306,7 @@ pub fn on_top(
         frame,
         points,
         &|_: &WindowRecord| false,
+        &|_: &WindowRecord, _: &WindowRecord| Extent::Frame,
     )
 }
 
@@ -215,9 +316,12 @@ pub fn on_top(
 /// `notification` accepts, the refusal is [`NOTIFICATION`] and tells the
 /// agent an operator must dismiss it if it does not clear. Any other cover
 /// refuses [`REFUSAL`], naming the first such window. `notification` is
-/// asked about covering windows only.
-/// Postcondition: as [`on_top`]; `notification` never turns a cover into `Ok`.
-/// Test: `notification_cover_refuses_with_its_own_code`.
+/// asked about covering windows only. #13511: `extent(granted, window)`
+/// ([`extent`]) says how much of a window in front covers.
+/// Postcondition: as [`on_top`]; `notification` never turns a cover into
+/// `Ok`; only `extent` removes a window from the covers.
+/// Test: `notification_cover_refuses_with_its_own_code`,
+/// `overlay_is_skipped_by_both_gates_and_nothing_else_is`.
 pub fn on_top_with(
     windows: &[WindowRecord],
     pid: u32,
@@ -225,8 +329,36 @@ pub fn on_top_with(
     frame: Frame,
     points: &[(f64, f64)],
     notification: &dyn Fn(&WindowRecord) -> bool,
+    extent: &dyn Fn(&WindowRecord, &WindowRecord) -> Extent,
 ) -> Result<Value, Refusal> {
     let (rank, granted) = granted_rank(windows, pid, window_id)?;
+    let path = desktop_path(granted, frame, points)?;
+    let segments: Vec<((f64, f64), (f64, f64))> = match path.as_slice() {
+        [one] => vec![(*one, *one)],
+        many => many.windows(2).map(|s| (s[0], s[1])).collect(),
+    };
+    let covers: Vec<&WindowRecord> = windows[..rank]
+        .iter()
+        .filter(|w| {
+            cover_rects(w, extent(granted, w))
+                .iter()
+                .any(|r| segments.iter().any(|(a, b)| touches(r, *a, *b)))
+        })
+        .collect();
+    refuse_covers(&covers, notification, "on the drag path")?;
+    Ok(json!({"windows_in_front": rank, "layer": granted.layer}))
+}
+
+/// The desktop points of `points`, window-local capture pixels of `granted`.
+///
+/// Refuses [`UNAVAILABLE`] when the x and y scales are unusable or differ by
+/// more than [`SCALE_TOLERANCE`].
+/// Test: `capture_and_bounds_must_share_one_scale`.
+pub(crate) fn desktop_path(
+    granted: &WindowRecord,
+    frame: Frame,
+    points: &[(f64, f64)],
+) -> Result<Vec<(f64, f64)>, Refusal> {
     let (sx, sy) = (granted.width / frame.width, granted.height / frame.height);
     let scaled = sx.is_finite() && sy.is_finite() && sx > 0.0 && sy > 0.0;
     if !scaled || (sx - sy).abs() > SCALE_TOLERANCE * sx.max(sy) {
@@ -235,24 +367,10 @@ pub fn on_top_with(
             "the window's capture and its on-screen bounds do not match".into(),
         ));
     }
-    let path: Vec<(f64, f64)> = points
+    Ok(points
         .iter()
         .map(|(x, y)| (granted.x + x * sx, granted.y + y * sy))
-        .collect();
-    let segments: Vec<((f64, f64), (f64, f64))> = match path.as_slice() {
-        [one] => vec![(*one, *one)],
-        many => many.windows(2).map(|s| (s[0], s[1])).collect(),
-    };
-    let covers: Vec<&WindowRecord> = windows[..rank]
-        .iter()
-        .filter(|w| {
-            cover_rects(w)
-                .iter()
-                .any(|r| segments.iter().any(|(a, b)| touches(r, *a, *b)))
-        })
-        .collect();
-    refuse_covers(&covers, notification, "on the drag path")?;
-    Ok(json!({"windows_in_front": rank, "layer": granted.layer}))
+        .collect())
 }
 
 /// Refuse unless no window in front of the granted one overlaps its frame (#13163).
@@ -264,14 +382,18 @@ pub fn on_top_with(
 /// [`NOTIFICATION`] for a cover made only of banners) when any window listed
 /// before the granted one has a [`cover_rects`] rectangle whose interior
 /// overlaps the granted window's on-screen bounds; a shared edge is not an
-/// overlap, and a non-finite bound is (fail closed).
-/// Postcondition: `Ok` means nothing in front of the granted window overlaps it.
-/// Test: `window_clear_refuses_any_overlap_of_the_granted_frame`.
+/// overlap, and a non-finite bound is (fail closed). #13511: `extent` as in
+/// [`on_top_with`].
+/// Postcondition: `Ok` means no rectangle that `extent` gives a window in
+/// front of the granted one overlaps it.
+/// Test: `window_clear_refuses_any_overlap_of_the_granted_frame`,
+/// `overlay_is_skipped_by_both_gates_and_nothing_else_is`.
 pub fn window_clear(
     windows: &[WindowRecord],
     pid: u32,
     window_id: u64,
     notification: &dyn Fn(&WindowRecord) -> bool,
+    extent: &dyn Fn(&WindowRecord, &WindowRecord) -> Extent,
 ) -> Result<Value, Refusal> {
     let (rank, granted) = granted_rank(windows, pid, window_id)?;
     let overlaps = |r: &WindowRecord| {
@@ -284,14 +406,46 @@ pub fn window_clear(
     };
     let covers: Vec<&WindowRecord> = windows[..rank]
         .iter()
-        .filter(|w| cover_rects(w).iter().any(overlaps))
+        .filter(|w| cover_rects(w, extent(granted, w)).iter().any(overlaps))
         .collect();
     refuse_covers(&covers, notification, "over its frame")?;
     Ok(json!({"windows_in_front": rank, "layer": granted.layer}))
 }
 
+/// The most windows [`order_report`] lists.
+pub const ORDER_REPORT_MAX: usize = 32;
+
+/// The window order in front of `window_id`, for an audit line (#13511).
+///
+/// Why: cua-driver refuses `invoke_menu` with `menu_path_unavailable` when
+/// the target window does not become key and frontmost; the refusal does not
+/// say which window stayed in front.
+/// What: `in_front` lists `window_id`, `pid`, `layer` and bounds of every
+/// window listed before `window_id` (every window when it is not listed), at
+/// most [`ORDER_REPORT_MAX`]; `target_listed` says whether it was found;
+/// `front_normal` names the first layer-0 window, the window server's
+/// frontmost app window. No title or content is read.
+/// Test: `order_report_lists_the_windows_in_front_without_titles`,
+/// `menu_unavailable_refusal_records_the_window_order`.
+pub fn order_report(windows: &[WindowRecord], window_id: u64) -> Value {
+    let rank = windows.iter().position(|w| w.window_id == window_id);
+    let in_front: Vec<Value> = windows[..rank.unwrap_or(windows.len())]
+        .iter()
+        .take(ORDER_REPORT_MAX)
+        .map(|w| {
+            json!({"window_id": w.window_id, "pid": w.pid, "layer": w.layer,
+                "x": w.x, "y": w.y, "width": w.width, "height": w.height})
+        })
+        .collect();
+    let front_normal = windows
+        .iter()
+        .find(|w| w.layer == 0)
+        .map(|w| json!({"window_id": w.window_id, "pid": w.pid}));
+    json!({"target_listed": rank.is_some(), "in_front": in_front, "front_normal": front_normal})
+}
+
 /// The front-to-back rank and record of `window_id`, listed once under `pid`.
-fn granted_rank(
+pub(crate) fn granted_rank(
     windows: &[WindowRecord],
     pid: u32,
     window_id: u64,
@@ -316,7 +470,7 @@ fn granted_rank(
 }
 
 /// [`REFUSAL`] for an ordinary cover, [`NOTIFICATION`] when only banners cover.
-fn refuse_covers(
+pub(crate) fn refuse_covers(
     covers: &[&WindowRecord],
     notification: &dyn Fn(&WindowRecord) -> bool,
     place: &str,
