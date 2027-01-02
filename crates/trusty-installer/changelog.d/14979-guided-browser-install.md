@@ -1,0 +1,4 @@
+Changed
+- On macOS, `tctl install trusty-browser` in a terminal starts the browser broker and then opens `trusty-browser setup`, with its questions, its Ctrl-C and its exit code. A setup that stops is reported as not finished, with the line that continues it. Every other install asks nothing and ends with that one command, under `--json` as `connect_browser`. A release without `setup` gets the manual steps ([#14979](https://github.com/bobmatnyc/trusty-tools/issues/14979))
+- `tctl install` and `tctl upgrade` repair a broker that still runs the old trusty-browser after an interrupted upgrade. A current broker is not restarted, and a browser that is already the newest release is not installed again ([#14979](https://github.com/bobmatnyc/trusty-tools/issues/14979))
+- After a broken `.claude.json`, `tctl install` names the file to repair, and its retry no longer connects the browser ([#14991](https://github.com/bobmatnyc/trusty-tools/issues/14991))

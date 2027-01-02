@@ -67,7 +67,7 @@ pub enum SetupError {
     )]
     Register(String),
     /// The broker accepts a connection and answers nothing usable.
-    #[error("The broker gives no usable answer. If macOS shows a Keychain dialog, choose Always Allow, then run `trusty-browser setup` again. Its log is {}.", .0.display())]
+    #[error("The broker gives no usable answer. If macOS shows a Keychain dialog, choose Always Allow. If it shows none, run `trusty-browser install-service --no-sign`, which restarts the broker. Then run `trusty-browser setup` again. Its log is {}.", .0.display())]
     Silent(PathBuf),
     /// The new broker did not come up.
     #[error("The broker did not start on this build. If macOS shows a Keychain dialog, choose Always Allow, then run `trusty-browser setup` again. Its log is {}.", .0.display())]
@@ -101,11 +101,25 @@ pub fn run(layout: &Layout, mac: &dyn Machine) -> Result<(), SetupError> {
     if !cfg!(target_os = "macos") {
         return Err(SetupError::NotMac);
     }
-    let started = broker_step(layout, mac)?;
+    let started = broker_step(layout, mac)? || lately(&layout.state, mac);
     let fresh = connect_step(&layout.state, mac)?;
     let mcp = mcp_step(layout, mac);
     check_step(&layout.state, mac, started, &fresh)?;
     mcp
+}
+
+/// The broker started so lately that Chrome can still be on its way back.
+///
+/// Why: `tctl` runs the broker step in an earlier call, and that restart needs the
+/// same wait for Chrome as one made here (#14979).
+/// What: true within one whole reconnect wait of the start.
+/// Test: `a_restart_by_an_earlier_call_is_checked_until_chrome_returns`,
+/// `a_profile_gone_long_before_is_answered_at_once`.
+fn lately(state: &Path, mac: &dyn Machine) -> bool {
+    mac.listener(state).is_ok_and(|(_, started)| {
+        let age = SystemTime::now().duration_since(started);
+        age.unwrap_or_default() < RECONNECT_PAUSE * RECONNECT_TRIES
+    })
 }
 
 fn log(state: &Path) -> PathBuf {
@@ -157,8 +171,10 @@ fn current(layout: &Layout, mac: &dyn Machine, since: SystemTime) -> bool {
 /// What: returns whether a broker was started or restarted. All files ours and a
 /// current broker: no write, no `launchctl`. A current broker with a missing
 /// file: only the file is written. Otherwise [`launchd::register_as_is`], which
-/// restarts a loaded job, and a wait for the new process.
+/// restarts a loaded job, and a wait for the new process. A broker without a usable
+/// answer is restarted only when [`outlived`] allows it.
 /// Test: `an_old_broker_restarts_with_and_without_agents`,
+/// `a_stuck_broker_older_than_the_program_is_restarted_once`,
 /// `a_foreign_host_file_is_named_and_nothing_changes`,
 /// `a_broker_that_does_not_come_back_is_not_a_success`.
 fn broker_step(layout: &Layout, mac: &dyn Machine) -> Result<bool, SetupError> {
@@ -167,13 +183,19 @@ fn broker_step(layout: &Layout, mac: &dyn Machine) -> Result<bool, SetupError> {
     let (plist, hosts) =
         launchd::registration(layout).map_err(|e| SetupError::Foreign(e.to_string()))?;
     let published = crate::assets::holds_own(state);
-    let up = ask_broker(state, "pairings")?.is_some();
     // Read once: a start must not be compared with a change that it caused itself.
     let since = changed(&layout.exe).map_err(register)?;
+    let (up, stuck) = match ask_broker(state, "pairings") {
+        Ok(reply) => (reply.is_some(), false),
+        Err(_) => {
+            outlived(layout, mac, since)?;
+            (true, true)
+        }
+    };
     if up && plist == Presence::Absent {
         return Err(SetupError::UnmanagedBroker);
     }
-    if up && plist == Presence::Ours && current(layout, mac, since) {
+    if up && !stuck && plist == Presence::Ours && current(layout, mac, since) {
         if !(hosts && published) {
             crate::assets::extension_path(state).map_err(register)?;
             let dir = install_host::default_directory(&layout.home).map_err(register)?;
@@ -199,22 +221,59 @@ fn broker_step(layout: &Layout, mac: &dyn Machine) -> Result<bool, SetupError> {
     Err(SetupError::NotStarted(log(state)))
 }
 
+/// `Ok` when a broker without a usable answer is our own job and outlived an upgrade.
+///
+/// Why: such a broker cannot tell its build, and an upgrade must still replace it
+/// (#14979); a current one can wait behind a Keychain dialog that a restart repeats.
+/// What: the job comes from our plist, its pid is the process on `operator.sock`, and
+/// that process started before the program file changed at `since`. Everything else
+/// is the error that says so; an age that cannot be read counts as no proof.
+/// Test: `a_stuck_broker_older_than_the_program_is_restarted_once`,
+/// `a_broker_that_gives_no_usable_answer_is_not_restarted_blindly`,
+/// `a_stuck_broker_that_is_not_our_job_is_left_alone`,
+/// `a_stuck_broker_of_unknown_age_is_left_alone`.
+fn outlived(layout: &Layout, mac: &dyn Machine, since: SystemTime) -> Result<(), SetupError> {
+    let silent = || SetupError::Silent(log(&layout.state));
+    let job = job(layout, mac).map_err(|e| SetupError::Register(e.to_string()))?;
+    match field(&job, "path = ") {
+        Some(file) if Path::new(file) == launchd::plist_path(layout) => {}
+        Some(file) => {
+            let text = format!("A different launchd job owns {LABEL} ({file})");
+            return Err(SetupError::Foreign(text));
+        }
+        None => return Err(SetupError::UnmanagedBroker),
+    }
+    let (pid, started) = mac.listener(&layout.state).map_err(|_| silent())?;
+    if field(&job, "pid = ").and_then(|p| p.parse().ok()) != Some(pid) {
+        return Err(SetupError::UnmanagedBroker);
+    }
+    if started < since {
+        Ok(())
+    } else {
+        Err(silent())
+    }
+}
+
+/// What launchd says about the job behind our label.
+fn job(layout: &Layout, mac: &dyn Machine) -> io::Result<launchd::Outcome> {
+    let target = format!("gui/{}/{LABEL}", layout.uid);
+    mac.launchctl().run(&["print", &target])
+}
+
+/// The first value of `name` in the output of `launchctl print`.
+fn field<'a>(job: &'a launchd::Outcome, name: &str) -> Option<&'a str> {
+    job.stdout.lines().find_map(|l| l.trim().strip_prefix(name))
+}
+
 /// Name the other job behind a label refusal; every other failure keeps its text.
 fn refused(layout: &Layout, mac: &dyn Machine, e: &launchd::LaunchdError) -> SetupError {
     let text = e.to_string();
     if !text.starts_with("A different launchd job owns") {
         return SetupError::Register(text);
     }
-    let target = format!("gui/{}/{LABEL}", layout.uid);
-    let job = mac.launchctl().run(&["print", &target]).unwrap_or_default();
-    let file = job
-        .stdout
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("path = "));
-    SetupError::Foreign(format!(
-        "{text} ({})",
-        file.unwrap_or("its file is unknown")
-    ))
+    let job = job(layout, mac).unwrap_or_default();
+    let file = field(&job, "path = ").unwrap_or("its file is unknown");
+    SetupError::Foreign(format!("{text} ({file})"))
 }
 
 /// The profiles with an active grant, and the accounts that are paired without one.
