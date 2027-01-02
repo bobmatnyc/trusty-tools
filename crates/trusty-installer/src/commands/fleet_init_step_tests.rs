@@ -662,9 +662,62 @@ fn a_failed_registration_is_never_read_as_a_skipped_build_14847() {
         let out = ok(&row).expect("ran");
         assert_eq!(
             browser_part(&out),
-            Browser::Failed(row.trim().to_owned(), RETRY_BROWSER_BUILD)
+            // #14991: reading the config failed, so the retry connects nothing.
+            Browser::Failed(row.trim().to_owned(), RETRY_AFTER_CONFIG)
         );
     }
+}
+
+/// Why (#14991): the retry after a broken `.claude.json` was the opt-in
+/// command. It repairs nothing, and it connects the browser once the file is fine.
+/// What: each broken form, from either command, fails the step, names the file
+/// and its repair, and names no command with the opt-in flag.
+/// Test: This is the test.
+#[test]
+fn a_broken_config_is_named_and_its_retry_connects_nothing_14991() {
+    for why in [
+        "/home/user/.claude.json is not valid JSON: expected value at line 1 column 1",
+        "`mcpServers` in /home/user/.claude.json is not a JSON object",
+    ] {
+        let row = format!("  trusty-browser-mcp: installed; registration FAILED: {why}\n");
+        let (row_install, row_init) = (row.clone(), format!("{}{row}", fresh_init_steps()));
+        let fake = FakeRunner::by_program(move |_, args| match args.first() {
+            Some(&"install") => ok(&row_install),
+            _ => ok(&row_init),
+        });
+        let dir = tempfile::tempdir().expect("tempdir");
+        let placed = placed_with_mpm(dir.path());
+        let out = run_if_mpm_placed(&placed, Some(&content_ok()), &fake, true, true)
+            .expect("the step ran");
+        assert!(!out.ok, "{out:?}");
+        assert_eq!(out.retry.as_deref(), Some("tm install"), "{out:?}");
+        let line = &out.lines[2].line;
+        assert_eq!(out.lines[2].status, SetupStatus::Failed, "{line}");
+        assert!(
+            line.contains("/home/user/.claude.json must be repaired"),
+            "{line}"
+        );
+        assert!(line.contains("run `tm install`"), "{line}");
+        assert!(!line.contains("--install-mcp-servers"), "{line}");
+    }
+}
+
+/// What: the path is found in each wording of tm, also with a space in it; a
+/// row without the file gives `None`.
+/// Test: This is the test.
+#[test]
+fn the_broken_config_is_named_in_each_wording_14991() {
+    let file = "/Volumes/My Disk/.claude.json";
+    for why in [
+        format!("{file} is not valid JSON: x"),
+        format!("{file} is not a JSON object"),
+        format!("`mcpServers` in {file} is not a JSON object"),
+        format!("cannot read {file}: Permission denied"),
+    ] {
+        let row = format!("trusty-browser-mcp: installed; registration FAILED: {why}");
+        assert_eq!(broken_config(&row), Some(file), "{row}");
+    }
+    assert_eq!(broken_config("registration FAILED: bad config"), None);
 }
 
 /// `tm install` with no flag: tm's opt-in skip row (`auto_setup::ensure_binary`).

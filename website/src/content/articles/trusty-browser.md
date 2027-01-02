@@ -9,7 +9,7 @@ author: bobmatnyc
 
 The pages an agent most needs are the ones behind your login. A fresh automated browser has none of your sessions, so you either paste credentials into a script or give up on those pages. Neither is a good trade.
 
-trusty-browser is a local broker that lets AI agents drive your own signed-in Chrome profiles instead. You approve each profile with one click, and everything it does is logged on your machine. Version 0.10.1, for Chrome on macOS, is published on crates.io today. This article covers who it is for, what it does, how to install it, and where it stops.
+trusty-browser is a local broker that lets AI agents drive your own signed-in Chrome profiles instead. You approve each profile with one click, and everything it does is logged on your machine. It is for Chrome on macOS. This article covers who it is for, what it does, how to install it, and where it stops.
 
 ## Who It Is For
 
@@ -40,22 +40,28 @@ Typing into password and one-time-code fields is refused unless you allow it for
 
 ## How to Try It
 
-You need macOS and Google Chrome Stable. Run this outside any Cargo workspace:
+You need macOS, Google Chrome Stable, and a Chrome profile that is signed in to a Google account. With the trusty-tools installer on your Mac, run this in a terminal:
 
 ```sh
-cargo install trusty-browser --locked
-trusty-browser install-host
-trusty-browser install-service
+tctl install trusty-browser
+```
+
+It installs the browser, starts the broker in your login session, and opens `trusty-browser setup`. That tells you what to click: open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, select the folder it names, and click **Connect** in the extension popup. It then asks once whether your agents may use the browser. The default is no. At the end it checks that Chrome answers. If you stop on the way, run `trusty-browser setup` to continue.
+
+`trusty-browser grants` lists what you have connected, and `trusty-browser revoke-grants` removes it.
+
+### With an Older Version
+
+The guided route needs `tctl` newer than 0.19.0 and trusty-browser newer than 0.13.x. With an older `tctl`, install the browser and run `trusty-browser setup` yourself. An older trusty-browser has no `setup`. Run these two commands instead:
+
+```sh
+trusty-browser install-service --no-sign
 trusty-browser extension-path
 ```
 
-`install-host` writes Chrome's native-messaging manifests. `install-service` starts the broker in your login session. `extension-path` prints the extension directory. In each Chrome profile, open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select that directory. Then click **Connect** in the extension popup.
+The first starts the broker, and the second prints the folder to select in `chrome://extensions`. Then click **Connect**, and point your MCP client at the installed `trusty-browser-mcp` binary.
 
-Point your MCP client at the installed `trusty-browser-mcp` binary. `trusty-browser grants` lists what you have connected, and `trusty-browser revoke-grants` removes it.
-
-Always install with `cargo install`. Copying the installed binary to another path gets it killed at its next start on macOS. The install steps also sign the binaries with your Developer ID so the Keychain trusts them across upgrades. `--no-sign` skips that and brings back a Keychain prompt on each upgrade.
-
-The trusty-tools installer does not include trusty-browser yet, so the commands above are how you install it today.
+Do not copy an installed binary to another path. macOS stops the copy at its next start.
 
 ## Limits
 
@@ -64,7 +70,7 @@ The trusty-tools installer does not include trusty-browser yet, so the commands 
 - It has no console or network tools. If you need performance traces or network inspection, another tool fits better.
 - It has no model of its own and does no planning. The calling agent decides what to do.
 - Uploads need an upload root you name, with at most 10 files and 512 KiB in total.
-- Signing needs a Developer ID unless you skip it.
+- Without the release signature on the programs, macOS can ask for your Keychain password after an upgrade.
 
 ## What Is Coming
 
