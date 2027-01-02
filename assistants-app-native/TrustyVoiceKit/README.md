@@ -178,7 +178,7 @@ The conversation derives nothing from Muesli.
 
 The transcript rules in `HeardText` and `DictationTranscript` come from Trusty Assistants, in this
 repository (`assistants-app-native/iPhone/Views/PhoneVoiceTurn.swift`), and so do the rules for turns, echo
-and failed parts. Trusty Assistants is MIT, Copyright (c) 2026 Bob Matsuoka, in [LICENSE](../../LICENSE).
+and failed parts. Trusty Assistants is MIT; the copyright notice is in [LICENSE](../../LICENSE).
 
 `StreamingCapture`, `SpeechResampler`, `MicrophoneSource` and `AudioSessionPolicy` derive from Muesli for iOS:
 
