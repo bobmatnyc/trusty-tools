@@ -30,6 +30,9 @@ pub const SETUP_HELP_ARGS: [&str; 2] = ["setup", "--help"];
 /// means the broker already ran it; with text after it, `setup` started it.
 pub(super) const BROKER_LINE: &str = "Broker: running on this build.";
 
+/// How `setup` starts a refusal; the text after it ends with the next action.
+pub(super) const REFUSED: &str = "Setup is not finished.";
+
 /// How long [`broker_step`] waits; `setup` itself gives a start 20 seconds.
 pub const BROKER_DEADLINE: Duration = Duration::from_secs(90);
 
@@ -38,7 +41,7 @@ pub const BROKER_DEADLINE: Duration = Duration::from_secs(90);
 pub enum Support {
     /// It has `setup`.
     Yes,
-    /// It answered that it does not know `setup` (0.13.x and older).
+    /// It answered that it does not know `setup`; it is older than that verb.
     No,
     /// It gave no clear answer; never read as [`Support::No`].
     Unknown(String),

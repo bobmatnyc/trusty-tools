@@ -345,10 +345,18 @@ fn a_new_binary_beside_an_old_broker_is_repaired_14979() {
             let (step, ..) = converge_with(f, caller, Support::Yes, failed, Ok(()));
             assert!(!step.ok, "{step:?}");
             assert!(step.line.contains("see its log"), "{step:?}");
+            // Not `setup`: it would end at the same place again.
             assert!(
-                step.line.contains("`/bin/dir/trusty-browser setup`"),
+                step.line
+                    .ends_with("next: run `/bin/dir/trusty-browser install-service`"),
                 "{step:?}"
             );
+
+            // A refusal of `setup` names the next action itself.
+            let refused = "Setup is not finished. The broker gives no usable answer. Run X.";
+            let (step, ..) =
+                converge_with(f, caller, Support::Yes, Err(refused.to_owned()), Ok(()));
+            assert!(!step.ok && step.line.ends_with(refused), "{step:?}");
         }
     }
 }
@@ -458,12 +466,14 @@ fn an_unclear_release_is_reported_14979() {
 /// Test: This is the test.
 #[test]
 fn a_foreign_job_is_named_and_left_alone_14979() {
-    let why = "A different launchd job owns com.trusty.browser (/opt/other.plist)";
+    let why = "Setup is not finished. A different launchd job owns com.trusty.browser \
+               (/opt/other.plist). Nothing was changed.";
     for caller in CALLERS {
         let (step, _, services) =
             converge_with(facts(), caller, Support::Yes, Err(why.to_owned()), Ok(()));
         assert!(!step.ok, "{step:?}");
         assert!(step.line.contains("/opt/other.plist"), "{step:?}");
+        assert!(!step.line.contains("next: run"), "{step:?}");
         assert_eq!(services, 0);
     }
 }

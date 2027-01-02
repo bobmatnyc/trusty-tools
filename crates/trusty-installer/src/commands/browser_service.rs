@@ -212,7 +212,8 @@ pub struct Programs<'a> {
 /// gets `install-service` for a new binary or a new registration only, because
 /// that verb restarts without a look; an unchanged one is reported as not
 /// checked. A release that gave no clear answer gets the same, and the cause
-/// is always in the line. `ok: false` whenever the broker is not shown to run.
+/// is always in the line. A refusal of `setup` keeps its own next action, so tctl
+/// never points back into the same refusal. `ok: false` whenever the broker is not shown to run.
 /// Test: `a_new_binary_beside_an_old_broker_is_repaired_14979`,
 /// `a_current_broker_is_not_restarted_14979`,
 /// `only_a_named_install_registers_the_service_14979`,
@@ -276,13 +277,19 @@ pub fn converge(exe: &Path, facts: Facts, caller: Caller, run: &Programs<'_>) ->
             Ok(BrokerRun::Current) if !needed => Step::quiet(),
             Ok(BrokerRun::Current) => step(true, "already runs the installed version".to_owned()),
             Ok(BrokerRun::Started) => step(true, "now runs the installed version".to_owned()),
-            Err(why) => step(
-                false,
-                format!(
-                    "is NOT shown to run the installed version: {why}; next: run `{} setup`",
-                    exe.display()
-                ),
-            ),
+            // #14979: `setup` ends its own refusal with the next action; only a run
+            // that said nothing needs one, and `install-service` always restarts.
+            Err(why) => {
+                let next = if why.contains(browser_setup::REFUSED) {
+                    String::new()
+                } else {
+                    format!("; next: run `{restart_line}`")
+                };
+                step(
+                    false,
+                    format!("is NOT shown to run the installed version: {why}{next}"),
+                )
+            }
         },
         Support::No if needed => by_install_service(),
         Support::No => unchecked("this release has no `setup` that could tell"),

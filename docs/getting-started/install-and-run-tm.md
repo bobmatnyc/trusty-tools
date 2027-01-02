@@ -199,9 +199,10 @@ continue.
 A plain `tctl install`, or one without a terminal, asks nothing about Chrome. It
 ends with the command above.
 
-**Versions:** this needs `tctl` newer than 0.19.0 and `trusty-browser` newer than
-0.13.x. With an older `tctl`, run `trusty-browser setup` yourself. An older
-`trusty-browser` has no `setup`; connect it by hand:
+**Older versions:** if `tctl install --help` does not name `trusty-browser setup`,
+your `tctl` installs the browser but does not open the setup. Run
+`trusty-browser setup` yourself. If `trusty-browser setup --help` fails, your
+`trusty-browser` has no guided setup. Connect it by hand:
 
 1. Run `trusty-browser install-service --no-sign`.
 2. Run `trusty-browser extension-path`. It prints a folder.

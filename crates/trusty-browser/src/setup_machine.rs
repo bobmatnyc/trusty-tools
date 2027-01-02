@@ -56,6 +56,9 @@ pub trait Machine {
     fn signed(&self, exe: &Path) -> bool;
     /// The process behind `state/operator.sock`.
     fn broker(&self, state: &Path) -> io::Result<BrokerProcess>;
+    /// The pid behind `state/operator.sock` and when it started. It needs no answer
+    /// of the broker and, unlike [`Machine::broker`], not its replaced file (#14979).
+    fn listener(&self, state: &Path) -> io::Result<(i32, SystemTime)>;
     /// Whether a person is at a terminal.
     fn interactive(&self) -> bool;
     /// Print one line.
@@ -85,6 +88,10 @@ impl Machine for ThisMac {
 
     fn broker(&self, state: &Path) -> io::Result<BrokerProcess> {
         broker_process(state)
+    }
+
+    fn listener(&self, state: &Path) -> io::Result<(i32, SystemTime)> {
+        listening(state)
     }
 
     fn interactive(&self) -> bool {
@@ -144,16 +151,27 @@ impl Machine for ThisMac {
 
 #[cfg(target_os = "macos")]
 fn broker_process(state: &Path) -> io::Result<BrokerProcess> {
-    let wire = std::os::unix::net::UnixStream::connect(state.join("operator.sock"))?;
-    let pid = crate::peer_darwin::kernel_pid(&wire)?;
+    let (pid, started) = listening(state)?;
     Ok(BrokerProcess {
         exe: crate::peer_darwin::process_exe(pid)?,
-        started: process_started(pid)?,
+        started,
     })
+}
+
+#[cfg(target_os = "macos")]
+fn listening(state: &Path) -> io::Result<(i32, SystemTime)> {
+    let wire = std::os::unix::net::UnixStream::connect(state.join("operator.sock"))?;
+    let pid = crate::peer_darwin::kernel_pid(&wire)?;
+    Ok((pid, process_started(pid)?))
 }
 
 #[cfg(not(target_os = "macos"))]
 fn broker_process(_state: &Path) -> io::Result<BrokerProcess> {
+    Err(io::Error::other("setup requires macOS"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn listening(_state: &Path) -> io::Result<(i32, SystemTime)> {
     Err(io::Error::other("setup requires macOS"))
 }
 
@@ -221,6 +239,9 @@ mod tests {
         assert_eq!(p.exe, exe.expect("exe"));
         assert!(p.started < SystemTime::now(), "{:?}", p.started);
         assert!(p.runs(&p.exe, p.started));
+        let (pid, started) = ThisMac.listener(dir.path()).expect("the listener");
+        assert_eq!(pid, std::process::id() as i32);
+        assert_eq!(started, p.started);
     }
 
     #[cfg(target_os = "macos")]

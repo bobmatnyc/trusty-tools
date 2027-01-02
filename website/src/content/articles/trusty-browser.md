@@ -52,7 +52,7 @@ It installs the browser, starts the broker in your login session, and opens `tru
 
 ### With an Older Version
 
-The guided route needs `tctl` newer than 0.19.0 and trusty-browser newer than 0.13.x. With an older `tctl`, install the browser and run `trusty-browser setup` yourself. An older trusty-browser has no `setup`. Run these two commands instead:
+If `tctl install --help` does not name `trusty-browser setup`, your `tctl` does not open the setup. Run `trusty-browser setup` yourself. If `trusty-browser setup --help` fails, your trusty-browser has no guided setup. Run these two commands instead:
 
 ```sh
 trusty-browser install-service --no-sign

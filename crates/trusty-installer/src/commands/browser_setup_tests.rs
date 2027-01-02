@@ -137,7 +137,8 @@ fn a_silent_setup_is_ended_at_the_limit() {
 
 /// Why: tctl reads two lines of another crate; a changed text there would make
 /// every install wait and then fail.
-/// What: trusty-browser's source still prints both lines.
+/// What: trusty-browser's source still prints both lines, and still starts a
+/// refusal as tctl expects.
 /// Test: This is the test.
 #[test]
 fn the_broker_lines_are_the_ones_trusty_browser_prints() {
@@ -149,6 +150,25 @@ fn the_broker_lines_are_the_ones_trusty_browser_prints() {
     ] {
         assert!(text.contains(&line), "setup.rs no longer has `{line}`");
     }
+    let cli = std::fs::read_to_string(source.with_file_name("cli.rs")).expect("cli source");
+    assert!(
+        cli.contains(&format!("\"{REFUSED} ")),
+        "cli.rs no longer says it"
+    );
+}
+
+/// Why: the two pages tell a reader to look for this in `tctl install --help`
+/// to learn whether tctl opens the setup.
+/// What: the long help of `install` names `trusty-browser setup`.
+/// Test: This is the test.
+#[test]
+fn the_install_help_names_the_guided_setup() {
+    use clap::CommandFactory;
+    let mut cli = crate::cli::Cli::command();
+    let install = cli.find_subcommand_mut("install").expect("install");
+    let help = install.render_long_help().to_string();
+    let words: Vec<&str> = help.split_whitespace().collect();
+    assert!(words.join(" ").contains("`trusty-browser setup`"), "{help}");
 }
 
 /// A person at a terminal who named the browser, after a clean install.
