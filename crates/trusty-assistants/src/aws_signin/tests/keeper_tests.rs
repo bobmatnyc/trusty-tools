@@ -564,3 +564,33 @@ async fn an_out_of_range_expires_in_is_refused_without_a_panic() {
     );
     assert_eq!(fx.cached(), Some(seeded), "the old token stays");
 }
+
+/// #15016: a huge server `interval` is clamped to the bound, a slow-down
+/// cannot pass it, and the last sleep ends at the code's expiry, not after.
+#[tokio::test]
+async fn a_huge_poll_interval_is_clamped_and_ends_at_the_code_expiry() {
+    use crate::aws_signin::flow::MAX_POLL_INTERVAL_SECS;
+
+    for interval in [i64::MAX, 1_000_000_000] {
+        let oidc = FakeOidc::plain();
+        let mut start = device_start(90);
+        start.interval = interval;
+        *oidc.start_answer.lock().expect("lock") = Ok(start);
+        oidc.script_polls(vec![Err(OidcError::SlowDown)]);
+        let fx = Fixture::with_oidc(SelfStart::StartDeviceCode, oidc);
+        let keeper = fx.keeper();
+
+        assert!(needed(&keeper.ensure_fresh().await));
+        let outcome = keeper.take_flow().expect("a flow").await.expect("no panic");
+
+        assert!(matches!(outcome, Ok(FlowOutcome::Expired)), "{outcome:?}");
+        // One poll after a 60 s sleep, then a 30 s sleep to the expiry.
+        assert_eq!(MAX_POLL_INTERVAL_SECS, 60);
+        assert_eq!(FakeOidc::count(&fx.oidc.polls), 1, "interval {interval}");
+        assert_eq!(
+            fx.clock.now(),
+            t0() + Duration::seconds(90),
+            "interval {interval}"
+        );
+    }
+}

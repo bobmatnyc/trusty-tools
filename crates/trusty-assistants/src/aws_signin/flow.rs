@@ -31,6 +31,12 @@ use super::token_cache::{self, CachedToken};
 /// Transient poll failures tolerated in a row before the flow fails.
 pub const MAX_TRANSIENT: u32 = 5;
 
+/// The longest wait between polls. Why: #15016 — the server's `interval` is
+/// unbounded, and a huge one kept the flow in flight so the daemon never went
+/// idle; real servers send 1 to 5 s (RFC 8628 §3.5 default 5, +5 per
+/// slow_down), so 60 s is never reached in practice.
+pub const MAX_POLL_INTERVAL_SECS: u64 = 60;
+
 /// A registration this close to expiry is not reused.
 const REGISTRATION_SLACK_HOURS: i64 = 1;
 
@@ -139,10 +145,15 @@ impl SignInKeeper {
             })
             .await?;
         *shown = true;
-        let mut interval = u64::try_from(start.interval.max(1)).unwrap_or(5);
+        // #15016: a server interval past the bound is clamped to it.
+        let mut interval = u64::try_from(start.interval.max(1))
+            .unwrap_or(5)
+            .min(MAX_POLL_INTERVAL_SECS);
         let mut transient = 0;
         loop {
-            self.sleeper.sleep(interval).await;
+            // #15016: never sleep past the code's expiry, whatever the interval.
+            let left = u64::try_from((expires_at - self.clock.now()).num_seconds()).unwrap_or(0);
+            self.sleeper.sleep(interval.min(left.max(1))).await;
             if self.clock.now() >= expires_at {
                 return Ok(FlowOutcome::Expired);
             }
@@ -163,7 +174,10 @@ impl SignInKeeper {
                     return Ok(FlowOutcome::SignedIn);
                 }
                 Err(OidcError::AuthorizationPending) => transient = 0,
-                Err(OidcError::SlowDown) => interval += 5,
+                // #15016: RFC 8628 §3.5 adds 5 s per slow_down, up to the bound.
+                Err(OidcError::SlowDown) => {
+                    interval = interval.saturating_add(5).min(MAX_POLL_INTERVAL_SECS);
+                }
                 Err(OidcError::AccessDenied) => return Ok(FlowOutcome::Refused),
                 Err(OidcError::ExpiredToken) => return Ok(FlowOutcome::Expired),
                 Err(OidcError::Transport(_)) if transient < MAX_TRANSIENT => transient += 1,
