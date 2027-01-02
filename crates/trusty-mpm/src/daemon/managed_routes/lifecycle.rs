@@ -26,16 +26,18 @@ use super::deployment_check::{RepairHost, ensure_deployment_complete};
 use super::inproject::try_inproject_spawn;
 use super::local_only_spawn::SessionSource;
 use super::managed_checkout::deny_worktree_fallback;
-use super::reconnect_runtime::reconnect_for_runtime; // #13775: every reconnect site
+#[cfg(test)]
+use super::reconnect_runtime::find_reusable_inproject_session;
+use super::reconnect_runtime::{reconnect_candidate, reconnect_for_runtime}; // #13775: every reconnect site
 use super::resume_error::ResumeManagedError;
 use crate::daemon::state::DaemonState;
 use crate::runtime::{RuntimeKind, build_launch_adapter};
-use crate::session_manager::{ManagedSessionId, ManagedSessionState, SessionRecord};
+use crate::session_manager::{ManagedSessionId, SessionRecord};
 // `ManagedError` moved out of this file's non-test code with the #2577 review
 // enum split (see `resume_error.rs`); it is still used by this module's own
 // `#[cfg(test)]` `StubTmux` double below.
 #[cfg(test)]
-use crate::session_manager::ManagedError;
+use crate::session_manager::{ManagedError, ManagedSessionState};
 
 /// Resolve the #3025 `GH_TOKEN`/`GH_USER` spawn-env override for `cwd`,
 /// consulting the daemon's shared `ProjectRegistry` (review follow-up — the
@@ -707,66 +709,6 @@ pub fn write_task_md(workspace: &std::path::Path, task: &str, session_id: &Manag
             "failed to write TASK.md (local-path spawn): {e}"
         );
     }
-}
-
-/// Find an existing Active managed session for `source_id` whose tmux session
-/// is still live, so [`spawn_managed_inproject`] can reconnect instead of
-/// provisioning a duplicate worktree (#1707).
-///
-/// Why (issue #1931): extracted out of `spawn_managed_inproject` so the
-/// reconnect PREDICATE — the exact rule the operator relies on to avoid
-/// duplicate clones/worktrees for the same project — is unit-testable without
-/// a live `DaemonState`, tmux, or git worktree. `find` (not the async
-/// `SessionManager`/tmux calls themselves) is the only logic that can drift
-/// and cause the "existing clone not detected" symptom, so this is the seam
-/// worth pinning down with a hermetic regression test.
-/// What: returns the first record in `records` whose `source_id` matches
-/// `source_id` exactly, whose `state` is [`ManagedSessionState::Active`], and
-/// whose `tmux_name` reports alive via `tmux.session_exists(...)`. `None` when
-/// no record satisfies all three.
-/// Test: `find_reusable_inproject_session_matches_active_live_session`,
-/// `find_reusable_inproject_session_ignores_stopped_or_dead_or_other_project`.
-fn find_reusable_inproject_session(
-    records: &[SessionRecord],
-    source_id: &str,
-    tmux: &dyn crate::session_manager::ManagedTmuxDriver,
-) -> Option<SessionRecord> {
-    records
-        .iter()
-        .find(|r| {
-            r.source_id.as_deref() == Some(source_id)
-                && r.state == ManagedSessionState::Active
-                && crate::session_manager::tmux_route::session_exists_on_own_server(tmux, r)
-        })
-        .cloned()
-}
-
-/// Decide whether an in-project spawn should RECONNECT to an existing live
-/// session rather than provision a fresh worktree (#1707 + `force_new` opt-out).
-///
-/// Why (issue #2450): the reconnect decision is exactly what the `force_new`
-/// opt-out gates — an explicit "launch new" surface (the `tm` picker's "launch
-/// new session" choice) must be able to bypass it, otherwise its task is
-/// injected into an unrelated live session for the same project. Keeping the
-/// decision a pure function (the `force_new` short-circuit composed with
-/// [`find_reusable_inproject_session`]) makes BOTH branches — skip-when-forced
-/// AND still-reconnect-when-not-forced — unit-testable without a live
-/// `DaemonState`, tmux, or git worktree.
-/// What: returns `None` immediately when `force_new` is set (never reconnect);
-/// otherwise delegates to [`find_reusable_inproject_session`] (the unchanged
-/// #1707 predicate).
-/// Test: `reconnect_candidate_none_when_force_new`,
-/// `reconnect_candidate_reconnects_when_not_forced`.
-fn reconnect_candidate(
-    force_new: bool,
-    records: &[SessionRecord],
-    source_id: &str,
-    tmux: &dyn crate::session_manager::ManagedTmuxDriver,
-) -> Option<SessionRecord> {
-    if force_new {
-        return None;
-    }
-    find_reusable_inproject_session(records, source_id, tmux)
 }
 
 /// Spawn a managed session rooted at a per-session git worktree (#1706).
