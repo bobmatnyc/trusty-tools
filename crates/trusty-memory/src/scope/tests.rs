@@ -357,8 +357,15 @@ async fn recall_all_from_bound_is_narrowed_to_own_and_granted() {
 async fn recall_all_from_bound_searches_only_own_and_granted() {
     let dir = tempfile::tempdir().expect("tempdir");
     let state = crate::AppState::new(dir.path().to_path_buf());
+    // #14956: each palace is created from its own pinned project directory,
+    // never through another test's TRUSTY_SKIP_PALACE_ENFORCEMENT.
+    let projects = tempfile::tempdir().expect("projects tempdir");
     for name in ["alpha", "beta", "gamma"] {
-        crate::tools::dispatch_tool(&state, "palace_create", json!({ "name": name }))
+        let cwd = projects.path().join(name);
+        crate::project_root::write_project_pin(&cwd, &crate::project_root::ProjectPin::new(name))
+            .expect("pin");
+        let args = json!({ "name": name, "cwd": cwd.display().to_string() });
+        crate::tools::dispatch_tool(&state, "palace_create", args)
             .await
             .expect("create");
     }
