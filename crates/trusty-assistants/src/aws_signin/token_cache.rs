@@ -21,8 +21,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::SignInError;
-use super::isolation::{owner_only, refuse_wide};
-use super::oidc::{Registration, TokenGrant};
+use super::isolation::{owner_only, refuse_link, refuse_wide};
+use super::oidc::{OidcError, Registration, TokenGrant};
 
 /// One cached SSO token.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,30 +83,65 @@ impl CachedToken {
     }
 
     /// The token a refresh `grant` at `now` gives; a grant with no new refresh
-    /// token keeps the old one.
-    pub fn refreshed(&self, grant: TokenGrant, now: DateTime<Utc>) -> Self {
-        Self {
+    /// token keeps the old one. An `expires_in` out of range is refused.
+    /// Test: `super::tests::cache_tests::an_out_of_range_expiry_is_refused_without_a_panic`.
+    pub fn refreshed(&self, grant: TokenGrant, now: DateTime<Utc>) -> Result<Self, SignInError> {
+        Ok(Self {
             access_token: grant.access_token,
-            expires_at: now + chrono::Duration::seconds(grant.expires_in),
+            // #14805: checked, so a server's huge `expires_in` cannot panic.
+            expires_at: expiry_after(now, grant.expires_in)?,
             refresh_token: grant.refresh_token.or_else(|| self.refresh_token.clone()),
             ..self.clone()
-        }
+        })
     }
+}
+
+/// The longest `expires_in` ta takes from SSO-OIDC: one year.
+pub const MAX_EXPIRES_IN_SECS: i64 = 366 * 24 * 3600;
+
+/// `now` plus `secs` of an SSO-OIDC `expires_in`.
+///
+/// Why: #14805 — `now + Duration::seconds(secs)` panics on a value out of
+/// range, and the value comes from the server.
+/// What: `secs` outside `0..=`[`MAX_EXPIRES_IN_SECS`], or a sum past the
+/// last time chrono holds, is [`OidcError::Malformed`]; nothing panics.
+/// Test: `super::tests::cache_tests::an_out_of_range_expiry_is_refused_without_a_panic`.
+pub fn expiry_after(now: DateTime<Utc>, secs: i64) -> Result<DateTime<Utc>, SignInError> {
+    if !(0..=MAX_EXPIRES_IN_SECS).contains(&secs) {
+        return Err(SignInError::Oidc(OidcError::Malformed));
+    }
+    chrono::TimeDelta::try_seconds(secs)
+        .and_then(|d| now.checked_add_signed(d))
+        .ok_or(SignInError::Oidc(OidcError::Malformed))
 }
 
 /// The token in `path`; `None` when there is no file.
 ///
-/// What: the mode is checked on the open handle before it is read; a file
+/// What: a link at the file or its directory is [`SignInError::Isolation`]
+/// (the file is opened with `O_NOFOLLOW`). The mode is checked on the open
+/// handle before it is read; a file
 /// with any group or other bit is [`SignInError::InsecurePermissions`]. A
 /// file that is not a token is [`SignInError::Cache`], whose reason carries
 /// the JSON error class and position, never file content.
 /// Test: `super::tests::cache_tests::a_group_readable_cache_file_is_refused`,
 /// `super::tests::cache_tests::a_written_token_reads_back_and_is_0600`.
 pub fn read(path: &Path) -> Result<Option<CachedToken>, SignInError> {
-    let mut file = match std::fs::File::open(path) {
+    // #14805: neither the directory nor the file may be a link.
+    if let Some(dir) = path.parent() {
+        refuse_link(dir)?;
+    }
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path);
+    let mut file = match opened {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => return Err(SignInError::io(path)(source)),
+        Err(source) => {
+            // `O_NOFOLLOW` fails on a link; say so, not the errno.
+            refuse_link(path)?;
+            return Err(SignInError::io(path)(source));
+        }
     };
     let meta = file.metadata().map_err(SignInError::io(path))?;
     refuse_wide(path, &meta, 0o177)?;
@@ -127,12 +162,17 @@ pub fn read(path: &Path) -> Result<Option<CachedToken>, SignInError> {
 }
 
 /// Write `token` to `path`, owner-only, replacing any old file in one rename.
-/// Test: `super::tests::cache_tests::a_written_token_reads_back_and_is_0600`.
+/// A link at the directory or the file is refused and nothing is written.
+/// Test: `super::tests::cache_tests::a_written_token_reads_back_and_is_0600`,
+/// `super::tests::cache_tests::a_linked_cache_file_or_directory_is_refused`.
 pub fn write(path: &Path, token: &CachedToken) -> Result<(), SignInError> {
     let dir = path.parent().ok_or_else(|| SignInError::Cache {
         path: path.to_path_buf(),
         reason: "the path has no directory".into(),
     })?;
+    // #14805: a link would move the write out of the isolated cache.
+    refuse_link(dir)?;
+    refuse_link(path)?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

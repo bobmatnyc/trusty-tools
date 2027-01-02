@@ -12,6 +12,7 @@ use trusty_common::inference::{BedrockError, ProviderCapabilities, ProviderId, c
 
 use super::{Fixture, grant, t0, token};
 use crate::ask::AskError;
+use crate::aws_signin::board::{BoardStore, PendingFlow};
 use crate::aws_signin::channel::FlowOutcome;
 use crate::aws_signin::gate::{is_sdk_sso_failure, is_sign_in_needed, wrap, wrap_with};
 use crate::aws_signin::settings::{SelfStart, SignInSettings};
@@ -206,7 +207,16 @@ async fn status_text_names_no_secret() {
     fx.seed(&seeded);
     let keeper = fx.keeper();
     keeper.ensure_fresh().await.expect("fresh");
-    let settings = SignInSettings {
+    let text = crate::aws_signin::cli::status_text(&keeper, &status_settings()).expect("status");
+
+    assert!(text.contains("state: signed in"), "{text}");
+    assert!(text.contains("self_start: StartDeviceCode"), "{text}");
+    assert!(!text.contains("SECRET"), "{text}");
+    assert!(!text.contains("portal.example.invalid"), "{text}");
+}
+
+fn status_settings() -> SignInSettings {
+    SignInSettings {
         config_file: "/isolated/config".into(),
         credentials_file: "/isolated/credentials".into(),
         profile: "assistants".into(),
@@ -216,12 +226,45 @@ async fn status_text_names_no_secret() {
         role_name: None,
         sso_profile: None,
         models: Vec::new(),
+    }
+}
+
+/// #14805: "signed in" needs a valid, unexpired cached token; a pending
+/// code shows only while its flow's process is alive and its code unexpired.
+#[tokio::test]
+async fn status_needs_a_valid_token_and_a_live_flow() {
+    let fx = Fixture::new(SelfStart::StartDeviceCode);
+    let keeper = fx.keeper();
+    let status =
+        || crate::aws_signin::cli::status_text(&keeper, &status_settings()).expect("status");
+
+    // A fresh board is not lapsed, but nothing is cached.
+    assert!(status().contains("state: sign-in needed"), "{}", status());
+    fx.seed(&token(t0() - Duration::minutes(1), true));
+    assert!(
+        status().contains("state: sign-in needed"),
+        "expired: {}",
+        status()
+    );
+    fx.seed(&token(t0() + Duration::hours(1), true));
+    assert!(status().contains("state: signed in"), "{}", status());
+
+    let flow = |pid: u32| PendingFlow {
+        pid,
+        lapse: 1,
+        user_code: Some("WXYZ-1234".into()),
+        verification_uri: Some("https://device.example.invalid".into()),
+        expires_at: t0() + Duration::minutes(10),
     };
-
-    let text = crate::aws_signin::cli::status_text(&keeper, &settings).expect("status");
-
-    assert!(text.contains("state: signed in"), "{text}");
-    assert!(text.contains("self_start: StartDeviceCode"), "{text}");
-    assert!(!text.contains("SECRET"), "{text}");
-    assert!(!text.contains("portal.example.invalid"), "{text}");
+    let board = BoardStore::in_dir(&fx.board_dir);
+    board
+        .update(|b| b.flow = Some(flow(u32::MAX)))
+        .expect("a dead flow");
+    assert!(!status().contains("pending:"), "dead flow: {}", status());
+    board
+        .update(|b| b.flow = Some(flow(std::process::id())))
+        .expect("a live flow");
+    assert!(status().contains("approve code WXYZ-1234"), "{}", status());
+    fx.clock.advance(11 * 60);
+    assert!(!status().contains("pending:"), "expired code: {}", status());
 }

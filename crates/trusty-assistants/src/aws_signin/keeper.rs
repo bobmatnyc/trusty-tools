@@ -31,6 +31,8 @@ use super::SignInError;
 use super::aws_files::SsoSession;
 use super::board::{Board, BoardStore, PendingFlow};
 use super::channel::{FlowOutcome, Notice, OwnerChannel};
+use super::flights::Flights;
+use super::isolation;
 use super::oidc::{OidcError, SsoOidc};
 use super::settings::{EXPIRES_SOON_HOURS, SelfStart};
 use super::token_cache::{self, CachedToken};
@@ -110,6 +112,8 @@ pub struct SignInKeeper {
     pub clock: Arc<dyn Clock>,
     /// The poll timer.
     pub sleeper: Arc<dyn Sleeper>,
+    /// The flows running in this process; the daemon stays while one runs.
+    pub flights: Arc<Flights>,
     /// The last flow this process started, for a test or the CLI to await.
     pub(crate) last_flow: Mutex<Option<JoinHandle<Result<FlowOutcome, SignInError>>>>,
 }
@@ -135,7 +139,7 @@ impl SignInKeeper {
     pub async fn ensure_fresh(self: &Arc<Self>) -> Result<Freshness, SignInError> {
         let now = self.clock.now();
         let board = self.board.read()?;
-        if let Some(token) = token_cache::read(&self.cache_file)?
+        if let Some(token) = self.read_token()?
             && Self::fresh_enough(&token, &board, now)
         {
             return self.valid(token.expires_at).await;
@@ -143,7 +147,7 @@ impl SignInKeeper {
         let _guard = self.board.refresh_lock().await?;
         let now = self.clock.now();
         let board = self.board.read()?;
-        let Some(token) = token_cache::read(&self.cache_file)? else {
+        let Some(token) = self.read_token()? else {
             return self.lapse("no sign-in is cached").await;
         };
         if Self::fresh_enough(&token, &board, now) {
@@ -173,8 +177,9 @@ impl SignInKeeper {
             .await;
         match refreshed {
             Ok(grant) => {
-                let new = token.refreshed(grant, now);
-                token_cache::write(&self.cache_file, &new)?;
+                // #14805: an out-of-range `expires_in` is refused, never a panic.
+                let new = token.refreshed(grant, now)?;
+                self.write_token(&new)?;
                 tracing::info!("AWS sign-in: token refreshed ahead of expiry");
                 self.valid(new.expires_at).await
             }
@@ -207,7 +212,7 @@ impl SignInKeeper {
         self: &Arc<Self>,
         reason: &str,
     ) -> Result<Freshness, SignInError> {
-        if let Some(token) = token_cache::read(&self.cache_file)? {
+        if let Some(token) = self.read_token()? {
             self.board
                 .update(|b| b.rejected_expiry = Some(token.expires_at))?;
         }
@@ -273,7 +278,13 @@ impl SignInKeeper {
             }
             LapseAction::StartFlow(lapse) => {
                 let keeper = Arc::clone(self);
-                let handle = tokio::spawn(async move { keeper.run_flow(lapse).await });
+                // #14805: the flight starts before the spawn, so the daemon's
+                // next idle check already sees it, and ends when the flow does.
+                let flight = self.flights.begin();
+                let handle = tokio::spawn(async move {
+                    let _flight = flight;
+                    keeper.run_flow(lapse).await
+                });
                 if let Ok(mut slot) = self.last_flow.lock() {
                     *slot = Some(handle);
                 }
@@ -283,6 +294,22 @@ impl SignInKeeper {
         Ok(Freshness::SignInNeeded {
             reason: reason.to_owned(),
         })
+    }
+
+    /// The cached token, once no link sits on its path.
+    ///
+    /// Why: #14805 — a link at `.aws`, `sso`, `cache` or the file would
+    /// point the isolated cache at another one, such as the owner's.
+    /// Test: `super::tests::isolation_tests::a_linked_cache_path_is_refused_and_no_token_is_written`.
+    pub(crate) fn read_token(&self) -> Result<Option<CachedToken>, SignInError> {
+        isolation::refuse_cache_links(&self.cache_file)?;
+        token_cache::read(&self.cache_file)
+    }
+
+    /// Write `token`, once no link sits on its path; see [`Self::read_token`].
+    pub(crate) fn write_token(&self, token: &CachedToken) -> Result<(), SignInError> {
+        isolation::refuse_cache_links(&self.cache_file)?;
+        token_cache::write(&self.cache_file, token)
     }
 
     /// The flow this process started last, if any, taken.

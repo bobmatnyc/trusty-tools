@@ -21,6 +21,7 @@ use super::*;
 use crate::ask::AskOrigin::{Cli, Mcp};
 use crate::ask::tests::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::{AskEngine, AskKind, OKG_SEARCH_TOOL_NAME, SharedMcp, TurnLog};
+use crate::aws_signin::flights::Flights;
 use trusty_code::llm::{ChatRequest, ChatResponse, InferenceAdapter, InferenceError};
 use trusty_code::task::mock_llm::{WAIT_ECHO_ANSWER, WAIT_SLICE, WAIT_SLICES, WaitEchoLlmClient};
 
@@ -101,16 +102,21 @@ async fn serve_with(
     health: Option<PathBuf>,
     mcp: SharedMcp,
 ) -> Running {
+    let options = ServeOptions {
+        health_socket: health,
+        own_uid,
+        mcp,
+        sign_in_flows: Flights::new(),
+    };
+    serve_options(socket, factory, options).await
+}
+
+async fn serve_options(socket: &Path, factory: EngineFactory, options: ServeOptions) -> Running {
     let Bound::Serving(daemon) = bind(socket).await.expect("bind") else {
         panic!("socket already served");
     };
     let (lease_tx, lease_rx) = oneshot::channel::<()>();
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
-    let options = ServeOptions {
-        health_socket: health,
-        own_uid,
-        mcp,
-    };
     let lease = async move {
         let _ = lease_rx.await;
     };
@@ -396,6 +402,42 @@ async fn the_daemon_stays_while_a_connection_is_open() {
     assert_eq!(summary.exit, ServeExit::Idle);
     assert_eq!((summary.accepted, summary.answered), (3, 2), "{summary:?}");
     assert!(!socket.exists());
+}
+
+/// #14805: a device-code flow running in the daemon holds the idle exit, so
+/// an approved code is saved; the daemon exits idle once the flow ends.
+#[tokio::test]
+async fn the_daemon_stays_while_a_sign_in_flow_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("one")]));
+    let flights = Flights::new();
+    let options = ServeOptions {
+        health_socket: None,
+        own_uid: own_uid(),
+        mcp: SharedMcp::default(),
+        sign_in_flows: Arc::clone(&flights),
+    };
+    let mut running =
+        serve_options(&socket, factory(&home, &llm, empty_servers(&tmp)), options).await;
+
+    let flight = flights.begin();
+    running.release();
+    assert_eq!(ask_at(&socket, "first").await.expect("first"), "one");
+    // Released, no connection open: only the flight holds the daemon.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !running.task.is_finished(),
+        "released with a sign-in flow running"
+    );
+    assert!(socket.exists(), "still serving its socket");
+
+    drop(flight);
+    let summary = running.finish().await;
+    assert_eq!(summary.exit, ServeExit::Idle);
+    assert_eq!((summary.accepted, summary.answered), (1, 1), "{summary:?}");
 }
 
 /// #11650: a connection queued before the release keeps the daemon serving.

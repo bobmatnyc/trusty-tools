@@ -295,6 +295,7 @@ impl Fixture {
             channel,
             clock: Arc::clone(&self.clock) as Arc<dyn Clock>,
             sleeper: Arc::new(ClockSleeper(Arc::clone(&self.clock))),
+            flights: super::flights::Flights::new(),
             last_flow: Mutex::new(None),
         })
     }

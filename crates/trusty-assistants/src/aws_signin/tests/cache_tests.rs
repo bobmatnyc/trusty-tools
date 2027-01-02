@@ -5,11 +5,12 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use chrono::Duration;
 
-use super::{mode_of, private_dir, t0, token};
+use super::{grant, mode_of, private_dir, t0, token};
 use crate::aws_signin::SignInError;
 use crate::aws_signin::channel::{LocalNotices, Notice, OwnerChannel};
 use crate::aws_signin::isolation::cache_file_in;
-use crate::aws_signin::token_cache::{read, write};
+use crate::aws_signin::oidc::OidcError;
+use crate::aws_signin::token_cache::{MAX_EXPIRES_IN_SECS, expiry_after, read, write};
 
 #[test]
 fn the_cache_file_is_named_as_the_sdk_names_it() {
@@ -111,4 +112,58 @@ async fn local_notices_are_owner_only_lines() {
     let lines = notices.read_all().expect("read");
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].notice, notice);
+}
+
+/// #14805: an `expires_in` out of range is an error, never a panic.
+#[test]
+fn an_out_of_range_expiry_is_refused_without_a_panic() {
+    let malformed = |r: Result<_, SignInError>| {
+        assert!(
+            matches!(r, Err(SignInError::Oidc(OidcError::Malformed))),
+            "{r:?}"
+        );
+    };
+    for secs in [i64::MAX, i64::MIN, -1, MAX_EXPIRES_IN_SECS + 1] {
+        malformed(expiry_after(t0(), secs));
+    }
+    assert_eq!(
+        expiry_after(t0(), 3600).expect("in range"),
+        t0() + Duration::hours(1)
+    );
+    let mut huge = grant("new-access", None);
+    huge.expires_in = i64::MAX;
+    malformed(
+        token(t0(), true)
+            .refreshed(huge, t0())
+            .map(|t| t.expires_at),
+    );
+}
+
+/// Assert `r` is an isolation refusal.
+fn isolation<T: std::fmt::Debug>(r: Result<T, SignInError>) {
+    assert!(matches!(r, Err(SignInError::Isolation(_))), "{r:?}");
+}
+
+/// #14805: a link at the cache file or its directory is refused on read and
+/// write, and the link's target is never written.
+#[test]
+fn a_linked_cache_file_or_directory_is_refused() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let elsewhere = private_dir(&root.path().join("elsewhere"));
+    let target = elsewhere.join("t.json");
+    write(&target, &token(t0(), true)).expect("a real token elsewhere");
+    let before = std::fs::read(&target).expect("bytes");
+
+    let dir = private_dir(&root.path().join("cache"));
+    let linked_file = dir.join("t.json");
+    std::os::unix::fs::symlink(&target, &linked_file).expect("file link");
+    isolation(read(&linked_file));
+    isolation(write(&linked_file, &token(t0() + Duration::hours(1), true)));
+
+    let linked_dir = root.path().join("linked-cache");
+    std::os::unix::fs::symlink(&elsewhere, &linked_dir).expect("dir link");
+    isolation(read(&linked_dir.join("t.json")));
+    isolation(write(&linked_dir.join("t.json"), &token(t0(), false)));
+
+    assert_eq!(std::fs::read(&target).expect("bytes"), before, "untouched");
 }

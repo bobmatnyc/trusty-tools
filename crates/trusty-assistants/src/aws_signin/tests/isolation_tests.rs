@@ -5,9 +5,11 @@ use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use super::private_dir;
+use super::{Fixture, grant, private_dir};
 use crate::aws_signin::aws_files::{parse, resolve};
 use crate::aws_signin::isolation::{EnvRead, cache_dir_in, check, pinned_env};
+use crate::aws_signin::keeper::Freshness;
+use crate::aws_signin::oidc::OidcError;
 use crate::aws_signin::settings::SelfStart;
 use crate::aws_signin::{SignInError, SignInSettings, check_declared};
 
@@ -343,4 +345,79 @@ fn an_old_key_file_beside_the_config_is_never_used() {
         std::fs::read_to_string(&old).expect("still there"),
         FAKE_KEY_FILE
     );
+}
+
+/// #14805: a link at `.aws`, `.aws/sso/cache` or the cache file is refused
+/// at the isolation check, and a flow approved through one writes no token.
+#[tokio::test]
+async fn a_linked_cache_path_is_refused_and_no_token_is_written() {
+    let layout = Layout::new(SSO_CONFIG);
+    let owner_cache = private_dir(&cache_dir_in(&layout.owner));
+    let link = |target: &Path, at: &Path| std::os::unix::fs::symlink(target, at).expect("link");
+    let aws = layout.home.join(".aws");
+
+    link(&layout.owner.join(".aws"), &aws);
+    isolation_refused(layout.check_with(&layout.env(&layout.home)));
+    std::fs::remove_file(&aws).expect("unlink");
+
+    let sso = private_dir(&aws.join("sso"));
+    link(&owner_cache, &sso.join("cache"));
+    isolation_refused(layout.check_with(&layout.env(&layout.home)));
+    std::fs::remove_file(sso.join("cache")).expect("unlink");
+
+    let cache = private_dir(&sso.join("cache"));
+    let isolated = layout
+        .check_with(&layout.env(&layout.home))
+        .expect("real directories pass");
+    let owner_file = owner_cache.join("owner.json");
+    std::fs::write(&owner_file, "{}").expect("owner file");
+    link(&owner_file, &isolated.cache_file);
+    isolation_refused(layout.check_with(&layout.env(&layout.home)));
+    assert!(isolated.cache_file.starts_with(&cache));
+
+    // `.aws` turns into a link to another cache while a flow shows its code:
+    // the approved token is refused at the write and lands nowhere.
+    let fx = Fixture::new(SelfStart::StartDeviceCode);
+    fx.oidc.script_polls(vec![
+        Err(OidcError::AuthorizationPending),
+        Ok(grant("new-access", None)),
+    ]);
+    let keeper = fx.keeper();
+    assert!(matches!(
+        keeper.ensure_fresh().await,
+        Ok(Freshness::SignInNeeded { .. })
+    ));
+    let flow = keeper.take_flow().expect("a flow");
+    for _ in 0..100 {
+        if fx.board().flow.and_then(|f| f.user_code).is_some() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        fx.board().flow.is_some_and(|f| f.user_code.is_some()),
+        "code shown"
+    );
+    let fx_aws = fx
+        .cache_file
+        .ancestors()
+        .nth(3)
+        .expect(".aws")
+        .to_path_buf();
+    std::fs::remove_dir_all(&fx_aws).expect("drop the real .aws");
+    let other = tempfile::tempdir().expect("tempdir");
+    let other_cache = private_dir(&cache_dir_in(other.path()));
+    link(&other.path().join(".aws"), &fx_aws);
+
+    let outcome = flow.await.expect("task");
+    assert!(
+        matches!(outcome, Err(SignInError::Isolation(_))),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        std::fs::read_dir(&other_cache).expect("list").count(),
+        0,
+        "no token reached the linked cache"
+    );
+    assert!(fx.board().lapsed, "still sign-in needed");
 }

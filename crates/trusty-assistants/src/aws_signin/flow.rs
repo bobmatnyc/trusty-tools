@@ -102,7 +102,7 @@ impl SignInKeeper {
         let session = &self.session;
         let now = self.clock.now();
         let slack = now + Duration::hours(REGISTRATION_SLACK_HOURS);
-        let cached = token_cache::read(&self.cache_file)?;
+        let cached = self.read_token()?;
         let registration = match cached.as_ref().and_then(|t| t.registration(slack)) {
             Some(registration) => registration,
             None => {
@@ -115,7 +115,8 @@ impl SignInKeeper {
             .oidc
             .start_device_authorization(&session.region, &registration, &session.start_url)
             .await?;
-        let expires_at = now + Duration::seconds(start.expires_in.max(1));
+        // #14805: an out-of-range `expires_in` is refused, never a panic.
+        let expires_at = token_cache::expiry_after(now, start.expires_in.max(1))?;
         let page = start
             .verification_uri_complete
             .clone()
@@ -153,11 +154,12 @@ impl SignInKeeper {
                 Ok(grant) => {
                     let token = CachedToken {
                         access_token: grant.access_token,
-                        expires_at: self.clock.now() + Duration::seconds(grant.expires_in),
+                        // #14805: refused when out of range; no token is written.
+                        expires_at: token_cache::expiry_after(self.clock.now(), grant.expires_in)?,
                         refresh_token: grant.refresh_token,
                         ..self.token_shell(&registration)
                     };
-                    token_cache::write(&self.cache_file, &token)?;
+                    self.write_token(&token)?;
                     return Ok(FlowOutcome::SignedIn);
                 }
                 Err(OidcError::AuthorizationPending) => transient = 0,

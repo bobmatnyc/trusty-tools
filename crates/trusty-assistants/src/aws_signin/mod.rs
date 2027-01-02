@@ -18,7 +18,8 @@
 //!   every assistant process sees the same lapse, the same pending flow and
 //!   the same notice.
 //! - [`keeper`]: refresh before the SDK would, one refresh at a time; a lapse
-//!   starts at most one device-code flow ([`flow`]) or sends one notice.
+//!   starts at most one device-code flow ([`flow`]) or sends one notice;
+//!   [`flights`] keeps the daemon up while a flow runs.
 //! - [`gate`]: the inference wrapper that refuses a Bedrock call with
 //!   "sign-in needed" before any model call.
 //! - [`cli`]: `ta aws-sign-in status|start`, the owner's local surface.
@@ -32,6 +33,7 @@ pub mod aws_files;
 pub mod board;
 pub mod channel;
 pub mod cli;
+pub mod flights;
 pub mod flow;
 pub mod gate;
 pub mod isolation;

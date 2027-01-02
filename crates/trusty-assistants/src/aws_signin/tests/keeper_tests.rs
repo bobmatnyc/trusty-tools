@@ -499,3 +499,68 @@ async fn the_expires_soon_notice_goes_once_a_day_before_the_end() {
 
     assert_eq!(fx.channel.kinds(), vec!["expires_soon"]);
 }
+
+/// #14805: the flow counts as a flight from the lapse that starts it until
+/// it saves the token, so the daemon's idle exit cannot end it.
+#[tokio::test]
+async fn a_started_flow_is_a_flight_until_it_ends() {
+    let fx = Fixture::new(SelfStart::StartDeviceCode);
+    fx.oidc.script_polls(vec![
+        Err(OidcError::AuthorizationPending),
+        Ok(grant("new-access", Some("new-refresh"))),
+    ]);
+    let keeper = fx.keeper();
+
+    assert!(needed(&keeper.ensure_fresh().await));
+    assert_eq!(
+        keeper.flights.running(),
+        1,
+        "the flight starts with the spawn"
+    );
+    let outcome = keeper.take_flow().expect("a flow").await.expect("task");
+
+    assert!(matches!(outcome, Ok(FlowOutcome::SignedIn)), "{outcome:?}");
+    assert_eq!(keeper.flights.running(), 0, "the flight ends with the flow");
+    assert_eq!(fx.cached().expect("saved").access_token, "new-access");
+}
+
+/// #14805: a server `expires_in` out of range fails the flow or the refresh
+/// with an error; nothing panics and no token is written.
+#[tokio::test]
+async fn an_out_of_range_expires_in_is_refused_without_a_panic() {
+    let oidc = FakeOidc::plain();
+    *oidc.start_answer.lock().expect("lock") = Ok(device_start(i64::MAX));
+    let fx = Fixture::with_oidc(SelfStart::StartDeviceCode, oidc);
+    let keeper = fx.keeper();
+    assert!(needed(&keeper.ensure_fresh().await));
+    let outcome = keeper.take_flow().expect("a flow").await.expect("no panic");
+    assert!(
+        matches!(outcome, Err(SignInError::Oidc(OidcError::Malformed))),
+        "{outcome:?}"
+    );
+
+    let fx = Fixture::new(SelfStart::StartDeviceCode);
+    let mut huge = grant("new-access", None);
+    huge.expires_in = i64::MAX;
+    fx.oidc.script_polls(vec![Ok(huge.clone())]);
+    let keeper = fx.keeper();
+    assert!(needed(&keeper.ensure_fresh().await));
+    let outcome = keeper.take_flow().expect("a flow").await.expect("no panic");
+    assert!(
+        matches!(outcome, Err(SignInError::Oidc(OidcError::Malformed))),
+        "{outcome:?}"
+    );
+    assert!(fx.cached().is_none(), "no token is written");
+    assert!(fx.board().lapsed);
+
+    let fx = Fixture::new(SelfStart::Notify);
+    let seeded = token(t0() + Duration::minutes(8), true);
+    fx.seed(&seeded);
+    *fx.oidc.refresh_answer.lock().expect("lock") = Ok(huge);
+    let refreshed = fx.keeper().ensure_fresh().await;
+    assert!(
+        matches!(refreshed, Err(SignInError::Oidc(OidcError::Malformed))),
+        "{refreshed:?}"
+    );
+    assert_eq!(fx.cached(), Some(seeded), "the old token stays");
+}

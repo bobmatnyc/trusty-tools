@@ -11,8 +11,9 @@
 //! is in the environment, `AWS_PROFILE` is unset or the declared profile, the
 //! profile resolves in those files alone ([`super::aws_files::resolve`]),
 //! HOME is not the owner's passwd home and is mode 0700, neither AWS file
-//! sits in the owner's `~/.aws`, and the cache directory and every file in
-//! it are owner-only. It returns the [`Isolated`] paths.
+//! sits in the owner's `~/.aws`, no link sits on the cache path below HOME
+//! ([`refuse_cache_links`]), and the cache directory and every file in it
+//! are owner-only. It returns the [`Isolated`] paths.
 //! Key mode adds the inference chain ([`super::aws_files::resolve_key_chain`])
 //! and requires the credentials file 0600 in a 0700 directory, checked
 //! before it is read; the file is read keeping only whether each value is set.
@@ -160,6 +161,8 @@ pub fn check_sign_in(
     )?;
     let cache_dir = cache_dir_in(&home);
     let cache_file = cache_file_in(&cache_dir, &resolved.session.name);
+    // #14805: a `.aws` linked to the owner's would pass every mode check.
+    refuse_cache_links(&cache_file)?;
     check_cache_dir(&cache_dir)?;
     Ok(SignIn {
         chain: resolved.chain,
@@ -291,7 +294,51 @@ fn refuse_owner_paths(
     Ok(())
 }
 
-/// The cache directory, when it exists, is 0700 and its files 0600 or less.
+/// The SDK's cache path below HOME: `.aws`, `sso`, `cache`, then the file.
+const CACHE_LAYOUT: [&str; 3] = ["cache", "sso", ".aws"];
+
+/// Refuse a link at the cache file or any directory between it and HOME.
+///
+/// Why: #14805 — HOME is canonical and checked, but `<home>/.aws`,
+/// `.aws/sso`, `.aws/sso/cache` or the file could still be a link to the
+/// owner's cache, and every mode check follows a link.
+/// What: `cache_file` must sit in the SDK layout ([`cache_dir_in`]); each of
+/// the file and those three directories that exists must not be a link. A
+/// path in another layout is refused, so nothing passes by being unusual.
+/// Test: `super::tests::isolation_tests::a_linked_cache_path_is_refused_and_no_token_is_written`.
+pub fn refuse_cache_links(cache_file: &Path) -> Result<(), SignInError> {
+    refuse_link(cache_file)?;
+    let mut dir = cache_file;
+    for name in CACHE_LAYOUT {
+        dir = match dir.parent() {
+            Some(parent) if parent.file_name().is_some_and(|n| n == name) => parent,
+            _ => {
+                return Err(SignInError::Isolation(format!(
+                    "`{}` is not in the SDK's `.aws/sso/cache` layout",
+                    cache_file.display()
+                )));
+            }
+        };
+        refuse_link(dir)?;
+    }
+    Ok(())
+}
+
+/// Refuse `path` when it is a symbolic link; a missing path passes.
+pub(crate) fn refuse_link(path: &Path) -> Result<(), SignInError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(SignInError::Isolation(format!(
+            "`{}` is a symbolic link; the token cache must be real files",
+            path.display()
+        ))),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(SignInError::io(path)(source)),
+    }
+}
+
+/// The cache directory, when it exists, is 0700 and its files 0600 or less;
+/// no entry is a link.
 /// Test: `super::tests::isolation_tests::a_wide_home_or_cache_is_refused`.
 pub fn check_cache_dir(cache_dir: &Path) -> Result<(), SignInError> {
     let entries = match std::fs::read_dir(cache_dir) {
@@ -302,6 +349,8 @@ pub fn check_cache_dir(cache_dir: &Path) -> Result<(), SignInError> {
     owner_only(cache_dir, 0o077)?;
     for entry in entries {
         let path = entry.map_err(SignInError::io(cache_dir))?.path();
+        // #14805: a linked entry is refused before its target's mode is read.
+        refuse_link(&path)?;
         owner_only(&path, 0o177)?;
     }
     Ok(())

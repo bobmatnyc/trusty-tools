@@ -27,6 +27,7 @@ use super::{
 };
 use crate::ask::ask_timing::recording_first_model_event;
 use crate::ask::{AskEngine, AskError, AskOutcome, ReplyDraft, SharedMcp, step_timing};
+use crate::aws_signin::flights::Flights;
 
 /// Builds the engine for one ask. A fresh engine per ask gives each ask its
 /// own adapter state; the turn log carries the context.
@@ -61,6 +62,10 @@ pub struct ServeOptions {
     pub own_uid: u32,
     /// #12453: the MCP set `factory`'s engines share; reset after a dropped ask.
     pub mcp: SharedMcp,
+    /// #14805: AWS device-code flows running here; the daemon is not idle
+    /// while one runs, so an approved code is saved. Production passes
+    /// [`Flights::process`].
+    pub sign_in_flows: Arc<Flights>,
 }
 
 /// Why [`BoundDaemon::serve`] returned.
@@ -204,13 +209,15 @@ impl BoundDaemon {
     /// is dropped unread. Asks run one at a time through `factory`'s engine
     /// and `AskEngine::ask_with_cancel`; a client EOF sets that ask's cancel
     /// flag. `lease` resolving marks the spawner's release. The loop ends when
-    /// released with nothing open and nothing queued in the listen backlog
+    /// released with nothing open, no sign-in flow running
+    /// (`options.sign_in_flows`), and nothing queued in the listen backlog
     /// ([`accept_queued`]), or when `shutdown` resolves (which cancels
     /// every in-flight ask). On the way out it unlinks the socket first, so no
     /// new client can reach it, accepts any connection already queued, waits
     /// for every handler, and stops the health socket.
     /// Test: `super::tests::an_ask_round_trips_and_the_daemon_exits_idle`,
     /// `super::tests::the_daemon_stays_while_a_connection_is_open`,
+    /// `super::tests::the_daemon_stays_while_a_sign_in_flow_runs`,
     /// `super::tests::a_connection_queued_before_the_release_keeps_the_daemon`,
     /// `super::tests::a_client_disconnect_cancels_its_ask`,
     /// `super::tests::a_connection_from_another_uid_is_refused`,
@@ -253,8 +260,10 @@ impl BoundDaemon {
 
         tokio::pin!(lease, shutdown);
         let mut leased = true;
+        let mut flights = options.sign_in_flows.subscribe();
         let exit = loop {
-            if activity.idle() {
+            // #14805: a running sign-in flow keeps the daemon, as a connection does.
+            if activity.idle() && *flights.borrow_and_update() == 0 {
                 // #11650: idle only when the kernel backlog is empty too. The
                 // runtime may not have reported a connection whose `connect()`
                 // already returned, and its client may have released us since.
@@ -281,6 +290,7 @@ impl BoundDaemon {
                     activity.release();
                 }
                 () = activity.wake.notified() => {}
+                Ok(()) = flights.changed() => {}
                 accepted = listener.accept() => match accepted {
                     Ok((stream, _)) => accept(stream),
                     Err(e) => {

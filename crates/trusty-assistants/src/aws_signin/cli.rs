@@ -21,6 +21,7 @@ use chrono::Duration;
 
 use super::board::{Board, BoardStore};
 use super::channel::{LocalNotices, Notice, OwnerChannel};
+use super::flights::Flights;
 use super::flow::OwnerStart;
 use super::keeper::{SignInKeeper, SystemClock, TokioSleeper};
 use super::oidc::HttpSsoOidc;
@@ -108,18 +109,31 @@ pub fn keeper_for(
         channel,
         clock: Arc::new(SystemClock),
         sleeper: Arc::new(TokioSleeper),
+        // #14805: the one set the daemon's idle check reads.
+        flights: Flights::process(),
         last_flow: Mutex::new(None),
     }))
 }
 
 /// The status text; see the module doc.
-/// Test: `super::tests::gate_tests::status_text_names_no_secret`.
+///
+/// What: `signed in` only when the board is not lapsed and the cache holds
+/// a token that is unexpired now and not refused by AWS; otherwise `sign-in
+/// needed`. A pending code is shown only while its flow is live
+/// ([`Board::flow_live`]: unexpired, its process alive).
+/// Test: `super::tests::gate_tests::status_text_names_no_secret`,
+/// `super::tests::gate_tests::status_needs_a_valid_token_and_a_live_flow`.
 pub fn status_text(
     keeper: &SignInKeeper,
     settings: &SignInSettings,
 ) -> Result<String, SignInError> {
+    let now = keeper.clock.now();
     let board: Board = keeper.board.read()?;
-    let token = token_cache::read(&keeper.cache_file)?;
+    let token = keeper.read_token()?;
+    // #14805: no cached, valid token is never "signed in".
+    let valid = token
+        .as_ref()
+        .is_some_and(|t| t.expires_at > now && board.rejected_expiry != Some(t.expires_at));
     let mut out = format!(
         "session: {}\nprofile: {}\nself_start: {:?}\nsession_hours: {}\n",
         keeper.session.name, settings.profile, settings.self_start, settings.session_hours
@@ -136,10 +150,10 @@ pub fn status_text(
             settings.models.len()
         ));
     }
-    let state = if board.lapsed {
-        "sign-in needed"
-    } else {
+    let state = if valid && !board.lapsed {
         "signed in"
+    } else {
+        "sign-in needed"
     };
     out.push_str(&format!("state: {state}\n"));
     if let Some(reason) = &board.lapse_reason {
@@ -149,7 +163,8 @@ pub fn status_text(
         let ends = start + Duration::hours(i64::from(settings.session_hours));
         out.push_str(&format!("expected_end: {}\n", token_cache::stamp(&ends)));
     }
-    if let Some(flow) = &board.flow {
+    // #14805: a flow whose process died, or whose code expired, shows no code.
+    if let Some(flow) = board.flow.as_ref().filter(|_| board.flow_live(now)) {
         out.push_str(&format!(
             "pending: open {} and approve code {} before {}\n",
             flow.verification_uri.as_deref().unwrap_or("(starting)"),
