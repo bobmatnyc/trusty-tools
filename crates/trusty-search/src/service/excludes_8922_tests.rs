@@ -364,6 +364,8 @@ async fn a_restored_invalid_glob_neither_purges_nor_hides() {
         exclude_globs: vec![BAD.to_string()],
         ..Default::default()
     };
+    // #13752: a restore needs the id's cold entry.
+    state.cold_store.register_cold_entries(vec![entry.clone()]);
     crate::service::lazy_restore::restore_index_on_demand(&state, &embedder, entry).await;
     let restored = state.registry.get(&IndexId::new(ID)).expect("restored");
 

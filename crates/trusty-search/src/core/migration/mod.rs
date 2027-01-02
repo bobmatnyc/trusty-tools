@@ -423,14 +423,17 @@ pub(crate) fn spawn_one_index_migration(
     if std::env::var("TRUSTY_DISABLE_MIGRATIONS").as_deref() == Ok("1") {
         return None;
     }
+    // #13752: captured before the spawn, so a delete that finishes first is seen.
+    let deleted = crate::service::reindex::index_cancel_flag(&handle.id);
     Some(tokio::spawn(async move {
-        match run_migrations_exclusive(&handle, &reg).await {
+        match run_migrations_exclusive(&handle, &reg, &deleted).await {
             // #8726: a migration can leave chunks with no vector — M005
             // hands a stored vector only to text it already held — while
             // warm boot has already published `semantic: ready`.
-            Ok(()) => {
+            Ok(true) => {
                 crate::service::vector_gap::reconcile_semantic_vector_gap(&handle).await;
             }
+            Ok(false) => {}
             Err(e) => tracing::warn!(
                 index_id = %handle.id,
                 "schema migration failed (index kept at current schema): {e:#}"
@@ -459,12 +462,18 @@ pub(crate) fn spawn_one_index_migration(
 /// matching `reindex::runner` and `reindex::defer_embed_queue` — the reverse
 /// order would deadlock against a pending DELETE, which is the teardown lock's
 /// only writer.
+/// #13752: `deleted` is the index's cancel flag, captured when the caller
+/// started. It is read under both locks: a delete can finish during the permit
+/// wait, and then `Ok(false)` is returned with nothing run or written.
+/// `Ok(true)` means the chain ran.
 /// Test: `m005_waits_for_the_index_permit_before_clearing_the_corpus`,
-/// `a_waiting_migration_is_logged_and_reported_with_its_holder`.
+/// `a_waiting_migration_is_logged_and_reported_with_its_holder`,
+/// `a_chain_reached_after_a_delete_writes_no_file_back`.
 pub(crate) async fn run_migrations_exclusive(
     index: &IndexHandle,
     registry: &MigrationRegistry,
-) -> Result<(), MigrationError> {
+    deleted: &std::sync::atomic::AtomicBool,
+) -> Result<bool, MigrationError> {
     // #6581: the reindex holds this for its snapshot AND its swap, so taking it
     // here is what makes the two mutually exclusive.
     // #8659: a held permit is logged and reported, not waited on silently.
@@ -475,7 +484,23 @@ pub(crate) async fn run_migrations_exclusive(
     )
     .await;
     let _teardown_guard = crate::service::reindex::acquire_index_teardown_read(&index.id).await;
-    run_migrations(index, registry).await
+    if deleted.load(std::sync::atomic::Ordering::Acquire) {
+        tracing::warn!(index_id = %index.id, "schema chain not run: the index is being deleted");
+        return Ok(false);
+    }
+    run_migrations(index, registry).await.map(|()| true)
+}
+
+/// [`run_migrations_exclusive`] with the flag captured at this call.
+#[cfg(test)]
+pub(crate) async fn run_migrations_locked(
+    index: &IndexHandle,
+    registry: &MigrationRegistry,
+) -> Result<(), MigrationError> {
+    let deleted = crate::service::reindex::index_cancel_flag(&index.id);
+    run_migrations_exclusive(index, registry, &deleted)
+        .await
+        .map(|_| ())
 }
 
 /// Run the chain and record its outcome where `status` can report it (#7979).

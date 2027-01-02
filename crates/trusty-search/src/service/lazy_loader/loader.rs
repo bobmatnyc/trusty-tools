@@ -273,6 +273,9 @@ where
         // promise a retry that can never succeed and would re-enter the
         // expensive restore path on every query.
         None if cold_store.is_failed(id) => Err(LazyLoadError::RestoreFailed),
+        // #13752: a delete removed the entry during this load, so no retry can
+        // succeed. Asked again, as in step 3: a registration removes it too.
+        None if !cold_store.contains(id) => registry.get(id).ok_or(LazyLoadError::NotFound),
         None => {
             tracing::warn!(
                 "lazy-load: index '{}' restore reported success but registered no \

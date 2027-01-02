@@ -11,7 +11,7 @@ use crate::core::chunker::{ChunkType, RawChunk};
 use crate::core::corpus::CorpusStore;
 use crate::core::embed::MockEmbedder;
 use crate::core::indexer::CodeIndexer;
-use crate::core::migration::{run_migrations_exclusive, MigrationRegistry, CURRENT_SCHEMA_VERSION};
+use crate::core::migration::{run_migrations_locked, MigrationRegistry, CURRENT_SCHEMA_VERSION};
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::core::store::{UsearchStore, VectorStore};
 use crate::service::reindex::{spawn_reindex_awaitable, ReindexProgress, ReindexStatus};
@@ -177,7 +177,7 @@ async fn force_reindex_preserves_schema_and_vectors_after_reopen() {
             .expect("durable HNSW"),
     );
     let cold = handle(root.path(), &live.id.0, corpus, vectors.clone());
-    run_migrations_exclusive(&cold, &MigrationRegistry::new())
+    run_migrations_locked(&cold, &MigrationRegistry::new())
         .await
         .unwrap();
     assert_eq!(

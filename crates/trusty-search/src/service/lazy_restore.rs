@@ -14,8 +14,12 @@
 //! `get_or_load_index` with a mock restore_fn; integration coverage comes from
 //! the warm-boot integration tests.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use crate::core::migration::m005::M005Cancelled;
+use crate::core::migration::m006::M006Cancelled;
+use crate::core::migration::{run_migrations_exclusive, MigrationError, MigrationRegistry};
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::persistence::PersistedIndex;
 use crate::service::persistence_loader::build_indexer_from_entry;
@@ -23,6 +27,47 @@ use crate::service::warm_boot::{
     canonicalize_best_effort, derive_warm_boot_stages, WarmBootInputs,
 };
 use crate::service::SearchAppState;
+
+/// Sees a delete of one index from the moment a restore of it starts (#13752).
+///
+/// Why: a restoring index is in no registry, so a delete cannot stop the
+/// restore by removing its handle. Asking the stores afterwards cannot tell a
+/// deleted index from one that was deleted and created again.
+/// What: holds the index's #3049 cancel flag. A delete raises it before it
+/// waits for the teardown lock and lowers it when it gives up; a finished
+/// delete leaves it raised here, and a re-created index gets a fresh one.
+/// Test: `an_index_deleted_while_its_lazy_chain_runs_stays_deleted`,
+/// `an_index_deleted_while_its_parked_boot_chain_runs_stays_deleted`,
+/// `an_index_deleted_during_a_timed_out_boot_restore_is_not_parked`.
+pub struct DeleteWatch {
+    id: IndexId,
+    deleted: Arc<AtomicBool>,
+}
+
+impl DeleteWatch {
+    /// Watch `id`. Call this first, before the restore reads anything.
+    pub fn start(id: &IndexId) -> Self {
+        Self {
+            id: id.clone(),
+            deleted: crate::service::reindex::index_cancel_flag(id),
+        }
+    }
+
+    /// Hold deletes of the index off, or `None` when one took it already.
+    ///
+    /// What: takes the teardown lock's shared side, then reads the flag. While
+    /// the guard is held no delete with a completed wait can be running, so
+    /// what the caller registers under it is there for the next delete to
+    /// find. Do not take the teardown lock again while holding it.
+    pub async fn hold_unless_deleted(&self) -> Option<tokio::sync::OwnedRwLockReadGuard<()>> {
+        let guard = crate::service::reindex::acquire_index_teardown_read(&self.id).await;
+        if self.deleted.load(Ordering::Acquire) {
+            tracing::warn!(index_id = %self.id, "restore dropped: the index was deleted meanwhile");
+            return None;
+        }
+        Some(guard)
+    }
+}
 
 /// Restore one cold index into the hot registry for use by HTTP handlers.
 ///
@@ -33,11 +78,16 @@ use crate::service::SearchAppState;
 /// has since disappeared the restore simply skips the index (consistent with the
 /// warm-boot skip behaviour for non-colocated indexes).
 /// What: builds the indexer via `build_indexer_from_entry`, derives warm-boot
-/// stages from on-disk artifacts, constructs an `IndexHandle`, and registers it
-/// in `state.registry`. Idempotent if the index is already registered. After
+/// stages from on-disk artifacts, constructs an `IndexHandle`, runs its schema
+/// chain (#13752), and registers it in `state.registry` unless the index was
+/// deleted since the restore started. An id with neither a cold nor a failed
+/// record any more is not restored. Idempotent if the index is already registered. After
 /// registering it clears the id's failed mark and consumes its cold entry
 /// (#12810). The handle registers with its activity clock stamped (#13265).
 /// Test: exercised via `get_or_load_index_loads_cold_index` (mock restore),
+/// `a_lazy_load_runs_the_schema_chain_before_the_index_is_served`,
+/// `an_index_deleted_while_its_lazy_chain_runs_stays_deleted`,
+/// `a_load_whose_cold_entry_a_delete_removed_registers_nothing`,
 /// `on_demand_registration_clears_a_stale_failed_mark`,
 /// `a_just_restored_non_member_is_not_parked_by_the_next_sweep`, and the
 /// lazy-warmboot integration test scenario.
@@ -47,6 +97,7 @@ pub(crate) async fn restore_index_on_demand(
     mut entry: PersistedIndex,
 ) {
     let id = IndexId::new(entry.id.clone());
+    let watch = DeleteWatch::start(&id);
     if state.registry.get(&id).is_some() {
         // Already loaded by a concurrent handler — nothing to do.
         return;
@@ -54,6 +105,14 @@ pub(crate) async fn restore_index_on_demand(
     // #12810: the cold entry this restore loads from, so the reap after
     // registration removes that entry and never a newer one.
     let cold_token = state.cold_store.entry_token(&id);
+    // #13752: `entry` is a copy the caller took before it waited. A delete that
+    // finished since purged the id's cold and failed records, and then its
+    // cancel flag, so `watch` cannot see it. Read after `watch` started: a
+    // delete still running holds the flag that `watch` has.
+    if state.cold_store.get_persisted(&id).is_none() {
+        tracing::warn!(index_id = %id, "lazy-load: nothing restored: the index has no cold entry any more (deleted, or loaded by another request)");
+        return;
+    }
 
     // Issue #3993 (Gap F): `find_root_path_collision` (issue #2336) originally
     // scanned only LIVE handles, so it was structurally blind to cold/unloaded
@@ -324,6 +383,14 @@ pub(crate) async fn restore_index_on_demand(
             entry.office_file_max_bytes,
         ),
     };
+    // #13752: the chain runs before registration, so a request meanwhile gets
+    // `index_loading` and nothing of the chain holds the permit once it serves.
+    if !run_schema_chain_before_serving(&handle, &watch).await {
+        return;
+    }
+    let Some(no_delete) = watch.hold_unless_deleted().await else {
+        return;
+    };
     let registered = state.registry.register(handle);
     // #12810: registration settles the id. Drop any stale failed mark, and
     // consume the cold entry here: a restore detached past its deadline has no
@@ -331,6 +398,7 @@ pub(crate) async fn restore_index_on_demand(
     // every later residency park.
     state.cold_store.clear_failed(&id);
     state.cold_store.mark_loaded_if(&id, cold_token);
+    drop(no_delete);
     // #4390: a cold-parked index reloaded on demand gets the same re-arm the
     // eager warm-boot path does — otherwise an interrupted pass on a parked
     // index would wait for an unrelated reindex, indefinitely on a quiet repo.
@@ -344,4 +412,57 @@ pub(crate) async fn restore_index_on_demand(
         )
         .await;
     }
+}
+
+/// Run `handle`'s schema-migration chain before a late restore registers it.
+///
+/// Why (#13752): the boot chain walks only the indexes resident at boot, so a
+/// cold-parked index, and an index whose boot restore was parked by its
+/// deadline and registered later, was served at its stored schema. A chain
+/// spawned detached after registration (843973f45d) held the per-index permit
+/// while the index served, and a config PATCH right after the load got 409.
+/// What: a no-op under `TRUSTY_DISABLE_MIGRATIONS=1`, as on boot. Otherwise
+/// the boot path's `run_migrations_exclusive` (permit, then teardown read).
+/// A failure follows the boot rule: `run_migrations` has recorded
+/// `migration_error`, and the index registers at its current schema. A chain a
+/// delete cancelled or came before returns `false`, and the caller registers
+/// nothing. `true` does not rule out a delete since the chain's last
+/// checkpoint; [`DeleteWatch::hold_unless_deleted`] does. Callers:
+/// the lazy load here and the parked boot restore (`restore_one_index`).
+/// Test: `a_lazy_load_runs_the_schema_chain_before_the_index_is_served`,
+/// `a_cancelled_chain_registers_nothing_and_the_next_load_finishes_it`,
+/// `a_failed_chain_reports_migration_error_and_the_next_load_finishes_it`,
+/// `a_restore_parked_at_boot_runs_the_schema_chain_before_it_serves`,
+/// `a_parked_restore_whose_chain_fails_registers_with_migration_error`.
+pub async fn run_schema_chain_before_serving(handle: &IndexHandle, watch: &DeleteWatch) -> bool {
+    if std::env::var("TRUSTY_DISABLE_MIGRATIONS").as_deref() == Ok("1") {
+        return true;
+    }
+    let registry = MigrationRegistry::new();
+    match run_migrations_exclusive(handle, &registry, &watch.deleted).await {
+        Ok(ran) => ran,
+        Err(e) if cancelled_by_delete(&e) => {
+            tracing::warn!(
+                index_id = %handle.id,
+                "schema chain stopped for a delete; not registering ({e:#})"
+            );
+            false
+        }
+        Err(e) => {
+            tracing::warn!(
+                index_id = %handle.id,
+                "schema migration failed (index kept at current schema): {e:#}"
+            );
+            true
+        }
+    }
+}
+
+/// Whether `e` is the #3049 cancel checkpoint of M005 or M006, not a fault.
+fn cancelled_by_delete(e: &MigrationError) -> bool {
+    let MigrationError::Apply { source, .. } = e else {
+        return false;
+    };
+    source.downcast_ref::<M005Cancelled>().is_some()
+        || source.downcast_ref::<M006Cancelled>().is_some()
 }

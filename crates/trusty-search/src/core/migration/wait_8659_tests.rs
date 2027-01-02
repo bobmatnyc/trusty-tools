@@ -13,7 +13,7 @@ use std::time::Duration;
 use tokio::sync::RwLock;
 
 use crate::core::embed::{Embedder, MockEmbedder};
-use crate::core::migration::{run_migrations_exclusive, MigrationRegistry};
+use crate::core::migration::{run_migrations_locked, MigrationRegistry};
 use crate::core::registry::{IndexHandle, IndexId, IndexRegistry};
 use crate::service::persistence::PersistedIndex;
 use crate::service::persistence_loader::build_indexer_from_entry;
@@ -49,9 +49,7 @@ async fn a_waiting_migration_is_logged_and_reported_with_its_holder() {
     let holder = crate::service::reindex::mark_index_permit_holder(&handle.id, "reindex");
     let chain = {
         let handle = Arc::clone(&handle);
-        tokio::spawn(
-            async move { run_migrations_exclusive(&handle, &MigrationRegistry::new()).await },
-        )
+        tokio::spawn(async move { run_migrations_locked(&handle, &MigrationRegistry::new()).await })
     };
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);

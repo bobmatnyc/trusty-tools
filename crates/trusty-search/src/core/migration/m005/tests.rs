@@ -896,7 +896,7 @@ async fn m005_waits_for_the_index_permit_before_clearing_the_corpus() {
     // acquired anything, so nothing partial is left behind.
     let blocked = tokio::time::timeout(
         std::time::Duration::from_millis(250),
-        crate::core::migration::run_migrations_exclusive(&fx.handle, &registry),
+        crate::core::migration::run_migrations_locked(&fx.handle, &registry),
     )
     .await;
     assert!(
@@ -915,7 +915,7 @@ async fn m005_waits_for_the_index_permit_before_clearing_the_corpus() {
     );
 
     drop(reindex_permit);
-    crate::core::migration::run_migrations_exclusive(&fx.handle, &registry)
+    crate::core::migration::run_migrations_locked(&fx.handle, &registry)
         .await
         .expect("the migration then runs");
 
@@ -968,7 +968,7 @@ async fn an_unreadable_plan_over_a_cleared_corpus_fails_closed() {
     );
 
     let registry = crate::core::migration::MigrationRegistry::new();
-    let _ = crate::core::migration::run_migrations_exclusive(&fx.handle, &registry).await;
+    let _ = crate::core::migration::run_migrations_locked(&fx.handle, &registry).await;
     assert_eq!(
         fx.handle.read_schema_version().await.expect("version"),
         4,
@@ -992,7 +992,7 @@ fn release_cancel(id: &crate::core::registry::IndexId) {
 ///
 /// Why: `unregister_index` signals the cancel and then waits
 /// `DELETE_QUIESCE_TIMEOUT` on the teardown lock's EXCLUSIVE side, which
-/// `run_migrations_exclusive` holds the shared side of for the whole pass. With
+/// `run_migrations_locked` holds the shared side of for the whole pass. With
 /// no checkpoint, M005 re-chunks the entire corpus first, the wait expires, and
 /// a `delete_data=true` DELETE takes the #3049 abandon branch — telling the
 /// operator to re-issue a delete that will abandon again for as long as the

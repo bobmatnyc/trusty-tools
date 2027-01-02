@@ -282,8 +282,14 @@ pub(crate) fn try_locate_moved_root(
 /// a panic so the daemon can still serve the remaining indexes.
 /// #4846: `relocation` carries the boot's shared candidate set instead of this
 /// function triggering a fresh tracked-root walk per entry.
-/// Test: covered by the warm-boot integration tests and the
-/// `restore_moved_colocated_index_*` unit tests in `start.rs`.
+/// #13752: a restore the boot parked past its deadline runs the schema chain
+/// before it registers; one that finished in time is left to the boot spawn.
+/// An index deleted since the restore started is not registered.
+/// Test: covered by the warm-boot integration tests, the
+/// `restore_moved_colocated_index_*` unit tests in `start.rs`,
+/// `a_restore_parked_at_boot_runs_the_schema_chain_before_it_serves`,
+/// `an_index_deleted_while_its_parked_boot_chain_runs_stays_deleted` and
+/// `a_parked_restore_whose_chain_fails_registers_with_migration_error`.
 pub(crate) async fn restore_one_index(
     state: &SearchAppState,
     embedder: &Arc<dyn crate::core::Embedder>,
@@ -291,6 +297,7 @@ pub(crate) async fn restore_one_index(
     relocation: RelocationScan,
 ) {
     let id = IndexId::new(entry.id.clone());
+    let watch = crate::service::lazy_restore::DeleteWatch::start(&id);
     if state.registry.get(&id).is_some() {
         // A live create_index handler beat us to it — skip.
         return;
@@ -557,7 +564,19 @@ pub(crate) async fn restore_one_index(
             entry.office_file_max_bytes,
         ),
     };
+    // #13752: a cold entry here means the boot parked this restore past its
+    // deadline; it registers after the boot migration spawn, so it runs the
+    // schema chain first, as a lazy load does.
+    if state.cold_store.contains(&id)
+        && !crate::service::lazy_restore::run_schema_chain_before_serving(&handle, &watch).await
+    {
+        return;
+    }
+    let Some(no_delete) = watch.hold_unless_deleted().await else {
+        return;
+    };
     let registered = state.registry.register(handle);
+    drop(no_delete);
     // #4390: an embed pass interrupted before it committed leaves the corpus
     // silently short its most recent vectors, and warm boot reports `Ready`
     // regardless because an older HNSW snapshot exists on disk. Re-arm it.

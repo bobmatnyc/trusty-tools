@@ -25,6 +25,8 @@ const WT: &str = "apex-wt";
 // #10307: the reindex claim slot is process-global and keyed by index id, so a
 // test that asserts a reindex is queued owns an id no sibling test queries.
 const WT_OWN: &str = "apex-wt-10307";
+// #13752: a real delete raises a process-wide cancel flag by id, failing a sibling's lazy load.
+const WT_REAP: &str = "apex-wt-reap-13752";
 
 struct Fixture {
     tmp: tempfile::TempDir,
@@ -295,12 +297,12 @@ fn map_path(fx: &Fixture) -> PathBuf {
     crate::core::project_map_io::map_path_beside(&fx.registry())
 }
 
-/// Park `WT` in the map only, so it stays resident.
-fn park_in_map_only(fx: &Fixture) {
+/// Park `wt_id` in the map only, so it stays resident.
+fn park_in_map_only(fx: &Fixture, wt_id: &str) {
     crate::core::project_map_io::update(&map_path(fx), |map| {
         let mut map = map.unwrap_or_default();
         map.park(crate::core::project_map::ParkedIndex {
-            index_id: WT.to_string(),
+            index_id: wt_id.to_string(),
             key: REPO.to_string(),
             root_path: fx.wt.clone(),
             reason: crate::core::project_map::ParkReason::Operator,
@@ -466,9 +468,9 @@ async fn a_delete_with_a_corrupt_map_refuses_and_keeps_the_index() {
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn the_reaper_never_reaps_a_parked_index_and_reaps_nothing_without_the_map() {
-    let fx = fixture().await;
-    let id = IndexId::new(WT);
-    park_in_map_only(&fx);
+    let fx = fixture_with_wt_id(WT_REAP).await;
+    let id = IndexId::new(WT_REAP);
+    park_in_map_only(&fx, WT_REAP);
     std::fs::remove_dir_all(&fx.wt).expect("orphan the root");
     assert_eq!(super::tickers::reap_orphans_once(&fx.state).await, 0);
     assert!(
@@ -544,7 +546,7 @@ async fn an_unpark_whose_reindex_cannot_queue_reports_the_error() {
 #[serial_test::parallel]
 async fn a_request_by_id_is_served_while_the_map_is_corrupt() {
     let fx = fixture().await;
-    park_in_map_only(&fx);
+    park_in_map_only(&fx, WT);
     std::fs::write(map_path(&fx), "garbage [[").expect("corrupt");
     let response = fx
         .call(
