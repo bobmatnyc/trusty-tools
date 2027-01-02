@@ -1932,6 +1932,24 @@ fn resolve_token_full_chain_coverage() {
 
 // ─── #1744 hook-correlation tests ──────────────────────────────────────────
 
+/// #14905: the state's user home, asserted to sit under its own temp root.
+///
+/// Why: a `SessionStart` re-applies channel taint under `DaemonState::user_home`,
+/// and an unpinned home is the real `~`, so these tests wrote `.seen` markers
+/// into the operator's `~/.trusty-tools`.
+/// What: panics unless the home is pinned under `framework_root`; returns it.
+/// Test: `session_start_hook_correlates_claude_id`.
+fn test_owned_home(state: &DaemonState) -> std::path::PathBuf {
+    let home = state.user_home().expect("a test state names a home");
+    assert!(
+        home.starts_with(state.framework_root()),
+        "#14905: home {} is outside the test root {}; SessionStart writes taint markers there",
+        home.display(),
+        state.framework_root().display()
+    );
+    home
+}
+
 /// Helper: build a DaemonState with a SessionManager that has one Active managed
 /// session at `workspace_path = ws`. Returns (state, managed_id, tmux_name).
 async fn make_state_with_active_managed(
@@ -2049,6 +2067,8 @@ async fn session_start_hook_correlates_claude_id() {
     // This is the end-to-end proof that the hook wiring reaches the store write.
     let ws = std::path::PathBuf::from("/tmp/test-ws-correlate");
     let (state, managed_id, _) = make_state_with_active_managed(ws.clone()).await;
+    // #14905: the taint reapply below must write under a test-owned home.
+    let home = test_owned_home(&state);
 
     // Claude Code's CLAUDE_SESSION_ID is always a UUID; ingest_hook validates it.
     let claude_id = "550e8400-e29b-41d4-a716-446655440001";
@@ -2070,6 +2090,16 @@ async fn session_start_hook_correlates_claude_id() {
         Some(claude_id),
         "SessionStart hook must persist claude_session_id on matched managed session (#1744)"
     );
+    // #14905: the `.seen` marker landed under that home (`managed/<id>.seen`,
+    // mirroring `channels_taint`'s private `MANAGED_DIR` and `SEEN_SUFFIX`).
+    let seen = crate::core::channels_taint::taint_dir(&home)
+        .join("managed")
+        .join(format!("{managed_id}.seen"));
+    assert!(
+        seen.is_file(),
+        "#14905: no `.seen` marker under the test home: {}",
+        seen.display()
+    );
 }
 
 /// #9879 AC4: a `tm prompt` run's `SessionStart` registers its session like
@@ -2081,6 +2111,8 @@ async fn session_start_hook_correlates_claude_id() {
 async fn a_headless_run_is_recorded_and_ends_stopped_9879() {
     let ws = std::path::PathBuf::from("/tmp/test-ws-headless-9879");
     let (state, managed_id, _) = make_state_with_active_managed(ws.clone()).await;
+    // #14905: the SessionStart's taint reapply must write under a test-owned home.
+    test_owned_home(&state);
     let claude_id = "550e8400-e29b-41d4-a716-446655449879";
     let session = SessionId(uuid::Uuid::parse_str(claude_id).expect("uuid"));
     for event in [HookEvent::SessionStart, HookEvent::SessionEnd] {
@@ -2204,6 +2236,8 @@ async fn session_start_hook_escalates_ambiguous_cwd_to_error() {
     let mgr_arc = Arc::new(mgr);
     let state = Arc::new(DaemonState::with_session_manager(mgr_arc));
     std::mem::forget(tmp);
+    // #14905: the SessionStart's taint reapply must write under a test-owned home.
+    test_owned_home(&state);
 
     let claude_id = "550e8400-e29b-41d4-a716-446655440099";
     let post = HookPost {
@@ -2249,6 +2283,8 @@ async fn session_start_hook_reasserting_same_id_is_a_noop() {
     // report.
     let ws = std::path::PathBuf::from("/tmp/test-ws-correlate-reassert-same");
     let (state, managed_id, _) = make_state_with_active_managed(ws.clone()).await;
+    // #14905: the SessionStart's taint reapply must write under a test-owned home.
+    test_owned_home(&state);
 
     let claude_id = "550e8400-e29b-41d4-a716-446655440012";
     for _ in 0..2 {
@@ -2541,6 +2577,8 @@ async fn session_start_hook_ordering_race_self_heals_via_session_end() {
     let home = HomeGuard::set();
     let ws = std::path::PathBuf::from("/tmp/test-ws-ordering-race-self-heal");
     let (state, managed_id, _) = make_state_with_active_managed(ws.clone()).await;
+    // #14905: `HomeGuard` moves only `$HOME`; the taint reapply needs a pinned home.
+    test_owned_home(&state);
 
     let subagent_claude_id = "550e8400-e29b-41d4-a716-446655440050";
     let post = HookPost {

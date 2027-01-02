@@ -3900,14 +3900,48 @@ fn pm_guard_denies_a_tilde_commit_without_naming_the_launch_directory() {
         "",
     );
 
+    // #14905: without `HOME` the child falls back to the passwd home. Pin its
+    // data dir (the deny record) and its config dir (the framework root, so
+    // `migrations.json` and pm-guard state), and pre-seed the #1905 migration
+    // marker (`core::stale_skills`) so startup never scans or prunes the real
+    // `~/.claude/skills`.
+    let iso = tempfile::tempdir().expect("tempdir");
+    let data = iso.path().join("data");
+    let config = iso.path().join("config");
+    let framework_root = config.join(MPM_DIR_NAME);
+    std::fs::create_dir_all(&framework_root).expect("mkdir framework root");
+    let marker = framework_root.join("migrations.json");
+    let seeded: &[u8] = br#"["1905-stale-mpm-skills-prune"]"#;
+    std::fs::write(&marker, seeded).expect("seed the migration marker");
+    let data_dir = data.display().to_string();
+    let config_dir = config.display().to_string();
     let without_home = finish_pm_guard(spawn_pm_guard(
         &payload,
         UNREACHABLE_DAEMON,
         None,
-        &[],
-        &["HOME"],
+        &[
+            ("TRUSTY_DATA_DIR_OVERRIDE", &data_dir),
+            (trusty_common::install_paths::CONFIG_DIR_ENV, &config_dir),
+        ],
+        &["HOME", "TRUSTY_NO_BUG_CAPTURE"],
     ));
     assert_denied(&without_home);
+    // #14905: a marker the migration does not recognise is rewritten (or the
+    // real skills dir scanned), so the seeded bytes must survive the child.
+    assert_eq!(
+        std::fs::read(&marker).expect("read the migration marker"),
+        seeded,
+        "#14905: the child rewrote the seeded migration marker at {}",
+        marker.display()
+    );
+    let denials = data
+        .join("trusty-mpm")
+        .join(trusty_mpm::daemon::bug_report::denials::PM_GUARD_DENIALS_FILE);
+    assert!(
+        denials.is_file(),
+        "#14905: the HOME-less deny must be recorded under the test data dir: {}",
+        denials.display()
+    );
     assert!(
         without_home.contains("unresolvable"),
         "a target the guard cannot place must refuse as unresolvable: {without_home}"

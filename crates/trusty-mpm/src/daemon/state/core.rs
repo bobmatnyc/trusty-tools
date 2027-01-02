@@ -1031,15 +1031,17 @@ impl DaemonState {
     /// fires so `session_manager()` returns the pre-built instance.
     /// What: sets `managed_sessions` to `mgr`; calling `session_manager()` after
     /// this returns the injected value without touching the real tmux binary or
-    /// disk store paths.
+    /// disk store paths. The user home is pinned under the same temp root (#14905).
     /// Test: used by `handler_spawn_wires_provision_and_spawn` and
-    /// `handler_activity_cache_hit` in `tests/session_manager_mvp.rs`.
+    /// `handler_activity_cache_hit` in `tests/session_manager_mvp.rs`;
+    /// `session_start_hook_correlates_claude_id` pins the home (#14905).
     #[cfg(test)]
     pub fn with_session_manager(
         mgr: std::sync::Arc<crate::session_manager::SessionManager>,
     ) -> Self {
         // #8545: a leaked temp root, never `~/.trusty-mpm` — handlers write under it.
-        let state = Self::with_root(crate::test_support::hermetic_temp_dir().keep());
+        // #14905: unpinned, the home is the real `~`; taint `.seen` markers landed there.
+        let state = Self::with_root_pinned_home(crate::test_support::hermetic_temp_dir().keep());
         let _ = state.managed_sessions.set(mgr);
         state
     }
