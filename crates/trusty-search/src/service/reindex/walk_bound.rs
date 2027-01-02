@@ -25,8 +25,8 @@ use std::time::Duration;
 use crate::core::bounded_io::run_bounded;
 pub(super) use crate::core::bounded_io::BoundedError;
 use crate::core::registry::IndexHandle;
+use crate::service::index_admission::RootsWalk;
 use crate::service::index_budget::IndexBudget;
-use crate::service::walker::WalkResult;
 
 /// Environment variable naming the walk deadline in seconds; `0` disables it.
 pub(super) const WALK_DEADLINE_ENV: &str = "TRUSTY_WALK_DEADLINE_SECS";
@@ -160,7 +160,7 @@ pub(super) async fn prepare_walk(handle: &Arc<IndexHandle>) -> Prepared {
 pub(super) async fn walk_and_budget(
     handle: Arc<IndexHandle>,
     prepared: Prepared,
-) -> Result<(WalkResult, Result<(), String>), BoundedError> {
+) -> Result<(RootsWalk, Result<(), String>), BoundedError> {
     let (download, hydrated) = match prepared {
         Prepared::Plain => (None, None),
         Prepared::Hydrated { download, hydrated } => (Some(download), Some(hydrated)),
@@ -201,7 +201,7 @@ async fn bounded_walk(
     budget: IndexBudget,
     record: Option<(std::path::PathBuf, super::hydrate_root::HydrateRecord)>,
     limit: Option<Duration>,
-) -> Result<(WalkResult, Result<(), String>, ()), BoundedError> {
+) -> Result<(RootsWalk, Result<(), String>, ()), BoundedError> {
     run_bounded(
         move || {
             // Held until this thread ends, even after the caller gave up.
@@ -231,8 +231,8 @@ fn local_bytes(files: &[std::path::PathBuf]) -> u64 {
 /// Map a walk deadline to an empty walk refused with the reason.
 fn timed_out<T: Default>(
     id: &str,
-    walked: Result<(WalkResult, Result<(), String>, T), BoundedError>,
-) -> Result<(WalkResult, Result<(), String>, T), BoundedError> {
+    walked: Result<(RootsWalk, Result<(), String>, T), BoundedError>,
+) -> Result<(RootsWalk, Result<(), String>, T), BoundedError> {
     match walked {
         Err(BoundedError::TimedOut(limit)) => {
             let reason = format!(
@@ -306,14 +306,18 @@ pub(super) fn zero_files_reason(
     })
 }
 
-fn empty_walk() -> WalkResult {
-    WalkResult {
+fn empty_walk() -> RootsWalk {
+    let result = crate::service::walker::WalkResult {
         files: Vec::new(),
         skipped_dirs: 0,
         unreadable: 0,
         oversized: Vec::new(),
         cloud_only: Vec::new(),
         unsupported_ext: 0,
+    };
+    RootsWalk {
+        result,
+        unread_paths: Vec::new(),
     }
 }
 

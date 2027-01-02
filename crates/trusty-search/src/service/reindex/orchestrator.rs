@@ -86,13 +86,18 @@ pub(crate) fn spawn_reindex_awaitable(
 /// `include_paths` empty → walk the whole `root_path`; otherwise walk each
 /// configured subtree and concatenate (this is how `trusty-search.yaml` slices
 /// a polyrepo into independent indexes).
-/// What: returns the merged `WalkResult` whose `files` are sorted and unique.
+/// What: returns the merged `RootsWalk` whose `files` are sorted and unique.
 /// #7434: walks every index root, and records the additional roots that were
 /// absent on `walk_diagnostics.missing_index_roots` with one `warn!`. Runs on
 /// the blocking pool (`runner.rs`), so the diagnostics write blocks.
+/// #13873: names the locations the walk could not read on `last_walk_error`,
+/// also when the index holds no file there; a later report replaces it.
 /// Test: covered by `reindex_honours_include_paths_filter` below;
-/// `walk_covers_every_index_root`, `walk_records_a_missing_additional_root`.
-pub(super) fn collect_files_to_index(handle: &IndexHandle) -> crate::service::walker::WalkResult {
+/// `walk_covers_every_index_root`, `walk_records_a_missing_additional_root`,
+/// `a_reindex_reports_a_locked_folder_with_no_stored_files`.
+pub(super) fn collect_files_to_index(
+    handle: &IndexHandle,
+) -> crate::service::index_admission::RootsWalk {
     let (walk, missing) = crate::service::index_admission::walk_roots(handle);
     let missing: Vec<String> = missing.iter().map(|p| p.display().to_string()).collect();
     if !missing.is_empty() {
@@ -105,6 +110,16 @@ pub(super) fn collect_files_to_index(handle: &IndexHandle) -> crate::service::wa
     }
     let mut diag = handle.walk_diagnostics.blocking_write();
     diag.missing_index_roots = missing;
+    // #13873: a locked folder with nothing stored still keeps its files out.
+    if !walk.unread_paths.is_empty() {
+        let report = format!(
+            "the walk could not read {}; files there are not indexed. {} (#13873)",
+            super::zero_walk::locations(&walk.unread_paths),
+            super::zero_walk::WAY_OUT
+        );
+        tracing::warn!("reindex[{}]: {report}", handle.id);
+        diag.last_walk_error = Some(report);
+    }
     // #11651: name the files the size cap kept out of the index.
     diag.record_size_skips(&walk.oversized);
     diag.skipped_cloud_only_total = walk.cloud_only.len() as u64; // #13137

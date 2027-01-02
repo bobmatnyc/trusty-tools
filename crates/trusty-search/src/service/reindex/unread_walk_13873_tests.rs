@@ -600,3 +600,145 @@ async fn an_incremental_reindex_never_opens_an_unwalked_file() {
     );
     assert_eq!(files(&index).await, vec!["alphazero.rs", "betazulu.rs"]);
 }
+
+/// Why: ruling 1 on the zero-file path. A locked folder the index excludes
+/// counted as unreadable, so an incremental run over a tree whose indexed
+/// files were all deleted was refused instead of pruning them.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_zero_file_walk_ignores_an_unreadable_excluded_folder() {
+    if is_root() {
+        return;
+    }
+    let index = Index::configured("ts-13873-excluded-zero", |handle, _| {
+        handle.exclude_globs = vec!["nested/**".to_owned()];
+    });
+    write(&index.root, "primaryalpha.rs", "primaryalpha");
+    write(&index.root, "nested/locked.rs", "lockedbeta");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    assert_eq!(files(&index).await, vec!["primaryalpha.rs"], "setup");
+    std::fs::remove_file(index.root.join("primaryalpha.rs")).expect("delete");
+    let nested = index.root.join("nested");
+    mode(&nested, 0o000);
+
+    let status = index.reindex(false).await;
+    mode(&nested, 0o755);
+    assert_eq!(status, ReindexStatus::Complete, "{}", report(&index).await);
+    assert!(files(&index).await.is_empty(), "criterion 3: pruned");
+}
+
+/// Why: the zero-file refusal gave a count of unread entries, so the operator
+/// could not tell which folder to unlock or exclude.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_zero_file_refusal_names_the_unread_folder() {
+    if is_root() {
+        return;
+    }
+    let id = "ts-13873-named";
+    let index = Index::new(id);
+    write(&index.root, "nested/betazulu.rs", "betazulu");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    let before = rows(&index).await;
+    let nested = index.root.join("nested");
+    mode(&nested, 0o000);
+
+    let status = index.reindex(false).await;
+    mode(&nested, 0o755);
+    assert_eq!(rows(&index).await, before, "#13768: pruned");
+    index.assert_refused(id, status).await;
+    let reason = report(&index).await;
+    assert!(reason.contains(&nested.display().to_string()), "{reason}");
+    assert!(reason.contains("exclude_globs"), "the way out: {reason}");
+}
+
+/// Refuse an incremental run over `index`, whose include path `include` lost
+/// its readable parent `locked`; nothing stored changes.
+#[cfg(unix)]
+async fn assert_locked_include_refused(id: &str, index: &Index, include: &Path, locked: &Path) {
+    let before = rows(index).await;
+    mode(locked, 0o000);
+    let status = index.reindex(false).await;
+    mode(locked, 0o755);
+    assert_eq!(rows(index).await, before, "#13873: rows changed");
+    index.assert_refused(id, status).await;
+    let reason = report(index).await;
+    assert!(reason.contains(&include.display().to_string()), "{reason}");
+}
+
+/// Why: criterion 6. An include path under a parent that cannot be entered
+/// failed to resolve and was dropped uncounted, so the zero-file run went
+/// through as if every file were deleted.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_reindex_with_a_locked_include_parent_is_refused() {
+    if is_root() {
+        return;
+    }
+    let id = "ts-13873-include-parent";
+    let index = Index::configured(id, |handle, root| {
+        handle.include_paths = vec![root.join("pkg/src")];
+    });
+    write(&index.root, "pkg/src/lib.rs", "includealpha");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    assert!(holds(&index, "pkg/src/lib.rs").await, "setup");
+    let (include, locked) = (index.root.join("pkg/src"), index.root.join("pkg"));
+    assert_locked_include_refused(id, &index, &include, &locked).await;
+}
+
+/// Why: criterion 6 for an include path that is a symlink inside the root
+/// (`pkg -> vendor/pkg`): its target's folder cannot be entered, so the link
+/// does not resolve and the path was dropped uncounted.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_reindex_with_a_locked_symlinked_include_path_is_refused() {
+    if is_root() {
+        return;
+    }
+    let id = "ts-13873-linked-include";
+    let index = Index::configured(id, |handle, root| {
+        handle.include_paths = vec![root.join("pkg")];
+    });
+    write(&index.root, "vendor/pkg/lib.rs", "linkedalpha");
+    std::os::unix::fs::symlink("vendor/pkg", index.root.join("pkg")).expect("symlink");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    assert!(holds(&index, "vendor/pkg/lib.rs").await, "setup");
+    let (include, locked) = (index.root.join("pkg"), index.root.join("vendor"));
+    assert_locked_include_refused(id, &index, &include, &locked).await;
+}
+
+/// Why: a locked folder with nothing in the index lost nothing, so neither
+/// run said it existed, and its files stayed out of the index unreported.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_reindex_reports_a_locked_folder_with_no_stored_files() {
+    if is_root() {
+        return;
+    }
+    let index = Index::seeded("ts-13873-unstored").await;
+    let nested = index.root.join("nested");
+    write(&index.root, "nested/unseen.rs", "unseengamma");
+    mode(&nested, 0o000);
+    let mut runs = Vec::new();
+    for force in [false, true] {
+        let status = index.reindex(force).await;
+        runs.push((force, status, report(&index).await));
+    }
+    mode(&nested, 0o755);
+    for (force, status, reason) in runs {
+        assert_eq!(status, ReindexStatus::Complete, "force={force}: {reason}");
+        let named = reason.contains(&nested.display().to_string());
+        assert!(named, "#13873: force={force} did not report it: {reason}");
+    }
+    assert_eq!(files(&index).await, vec!["alphazero.rs", "betazulu.rs"]);
+}
