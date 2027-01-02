@@ -1208,7 +1208,10 @@ fn a_malformed_write_before_removal_is_failed_not_quarantined_11795() {
     let before = dir_names(&env.config_dir);
     super::config::BEFORE_REMOVE.set(Some(write_malformed_config));
     let out = ensure(&env);
-    assert!(super::config::BEFORE_REMOVE.take().is_none(), "the seam never ran");
+    assert!(
+        super::config::BEFORE_REMOVE.take().is_none(),
+        "the seam never ran"
+    );
     assert!(
         matches!(out[1].register, Register::Failed(_)),
         "{:?}",
@@ -1246,7 +1249,10 @@ fn an_entry_gone_or_changed_before_removal_is_not_added_11795() {
         mcp_config::add_server(&env.config_dir, computer.bin, entry(&env, computer)).unwrap();
         super::config::BEFORE_REMOVE.set(Some(hook));
         let out = ensure(&env);
-        assert!(super::config::BEFORE_REMOVE.take().is_none(), "{case}: the seam never ran");
+        assert!(
+            super::config::BEFORE_REMOVE.take().is_none(),
+            "{case}: the seam never ran"
+        );
         assert_eq!(out[1].register, Register::NotAdded, "{case}");
         let got = mcp_config::get_server(&env.config_dir, computer.bin).unwrap();
         assert_eq!(got, left, "{case}");
