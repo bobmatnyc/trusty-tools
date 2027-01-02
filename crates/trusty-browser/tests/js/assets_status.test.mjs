@@ -149,3 +149,26 @@ test("every status answer carries the worker's CODE_ID, a failed one too, and no
   const failed = await f.popup({type:"status"});
   assert.deepEqual([failed.ok, failed.code], [false, code]);
 });
+
+// #11529 with #14662: a refusal's stamp stays until the next hello, so a retry whose port does not open leaves a
+//   stamp and a pairing failure together; neither a grant list that fails nor one that answers drops a field.
+test("a status answer carries the stamp, the CODE_ID and the pairing failure together, a failed one too", async () => {
+  const f = await codeFixture({stamp:STAMP, ack:false, live:[{grant:"g-000000000001", scope:"profile", state:"active", idle_s:0}]});
+  const {code} = await f.popup({type:"status"});
+  await f.native.onMessage.fire({ok:false, error:"Unauthorized", assets:STAMP});
+  await settle();
+  const open = f.chrome.runtime.connectNative;
+  f.chrome.runtime.connectNative = name => {
+    if (name === "com.trusty.browser") throw new Error("Specified native messaging host not found.");
+    return open(name);
+  };
+  await f.chrome.alarms.onAlarm.fire({name:"reconnect"});
+  await settle();
+  const all = {expected_assets:STAMP, code, pairing_error:"Pairing failed (Specified native messaging host not found.)."
+    + " After an upgrade, reload the extension at chrome://extensions."};
+  assert.match(code, /^[0-9a-f]{16}$/);
+  const {ok, connected, expected_assets, pairing_error, ...rest} = await f.popup({type:"status"});
+  assert.deepEqual([ok, connected, {expected_assets, code:rest.code, pairing_error}], [true, "g-000000000001", all]);
+  f.setBroker(() => "disconnect");
+  assert.deepEqual(await f.popup({type:"status"}), {ok:false, error:"Enrollment disconnected", ...all});
+});

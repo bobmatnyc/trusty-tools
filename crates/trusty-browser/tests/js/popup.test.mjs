@@ -490,3 +490,37 @@ test("Connect while pairing keeps failing shows the pairing failure, not an unre
     assert.equal(ctx.el("connect").disabled, false, String(statusUp));
   }
 });
+
+// #11529 with #14662 and #15003: the status line holds one text, a missing service before a pairing failure; the
+//   build line keeps its own order beside it. Each text that asks for a step beside a pairing failure asks for a reload.
+test("a pairing failure, a missing service, a build mismatch and older code keep their places together", async () => {
+  const pairing_error = "Pairing timed out: the broker did not answer. After an upgrade, reload the extension at chrome://extensions.";
+  const AWAY = /^Trusty Browser could not reach its local service\. .*&& trusty-browser setup$/, NONE = /^$/;
+  const PAIRING = /^Pairing timed out: .* reload the extension/, OUTDATED = /^Out of date: .*Reload the extension/;
+  const OLD = /^Chrome still runs the older .* Reload Trusty Browser/;
+  const [same, other, older] = ["deadbeefdeadbeef", "0123456789abcdef", "0123456789abcdef"];
+  const away = {ok:false, error:"Enrollment disconnected"}, up = {ok:true, connected:"g-1", email:"qa@example.org"};
+  for (const [name, answer, status, build, afterConnect] of [
+    ["no service, older code, another build", {...away, code:older, expected_assets:other}, AWAY, OLD, OLD],
+    ["no service, current code, another build", {...away, code:CODE_ID, expected_assets:other}, AWAY, NONE, NONE],
+    ["older code, another build", {...up, code:older, expected_assets:other}, PAIRING, OUTDATED, OLD],
+    ["older code, this build", {...up, code:older, expected_assets:same}, PAIRING, OLD, OLD],
+    ["older code, build unknown", {...up, code:older, expected_assets:null}, PAIRING, OLD, OLD],
+    ["current code, another build", {...up, code:CODE_ID, expected_assets:other}, PAIRING, OUTDATED, NONE],
+    ["current code, this build", {...up, code:CODE_ID, expected_assets:same}, PAIRING, CURRENT, NONE],
+    ["current code, build unknown", {...up, code:CODE_ID, expected_assets:null}, PAIRING, NONE, NONE],
+    ["older code, not connected", {...up, connected:null, code:older, expected_assets:other}, PAIRING, OLD, OLD],
+  ]) {
+    const ctx = popup({runtime:{getManifest:() => ({...structuredClone(manifest), version_name:LOADED}),
+      sendMessage:async ({type}) => type === "connect" ? {ok:false, error:"BrowserDisconnected"}
+        : structuredClone({...answer, pairing_error})},
+    permissions:{contains:async () => true, request:async () => true}});
+    await settle();
+    assert.match(ctx.el("status").textContent, status, name);
+    assert.match(buildText(ctx), build, name);
+    // A Connect that waits in vain keeps the order; with no grant left the popup claims no build.
+    await clickConnect(ctx);
+    assert.match(ctx.el("status").textContent, status, name + ", after Connect");
+    assert.match(buildText(ctx), afterConnect, name + ", after Connect");
+  }
+});
