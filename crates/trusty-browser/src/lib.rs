@@ -15,7 +15,8 @@
 //! (`agent.sock` client), [`mcp_upload`] and [`mcp_mime`] (upload root).
 //! Phase 4 adds the embedded extension and its publication ([`assets`]), the
 //! Chrome host registration ([`install_host`]), the launchd job ([`launchd`]),
-//! the CLI ([`cli`], [`cli_operator`]) and [`keychain_migrate`].
+//! the CLI ([`cli`], [`cli_operator`]) and [`keychain_migrate`]. The guided
+//! install is [`setup`] over the [`setup_machine`] seam; [`link_check`] proves the link.
 
 pub mod assets;
 pub mod audit;
@@ -23,6 +24,7 @@ pub mod broker;
 mod broker_agent;
 mod broker_enroll;
 mod broker_service;
+pub mod build_id; // #14980
 pub mod casefold;
 // #12436: the parent Chrome's signature proof behind a probe seam.
 pub mod chrome_signature;
@@ -50,6 +52,7 @@ pub mod keychain_migrate;
 pub mod launchd;
 pub mod leases;
 mod legacy;
+pub mod link_check; // #14847
 mod marks; // #12983
 pub mod mcp_args;
 pub mod mcp_cli;
@@ -105,9 +108,13 @@ pub mod registry;
 mod secret_edits;
 mod secret_names;
 mod secret_text;
+// #14847: the guided install.
+pub mod setup;
+pub mod setup_machine;
 // #13767: `serve` rotates its own launchd stderr log.
 pub mod stderr_rotation;
 pub mod vault;
+pub mod versions; // #14980
 pub mod wire;
 
 /// The Python package version this crate reproduces.

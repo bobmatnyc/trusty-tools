@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {codeFixture, settle} from "./fixture.mjs";
+import {codeFixture, connectGrant, settle} from "./fixture.mjs";
 
 const STAMP = "aaaaaaaaaaaaaaaa";
 const expected = async f => (await f.popup({type:"status"})).expected_assets;
@@ -68,4 +68,29 @@ test("a mismatched acknowledgement still reloads the extension once and reports 
   // The hello the worker sends is unchanged: no new field reaches the daemon.
   assert.deepEqual(Object.keys(f.sent.find(m => m.type === "hello")).sort(),
     ["email", "incarnation", "nonce", "profile", "type"]);
+});
+
+// #14980: `trusty-browser check` asks which version Chrome has loaded.
+test("link_check answers the loaded version and asks no tab", async () => {
+  const f = await codeFixture({stamp:STAMP});
+  const {grant} = await connectGrant(f);
+  const before = [f.queries.length, f.ran.length, f.injected.length, f.cdp.length, f.updates.length];
+  const reply = await f.command("link_check", {grant});
+  const {email} = f.sent.find(m => m.type === "hello");
+  assert.deepEqual(reply, {id:reply.id, ok:true, email, result:{version:"0.2.0+" + STAMP}});
+  assert.deepEqual([f.queries.length, f.ran.length, f.injected.length, f.cdp.length, f.updates.length], before);
+  assert.deepEqual(f.table()[grant], {scope:"profile", tab:null}, "the grant stays as it was");
+  // A folder nobody stamped has the manifest version alone.
+  f.chrome.runtime.getManifest = () => ({version:"0.2.0"});
+  assert.deepEqual((await f.command("link_check", {grant})).result, {version:"0.2.0"});
+});
+
+test("link_check needs a known grant and no other field", async () => {
+  const f = await codeFixture({stamp:STAMP});
+  const {grant} = await connectGrant(f);
+  for (const [fields, error] of [[{grant:"g-0000000000ff"}, "UnknownGrant"], [{grant, tab:7}, "InvalidRequest"]]) {
+    const reply = await f.command("link_check", fields);
+    assert.deepEqual(reply, {id:reply.id, ok:false, error});
+  }
+  assert.equal((await f.command("a_later_op", {grant})).error, "InvalidOperation", "how an older worker answers");
 });

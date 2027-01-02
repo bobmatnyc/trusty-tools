@@ -51,6 +51,19 @@ test("other refusal reasons keep the reason code text", () => {
   assert.equal(ctx.errorMessage(new Error("AuditUnavailable")), "AuditUnavailable");
 });
 
+// #14980: a missing service is repaired by the README's own commands.
+test("an unreachable service names the install command of the README", async () => {
+  const readme = await readFile(new URL("../../README.md", import.meta.url), "utf8");
+  const block = readme.split("\n## Install\n")[1].split("```sh\n")[1].split("```")[0];
+  const command = block.trim().split("\n").join(" && ");
+  assert.match(command, /trusty-browser setup$/);
+  for (const cause of ["Specified native messaging host not found.", "Enrollment disconnected", "BrowserDisconnected"]) {
+    const text = popup().errorMessage(new Error(cause));
+    assert.match(text, /could not reach its local service/);
+    assert.ok(text.endsWith(": " + command), text);
+  }
+});
+
 // #12619: one Connect per profile reaches every page it can open, loopback http included.
 const manifest = JSON.parse(await readFile(new URL("../../extension/manifest.json", import.meta.url), "utf8"));
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };

@@ -27,6 +27,7 @@ use crate::refusal::{MAX_STRING, Refusal, need_request_id, request_string};
 /// Each op's required fields (`pages.OPS`), in Python's order.
 pub const OPS: &[(&str, &[&str])] = &[
     ("tabs", &["op"]),
+    (crate::versions::LINK_CHECK, &["op"]), // #14980
     ("select", &["op", "tab"]),
     // #14813: open the page the owner attached to a panel message.
     (crate::panel_open::OP, &["op", "row_id"]),
