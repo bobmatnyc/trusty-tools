@@ -20,11 +20,14 @@ use super::{Env, Register, Server, entry};
 /// What: an entry equal to [`entry`] (this host's `cargo_bin` path, no args,
 /// no env) is removed; any other entry is the operator's and is
 /// `KeptExisting`; no entry is `NotAdded`. Nothing is ever written under the
-/// server's name. The read is [`read_entry_readonly`], so a malformed config
-/// is `Failed` and untouched.
+/// server's name. Neither read quarantines: the check is
+/// [`read_entry_readonly`], and the removal re-compares on its own locked read
+/// ([`remove_entry`]), so a malformed config is `Failed` and untouched.
 /// Test: `a_tm_written_user_scope_entry_is_removed_and_others_kept_11795`,
 /// `an_unwritable_config_is_failed_not_removed`,
-/// `a_malformed_config_is_left_untouched_and_failed_11795`.
+/// `a_malformed_config_is_left_untouched_and_failed_11795`,
+/// `a_malformed_write_before_removal_is_failed_not_quarantined_11795`,
+/// `an_entry_gone_or_changed_before_removal_is_not_added_11795`.
 pub(super) fn drop_tm_entry(env: &Env, s: &Server) -> Register {
     // #11795: never `get_server`, which quarantines a malformed `.claude.json`.
     match read_entry_readonly(&env.config_dir, s.bin) {
@@ -57,10 +60,13 @@ fn before_remove(config_dir: &Path) {
 #[cfg(not(test))]
 fn before_remove(_config_dir: &Path) {}
 
-/// `mcp_config::remove_server`, as a [`Register`] outcome.
+/// `mcp_config::remove_server_if_equal` against [`entry`], as a [`Register`] outcome.
 fn remove_entry(env: &Env, s: &Server) -> Register {
-    match mcp_config::remove_server(&env.config_dir, s.bin) {
-        Ok(_) => Register::Removed,
+    // #11795: one locked, non-quarantining read compares and removes; `Ok(false)`
+    // means the entry went or changed after the check, so nothing was removed.
+    match mcp_config::remove_server_if_equal(&env.config_dir, s.bin, &entry(env, s)) {
+        Ok(true) => Register::Removed,
+        Ok(false) => Register::NotAdded,
         Err(e) => Register::Failed(format!("{e:#}")),
     }
 }
