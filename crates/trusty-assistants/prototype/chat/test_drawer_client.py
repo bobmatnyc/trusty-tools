@@ -261,7 +261,10 @@ class FailingAsk(ConsoleBackend):
 
     def ask(self, question: str, instance: str = "uat", key: str | None = None,
             thread_key: str | None = None, thread: str | None = None,
-            on_activity: object = None) -> str:  # #12453, #14098: the real ask's signature
+            kind: str | None = None, on_activity: object = None,
+            reply_feedback: list[tuple[str, bool]] | None = None,
+            attachments: list[str] | None = None, spoken: bool = False,
+            turn_input: str | None = None) -> str:  # #12453, #14098, #14811: the real ask's signature
         raise BackendError("console ask: fixture failure")
 
 
