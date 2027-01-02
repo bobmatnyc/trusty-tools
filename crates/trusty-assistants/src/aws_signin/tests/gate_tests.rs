@@ -268,3 +268,45 @@ async fn status_needs_a_valid_token_and_a_live_flow() {
     fx.clock.advance(11 * 60);
     assert!(!status().contains("pending:"), "expired code: {}", status());
 }
+
+/// #15016: a token cache file that exists but cannot be read (unparsable,
+/// or mode 000) makes `status` an error naming the file, never `signed in`.
+#[test]
+fn status_with_an_unreadable_token_is_an_error_not_signed_in() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let fx = Fixture::new(SelfStart::StartDeviceCode);
+    let keeper = fx.keeper();
+    let status = || crate::aws_signin::cli::status_text(&keeper, &status_settings());
+    let file = fx.cache_file.display().to_string();
+
+    std::fs::write(&fx.cache_file, "not a token").expect("write");
+    std::fs::set_permissions(&fx.cache_file, std::fs::Permissions::from_mode(0o600))
+        .expect("chmod");
+    let err = status().expect_err("an unparsable token is not signed in");
+    assert!(
+        matches!(err, crate::aws_signin::SignInError::Cache { .. }),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains(&file), "{err}");
+
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root ignores the mode the rest relies on
+    }
+    fx.seed(&token(t0() + Duration::hours(1), true));
+    assert!(status().expect("status").contains("state: signed in"));
+    std::fs::set_permissions(&fx.cache_file, std::fs::Permissions::from_mode(0o000))
+        .expect("chmod");
+    let err = status().expect_err("an unreadable token is not signed in");
+    std::fs::set_permissions(&fx.cache_file, std::fs::Permissions::from_mode(0o600))
+        .expect("chmod");
+    assert!(
+        matches!(
+            &err,
+            crate::aws_signin::SignInError::Io { source, .. }
+                if source.kind() == std::io::ErrorKind::PermissionDenied
+        ),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains(&file), "{err}");
+}
