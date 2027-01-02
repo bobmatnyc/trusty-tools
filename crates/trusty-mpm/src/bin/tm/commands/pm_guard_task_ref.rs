@@ -51,9 +51,12 @@ const CHECK: &str = "task-ref";
 /// The notice a warn-mode dispatch with no task line carries. It asks for the
 /// stamped form only; an unstamped line still passes (#14486).
 /// Test: `the_warnings_name_the_stamped_form`.
+// #13308: each literal below repeats `task_ref::GOAL_ID_NOTE`; the tests assert it.
 pub(crate) const DISPATCH_WARNING: &str = "Task-id warning (#12897): this dispatch prompt has \
      no line starting `Task: <id>@MMDD` naming its Intent Ledger task, such as \
-     `Task: zz-T0x@0101`. It runs because the task-ref mode in force is \"warn\" ([pm] \
+     `Task: zz-T0x@0101`. A goal id such as `zz-G05` is not accepted as a task id; work \
+     with no task of its own goes under an existing task id, or waits until it has one. \
+     It runs because the task-ref mode in force is \"warn\" ([pm] \
      task_ref_mode, default \"refuse\"; \"warn\" is an opt-out that a later release removes); under \"refuse\" the guard refuses it. Put the `Task:` line first in the next dispatch prompt.";
 
 /// The sentence the pm-guard-off path appends to its notice; true whatever
@@ -65,7 +68,9 @@ pub(crate) const GUARD_OFF_SENTENCE: &str = "The guard hook is off ([pm_guard] e
 pub(crate) const DISPATCH_REFUSAL: &str = "Dispatch denied (#12897): the prompt has no line \
      starting `Task: <id>@MMDD` naming its Intent Ledger task, and the task-ref mode in force is \
      \"refuse\" ([pm] task_ref_mode, default \"refuse\"). Add the line, such as \
-     `Task: zz-T0x@0101`, and re-issue the dispatch.";
+     `Task: zz-T0x@0101`, and re-issue the dispatch. A goal id such as `zz-G05` is not \
+     accepted as a task id; work with no task of its own goes under an existing task id, \
+     or waits until it has one.";
 
 /// The refusal, naming the config fault when one, not the file, put the
 /// refuse default in force (#13308).
@@ -77,7 +82,8 @@ pub(crate) fn refusal(fault: Option<&str>) -> String {
         Some(fault) => format!(
             "Dispatch denied (#12897): the prompt has no line starting `Task: <id>@MMDD` naming \
              its Intent Ledger task, and {fault}. Fix tm's config.toml, add the line, such as \
-             `Task: zz-T0x@0101`, and re-issue the dispatch."
+             `Task: zz-T0x@0101`, and re-issue the dispatch. {}",
+            task_ref::GOAL_ID_NOTE
         ),
     }
 }
@@ -290,9 +296,10 @@ pub(crate) fn fault_notice(fault: &str) -> String {
 pub(crate) fn warning_for_fault(fault: &str) -> String {
     format!(
         "Task-id warning (#12897): this dispatch prompt has no line starting \
-         `Task: <id>@MMDD` naming its Intent Ledger task, such as `Task: zz-T0x@0101`. It runs \
-         because {fault}. Fix tm's config.toml, and put the `Task:` line first in the next \
-         dispatch prompt."
+         `Task: <id>@MMDD` naming its Intent Ledger task, such as `Task: zz-T0x@0101`. {} \
+         It runs because {fault}. Fix tm's config.toml, and put the `Task:` line first in the \
+         next dispatch prompt.",
+        task_ref::GOAL_ID_NOTE
     )
 }
 
@@ -406,6 +413,30 @@ mod tests {
             assert!(text.contains("`Task: zz-T0x@0101`"), "{text}");
             assert!(!text.contains("`Task: zz-T0x`"), "{text}");
         }
+    }
+
+    // #13308: every dispatch warning and refusal says a goal id is no task id
+    // and where task-less work goes; literal phrases, so the old wording fails.
+    #[test]
+    fn every_dispatch_text_says_a_goal_id_is_no_task_id() {
+        let fault = "[pm] task_ref_mode could not be used: zz";
+        for text in [
+            DISPATCH_WARNING.to_owned(),
+            DISPATCH_REFUSAL.to_owned(),
+            refusal(Some(fault)),
+            warning_for_fault(fault),
+        ] {
+            assert!(text.contains(task_ref::GOAL_ID_NOTE), "{text}");
+            assert!(text.contains("is not accepted as a task id"), "{text}");
+            assert!(
+                text.contains("goes under an existing task id, or waits"),
+                "{text}"
+            );
+        }
+        // Goal ids stay rejected in both modes.
+        let goal = input(Value::from("Task: zz-G05@1223\nFix it."));
+        assert_eq!(evaluate(Some(&goal), TaskRefMode::Refuse), Verdict::Refuse);
+        assert_eq!(evaluate(Some(&goal), TaskRefMode::Warn), Verdict::Warn);
     }
 
     // #12897: a missing, null, numeric or array `prompt` is no task line.

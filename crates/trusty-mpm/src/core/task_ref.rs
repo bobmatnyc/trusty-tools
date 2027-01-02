@@ -55,16 +55,32 @@ impl TaskRefMode {
     }
 }
 
+/// The sentence every task-id warning and refusal carries (#13308).
+///
+/// Why: sessions put a goal id on the `Task:` line (`Task: <code>-G05@1223`),
+/// were warned on every dispatch, and the refuse default turns that into a
+/// refusal. The grammar still takes `-T` ids only; the text says so and names
+/// what to do instead.
+/// Test: `every_relay_text_says_a_goal_id_is_no_task_id`,
+/// `every_dispatch_text_says_a_goal_id_is_no_task_id`.
+pub const GOAL_ID_NOTE: &str = "A goal id such as `zz-G05` is not accepted as a task id; \
+     work with no task of its own goes under an existing task id, or waits until it has one.";
+
 /// Why a relay was refused; the HTTP 409 and MCP `reason` carry it.
+// #13308: the literal repeats GOAL_ID_NOTE; the tests assert the two agree.
 pub const RELAY_REFUSED_REASON: &str = "task_id_missing: a relay into a PM session needs a \
      `Task: <id>` reference naming its Intent Ledger task (`Task: zz-T0x@0101` or \
-     `Task: zz-T0x`); nothing was typed";
+     `Task: zz-T0x`); nothing was typed. A goal id such as `zz-G05` is not accepted as a \
+     task id; work with no task of its own goes under an existing task id, or waits until \
+     it has one.";
 
 /// The warning a delivered relay with no reference carries.
 pub const RELAY_WARNING: &str = "task_id_missing: this relay names no `Task: <id>` Intent \
      Ledger task (`Task: zz-T0x@0101` or `Task: zz-T0x`); it was delivered because \
      tm's config.toml sets [pm] task_ref_mode = \"warn\", an opt-out of the default \
-     \"refuse\" that a later release removes";
+     \"refuse\" that a later release removes. A goal id such as `zz-G05` is not accepted \
+     as a task id; work with no task of its own goes under an existing task id, or waits \
+     until it has one.";
 
 /// Whether one-line relay text carries a ledger `Task: <id>` token anywhere.
 ///
@@ -147,7 +163,8 @@ pub fn relay_warning(fault: Option<&str>, gate_warned: bool) -> Option<String> {
         (None, true) => Some(RELAY_WARNING.to_owned()),
         (Some(fault), true) => Some(format!(
             "task_id_missing: this relay names no `Task: <id>` Intent Ledger task \
-             (`Task: zz-T0x@0101` or `Task: zz-T0x`); it was delivered because {fault}"
+             (`Task: zz-T0x@0101` or `Task: zz-T0x`); it was delivered because {fault}. \
+             {GOAL_ID_NOTE}"
         )),
         (Some(fault), false) => Some(fault.to_owned()),
     }
@@ -304,6 +321,29 @@ mod tests {
             let (got, warning) = resolve_mode(root.path());
             assert_eq!((got, warning.is_some()), (mode, fault), "{file:?}");
         }
+    }
+
+    // #13308: every relay refusal and warning says a goal id is no task id and
+    // where task-less work goes; literal phrases, so the old wording fails here.
+    #[test]
+    fn every_relay_text_says_a_goal_id_is_no_task_id() {
+        let fault = "[pm] task_ref_mode could not be used: zz";
+        for text in [
+            GOAL_ID_NOTE.to_owned(),
+            RELAY_REFUSED_REASON.to_owned(),
+            RELAY_WARNING.to_owned(),
+            relay_warning(Some(fault), true).expect("a warning"),
+        ] {
+            assert!(text.contains(GOAL_ID_NOTE), "{text}");
+            assert!(text.contains("is not accepted as a task id"), "{text}");
+            assert!(
+                text.contains("goes under an existing task id, or waits"),
+                "{text}"
+            );
+        }
+        // The grammar is unchanged: a goal id still fails both checks.
+        assert!(!relay_has_task("Task: zz-G05@1223"));
+        assert!(!dispatch_has_task("Task: zz-G05@1223\nDo it."));
     }
 
     // #12897: only Intent Ledger ids pass; relays read a token, dispatches a line.
