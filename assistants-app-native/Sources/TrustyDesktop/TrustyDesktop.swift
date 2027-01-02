@@ -51,15 +51,17 @@ struct DesktopView: View {
                 Menu {
                     ForEach(store.assistants, id: \.self) { id in
                         Button { store.chooseAssistant(id) } label: {
-                            if store.activeAssistant == id { Label(id, systemImage: "checkmark") }
-                            else { Text(id) }
+                            // #14907: the name shows capitalized; the id stays the menu's value.
+                            if store.activeAssistant == id { Label(AssistantName.display(id), systemImage: "checkmark") }
+                            else { Text(AssistantName.display(id)) }
                         }
                     }
                 } label: {
                     HStack(spacing: 7) {
                         Image(systemName: "waveform").foregroundStyle(.white).padding(5)
                             .background(Foundry.accent, in: RoundedRectangle(cornerRadius: 7))
-                        Text(store.activeAssistant ?? "Choose assistant").font(.system(.title3, design: .serif).bold())
+                        Text(store.activeAssistant.map(AssistantName.display) ?? "Choose assistant")
+                            .font(.system(.title3, design: .serif).bold())
                         if store.busy.contains(where: { $0.assistant == store.activeAssistant }) {
                             ProgressView().controlSize(.small)
                         }
@@ -75,7 +77,7 @@ struct DesktopView: View {
                 .help("New thread").disabled(store.creating || store.activeAssistant == nil)
             }
             ToolbarItem(placement: .primaryAction) {
-                SettingsGear(avatar: store.userAvatar, open: openSettings)
+                AccountMenu(avatar: store.userAvatar, open: openSettings)
             }
             ToolbarItem(placement: .navigation) {
                 Button {
@@ -89,9 +91,12 @@ struct DesktopView: View {
                 .help(sidebarVisible ? "Hide sidebar" : "Show sidebar")
                 .keyboardShortcut("s", modifiers: [.control, .command])
             }
+            ToolbarItem(placement: .navigation) { // #14910
+                Text(BuildNumber.running ?? "").font(.caption.monospacedDigit()).foregroundStyle(Foundry.secondary)
+                    .accessibilityIdentifier("desktop.build").help("The running build of this app")
+            }
         }
         .task(id: store.directoryError == nil) { await store.loadUserName() } // runs again after a reconnect
-        .focusedSceneValue(\.openTrustySettings, openSettings)
         .onChange(of: handsFree) { _, enabled in
             wakeOnly = enabled
             if !enabled { keepQueuedVoice(); speech.stop() }
@@ -116,7 +121,7 @@ struct DesktopView: View {
         let items = store.threads.filter { $0.assistant == store.activeAssistant }.sorted(by: order.precedes)
         return VStack(spacing: 0) {
             HStack {
-                Text(store.activeAssistant ?? "Threads").font(.headline).lineLimit(1)
+                Text(store.activeAssistant.map(AssistantName.display) ?? "Threads").font(.headline).lineLimit(1)
                 Spacer()
                 Menu {
                     Picker("Sort threads", selection: $order) {
@@ -178,7 +183,8 @@ struct DesktopView: View {
                     }
                     .font(DesktopText.font(step: textStep).bold())
                     .id(thread.key)
-                    Text(thread.assistant + " · " + store.projectTitle(thread.project)).font(DesktopText.font(step: 0, base: 13)).foregroundStyle(Foundry.secondary)
+                    Text(AssistantName.display(thread.assistant) + " · " + store.projectTitle(thread.project)) // #14907
+                        .font(DesktopText.font(step: 0, base: 13)).foregroundStyle(Foundry.secondary)
                 }.padding(.horizontal, 16).padding(.vertical, 12)
                 Divider().overlay(Foundry.border)
                 if let messages = store.messages[thread.key] {
@@ -197,7 +203,7 @@ struct DesktopView: View {
                 ComposerScrim(shown: editorOpen, close: closeEditor)
                 let draft = Binding(get: { store.drafts[thread.key, default: ""] }, set: { store.drafts[thread.key] = $0 })
                 DesktopComposer(draft: draft, pointSize: DesktopText.pointSize(step: textStep, base: 16),
-                                placeholder: "Message \(thread.assistant)…",
+                                placeholder: "Message \(AssistantName.display(thread.assistant))…", // #14907
                                 action: speech.activeID != nil ? .stop(true) : ComposerAction(phase: store.phase[thread.key], stopping: store.stopping.contains(thread.key),
                                                       canSend: store.messages[thread.key] != nil && !draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
                                 accent: accent,
@@ -241,7 +247,7 @@ struct DesktopView: View {
             }.background(Foundry.canvas)
         } else if let agent = store.activeAssistant, store.assistants.contains(agent) {
             VStack {
-                Text(agent).font(.title)
+                Text(AssistantName.display(agent)).font(.title) // #14907: create(agent) below keeps the id.
                 Button("Start conversation") { Task { await store.create(agent) } }.disabled(store.creating)
             }
         } else if store.loaded {
@@ -437,7 +443,8 @@ private struct OpenSettingsKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
-private extension FocusedValues {
+/// #14907: the workspace shell publishes it, so ⌘, works from chat and from inside Settings.
+extension FocusedValues {
     var openTrustySettings: (() -> Void)? {
         get { self[OpenSettingsKey.self] }
         set { self[OpenSettingsKey.self] = newValue }
@@ -458,7 +465,8 @@ private struct DesktopSettingsCommands: Commands {
 @main
 struct TrustyDesktopApp: App {
     var body: some Scene {
-        Window("Trusty Native", id: "main") { SessionView() }.defaultSize(width: 960, height: 650)
+        // #14907: the app is named Trusty Assistants.
+        Window("Trusty Assistants", id: "main") { SessionView() }.defaultSize(width: 960, height: 650)
             .commands {
                 DesktopSettingsCommands()
                 ConversationTextCommands()

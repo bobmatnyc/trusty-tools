@@ -4,7 +4,7 @@ const badge = $("badge");
 // #14662: Chrome loads this file fresh, but after an upgrade it can still run the worker code it kept. The same id
 //   stands in worker.js; a `status` answer with another id, or none (0.2.3), comes from older code.
 // Test: tests/js/assets_status.test.mjs `CODE_ID in worker.js and setup.js is the hash of the extension files`.
-const CODE_ID = "60cf23ed84947186";
+const CODE_ID = "470909c81db2efb8";
 let olderCode = false;
 // #11239 owner ruling 03:37Z: one Connect click, no code. The worker pairs the profile when needed and asks
 // the broker for a standing profile grant; Disconnect revokes it at once. Contract "Popup states".
@@ -101,11 +101,16 @@ function render(state) {
   $("connected-email").textContent = state.connected ? state.email : "";
   connectButton.disabled = false;
 }
+// Why: the popup opens on the worker's state, including a pairing that failed without a refusal (#11529).
+// What: asks the worker for `status` and renders it; a `pairing_error` string goes to the status line as text.
+// Test: tests/js/popup.test.mjs `a pairing that failed without a refusal is shown in the status line`.
 async function load() {
   try {
     const state = await request({type:"status"});
     await checkReach();
     render(state);
+    // #11529: a pairing that timed out or closed without a refusal is shown, never silent.
+    if (typeof state.pairing_error === "string" && state.pairing_error) statusLine.textContent = state.pairing_error;
     return state;
   } catch (error) {
     $("offline").hidden = $("online").hidden = badge.hidden = true;
@@ -134,7 +139,13 @@ connectButton.addEventListener("click", () => {
       await load();
     } catch (error) {
       render({connected:null});
-      statusLine.textContent = errorMessage(error);
+      // #11529: a Connect that waited in vain for the acknowledgement shows the pairing failure when the
+      //   service still answers `status` with one; a service that does not answer keeps the unreachable text.
+      // Test: tests/js/popup.test.mjs `Connect while pairing keeps failing shows the pairing failure, not an unreachable service`.
+      const state = error.message === "BrowserDisconnected"
+        ? await request({type:"status"}).catch(() => null) : null;
+      statusLine.textContent = typeof state?.pairing_error === "string" && state.pairing_error
+        ? state.pairing_error : errorMessage(error);
     }
   })();
 });
