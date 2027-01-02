@@ -60,20 +60,10 @@ pub(crate) fn scope_granted(config: &crate::agents::AgentConfig, scope: &str) ->
 }
 
 pub(crate) fn operation_granted(config: &crate::agents::AgentConfig, name: &str) -> bool {
-    let root = match std::env::current_dir() {
-        Ok(path) => path,
-        Err(_) => return false,
+    // #12453 G3: the allow list is resolved once, for the ask path too.
+    let Ok(patterns) = crate::ask::tools::memory_permissions::allow_patterns(config) else {
+        return false;
     };
-    let catalog = crate::skills::manifest::SkillCatalog::builtin().with_authored(
-        crate::skills::manifest::authored::load_from_paths(
-            &crate::skills::sources::SkillSourceRegistry::load(&root).resolved_paths(),
-        ),
-    );
-    let (patterns, _) = crate::skills::manifest::effective_tool_patterns(
-        config.tools.allow.as_ref(),
-        config.skills.allow.as_ref(),
-        &catalog,
-    );
     scope_granted(config, scope_for(name))
         && patterns.is_some_and(|p| allow_patterns_grant(name, &p))
 }
@@ -111,7 +101,7 @@ pub(crate) const REPLACES_PENDING: &str = "replaces_pending";
 /// What: true when a pattern equals `name`, or ends in `*` and `name` starts
 /// with its prefix.
 /// Test: `allow_patterns_grant_matches_exact_and_suffix_glob`.
-fn allow_patterns_grant(name: &str, patterns: &[String]) -> bool {
+pub(crate) fn allow_patterns_grant(name: &str, patterns: &[String]) -> bool {
     patterns.iter().any(|p| match p.strip_suffix('*') {
         Some(prefix) => name.starts_with(prefix),
         None => name == p,

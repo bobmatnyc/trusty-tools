@@ -61,6 +61,16 @@ globalThis.TrustyHeaderMasks = (() => {
     let reached = [at], next = [];
     for (let i = 0; i < value.length; i++) {
       const want = value.charCodeAt(i);
+      // One reading and no escape: a list per character made MAX_WORK cost over a second.
+      if (reached.length === 1) {
+        const c = text.charCodeAt(reached[0]);
+        if (c !== PERCENT && c !== BACKSLASH) {
+          work.left -= 1;
+          if (work.left < 0 || (c !== want && (want !== SPACE || c !== PLUS))) return -1;
+          reached[0] += 1;
+          continue;
+        }
+      }
       for (const from of reached) work.left -= spellings(text, from, want, next);
       if (next.length === 0 || work.left < 0) return -1;
       if (next.length > 1) next = [...new Set(next)];

@@ -47,7 +47,8 @@ new_repo() {
   git -C "$r" config user.name "gate shells self-test"
   cp "$SCRIPT_DIR/check_line_cap.sh" "$SCRIPT_DIR/check_changelog_fragment.sh" \
     "$SCRIPT_DIR/assemble-changelog.sh" "$r/scripts/"
-  cp "$SCRIPT_DIR/lib/sloc_awk.sh" "$SCRIPT_DIR/lib/source_class.sh" "$r/scripts/lib/"
+  cp "$SCRIPT_DIR/lib/sloc_awk.sh" "$SCRIPT_DIR/lib/source_class.sh" \
+    "$SCRIPT_DIR/lib/require_full.sh" "$r/scripts/lib/"
   echo "$r"
 }
 

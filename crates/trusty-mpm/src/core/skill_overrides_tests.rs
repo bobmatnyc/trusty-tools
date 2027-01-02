@@ -91,6 +91,22 @@ fn rust_and_svelte_disagree_on_the_rust_and_web_families() {
     assert!(rust.contains("webapp-testing") && !svelte.contains("webapp-testing"));
 }
 
+/// #14830: a Rust stack keeps `rust-review` in the listing, a non-Rust stack
+/// hides it with the rest of the rust-build family.
+#[test]
+fn rust_review_shows_for_a_rust_stack_and_hides_for_a_non_rust_stack() {
+    let rust = irrelevant_skills(&stacks(&["rust-engineer"]));
+    let svelte = irrelevant_skills(&stacks(&["javascript-engineer", "svelte-engineer"]));
+    assert!(
+        !rust.contains("rust-review"),
+        "a Rust stack hides rust-review"
+    );
+    assert!(
+        svelte.contains("rust-review"),
+        "a non-Rust stack shows rust-review"
+    );
+}
+
 #[test]
 fn polyglot_project_keeps_a_family_any_of_its_stacks_uses() {
     let off = irrelevant_skills(&stacks(&["rust-engineer", "javascript-engineer"]));

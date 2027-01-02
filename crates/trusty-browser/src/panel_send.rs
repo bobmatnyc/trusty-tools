@@ -43,6 +43,8 @@ pub struct Sent {
     pub task_id: String,
     /// The row's `row_id`.
     pub row_id: String,
+    /// The owner flag the row was written with.
+    pub owner: bool,
 }
 
 /// `architect-mcp.py` `CTRL_RE`: C0 controls except tab, newline and CR, plus DEL.
@@ -155,5 +157,9 @@ pub fn send(core: &Core, peer: &Peer, thread: &str, text: &str) -> Result<Sent, 
         return Err(PanelError::Inbox(e));
     }
     *current = next;
-    Ok(Sent { task_id, row_id })
+    Ok(Sent {
+        task_id,
+        row_id,
+        owner,
+    })
 }

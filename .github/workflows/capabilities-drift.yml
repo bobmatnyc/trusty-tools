@@ -65,6 +65,12 @@ concurrency:
   group: capabilities-drift-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && github.event.action != 'ready_for_review' }}
 
+# #14590: abort a git HTTP transfer that stays under 1000 B/s for 60 s, so a
+# silent checkout fetch fails fast and actions/checkout retries it.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   capabilities-drift:
     name: tm-capabilities generated-skill drift check

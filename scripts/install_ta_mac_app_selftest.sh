@@ -63,6 +63,8 @@ absent() { [ ! -e "$1" ]; }
 commit_of() { printf "%040d" "$1"; }
 readonly TEAM_A="AAAAAAAAAA" TEAM_B="BBBBBBBBBB"
 readonly APP_IDENTIFIER="org.example.app"
+# The bundle id of an app that is not this one, to the installer.
+readonly OTHER_APP_IDENTIFIER="com.trusty.trusty-assistants.gui"
 
 # ---- stubs ----------------------------------------------------------------
 
@@ -141,13 +143,16 @@ chmod +x "$STUBS"/*
 echo 'int pause(void); int main(void) { return pause(); }' > "$WORK/program.c"
 cc -o "$WORK/program" "$WORK/program.c"
 
+# #14939: the installer parses both files, so they are JSON, in enroll.swift's sorted order.
+readonly ENROLLMENT='{"publicKey":"one","uid":"501","user":"t"}'
+readonly MAC_UNLOCK='{"publicKey":"two","uid":"501","user":"t"}'
 # mkapp <bundle> <commit number or ""> [id] [team] [enrollment] [mac-unlock]
 mkapp() {
   local contents="$1/Contents"
   mkdir -p "$contents/MacOS" "$contents/Resources"
   cp "$WORK/program" "$contents/MacOS/Program"
-  printf '%s' "${5:-one}" > "$contents/Resources/enrollment.json"
-  printf '%s' "${6:-two}" > "$contents/Resources/mac-unlock.json"
+  printf '%s' "${5:-$ENROLLMENT}" > "$contents/Resources/enrollment.json"
+  printf '%s' "${6:-$MAC_UNLOCK}" > "$contents/Resources/mac-unlock.json"
   plutil -create xml1 "$contents/Info.plist"
   plutil -insert CFBundleExecutable -string Program "$contents/Info.plist"
   plutil -insert CFBundlePackageType -string APPL "$contents/Info.plist"
@@ -273,12 +278,34 @@ new_case other-team
 rebuild 2 "" "$TEAM_B"
 refuses "the signing team differs" --source "$B"
 new_case other-enrollment
-rebuild 2 "" "" other-key
-refuses "enrollment.json differs" --source "$B"
+rebuild 2 "" "" '{"publicKey":"other-key","uid":"501","user":"t"}'
+refuses "enrollment.json differs from the installed one in publicKey" --source "$B"
 check "prints no enrollment text" is "$(grep other-key "$C/out" || true)" ""
 new_case other-unlock
-rebuild 2 "" "" "" other-key
-refuses "mac-unlock.json differs" --source "$B"
+rebuild 2 "" "" "" '{"publicKey":"other-key","uid":"501","user":"t"}'
+refuses "mac-unlock.json differs from the installed one in publicKey" --source "$B"
+# #14939: Red when: the files are compared by bytes, or a field is not compared.
+new_case enrollment-reordered
+rebuild 2 "" "" '{"user":"t","publicKey":"one","uid":"501"}' '{"uid":"501","user":"t","publicKey":"two"}'
+install_build --dry-run
+check "exits 0, not $RC" is "$RC" 0
+check "says so" says "DRY RUN: all checks passed"
+new_case other-uid
+rebuild 2 "" "" '{"publicKey":"one","uid":"502","user":"t"}'
+refuses "enrollment.json differs from the installed one in uid" --source "$B"
+new_case enrollment-field-missing
+rebuild 2 "" "" '{"publicKey":"one","uid":"501"}'
+refuses "enrollment.json of the new app has no user" --source "$B"
+new_case unlock-field-missing-installed
+rm -rf -- "${T:?}"
+mkapp "$T" 1 "" "" "" '{"publicKey":"two","user":"t"}'
+refuses "mac-unlock.json of the installed app has no uid" --source "$B"
+new_case enrollment-unparsable
+rebuild 2 "" "" '{"publicKey":"one",'
+refuses "enrollment.json of the new app is not a JSON object" --source "$B"
+new_case enrollment-not-object
+rebuild 2 "" "" '["one","501","t"]'
+refuses "enrollment.json of the new app is not a JSON object" --source "$B"
 
 # Red when: refuse_running is not called, or looks at one spelling only.
 start_app() { # <program path>
@@ -558,6 +585,47 @@ check "a copy of the installed app is left" is "$(copy_commits)" "1 2"
 run --rollback
 holds 1
 
+# ---- rename (#14907) ------------------------------------------------------
+
+# Red when: the old bundle is copied or replaced instead of renamed (inode), a
+# dry run renames, or a rollback does not use the new name.
+new_case rename
+OLD="$T" T="$C/Apps/Trusty Assistants.app"
+before="$(inode "$OLD")"
+dry="$(snapshot)"
+install_build --rename-from "$OLD" --dry-run
+check "a dry run passes" is "$RC" 0
+check "a dry run names the rename" says "Rename:      $OLD"
+check "a dry run changes nothing" is "$(snapshot)" "$dry"
+install_build --rename-from "$OLD"
+check "exits 0" is "$RC" 0
+check "says the rename" says "Renamed:     $OLD to $T"
+holds 2
+check "the old path is gone" absent "$OLD"
+check "keeps the bundle folder" is "$(inode "$T")" "$before"
+check "the rollback copy is commit 1" is "$(copy_commits)" 1
+run --rollback --rename-from "$OLD"
+check "rolls back under the new name" is "$RC" 0
+holds 1
+check "a rollback makes no old path" absent "$OLD"
+
+# Red when: an app with another bundle id at the old path is renamed.
+new_case rename-other-app
+OLD="$T" T="$C/Apps/Trusty Assistants.app"
+rm -rf -- "${OLD:?}"
+mkapp "$OLD" 1 com.example.other
+refuses "is another app, so it is not replaced" --source "$B" --rename-from "$OLD"
+check "the other app stays" complete "$OLD"
+check "nothing is at the new path" absent "$T"
+
+# Red when: --rollback replaces a damaged app of another bundle id at the target.
+new_case other-app-at-target
+install_build
+rm -rf -- "${T:?}"
+mkapp "$T" 1 "$OTHER_APP_IDENTIFIER"
+echo x >> "$T/Contents/Resources/enrollment.json"
+refuses "is another app, so it is not replaced" --rollback
+
 # ---- build-app.sh ---------------------------------------------------------
 
 # A small git checkout with the real build-app.sh. Its fixed Python path is
@@ -572,6 +640,7 @@ sed "s#/opt/homebrew/bin/python3#$TOOLS/buildpython#g" "$SRC" > "$N/NativeSessio
 cat > "$TOOLS/buildpython" <<'STUB'
 #!/bin/bash
 case "$*" in
+  *"local_ids.py TA_PASSKEY_DOMAIN"*) echo "${STUB_PASSKEY_DOMAIN:-}" ;;
   *local_ids.py*) echo org.example ;;
   "-I -c "*) ;;
   *) exec "$REAL_PYTHON" "$@" ;;
@@ -594,7 +663,14 @@ STUB
 # shellcheck disable=SC2016 # the stub expands $1
 printf '#!/bin/bash\ntouch "$1"\n' > "$N/NativeSession/build-icon.sh"
 cp "$SCRIPT_DIR/../assistants-app-native/.gitignore" "$N/"
-for file in gateway marin_speech speech_pauses spoken_numbers upstream_peer; do : > "$N/NativeSession/$file.py"; done
+# #14837: the gateway modules come from the build's own copy line, so a module added there is provided here
+# and checked in the built app below; a copy line this cannot read ends the selftest.
+MODULES="$(sed -n 's#^cp NativeSession/[{]\([a-z_,]*\)[}]\.py .*#\1#p' "$SRC" | tr ',' ' ')"
+if [ -z "$MODULES" ]; then
+  echo "install_ta_mac_app_selftest: no NativeSession module copy line in $SRC"
+  exit 1
+fi
+for file in $MODULES; do : > "$N/NativeSession/$file.py"; done
 for file in CC-BY-4.0 FluidAudio-LICENSE Parakeet-CREDITS fastcluster-LICENSE; do
   : > "$N/TrustyVoiceParakeet/Licenses/$file.txt"
 done
@@ -619,6 +695,14 @@ build
 check "exits 0" is "$RC" 0
 check "the build verifies" complete "$BUILT"
 check "records the commit" is "$(built_commit | head -n 1)" "$HEAD_COMMIT"
+# #14910, #14907: the build number is the commit count; the app is named Trusty Assistants.
+check "sets the build number" is "$(plutil -extract CFBundleVersion raw -o - "$BUILT/Contents/Info.plist")" \
+  "$(repo_git rev-list --count HEAD)"
+check "is named Trusty Assistants" is "$(plutil -extract CFBundleName raw -o - "$BUILT/Contents/Info.plist")" \
+  "Trusty Assistants"
+for file in $MODULES; do
+  check "copies NativeSession/$file.py" is "$([ -f "$BUILT/Contents/Resources/$file.py" ] && echo copied)" copied
+done
 check "does not install without the option" absent "$C/install.args"
 build --install --dry-run
 check "exits 0 with --install" is "$RC" 0
@@ -670,6 +754,80 @@ for package in $packages; do
 done
 BUILD_DOES=edit build
 check "records no commit after a change during the build" no_commit
+# Red when: a passkey domain is signed without the profile macOS needs for it.
+STUB_PASSKEY_DOMAIN=passkeys.example.test build
+check "a passkey domain without a profile stops" is "$RC" 1
+check "a passkey domain without a profile names it" says TRUSTY_MAC_PROVISIONING_PROFILE
+
+# #14911: --binary <path> --commit <sha> signs a binary built elsewhere. These cases
+# stop before the build and the signing: no swift build runs and nothing is signed.
+bin_build() {
+  RC=0
+  rm -f "$C/swift.log"
+  CASE_DIR="$C" PATH="$TOOLS:$PATH" TRUSTY_MAC_SIGN_IDENTITY="" \
+    /bin/bash "$N/NativeSession/build-app.sh" "$@" > "$C/out" 2>&1 || RC=$?
+}
+# bin_refuses <text> <args...>: exit 2 with the reason, and no build started.
+bin_refuses() {
+  local text="$1"
+  shift
+  bin_build "$@"
+  check "--binary exits 2 for: $text (got $RC)" is "$RC" 2
+  check "--binary says: $text" says "$text"
+  check "--binary builds nothing for: $text" absent "$C/swift.log"
+}
+repo_git checkout -q -- . # the "edit" case above changed a tracked file of this temp repo
+printf 'not a program\n' > "$C/fake-binary"
+OTHER_COMMIT="$(printf '%040d' 7)"
+# Red when: a check is missing, or it runs after the build.
+bin_refuses "is not an arm64 Mach-O" --binary "$C/fake-binary" --commit "$HEAD_COMMIT"
+bin_refuses "is not a file" --binary "$C/missing-binary" --commit "$HEAD_COMMIT"
+bin_refuses "needs an absolute path" --binary fake-binary --commit "$HEAD_COMMIT"
+bin_refuses "go together" --binary "$WORK/program"
+bin_refuses "go together" --commit "$HEAD_COMMIT"
+bin_refuses "--commit needs a value" --binary "$WORK/program" --commit
+bin_refuses "needs the full 40-hex sha" --binary "$WORK/program" --commit abc123
+bin_refuses "is not the HEAD of this checkout" --binary "$WORK/program" --commit "$OTHER_COMMIT"
+echo new > "$N/untracked.txt"
+bin_refuses "without uncommitted changes" --binary "$WORK/program" --commit "$HEAD_COMMIT"
+rm "$N/untracked.txt"
+# #14911: the binary's proof, "<binary>.provenance", in the format build-app.sh's header names.
+PROOF="$WORK/program.provenance"
+PROGRAM_SUM="$(shasum -a 256 "$WORK/program" | cut -d ' ' -f 1)"
+prove() { printf 'trusty-binary-provenance 1\ncommit %s\nsha256 %s\n' "$1" "$2" > "$PROOF"; }
+# Red when: a binary is signed with no proof that it is the build of --commit.
+rm -f "$PROOF"
+bin_refuses "has no provenance file" --binary "$WORK/program" --commit "$HEAD_COMMIT"
+prove "$OTHER_COMMIT" "$PROGRAM_SUM"
+bin_refuses "names commit $OTHER_COMMIT, not --commit $HEAD_COMMIT" --binary "$WORK/program" --commit "$HEAD_COMMIT"
+prove "$HEAD_COMMIT" "$(printf '%064d' 1)"
+bin_refuses "but $PROOF states $(printf '%064d' 1)" --binary "$WORK/program" --commit "$HEAD_COMMIT"
+prove "$HEAD_COMMIT" "$PROGRAM_SUM"
+printf 'built-by someone\n' >> "$PROOF"
+bin_refuses "is not in the provenance format" --binary "$WORK/program" --commit "$HEAD_COMMIT"
+prove "$HEAD_COMMIT" "$PROGRAM_SUM"
+# Red when: the checks refuse a good binary. Without an identity it stops before signing.
+bin_build --binary "$WORK/program" --commit "$HEAD_COMMIT"
+check "a good binary passes the checks (exit 1 at the identity, got $RC)" is "$RC" 1
+check "a good binary reaches the identity check" says "TRUSTY_MAC_SIGN_IDENTITY is not set"
+check "a good binary builds nothing" absent "$C/swift.log"
+rm -f "$PROOF"
+
+# #14910: a shallow clone of a two-commit history counts 1, not 2.
+# Red when: the build number comes from a shallow history.
+: > "$N/second.txt"
+repo_git add assistants-app-native/second.txt
+repo_git commit -q -m two
+git clone -q --depth 1 "file://$C/repo" "$C/shallow"
+check "the clone is shallow" is "$(git -C "$C/shallow" rev-parse --is-shallow-repository)" true
+RC=0
+rm -f "$C/swift.log"
+CASE_DIR="$C" PATH="$TOOLS:$PATH" TRUSTY_MAC_SIGN_IDENTITY=- \
+  /bin/bash "$C/shallow/assistants-app-native/NativeSession/build-app.sh" > "$C/out" 2>&1 || RC=$?
+check "a shallow checkout exits 2 (got $RC)" is "$RC" 2
+check "a shallow checkout says why" says "this checkout is shallow"
+check "a shallow checkout builds nothing" absent "$C/swift.log"
+check "a shallow checkout makes no app" absent "$C/shallow/assistants-app-native/Trusty Assistants.app"
 
 if [ -n "$FAILED" ]; then
   echo "install_ta_mac_app_selftest: FAILED: $(tr ' ' '\n' <<< "$FAILED" | uniq | xargs)" >&2

@@ -94,3 +94,15 @@ def _no_live_tm_health(monkeypatch):
 def _no_daily_ledger_check(monkeypatch):
     """#14005: no poller test asks the operator's tmux servers or reads a real ledger; test_il_check.py turns it on over a fake."""
     monkeypatch.setenv("IL_CHECK", "off")
+
+
+@pytest.fixture(autouse=True)
+def _dashboard_feed_reads_no_live_usage(tmp_path, monkeypatch):
+    """#13273: each poll cycle builds dashboard-feed.json (into SUPERVISOR_INBOX_DIR, set above); in a test that build
+    never scans the operator's transcripts, session registry or usage files."""
+    import dashboard_feed
+    import token_watch
+    monkeypatch.setattr(dashboard_feed, "EXTRA_BASES", ())
+    for name, leaf in (("TRANSCRIPT_BASE", "no-transcripts"), ("SESSIONS_DIR", "no-sessions"),
+                       ("STATE_PATH", "no-token-watch-state.json"), ("HOURLY_PATH", "no-token-hourly.jsonl")):
+        monkeypatch.setattr(token_watch, name, str(tmp_path / leaf))

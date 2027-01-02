@@ -159,6 +159,12 @@ pub struct OrphanSweepOutcome {
     /// under `dry_run` too, so the preview names the skip.
     /// Test: `orphan_preview_names_the_open_pr_skip_12339`.
     pub skipped_open_pr: Vec<super::super::worktree_open_pr_gate::OpenPrSkip>,
+    /// #12224: candidates kept because a live session's cwd is inside them, or
+    /// because that could not be ruled out, each as `"<path>: <reason>"`.
+    /// Filled under `dry_run` too.
+    /// Test: `orphan_sweep_spares_a_live_records_cwd_12224`,
+    /// `orphan_sweep_keeps_every_tree_when_the_store_is_unreadable_12224`.
+    pub kept_live_cwd: Vec<String>,
 }
 
 /// Per-sweep classification counts for the orphan sweep's one log line (#4323).

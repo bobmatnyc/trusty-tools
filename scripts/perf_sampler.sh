@@ -14,8 +14,9 @@
 #     memory `memory.status` and `tools/call console_metrics` on the socket
 #     search `search.health`, `search.indexes.list` (details) and the daemon
 #            RSS from `ps`
-#   It sends no other method: no recall, no search query, no write. A sample
-#   reading L1 > --load-stop (default 8) ends the run before any call.
+#   It sends no other method: no recall, no search query, no write. A load
+#   is recorded in every row and never stops the run, unless --load-stop L is
+#   given: then a sample reading L1 > L ends the run before any call (#14231).
 #   Only whitelisted numbers are kept. Palaces and indexes are named by rank
 #   label (p01.. / i01.., largest disk bytes first, fixed at first sight); the
 #   id-to-label map lives in a temp dir removed on exit. No data root, palace
@@ -53,6 +54,7 @@
 #                  TRUSTY_DATA_DIR_OVERRIDE / TRUSTY_DATA_DIR /
 #                  TRUSTY_SEARCH_SOCKET, else the per-user live location)
 #   --pid          search daemon pid for `ps` (default: the socket's holder)
+#   --load-stop    default 0 (off)
 #   --duration-s   default 1800; --interval-s default 10, minimum 10;
 #   --jitter-s     default 5; --max-samples default 0 (no cap)
 #   --out-dir      default .trusty-mpm/perf/<tool>/sampler/<UTC stamp>
@@ -89,7 +91,7 @@ usage() {
 }
 
 tool="" socket="" pid="" label="" out_dir=""
-duration_s=1800 interval_s=10 jitter_s=5 max_samples=0 load_stop=8
+duration_s=1800 interval_s=10 jitter_s=5 max_samples=0 load_stop=0
 while [ "$#" -gt 0 ]; do
 	[ "$#" -ge 2 ] || usage "$1 needs a value"
 	case "$1" in
@@ -458,7 +460,7 @@ finish() {
 		   label: $label, host: {id: $label, os: $os, cpu: $cpu, ram_gb: $ram},
 		   date: ($utc_start[0:10]), utc_start: $utc_start, utc_end: $utc_end, corpus: "live",
 		   load: {first: ld($first), last: ld($last), max_l1: ([.[].load1] | max),
-		          max_l15: ([.[].load15] | max), stop_above_l1: $stop, under_load_at_l1: $ul},
+		          max_l15: ([.[].load15] | max), stop_above_l1: (if $stop > 0 then $stop else null end), under_load_at_l1: $ul},
 		   outcome: $outcome, reason: (if $reason == "" then null else $reason end),
 		   sampling: {interval_s: $interval, jitter_s: $jitter, duration_s: $duration,
 		              samples: length, good: ($good | length),
@@ -487,7 +489,7 @@ while :; do
 	load_last="$load"
 	[ -n "$load_first" ] || load_first="$load"
 	l1="${load%% *}" l15="${load##* }"
-	if gt "$l1" "$load_stop"; then
+	if gt "$load_stop" 0 && gt "$l1" "$load_stop"; then
 		jq -cn --argjson seq "$seq" --argjson l1 "$l1" --argjson l15 "$l15" \
 			'{seq: $seq, load1: $l1, load15: $l15, status: "stopped"}' >>"$samples"
 		why="sample $seq: 1-minute load $l1 > $load_stop"

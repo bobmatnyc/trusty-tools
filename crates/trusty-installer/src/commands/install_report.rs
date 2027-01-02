@@ -210,6 +210,9 @@ pub struct InstallReport {
     /// empty (and omitted) off macOS.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub signing: Vec<crate::commands::macos_signing::install_step::BinarySigning>,
+    /// #14979: the command that connects Chrome, once the browser is ready.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connect_browser: Option<&'static str>,
 }
 
 impl InstallReport {
@@ -288,6 +291,7 @@ impl InstallReport {
             tm_repair_not_read_back: None,
             deployment: None,
             signing: Vec::new(),
+            connect_browser: None,
         }
     }
 

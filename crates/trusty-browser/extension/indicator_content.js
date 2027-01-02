@@ -81,8 +81,9 @@
     } catch { /* Drawn in the document all the same. */ }
   }
   // Does a press at the middle of the button reach it? Chrome's hit test leaves out what a modal dialog makes inert.
+  //   #14662: marks without a button only have to be in the page.
   function pressable({element, cancel}) {
-    if (!element.isConnected) return false;
+    if (!element.isConnected || !cancel) return element.isConnected;
     const box = cancel.getBoundingClientRect(), root = element.getRootNode();
     return root.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === element;
   }
@@ -125,7 +126,7 @@
   function place(drawn) {
     if (pressable(drawn)) return true;
     let dialogs = [];
-    try { dialogs = modals(document); } catch { /* A Chrome without :modal. */ }
+    try { if (drawn.cancel) dialogs = modals(document); } catch { /* A Chrome without :modal. */ }
     for (const home of [...dialogs, document.documentElement]) {
       home.append(drawn.element);
       raise(drawn.element);
@@ -265,7 +266,10 @@
   //   wants less motion, costs no frames and shows a page nothing in document.getAnimations(). A fixed box above the
   //   page moves nothing in it. The banner is a small pill at the top centre, of one size whatever it says.
   //   A page narrower than the pill cuts the line, never the button.
-  function draw() {
+  // #14662: `cancellable`: the running worker can cancel. An older one gets no button, and then nothing here looks
+  //   after one. Test: tests/js/agent_marks.test.mjs `a worker that does not say it can cancel gets the marks
+  //   without the button, and they stay at rest`.
+  function draw(cancellable) {
     const element = document.createElement("div");
     element.style.cssText = `
       all: initial !important;
@@ -301,15 +305,18 @@
     line.style.cssText = `width: ${LINE.width}px; height: ${LINE.height}px;`;
     // Chrome draws no canvas in a page whose JavaScript is off, but this text in its place; elsewhere it is not shown.
     line.textContent = "trusty-browser · An agent is working in this tab";
-    const cancel = button(element), drawn = {element, root, banner, line, cancel, concealed:false};
-    banner.append(line, cancel);
+    const cancel = cancellable ? button(element) : null, drawn = {element, root, banner, line, cancel, concealed:false};
+    banner.append(line);
     root.append(style, banner);
     // The page checks of pages.js and pages_read.js look past the marks; the page's own world cannot read this. The
     //   field keeps a page element with the id `trustyOverlay` from being taken for them.
-    globalThis.trustyOverlay = {host:element, at:(root, x, y) => past(drawn, root, x, y)};
+    if (cancel) {
+      banner.append(cancel);
+      globalThis.trustyOverlay = {host:element, at:(root, x, y) => past(drawn, root, x, y)};
+    }
     document.documentElement.append(element);
     raise(element);
-    drawn.look = guard(drawn);
+    if (cancel) drawn.look = guard(drawn);
     return drawn;
   }
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
@@ -323,7 +330,7 @@
     if (message.action === "point") {
       const at = [message.x, message.y];
       if (!active || active.claim !== message.claim || !at.every(Number.isFinite)) return reply({shown:false});
-      if (!press) dodge(active.banner, at);
+      if (active.cancel && !press) dodge(active.banner, at);
       const marks = ["ring", "pointer"].map(name => {
         const mark = document.createElement("div");
         mark.className = name;
@@ -357,7 +364,7 @@
       if (press) press.due = false;
     } else {
       clear();
-      active = Object.assign(draw(), {claim:message.claim}); // `guard` reads the same object.
+      active = Object.assign(draw(message.cancel === true), {claim:message.claim}); // `guard` reads the same object.
     }
     write(active, message.workflow, message.client, message.project); // Also for the pixel ratio of now.
     active.timer = setTimeout(retire, message.ttl_ms);

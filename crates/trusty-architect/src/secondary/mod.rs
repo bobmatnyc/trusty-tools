@@ -8,7 +8,8 @@
 //! What: [`cli::run`] is both scripts' command line (`pre-tool`, `prompt`,
 //! `reply-check`, `begin`, `sweep`, `cancel`); the rules live in `decide` and `bash`,
 //! the audit trail and burst suspension in `audit`, intake and prompt
-//! tagging in `intake` and `prompt`, the reply filter and retention in `reply`. Nothing
+//! tagging in `intake` and `prompt`, the reply filter and retention in `reply`,
+//! what a request's own run needs in [`run`]. Nothing
 //! here sends a message or touches a channel.
 //! Test: `secondary_cli_matches_python_goldens` (tests/secondary_parity.rs),
 //! `hook_program_denies_ops_agent_and_sendmessage_to_a_secondary_user` (tests/hooks_guard.rs).
@@ -26,6 +27,7 @@ mod prompt; // #13886: the prompt hook, which blocks what it cannot limit
 pub(crate) mod pyerr; // #12599 PR 5: also the hooks' tick line
 mod registry;
 mod reply;
+pub mod run; // #13886: one separate run per request
 pub(crate) mod sender; // #13875: the hooks and citations ask who sent a turn
 mod session;
 // #12294 W3e-2: il-cron and il-archive split their command lines with `shlex.split`.

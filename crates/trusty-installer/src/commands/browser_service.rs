@@ -12,11 +12,15 @@
 //! `InstallSigner::sign_then_start_attested`, so the broker never restarts on
 //! a binary whose sign step failed. #13675 (owner ruling "Restart with
 //! --no-sign"): a host with no Developer ID identity restarts it too.
+//! #14979: [`converge`] gives the step to `trusty-browser setup` where the
+//! release has it: only `setup` can tell an old broker beside a new binary, and
+//! it restarts no current one. [`restart`] stays the way for older releases.
 //! Test: `browser_service_tests.rs`, and
 //! `macos_signing::install_step::tests::every_service_start_goes_through_the_sign_gate`.
 
 use std::path::Path;
 
+use super::browser_setup::{self, BrokerRun, Support};
 pub use super::macos_signing::install_step::Attestation;
 
 /// The stable-set member whose broker this step restarts.
@@ -177,21 +181,154 @@ pub fn restart(
     }
 }
 
-/// The live step: real facts and the real `install-service`.
+/// The run that asks for the broker step (#14979).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Caller {
+    /// `tctl install` of a set nobody named the browser in.
+    BareInstall,
+    /// `tctl install trusty-browser`: the person asked for the browser.
+    NamedInstall,
+    /// `tctl upgrade`.
+    Upgrade,
+}
+
+/// A runner of `trusty-browser` with arguments; `Err` holds the cause.
+pub type RunBrowser<'a> = dyn Fn(&Path, &[&str]) -> Result<(), String> + 'a;
+
+/// The programs [`converge`] may run; a test stands in for each.
+pub struct Programs<'a> {
+    /// [`browser_setup::support`].
+    pub support: &'a dyn Fn(&Path) -> Support,
+    /// [`browser_setup::broker_step`].
+    pub setup: &'a dyn Fn(&Path) -> Result<BrokerRun, String>,
+    /// [`run_install_service`].
+    pub install_service: &'a RunBrowser<'a>,
+}
+
+/// Bring the broker to the installed program (#14979).
 ///
-/// What: [`restart`] with `macos` from the build target, `plist` from
-/// `plist_path_for(MEMBER)`, the sign gate's `signing`, and
-/// [`run_install_service`].
+/// Why: a run that stopped between the new binary and the restart left the old
+/// broker running, and the next run saw an unchanged version and did nothing.
+/// What: nothing off macOS. Without a plist only a named install registers the
+/// service. Partly attested binaries register nothing. A release with `setup`
+/// gets [`browser_setup::broker_step`], new binary or not. An older release
+/// gets `install-service` for a new binary or a new registration only, because
+/// that verb restarts without a look; an unchanged one is reported as not
+/// checked. A release that gave no clear answer gets the same, and the cause
+/// is always in the line. A refusal of `setup` keeps its own next action, so tctl
+/// never points back into the same refusal. `ok: false` whenever the broker is not shown to run.
+/// Test: `a_new_binary_beside_an_old_broker_is_repaired_14979`,
+/// `a_current_broker_is_not_restarted_14979`,
+/// `only_a_named_install_registers_the_service_14979`,
+/// `an_older_release_uses_install_service_14979`,
+/// `an_unclear_release_is_reported_14979`,
+/// `a_foreign_job_is_named_and_left_alone_14979`,
+/// `partly_signed_binaries_register_nothing_14979`.
+pub fn converge(exe: &Path, facts: Facts, caller: Caller, run: &Programs<'_>) -> Step {
+    if !facts.macos {
+        return Step::quiet();
+    }
+    if !facts.plist && caller != Caller::NamedInstall {
+        return match caller {
+            // The install ends with the one command that connects Chrome.
+            Caller::BareInstall => Step::quiet(),
+            _ => restart(exe, facts, run.install_service),
+        };
+    }
+    let needed = facts.placed_new || !facts.plist;
+    let step = |ok: bool, text: String| Step {
+        ok,
+        line: format!("{MEMBER}: the {LABEL} broker {text}"),
+    };
+    let restart_line = next_step(exe, facts.signing);
+    let unchecked = |why: &str| {
+        step(
+            true,
+            format!(
+                "was not checked: {why}; if it still runs an older version, run `{restart_line}`"
+            ),
+        )
+    };
+    if matches!(facts.signing, Attestation::Partial { .. }) {
+        return match (facts.plist, needed) {
+            (true, true) => restart(exe, facts, run.install_service),
+            (true, false) => unchecked("only part of the browser binaries is signed"),
+            (false, _) => step(
+                false,
+                format!(
+                    "was NOT started: only part of the browser binaries is signed; next: run \
+                     `{restart_line}`"
+                ),
+            ),
+        };
+    }
+    let by_install_service = || {
+        if facts.plist {
+            return restart(exe, facts, run.install_service);
+        }
+        let command = format!("{} {}", exe.display(), INSTALL_SERVICE_ARGS.join(" "));
+        match (run.install_service)(exe, &INSTALL_SERVICE_ARGS) {
+            Ok(()) => step(true, "was registered and started".to_owned()),
+            Err(why) => step(
+                false,
+                format!("was NOT started: `{command}` failed: {why}; next: run `{command}`"),
+            ),
+        }
+    };
+    match (run.support)(exe) {
+        Support::Yes => match (run.setup)(exe) {
+            Ok(BrokerRun::Current) if !needed => Step::quiet(),
+            Ok(BrokerRun::Current) => step(true, "already runs the installed version".to_owned()),
+            Ok(BrokerRun::Started) => step(true, "now runs the installed version".to_owned()),
+            // #14979: `setup` ends its own refusal with the next action; only a run
+            // that said nothing needs one, and `install-service` always restarts.
+            Err(why) => {
+                let next = if why.contains(browser_setup::REFUSED) {
+                    String::new()
+                } else {
+                    format!("; next: run `{restart_line}`")
+                };
+                step(
+                    false,
+                    format!("is NOT shown to run the installed version: {why}{next}"),
+                )
+            }
+        },
+        Support::No if needed => by_install_service(),
+        Support::No => unchecked("this release has no `setup` that could tell"),
+        Support::Unknown(why) if needed => {
+            let done = by_install_service();
+            Step {
+                line: format!("{}; {why}", done.line),
+                ..done
+            }
+        }
+        Support::Unknown(why) => step(
+            false,
+            format!("could not be checked: {why}; next: run `{restart_line}`"),
+        ),
+    }
+}
+
+/// The live step: real facts and the real programs.
+///
+/// What: [`converge`] with `macos` from the build target, `plist` from
+/// `plist_path_for(MEMBER)`, and the sign gate's `signing`.
 /// Test: the parts are tested; this composition runs `launchctl` through the
 /// child, so no unit test calls it.
-pub fn restart_broker(exe: &Path, placed_new: bool, signing: Attestation) -> Step {
+pub fn restart_broker(exe: &Path, placed_new: bool, signing: Attestation, caller: Caller) -> Step {
     let facts = Facts {
         macos: cfg!(target_os = "macos"),
         placed_new,
         plist: super::plist_label::plist_path_for(MEMBER).is_some_and(|p| p.exists()),
         signing,
     };
-    restart(exe, facts, run_install_service)
+    let run = Programs {
+        support: &|exe| browser_setup::support(exe, &super::content_step::ProcessRunner::probe()),
+        setup: &|exe| browser_setup::broker_step(exe, browser_setup::BROKER_DEADLINE),
+        install_service: &run_install_service,
+    };
+    converge(exe, facts, caller, &run)
 }
 
 /// Run `exe args`, capturing its output so it never reaches the terminal.

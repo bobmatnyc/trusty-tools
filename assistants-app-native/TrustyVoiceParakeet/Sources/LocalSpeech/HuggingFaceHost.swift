@@ -56,7 +56,7 @@ private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked S
         progress(totalBytesWritten)
     }
 
-    /// macOS deletes the file at `location` when this returns.
+    /// The system deletes the file at `location` when this returns.
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         do {
             guard (downloadTask.response as? HTTPURLResponse)?.statusCode == 200 else { throw HuggingFaceHost.Failure.answer }

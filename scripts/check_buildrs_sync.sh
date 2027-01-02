@@ -32,6 +32,7 @@
 set -euo pipefail
 
 WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$WORKSPACE_ROOT" || exit 2 # #14249
 
 DAEMON_FILES=(
     "crates/trusty-console/build.rs"

@@ -2,6 +2,7 @@
 //! reaper's refusal to act on anything it did not verify (#6542).
 
 use super::*;
+use std::os::unix::fs::PermissionsExt;
 
 /// The resolved tmux binary, or `None` (and a skip note) when the host has
 /// no working tmux.
@@ -37,11 +38,26 @@ impl Drop for ServerGuard {
 
 /// A private scratch directory under `/tmp`, short enough for a socket path.
 fn scratch_dir(prefix: &str) -> PathBuf {
+    private_tempdir(prefix).keep()
+}
+
+/// A 0700 temp directory under `/tmp`, whatever the umask.
+// #14972: `tempfile` creates a directory 0777 less the umask, so umask 0002
+// made it 0775, and `reapable` refuses a group-writable directory.
+fn private_tempdir(prefix: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix(prefix)
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in(RELOCATION_ROOT)
         .expect("scratch dir")
-        .keep()
+}
+
+/// Create `path` as a 0700 directory, whatever the umask (#14972).
+fn create_private_dir(path: &Path) {
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(path)
+        .expect("private dir");
 }
 
 #[test]
@@ -113,7 +129,7 @@ fn reaping_a_directory_kills_its_servers_and_removes_it() {
     };
     let dir = scratch_dir("tm-tmux-reap-");
     let socket_dir = dir.join("tmux-test");
-    std::fs::create_dir(&socket_dir).expect("socket dir");
+    create_private_dir(&socket_dir);
     let socket = socket_dir.join("s");
     let _guard = ServerGuard {
         bin: bin.clone(),
@@ -147,7 +163,7 @@ fn reaping_never_follows_a_planted_symlink_or_touches_a_non_socket() {
     // The victim: a live server and a file outside the reaped directory.
     let victim = scratch_dir("tm-tmux-victim-");
     let victim_sockets = victim.join("tmux-v");
-    std::fs::create_dir(&victim_sockets).expect("victim socket dir");
+    create_private_dir(&victim_sockets);
     let victim_socket = victim_sockets.join("s");
     let _victim_guard = ServerGuard {
         bin: bin.clone(),
@@ -161,7 +177,7 @@ fn reaping_never_follows_a_planted_symlink_or_touches_a_non_socket() {
     // The plant: every entry the old reaper followed or deleted.
     let planted = scratch_dir("tm-tmux-plant-");
     let sub = planted.join("tmux-p");
-    std::fs::create_dir(&sub).expect("planted socket dir");
+    create_private_dir(&sub);
     std::os::unix::fs::symlink(&victim_sockets, planted.join("linked-dir")).expect("link");
     std::os::unix::fs::symlink(&victim_socket, sub.join("linked-socket")).expect("link");
     std::os::unix::fs::symlink(&victim_file, sub.join("linked-file")).expect("link");
@@ -193,10 +209,7 @@ fn reaping_never_follows_a_planted_symlink_or_touches_a_non_socket() {
 #[test]
 fn only_an_unchanged_owned_socket_or_private_dir_is_reapable() {
     let uid = effective_uid();
-    let dir = tempfile::Builder::new()
-        .prefix("tm-tmux-kind-")
-        .tempdir_in(RELOCATION_ROOT)
-        .expect("scratch dir");
+    let dir = private_tempdir("tm-tmux-kind-");
     let socket = dir.path().join("s");
     let first = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
     let meta = std::fs::symlink_metadata(&socket).expect("socket meta");
@@ -215,8 +228,7 @@ fn only_an_unchanged_owned_socket_or_private_dir_is_reapable() {
     assert!(!reapable(&dir_meta, uid.wrapping_add(1), Kind::PrivateDir));
     let open = dir.path().join("open");
     std::fs::create_dir(&open).expect("open dir");
-    std::fs::set_permissions(&open, std::os::unix::fs::PermissionsExt::from_mode(0o777))
-        .expect("chmod");
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).expect("chmod");
     assert!(
         checked(&open, Kind::PrivateDir).is_none(),
         "others can write"

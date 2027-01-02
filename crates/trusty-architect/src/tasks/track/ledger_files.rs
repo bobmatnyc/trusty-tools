@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Number, Value};
 
 /// One transcript to read: `(path, kind, project dir, session id)`.
 pub type Found = (String, &'static str, String, String);
@@ -41,7 +41,12 @@ fn name(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// `discover(base, cutoff)`: mains sort before subagents, then by path.
+/// Why: a refresh reads only transcripts written inside the horizon.
+/// What: `discover(base, cutoff)`: mains sort before subagents, then by
+/// path. A session's `subagents/` is scanned when the directory or the
+/// parent `<session>.jsonl` was written since `cutoff` (a resumed agent
+/// leaves the directory's mtime alone).
+/// Test: `token_resumed_subagent_matches_python`.
 pub fn discover(base: &Path, cutoff: f64) -> Vec<Found> {
     let mut out: Vec<Found> = Vec::new();
     for pd in entries(base).into_iter().filter(|p| p.is_dir()) {
@@ -63,7 +68,16 @@ pub fn discover(base: &Path, cutoff: f64) -> Vec<Found> {
                 }
             } else if meta.is_dir() {
                 let sub = e.join("subagents");
-                if std::fs::metadata(&sub).map_or(true, |m| mtime(&m) < cutoff) {
+                let Ok(sub_meta) = std::fs::metadata(&sub) else {
+                    continue;
+                };
+                // A resumed agent appends to its file and leaves the
+                // directory's mtime alone; its parent transcript moves.
+                let mut parent = e.clone().into_os_string();
+                parent.push(".jsonl");
+                let parent_fresh =
+                    std::fs::metadata(&parent).is_ok_and(|m| m.is_file() && mtime(&m) >= cutoff);
+                if mtime(&sub_meta) < cutoff && !parent_fresh {
                     continue;
                 }
                 for a in entries(&sub) {
@@ -85,8 +99,13 @@ pub fn discover(base: &Path, cutoff: f64) -> Vec<Found> {
     out
 }
 
-/// One file's state. Persisted: `kind`, `off`, `ino`, `last`, `cur`, `tl`,
-/// `bind`, `bound`; `session` and `project` come from discovery.
+/// Why: the script's `PERSIST` keys must survive a load and a save, or a
+/// restarted ledger rereads a returned transcript and counts it twice.
+/// What: one file's state. Persisted: `kind`, `off`, `ino`, `mtime`, `hi`,
+/// `skip`, `last`, `cur`, `tl`, `bind`, `bound`, each absent key staying
+/// absent; `mtime`, `hi` and `skip` keep the JSON number as read (an int
+/// stays an int). `session` and `project` come from discovery.
+/// Test: `token_reread_matches_python`, `token_state_round_trip_matches_python`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct FileState {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -95,10 +114,19 @@ pub struct FileState {
     pub(crate) bound: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) cur: Option<(i64, String)>,
+    /// The newest turn time this file has shown (fractional epoch seconds).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) hi: Option<Number>,
     pub(crate) ino: Option<u64>,
     pub(crate) kind: String,
     pub(crate) last: Vec<Value>,
+    /// The last seen write time (`os.stat().st_mtime`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) mtime: Option<Number>,
     pub(crate) off: u64,
+    /// Turns at or before this time were counted before a reread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) skip: Option<Number>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) tl: Option<Vec<(i64, String)>>,
     #[serde(skip)]
@@ -130,6 +158,7 @@ impl FileState {
             bind: v.get("bind").and_then(Value::as_str).map(str::to_owned),
             bound: v.get("bound").and_then(Value::as_bool),
             cur: v.get("cur").and_then(pair),
+            hi: number(v, "hi"),
             ino: v.get("ino").and_then(Value::as_u64),
             kind: v
                 .get("kind")
@@ -141,7 +170,9 @@ impl FileState {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default(),
+            mtime: number(v, "mtime"),
             off: v.get("off").and_then(Value::as_u64).unwrap_or(0),
+            skip: number(v, "skip"),
             tl: v
                 .get("tl")
                 .and_then(Value::as_array)
@@ -150,6 +181,87 @@ impl FileState {
             project: String::new(),
         }
     }
+}
+
+/// The JSON number at `v[key]`, as read.
+fn number(v: &Value, key: &str) -> Option<Number> {
+    match v.get(key) {
+        Some(Value::Number(n)) => Some(n.clone()),
+        _ => None,
+    }
+}
+
+/// A float as a JSON number; 0 when it is not finite.
+pub(crate) fn num(x: f64) -> Number {
+    Number::from_f64(x).unwrap_or_else(zero)
+}
+
+/// The integer 0 (`st.get(key, 0)`).
+pub(crate) fn zero() -> Number {
+    Number::from(0u8)
+}
+
+fn as_f(n: &Number) -> f64 {
+    n.as_f64().unwrap_or(0.0)
+}
+
+/// Python `max(a, b)`: `a` unless `b` is greater.
+pub(crate) fn py_max(a: Number, b: Number) -> Number {
+    if as_f(&b) > as_f(&a) { b } else { a }
+}
+
+/// `os.stat().st_mtime`: CPython's `sec + nsec * 1e-9`.
+pub(crate) fn py_mtime(m: &std::fs::Metadata) -> f64 {
+    use std::os::unix::fs::MetadataExt as _;
+    m.mtime() as f64 + m.mtime_nsec() as f64 * 1e-9
+}
+
+/// Why: a replaced, cut or returned transcript is reread from 0, and the
+/// turns already counted must not count again (Architect 9222f6e13b).
+/// What: the script's `max(skip or 0, hi or skip or mtime or 0)` (`or` is
+/// Python truthiness: a zero falls through): the new `skip`.
+/// Test: `token_reread_matches_python` (case `no_inode_state`).
+pub(crate) fn reread_skip(st: &FileState) -> Number {
+    let truthy = |n: &&Number| as_f(n) != 0.0;
+    let pick = st
+        .hi
+        .as_ref()
+        .filter(truthy)
+        .or_else(|| st.skip.as_ref().filter(truthy))
+        .cloned()
+        .or_else(|| st.mtime.clone())
+        .unwrap_or_else(zero);
+    py_max(st.skip.clone().unwrap_or_else(zero), pick)
+}
+
+/// Why: `hi` and `skip` compare turn times with their fraction, so a turn
+/// a second after a counted one is not skipped with it.
+/// What: `task_tokens.stamp(s)`: `datetime.fromisoformat(...).timestamp()`,
+/// the exact microsecond count over 10^6 (CPython's true division), or
+/// `None` when [`super::iso::epoch`] rejects `s`. Fraction digits past six are cut, as
+/// `fromisoformat` does.
+/// Test: `token_reread_matches_python` (the fixture's turn times carry 1, 3
+/// and 6 fraction digits).
+pub(crate) fn stamp(s: &str) -> Option<f64> {
+    let secs = super::iso::epoch(s)?;
+    let b = s.as_bytes();
+    let micros: i64 = if matches!(b.get(19), Some(b'.' | b',')) {
+        b[20..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .chain(std::iter::repeat(&b'0'))
+            .take(6)
+            .fold(0, |m, d| m * 10 + i64::from(d - b'0'))
+    } else {
+        0
+    };
+    // `epoch` truncates toward zero; the microsecond count is from the floor.
+    let floor = if secs < 0 && micros > 0 {
+        secs - 1
+    } else {
+        secs
+    };
+    Some((floor * 1_000_000 + micros) as f64 / 1_000_000.0)
 }
 
 /// `bytes.splitlines()`: `\r\n`, `\r` and `\n` end a line.

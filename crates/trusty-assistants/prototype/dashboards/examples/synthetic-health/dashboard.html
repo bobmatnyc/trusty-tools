@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src &#x27;none&#x27;; style-src &#x27;unsafe-inline&#x27;; base-uri &#x27;none&#x27;; form-action &#x27;none&#x27;">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Health overview (synthetic example)</title>
+<style>
+:root{color-scheme:light dark;--bg:#ffffff;--fg:#1d1d1f;--muted:#5f6368;
+--line:#d0d4d9;--ok:#1b7f3b;--old:#9a5700;--missing:#b3261e;--band:#fff4ce}
+@media (prefers-color-scheme:dark){:root{--bg:#121212;--fg:#ececec;
+--muted:#a6aaae;--line:#3a3d41;--ok:#6fd08c;--old:#f0b354;--missing:#ff8a80;
+--band:#3b3214}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);
+font:17px/1.45 -apple-system,system-ui,sans-serif;
+padding:max(1rem,env(safe-area-inset-top)) max(1rem,env(safe-area-inset-right))
+2rem max(1rem,env(safe-area-inset-left))}
+header,main,footer{max-width:72rem;margin:0 auto}
+h1{font-size:1.6rem;line-height:1.2;margin:.3rem 0}
+h2{font-size:1.2rem;margin:.2rem 0 .6rem}
+.notice{display:inline-block;margin:.4rem 0;padding:.35rem .7rem;
+border:2px solid var(--missing);background:var(--band);font-weight:700}
+.meta{color:var(--muted);margin:.3rem 0 1rem}
+section{border:1px solid var(--line);border-radius:12px;padding:.75rem 1rem;
+margin:0 0 1.25rem;min-width:0}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+table{border-collapse:collapse;width:100%;min-width:36rem}
+th,td{text-align:left;padding:.5rem .6rem;border-bottom:1px solid var(--line);
+vertical-align:top;white-space:nowrap}
+th{font-size:.85rem;color:var(--muted);font-weight:600}
+td.v{font-weight:600;font-variant-numeric:tabular-nums}
+.st{font-weight:700}
+.st-ok{color:var(--ok)}
+.st-old{color:var(--old)}
+.st-missing{color:var(--missing)}
+.why{display:block;font-weight:400;font-size:.8rem;color:var(--muted)}
+.src{font-size:.9rem;color:var(--muted);margin:.5rem 0 0}
+footer{color:var(--muted);font-size:.85rem;margin-top:1.5rem}
+@media (max-width:600px){body{font-size:16px}th,td{padding:.4rem .45rem}}
+</style>
+</head>
+<body>
+<header>
+<h1>Health overview (synthetic example)</h1>
+<p class="notice">SYNTHETIC - not real data</p>
+<p class="meta">Ages measured on 2026-12-29. 11 entries: 9 ok, 1 missing, 1 old.</p>
+</header>
+<main>
+<section>
+<h2>Daily measures</h2>
+<div class="scroll"><table>
+<thead><tr><th scope="col">Name</th><th scope="col">Value</th><th scope="col">Status</th><th scope="col">Source file</th><th scope="col">File date</th><th scope="col">Age limit</th></tr></thead>
+<tbody>
+<tr><td>Resting heart rate</td><td class="v">62 bpm</td><td class="st st-ok">ok</td><td>data/vitals.json</td><td>2026-12-27<span class="why">date in file</span></td><td>7 days</td></tr>
+<tr><td>Blood pressure</td><td class="v">118/76 mmHg</td><td class="st st-ok">ok</td><td>data/vitals.json</td><td>2026-12-27<span class="why">date in file</span></td><td>7 days</td></tr>
+<tr><td>Steps, 7-day average</td><td class="v">8450</td><td class="st st-ok">ok</td><td>data/vitals.json</td><td>2026-12-27<span class="why">date in file</span></td><td>7 days</td></tr>
+<tr><td>Sleep, average</td><td class="v">7.2 h</td><td class="st st-ok">ok</td><td>data/vitals.json</td><td>2026-12-27<span class="why">date in file</span></td><td>7 days</td></tr>
+<tr><td>Body weight</td><td class="v">71.4 kg</td><td class="st st-old">old<span class="why">88 days old, limit 30</span></td><td>data/scale.json</td><td>2026-10-02<span class="why">date in file</span></td><td>30 days</td></tr>
+</tbody></table></div>
+</section>
+<section>
+<h2>Latest lab panel</h2>
+<div class="scroll"><table>
+<thead><tr><th scope="col">Name</th><th scope="col">Value</th><th scope="col">Status</th><th scope="col">Source file</th><th scope="col">File date</th><th scope="col">Age limit</th></tr></thead>
+<tbody>
+<tr><td>Fasting glucose</td><td class="v">92 mg/dL</td><td class="st st-ok">ok</td><td>data/lab-panel.json</td><td>2026-11-18<span class="why">date in file</span></td><td>365 days</td></tr>
+<tr><td>A1c</td><td class="v">5.4 %</td><td class="st st-ok">ok</td><td>data/lab-panel.json</td><td>2026-11-18<span class="why">date in file</span></td><td>365 days</td></tr>
+<tr><td>LDL</td><td class="v">108 mg/dL</td><td class="st st-ok">ok</td><td>data/lab-panel.json</td><td>2026-11-18<span class="why">date in file</span></td><td>365 days</td></tr>
+<tr><td>HDL</td><td class="v">57 mg/dL</td><td class="st st-ok">ok</td><td>data/lab-panel.json</td><td>2026-11-18<span class="why">date in file</span></td><td>365 days</td></tr>
+<tr><td>Flu shot</td><td class="v">-</td><td class="st st-missing">missing<span class="why">file not found</span></td><td>data/immunizations.json</td><td>unknown<span class="why"></span></td><td>365 days</td></tr>
+</tbody></table></div>
+</section>
+<section>
+<h2>Lab history (wide table, scrolls sideways)</h2>
+<div class="scroll"><table>
+<thead><tr><th scope="col">Date</th><th scope="col">Glucose mg/dL</th><th scope="col">A1c %</th><th scope="col">LDL mg/dL</th><th scope="col">HDL mg/dL</th><th scope="col">Triglycerides mg/dL</th><th scope="col">TSH mIU/L</th><th scope="col">Vitamin D ng/mL</th><th scope="col">Hemoglobin g/dL</th><th scope="col">Note</th></tr></thead>
+<tbody>
+<tr><td class="v">2025-11-20</td><td class="v">97</td><td class="v">5.6</td><td class="v">121</td><td class="v">52</td><td class="v">140</td><td class="v">2.1</td><td class="v">24</td><td class="v">14.1</td><td class="v">SYNTHETIC</td></tr>
+<tr><td class="v">2026-02-19</td><td class="v">95</td><td class="v">5.5</td><td class="v">117</td><td class="v">54</td><td class="v">131</td><td class="v">1.9</td><td class="v">29</td><td class="v">14.3</td><td class="v">SYNTHETIC</td></tr>
+<tr><td class="v">2026-05-21</td><td class="v">94</td><td class="v">5.5</td><td class="v">112</td><td class="v">55</td><td class="v">126</td><td class="v">2.0</td><td class="v">33</td><td class="v">14.2</td><td class="v">SYNTHETIC</td></tr>
+<tr><td class="v">2026-08-20</td><td class="v">93</td><td class="v">5.4</td><td class="v">110</td><td class="v">56</td><td class="v">119</td><td class="v">2.2</td><td class="v">35</td><td class="v">14.4</td><td class="v">SYNTHETIC</td></tr>
+<tr><td class="v">2026-11-18</td><td class="v">92</td><td class="v">5.4</td><td class="v">108</td><td class="v">57</td><td class="v">115</td><td class="v">2.0</td><td class="v">36</td><td class="v">14.3</td><td class="v">SYNTHETIC</td></tr>
+</tbody></table></div>
+<p class="src">Status: <span class="st st-ok">ok</span>. Source file: data/lab-series.csv, file date 2026-11-18 (date in file), age limit 365 days.</p>
+</section>
+</main>
+<footer><p>Static page: no script and no remote loads. Code read each value from the file named beside it. Close and open the page again to see new values after the files change.</p></footer>
+</body>
+</html>

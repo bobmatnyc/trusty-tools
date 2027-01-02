@@ -286,11 +286,13 @@ extension ChatAPI {
         if missingRoute {
             switch path.last {
             case "profile": return "Your profile is unavailable until the Trusty service is updated."
-            case "sign-ins": return "Trusty needs a service update to check linked accounts for " + (path.first ?? "this assistant") + "."
+            case "sign-ins": return "Trusty needs a service update to check linked accounts for " + (path.first.map(AssistantName.display) ?? "this assistant") + "." // #14907
             default: return "This setting needs a Trusty service update."
             }
         }
         if kind == "stale_revision" { return "These settings changed. Reload them before saving." }
+        // #14672: the memory browser names each console failure kind.
+        if path.count > 1, path[1] == "memory" { return memoryIssue(kind: kind, status: status) }
         guard path.last == "profile" || path.last == "sign-ins" else { return nil }
         if kind == "not_found" {
             return path.last == "profile" ? "Your Trusty profile hasn’t been set up yet." : "Trusty couldn’t find the selected assistant’s account settings."

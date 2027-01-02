@@ -43,6 +43,9 @@ pub const FIELDS: &[&str] = &[
     "headers",
     // #11213: whether a console read was asked to reload the page.
     "reload",
+    // #14815: who passed the lease on an attached page on, and to whom.
+    "from_session",
+    "to_session",
 ];
 
 /// Refusal reason codes (`docs/activation-codes.md`, "Refusal log").

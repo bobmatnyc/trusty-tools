@@ -102,8 +102,8 @@ fn a_launch_session_is_renamed_with_its_tmux_session_11090() {
 
     assert_eq!(renamed.tmux_name, "tm-api");
     assert_eq!(tmux.renames(), vec!["$7 tm-repoa -> tm-api".to_owned()]);
-    assert_eq!(state.find_session("tm-api").map(|s| s.id), Some(id));
-    assert!(state.find_session("tm-repoa").is_none());
+    assert_eq!(state.find_session("tm-api").expect("new name").id, id);
+    assert!(state.find_session("tm-repoa").is_err());
 }
 
 /// A name a managed record or another launch session holds is auto-suffixed,

@@ -50,6 +50,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$SOURCE_ROOT" || exit 2 # #14249
 SRC="${SOURCE_ROOT}/crates/trusty-mpm/src"
 TIER="${SRC}/core/project_skill_tier"
 

@@ -117,11 +117,22 @@ pub fn prompt_now(
 
 /// The date line for this ask: now, in the user profile's `timezone`
 /// (`~/.trusty-agents/user.toml`), else host-local ([`prompt_now`]).
-/// Test: `super::tests::event_turn_tools_tests::the_current_time_line_names_weekday_date_time_and_offset`.
+/// #14169: the instant is [`super::prompt_clock::now`], fixed only in a sandbox.
+/// An unusable fixed instant refuses the ask before this runs; should it fail
+/// here anyway, the line names no date rather than the real one.
+/// Test: `super::tests::event_turn_tools_tests::the_current_time_line_names_weekday_date_time_and_offset`,
+/// `super::tests::prompt_clock_tests::the_date_line_reads_the_fixed_instant_in_a_sandbox`.
 pub fn profile_time_line() -> String {
     // #13138: the profile zone, not the host's.
     let zone = crate::identity::user_profile::UserProfile::load().and_then(|p| p.timezone);
-    current_time_line(&prompt_now(zone.as_deref(), chrono::Utc::now()))
+    // #14169: a sandbox rerun dates the turn at its recorded instant.
+    match super::prompt_clock::now() {
+        Ok(at) => current_time_line(&prompt_now(zone.as_deref(), at)),
+        Err(why) => {
+            tracing::error!("ask: {why}; the date line names no date");
+            "Current date and time: unknown. Resolve no relative date.".to_string()
+        }
+    }
 }
 
 /// The system prompt: the shared rules (#12453 M66), the instance's

@@ -13,6 +13,7 @@ A live check that needs an isolated daemon starts it with one of these `scripts/
 | `sandbox_assistants_ask.sh` | `ta ask` (#11650) |
 | `sandbox_assistants_console.sh` | assistants console (#11749) |
 | `sandbox_assistants_chat.sh` | chat server (#12453) |
+| `sandbox_gateway_daemon.sh` | mobile gateway, dev only, loopback (#14756) |
 
 `sandbox_code_daemon.sh` passes no credential by default. For a live run, three opt-ins exist (#12707):
 

@@ -62,6 +62,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n "${target}" ]] || usage
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$repo" || exit 2 # #14249
 # #11706: a release SHA is a hex commit id, and only narrows the --at-tip rule.
 if [[ -n "${release_sha}" ]]; then
   [[ "${at_tip}" -eq 1 && "${release_sha}" =~ ^[0-9a-fA-F]{7,40}$ ]] || usage

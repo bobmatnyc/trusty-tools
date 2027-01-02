@@ -12,8 +12,9 @@
 #   replies that carry a private palace/index name and a host path, a load
 #   sequence, an RSS reading and a no-op sleep. Cases: a good memory run and a
 #   good search run (same top-level envelope keys, rank labels only, no name
-#   or path, allowlisted methods only), L1 8.0 (runs), L1 above 8 before the
-#   first sample (skipped) and after one (stopped), and one failed case per
+#   or path, allowlisted methods only), L1 60-71 with no --load-stop (runs);
+#   with --load-stop 8, L1 8.0 (runs), L1 above 8 before the first sample
+#   (skipped) and after one (stopped); and one failed case per
 #   failure branch: load unreadable, no reply, not JSON, an RPC error whose
 #   message names a path, a missing figure, a zero RAM figure, an unreadable
 #   RSS, a zero RSS, and a string result from memory.status, console_metrics
@@ -297,15 +298,25 @@ else
 	bad "envelope keys" "memory $km vs search $ks"
 fi
 
-# 4. L1 exactly 8 is not above the stop line: the run completes.
-run_case load-8 memory "8.00"
+# 3b. #14231: with no --load-stop a busy host is sampled, and the load recorded.
+run_case load-any memory "60.50,71.25,66.00"
+if [ "$rc" = 0 ] && jq -e '.outcome == "ok" and .sampling.good == 3 and .sampling.under_load == 3
+	and .load.max_l1 == 71.25 and .load.stop_above_l1 == null' "$env" >/dev/null &&
+	[ "$(jq -s -c 'map(.load1)' "$out/samples.ndjson")" = "[60.50,71.25,66.00]" ]; then
+	pass "L1 60-71, no stop: $(summary), max_l1 $(jq .load.max_l1 "$env") recorded"
+else
+	bad "L1 60-71, no stop" "got '$rc $(summary)' $(jq -s -c 'map(.load1)' "$out/samples.ndjson")"
+fi
+
+# 4. L1 exactly 8 is not above --load-stop 8: the run completes.
+run_case load-8 memory "8.00" --load-stop 8
 if [ "$rc" = 0 ] && [ "$(summary)" = "ok good=3 results=$(jq '.results | length' "$work/env-memory.json")" ]; then
 	pass "L1 8.00: runs, $(summary)"
 else
 	bad "L1 8.00" "got '$rc $(summary)'"
 fi
 # 5. L1 above 8 before any sample: skipped, no daemon call, no results.
-run_case load-skip search "8.01"
+run_case load-skip search "8.01" --load-stop 8
 if [ "$rc" = 30 ] && jq -e '.outcome == "skipped" and .results == [] and .sampling.good == 0
 	and (.reason | test("1-minute load 8.01 > 8"))' "$env" >/dev/null && [ ! -s "$calls" ]; then
 	pass "L1 8.01 first: exit 30, skipped ($(jq -r .reason "$env")), no call made"
@@ -313,7 +324,7 @@ else
 	bad "L1 8.01 first" "got '$rc $(summary)', calls $(wc -l <"$calls" | tr -d ' ')"
 fi
 # 6. L1 above 8 after one good sample: stopped, the reason recorded, exit 31.
-run_case load-stop memory "1.00,9.10"
+run_case load-stop memory "1.00,9.10" --load-stop 8
 if [ "$rc" = 31 ] && jq -e '.outcome == "stopped" and .sampling.good == 1
 	and (.reason | test("1-minute load 9.10 > 8; stopped after 1 good"))' "$env" >/dev/null; then
 	pass "L1 9.10 mid-run: exit 31, stopped ($(jq -r .reason "$env"))"
@@ -375,16 +386,17 @@ late_case() {
 }
 # shellcheck disable=SC2016 # jq variables, not shell ones, down to case 23
 {
-# 18. Real socket, default limits: a fast sample, then call 4 answers after 5.5 s.
+# 18. Real socket, default limits: a fast sample, then call 4 answers after
+# 5.5 s. A high load does not excuse it (#14231).
 STUB_CALLS=/dev/null STUB_RPC="$work/rpc" perl "$work/fake_daemon.pl" "$sockdir/d.sock" 4 5.5 &
 daemon_pid=$!
 for _ in $(seq 1 100); do [ -S "$sockdir/d.sock" ] && break; sleep 0.1; done
-RPC_HOOK="" run_case slow-socket memory "1.00" --socket "$sockdir/d.sock"
+RPC_HOOK="" run_case slow-socket memory "60.00" --socket "$sockdir/d.sock"
 kill "$daemon_pid" 2>/dev/null || true
 wait "$daemon_pid" 2>/dev/null || true
 daemon_pid=""
 late_case slow-socket '^sample 2: console_metrics: answered after [0-9.]+ s, limit 5 s$' '
-	.sampling == (.sampling + {samples: 2, good: 1}) and .calls.limit_ms == 5000
+	.sampling == (.sampling + {samples: 2, good: 1}) and .load.max_l1 == 60 and .calls.limit_ms == 5000
 	and (.calls.methods | map({(.method): .}) | add
 		| .console_metrics.calls == 2 and .console_metrics.failed == 1 and .console_metrics.n == 2
 		and .console_metrics.max_ms > 5000 and .console_metrics.p50_ms < 5000 and .["memory.status"].n == 2)

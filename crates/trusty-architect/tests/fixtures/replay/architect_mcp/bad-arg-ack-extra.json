@@ -15,7 +15,7 @@
   "files": {},
   "reads": [],
   "stdout": "",
-  "stderr": "usage: architect-mcp.py [-h] {serve,reply,show,list,ack} ...\narchitect-mcp.py: error: unrecognized arguments: c\n",
+  "stderr": "usage: architect-mcp.py [-h]\n                        {serve,reply,show,list,ack,owner,handoff,import,run-check,run-clear,redirect,forward}\n                        ...\narchitect-mcp.py: error: unrecognized arguments: c\n",
   "exit": 2,
   "writes": {},
   "clock": 1795784400

@@ -13,6 +13,8 @@ struct WorkspaceMedia<Filters: View>: View {
     @ViewBuilder let filters: () -> Filters
     let share: (WorkspaceFile) -> Void
     let openCanvas: (WorkspaceFile) -> Void
+    /// #14909: tells the Settings sidebar that the preview's Back holds Escape.
+    var covering: (Bool) -> Void = { _ in }
 
     private enum Location: String, CaseIterable { case conversations = "Thread files", folders = "Folders" }
     @State private var location = Location.conversations
@@ -118,9 +120,11 @@ struct WorkspaceMedia<Filters: View>: View {
             }
         }
         .onChange(of: previewURL) { old, new in
+            covering(new != nil)
             if let old, old != new { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
         }
         .onDisappear {
+            covering(false)
             if let previewURL { try? FileManager.default.removeItem(at: previewURL.deletingLastPathComponent()) }
         }
         #if os(iOS)

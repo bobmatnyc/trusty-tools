@@ -47,7 +47,7 @@
 //! [`WalkOptions::default`]: crate::service::walker::WalkOptions::default
 //! [`deletion_proof`]: crate::service::deletion_proof
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,8 +61,12 @@ use crate::core::registry::IndexId;
 use crate::core::CodeIndexer;
 use crate::service::deletion_proof::{for_key, Presence};
 use crate::service::indexed_files::IndexedFiles;
+use crate::service::stored_files::stored_files;
+// #13888: parks a test inside the rescan windows below.
+#[cfg(test)]
+use crate::service::reindex::detach_hook;
 pub(crate) use crate::service::rescan_retry::RescanGate;
-use crate::service::walker::walk_source_files;
+use crate::service::walker::{skip_minified_content, walk_source_files};
 // #7434: the reconcile keys and resolves through the index's root table.
 use crate::service::watch_roots::WatchedRoot;
 use crate::service::watcher::WatchEvent;
@@ -229,6 +233,8 @@ pub enum RescanError {
 /// `rescan_reconcile_keys_files_under_a_symlinked_root_alias`;
 /// #12315 by `a_rescan_records_the_committed_window_ids` and
 /// `a_failed_batch_commit_forgets_the_hash_so_the_next_rescan_readmits`;
+/// #13896 by
+/// `a_failed_redb_batch_write_fails_the_rescan_and_the_next_one_indexes_the_file`;
 /// #14269 by `a_restart_after_a_rescan_reindexes_no_unchanged_file`;
 /// #14284 by `an_offline_delete_leaves_nothing_after_one_restart_or_two`.
 pub async fn reconcile_after_rescan(
@@ -478,7 +484,10 @@ async fn reconcile_listed<P>(
             }
             // #12159: a dropped-event rescan is the watcher too; a file new
             // to the index passes the same budget gate a live save does.
-            if !crate::service::watch_budget::admit(index_id, roots, indexer, abs, &rel).await {
+            // #14864: minified content is skipped, as the full reindex skips it.
+            if skip_minified_content("rescan reconcile", abs, &content)
+                || !crate::service::watch_budget::admit(index_id, roots, indexer, abs, &rel).await
+            {
                 live.insert(key);
                 continue;
             }
@@ -509,9 +518,14 @@ async fn reconcile_listed<P>(
             Err(source) => {
                 // The batches before this one landed; the retry skips them.
                 pending.settle(indexer, true).await;
+                // #13896: redb-refused chunks stay in memory; a delete must find them.
+                let idx = indexer.read().await;
+                indexed_files.record_landed(&idx, recorded).await;
                 return Err(index_err(source));
             }
         };
+        #[cfg(test)]
+        detach_hook::at(&index_id.0, detach_hook::Window::RescanCommit).await;
         // #12315: the ids the batch committed (windows), not the parse.
         let mut committed = Vec::with_capacity(recorded.len());
         let mut settled = Vec::with_capacity(recorded.len());
@@ -629,7 +643,8 @@ async fn track_unchanged(
 /// which costs a full pass. An index with no corpus has only the cache.
 /// Test: `rescan_reconcile_warms_the_hash_cache_from_the_corpus`,
 /// `a_single_file_write_before_the_first_rescan_keeps_the_stored_hashes_in_use`,
-/// `a_rescan_adds_nothing_to_a_resumed_reindexs_hash_cache`.
+/// `a_rescan_adds_nothing_to_a_resumed_reindexs_hash_cache`,
+/// `a_rollback_while_a_rescan_warms_the_cache_leaves_no_stale_hash`.
 async fn stored_hashes(
     index_id: &IndexId,
     indexer: &Arc<RwLock<CodeIndexer>>,
@@ -640,7 +655,10 @@ async fn stored_hashes(
             .map(|entry| (entry.key().clone(), entry.value().clone()))
             .collect();
     };
-    match tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await {
+    let loaded = tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await;
+    #[cfg(test)]
+    detach_hook::at(&index_id.0, detach_hook::Window::RescanWarm).await;
+    match loaded {
         Ok(Ok(entries)) => entries
             .into_iter()
             .map(|(path, hash)| (PathBuf::from(path), hash))
@@ -719,23 +737,6 @@ async fn raise_generation(index_id: &IndexId, indexer: &Arc<RwLock<CodeIndexer>>
     if !matches!(raised, Ok(true)) {
         tracing::warn!(index_id = %index_id, "rescan: the index generation was not raised (#14284)");
     }
-}
-
-/// Every file the index holds something for: tracked, chunked or hashed.
-///
-/// Why (#14284): the tracker is empty after a restart, and a file with no
-/// chunks has only a hash row.
-/// What: `hashes` is the pass's own read. A failed listing is `Err`, and the
-/// caller then judges the other two sources only.
-async fn stored_files(
-    tracked: &HashSet<PathBuf>,
-    hashes: &HashMap<PathBuf, String>,
-    indexer: &Arc<RwLock<CodeIndexer>>,
-) -> (BTreeSet<PathBuf>, anyhow::Result<()>) {
-    let mut files: BTreeSet<PathBuf> = tracked.iter().chain(hashes.keys()).cloned().collect();
-    let chunked = indexer.read().await.indexed_file_set().await;
-    let listed = chunked.map(|chunked| files.extend(chunked.into_iter().map(PathBuf::from)));
-    (files, listed)
 }
 
 /// Remove stored files that the walk did not find: files proven deleted, and

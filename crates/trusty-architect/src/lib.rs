@@ -60,6 +60,8 @@ pub mod chat; // See #12280
 pub mod classify;
 mod clock;
 pub mod commit_hooks; // See #12282
+// #14894: the scheduler's core activity signal to the Studio's collector.
+pub mod core_activity;
 pub mod ctxwatch; // See #12294
 pub mod dashboard;
 mod decimal_table;

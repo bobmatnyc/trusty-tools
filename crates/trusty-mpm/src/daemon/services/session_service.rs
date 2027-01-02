@@ -78,15 +78,12 @@ impl<'s> SessionService<'s> {
     /// Why: the pause / resume / command / output endpoints all accept either
     /// form; centralizing the lookup keeps them uniform and replaces the free
     /// `resolve_session` function that lived in `api.rs`.
-    /// What: delegates to [`DaemonState::find_session`], mapping a miss to
-    /// [`DaemonError::SessionNotFound`].
+    /// What: delegates to [`DaemonState::find_session`]: a miss is
+    /// [`DaemonError::SessionNotFound`], a name several live sessions share is
+    /// [`DaemonError::Unprocessable`] (#14104).
     /// Test: `resolve_hits_by_id_and_name`, `resolve_miss_is_not_found`.
     pub fn resolve(&self, key: &str) -> Result<Session, DaemonError> {
-        self.state
-            .find_session(key)
-            .ok_or_else(|| DaemonError::SessionNotFound {
-                id: key.to_string(),
-            })
+        self.state.find_session(key)
     }
 
     /// Reap registry entries whose tmux session no longer exists.

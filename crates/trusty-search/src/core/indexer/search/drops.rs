@@ -59,6 +59,8 @@ pub struct SearchDrops {
     pub out_of_root: usize,
     /// #14411: files were still being replaced when the search stopped waiting,
     /// so this answer can miss them. Not a count; `total` leaves it out.
+    /// #13905: also set while a file's last write to redb is refused, until a
+    /// later write lands or the file is removed.
     pub index_changing: bool,
 }
 
@@ -90,10 +92,12 @@ impl CodeIndexer {
     /// Why: between a file's delete and its commit no search finds it (#14411).
     /// What: waits until none runs, runs `pass`, and returns its answer if none
     /// has begun since. Past [`SETTLE_REPEATS`] or [`SETTLE_WAIT`] the answer
-    /// carries `index_changing` instead.
+    /// carries `index_changing` instead. A file redb refused sets the mark with
+    /// no wait: only a retry ends that state (#13905).
     /// Test: `a_search_during_a_save_still_finds_the_file`,
     /// `a_save_that_begins_and_ends_within_a_search_is_noticed`,
-    /// `the_limit_marks_the_answer_and_no_ended_save_leaves_a_mark`.
+    /// `the_limit_marks_the_answer_and_no_ended_save_leaves_a_mark`,
+    /// `a_refused_write_after_the_delete_marks_searches_until_a_rescan_lands_it`.
     pub(super) async fn search_settled<F>(
         &self,
         pass: impl Fn() -> F,
@@ -109,6 +113,7 @@ impl CodeIndexer {
             }
             let before = self.replacements_settled();
             let mut outcome = pass().await?;
+            outcome.dropped.index_changing |= self.has_unsaved_files();
             if before.is_some() && self.replacements_settled() == before {
                 return Ok(outcome);
             }

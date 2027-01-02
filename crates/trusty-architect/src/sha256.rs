@@ -1,11 +1,14 @@
-//! SHA-256, for the dashboard change log's per-document hash.
+//! SHA-256, to detect changed content.
 //!
 //! Why: each `changes.jsonl` line carries the SHA-256 of the bytes it wrote,
 //! as `dashboard_jsonl.py` does with `hashlib.sha256(line).hexdigest()`, so
 //! `fsck` can tell a hand-edited document from a logged one (#10063 PR 2).
 //! The crate's leaf dependency rule (std, serde, thiserror, tracing, libc)
-//! leaves no hash crate, so it is written here, as `sha1.rs` is. It is a
-//! state fingerprint, never a security boundary.
+//! leaves no hash crate, so it is written here, as `sha1.rs` is.
+//! It detects changed content: dashboard documents, and the files of a separate
+//! run (#13886), where a mismatch denies the call. It has no key, so it does not
+//! prove who wrote the content or the recorded hash. Not for passwords,
+//! signatures or message authentication.
 //! What: FIPS 180-4 SHA-256 over a byte slice, as lowercase hex, and the
 //! incremental [`Sha256`] it is built on.
 //! Test: `sha256_known_vectors`, `sha256_streamed_matches_one_shot`.

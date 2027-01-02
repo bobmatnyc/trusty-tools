@@ -224,7 +224,7 @@ fn get_reply_waits_then_reports_pending() {
     let inbox = d.inbox().unwrap();
     let args = loads(r#"{"id": "0123456789ab", "wait_seconds": 5}"#).unwrap();
     assert_eq!(
-        get_reply(&args, &d, &inbox),
+        get_reply(&args, None, &d, &inbox),
         Ok(("pending".to_owned(), None))
     );
     assert_eq!(clock.sleeps(), vec![Duration::from_secs(2); 3]);
@@ -244,7 +244,7 @@ fn an_ack_never_waits() {
     let inbox = d.inbox().unwrap();
     let call = |ack: &str, wait: &str| {
         let args = format!(r#"{{"id": "0123456789ab", "ack": "{ack}", "wait_seconds": {wait}}}"#);
-        get_reply(&loads(&args).unwrap(), &d, &inbox)
+        get_reply(&loads(&args).unwrap(), None, &d, &inbox)
     };
     let acks = || std::fs::read_to_string(inbox_dir.join("codex-acks.jsonl")).unwrap_or_default();
     assert!(call("0123456789ab-1", "-1").is_err());

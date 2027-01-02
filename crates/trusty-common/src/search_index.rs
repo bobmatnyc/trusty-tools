@@ -382,7 +382,7 @@ fn pinnable_index_id(report: EnsureIndexReport) -> Option<String> {
 ///
 /// The refusal is the one place this function is deliberately NOT best-effort.
 /// `resolve_project_root` falls back to the start path when nothing above it is
-/// a git repository, so a caller that passed `$HOME` got index `masa` — a
+/// a git repository, so a caller that passed `$HOME` got index `someone` — a
 /// plausible id naming the operator, which a later reindex then repointed at a
 /// real repository (#6550). Registering the wrong index is worse than
 /// registering none, so the root is refused and no id comes back.

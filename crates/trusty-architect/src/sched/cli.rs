@@ -52,6 +52,9 @@ pub struct Deps<'a> {
     pub cwd: PathBuf,
     /// Where agent runs get their scratch directories (outside the root).
     pub scratch: PathBuf,
+    /// The core activity discovery file the daemon reads; `None` (tests,
+    /// replay) sends no sample (#14894, [`crate::core_activity`]).
+    pub core_activity: Option<PathBuf>,
 }
 
 /// A verb's stdout and exit code.
@@ -269,6 +272,28 @@ fn run_daemon(layout: &Layout, config: &Path, d: &Deps<'_>) -> Result<Outcome, S
     let stop = crate::serve::install_stop_handlers()
         .map_err(|e| SchedError::io("install signal handlers", e))?;
     let mut reload = Reload::new(config, sha);
-    daemon::run_loop(&mut engine, &mut reload, d.clock, stop, None)?;
+    // #14894: the daemon, and no other verb, sends the core activity signal.
+    #[cfg(unix)]
+    let mut activity = d
+        .core_activity
+        .clone()
+        .map(|path| crate::core_activity::CoreActivity::new(path, d.clock));
+    #[cfg(unix)]
+    let mut sample = || {
+        if let Some(sender) = activity.as_mut() {
+            sender.sample();
+        }
+    };
+    #[cfg(not(unix))]
+    let mut sample = || {};
+    daemon::run_loop_sampling(
+        &mut engine,
+        &mut reload,
+        d.clock,
+        stop,
+        None,
+        daemon::STOP_WAIT,
+        &mut sample,
+    )?;
     ok("stopped\n".to_owned())
 }

@@ -107,6 +107,7 @@ scope. The default profile name is refused: pass `--profile <name>`.
 |---|---|
 | `readonly` | `openid`, `userinfo.email`, `gmail.readonly`, `drive.readonly`, `documents.readonly` |
 | `readonly-calendar` | the five above plus `calendar.readonly` |
+| `personal` | the full default set without `gmail.settings.basic` |
 
 ```sh
 trusty-gworkspace-mcp setup --profile assistant --scopes readonly-calendar
@@ -117,6 +118,17 @@ lacks any of its six, is refused and stores nothing. On a `readonly-calendar`
 profile `query_free_busy` and the `list` action of `manage_events` and
 `manage_calendars` run; every write tool fails with an error naming the missing
 scope. Any other `--scopes` value is refused (#13118).
+
+`personal` sets up an assistant's personal account on a new host. It must be
+granted exactly its scopes, so a grant that adds `gmail.settings.basic` or
+drops a scope stores nothing; Gmail filter and settings tools fail at Google on
+such a profile. Check the list first with `--dry-run`, which opens no browser
+and writes nothing; `--help` lists every preset's scopes (#14744):
+
+```sh
+trusty-gworkspace-mcp setup --profile personal --scopes personal --dry-run
+trusty-gworkspace-mcp setup --profile personal --scopes personal
+```
 
 Default-profile rules: the first profile you authorize becomes the default; a
 later `setup` of a *different* profile leaves the existing default untouched.

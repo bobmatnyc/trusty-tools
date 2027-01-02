@@ -109,6 +109,42 @@ async fn proxy_focus_route_resolves_by_name_and_reports_current() {
     assert_eq!(body["target"]["name"], name);
 }
 
+/// #14104: tombstones keep the name; focus lands on the live record, and two
+/// live records of one name are refused with both ids.
+#[tokio::test]
+async fn proxy_focus_by_shared_name_reaches_the_live_session_14104() {
+    let (state, name) = seeded_state().await;
+    let mgr = state.session_manager().await;
+    let live = mgr.list().await.remove(0);
+    for n in 0..8 {
+        let mut tombstone = live.clone();
+        tombstone.id = ManagedSessionId(uuid::Uuid::from_u128(n));
+        tombstone.state = ManagedSessionState::Decommissioned;
+        mgr.store.write().await.upsert(tombstone).await.unwrap();
+    }
+    let focus = async || {
+        let request = ProxyFocusRequest {
+            conversation_key: "conv-shared".into(),
+            session_id: name.clone(),
+        };
+        let state = axum::extract::State(Arc::clone(&state));
+        decode_response(proxy_focus(state, axum::Json(request)).await).await
+    };
+    let body = focus().await;
+    assert_eq!(body["outcome"], "focused", "{body}");
+    assert_eq!(body["session_id"], live.id.to_string(), "{body}");
+
+    let mut twin = live.clone();
+    twin.id = ManagedSessionId::new();
+    let twin_id = twin.id.to_string();
+    mgr.store.write().await.upsert(twin).await.unwrap();
+    let body = focus().await.to_string();
+    assert!(
+        body.contains(&twin_id) && body.contains(&live.id.to_string()),
+        "{body}"
+    );
+}
+
 #[tokio::test]
 async fn proxy_get_focus_route_reports_unset() {
     let (state, _name) = seeded_state().await;

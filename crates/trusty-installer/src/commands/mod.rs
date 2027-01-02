@@ -17,6 +17,8 @@ pub mod agent_skill_step;
 pub mod auto_update;
 // #13675: restart the com.trusty.browser broker on a new trusty-browser.
 pub mod browser_service;
+// #14979: the hand-over to `trusty-browser setup`.
+pub mod browser_setup;
 // #4714: `tctl install` bundle keywords (`core`, `agents`).
 pub mod bundles;
 pub mod config;

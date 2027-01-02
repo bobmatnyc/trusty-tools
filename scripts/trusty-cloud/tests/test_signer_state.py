@@ -256,7 +256,7 @@ class EndReportTest(RealSigner, NodeCase):
                               f"{'not tc-run (gone, with no' if path == 'signer dies' else 'tc-run agent (SIGTERM'}", out)
                 self.assert_decommissioned(self.proc)
 
-    def test_after_a_kill_of_the_agent_the_next_verb_ends_the_signer(self):
+    def test_after_a_kill_of_the_agent_the_next_verb_proves_the_signers_end(self):
         log = self.tmp / "signer.jsonl"
         for verb in ("stop", "teardown", "cleanup"):
             with self.subTest(verb=verb):
@@ -268,7 +268,7 @@ class EndReportTest(RealSigner, NodeCase):
                 os.kill(self.state["agent_pid"], signal.SIGKILL)
                 test_stop_paths.KillTest.gone(self, self.state["agent_pid"])
                 _, out, _ = self.verb(verb, self.state["run_id"])
-                self.assertIn(f"signer=ended\nsigner_end=ended by tc-run {verb} (SIGTERM at ", out)
+                self.assertIn("signer=ended\nsigner_end=ended by the signer itself: driver gone (gone, with no signal", out)     # #14692
                 self.assertEqual(self.rd.load()["signer"], "ended")
                 self.assertIn("work", self.rd.load())
                 self.assert_nothing_left()

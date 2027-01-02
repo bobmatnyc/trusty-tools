@@ -44,7 +44,9 @@ final class WorkspaceSettingsTests: XCTestCase {
         for agent in ["izzie", "cto-assistant"] {
             let path = [agent, "sign-ins"]
             let issue = try XCTUnwrap(ChatAPI.settingsIssue(path, status: 400, data: body))
-            XCTAssertTrue(issue.contains(agent))
+            // #14907: the message shows the capitalized name, never the raw id.
+            XCTAssertTrue(issue.contains(AssistantName.display(agent)))
+            XCTAssertFalse(issue.contains(agent))
             XCTAssertFalse(issue.contains("No linked accounts"))
             XCTAssertFalse(issue.contains("400"))
             XCTAssertFalse(issue.contains("reserved service key"))
@@ -145,8 +147,6 @@ private final class ConfigFixture: URLProtocol, @unchecked Sendable {
         case ("PATCH", "/api/console/assistants/fixture/assistant-skills"):
             guard body == ["id":"configured","revision":"v1","action":"enable"] else { return (409, [:]) }
             return (200, ["instance":"fixture","revision":"v2","entries":[["id":"configured","title":"Example","enabled":true]]])
-        case ("GET", "/api/console/assistants/fixture/memory"):
-            return (200, ["instance":"other","revision":"v1","entries":[]])
         case ("PATCH", "/api/console/assistants/fixture/connectors"):
             guard body["revision"] == "v1", body["id"] == "registered", body["action"] == "grant" else { return (403, [:]) }
             return (200, ["instance":"fixture","revision":"v2","entries":[["id":"registered","title":"Example","granted":true]]])
@@ -279,9 +279,10 @@ extension WorkspaceSettingsTests {
         let saved = try await api.instructions("fixture", current: original, text: "Edited", goal: nil)
         XCTAssertEqual(saved.revision, "v2")
         do {
+            // #14672: memory is read by `ChatAPI.memory` in the console's shape, never as resources.
             _ = try await api.resources("fixture", .memory)
-            XCTFail("Accepted another assistant’s data")
-        } catch { XCTAssertTrue(error.localizedDescription.contains("Unexpected")) }
+            XCTFail("Read memory as proposed resources")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("unavailable")) }
         try await api.changeAccess("fixture", id: "registered", grant: true, revision: "v1")
         let hooks = try await api.resources("fixture", .hooks)
         XCTAssertTrue(hooks.entries.isEmpty)

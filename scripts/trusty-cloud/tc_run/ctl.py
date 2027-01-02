@@ -59,8 +59,19 @@ def request(path: Path, op: str, timeout: float = 180.0, **fields: Any) -> dict[
     finally:
         sock.close()
     if not line:
-        return {"ok": False, "error": "the agent closed the connection without an answer"}
+        raise ConnectionResetError("the agent closed the connection without an answer")
     return json.loads(line)
+
+
+def ask_to_end(path: Path, op: str) -> dict[str, Any] | None:
+    """#14692: `stop` or `shutdown`; `None` when an agent that was ending took its socket away first. That is no proof
+    that it is gone: only the run directory's lock is (`cli._wait_agent_gone`).
+    Test: `tests.test_stop_paths.EndingAgentTest`.
+    """
+    try:
+        return request(path, op)
+    except (FileNotFoundError, ConnectionError):
+        return None
 
 
 def reachable(path: Path) -> bool:
@@ -71,3 +82,11 @@ def reachable(path: Path) -> bool:
         return bool(request(path, "ping", timeout=5).get("ok"))
     except OSError:
         return False
+
+
+def patch_held(path: Path) -> str | None:
+    """#14187: why a finished run does not end. From its agent, as run.json cannot be written on a full disk."""
+    try:
+        return request(path, "ping", timeout=5).get("patch_held") if path.exists() else None
+    except (OSError, ValueError):
+        return None                             # no agent

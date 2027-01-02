@@ -94,6 +94,8 @@ pub const SKILL_FAMILY_TABLE: &[SkillFamily] = &[
         skills: &[
             "rust-build-performance",
             "rust-delivery-workflow",
+            // #14830: a non-Rust project has no Rust review to load it for.
+            "rust-review",
             "rust-runtime-performance",
         ],
         // `tauri-engineer` preloads this skill, so a Tauri project keeps it.

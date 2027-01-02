@@ -34,7 +34,8 @@ use super::memory_write::{
     write_palace,
 };
 use super::owner_turns::{AskTurn, answer_words, in_turn, is_yes, owner_part};
-use super::{AskEngine, AskError, TurnLog, turn_for};
+use super::tools::memory_permissions::change_guard;
+use super::{AskEngine, AskError, TurnLog};
 use crate::assistants::AssistantHome;
 use crate::settings::{self, SettingsError};
 use crate::tools::assistant_memory::{REPLACES_PENDING, try_in_palace};
@@ -66,6 +67,9 @@ pub(crate) const UNREAD_APPROVAL: &str =
     "Not saved and nothing forgotten: I couldn't read what you approved.";
 /// The reply to a yes the approval gate refused.
 const NOT_USED: &str = "I couldn't use that yes, so nothing was forgotten. Ask me again.";
+/// The reply to a yes whose change the manifest no longer grants (#12453).
+pub(crate) const NOT_PERMITTED: &str =
+    "I'm not allowed to change my memory now, so nothing was forgotten.";
 
 /// The lead of the texts a yes stored.
 pub(crate) const SAVED: &str = "Saved:";
@@ -336,7 +340,8 @@ async fn unchanged(assistant: &str, own: &OwnPalace, row: &Shown) -> Result<(), 
 
 /// Whether `question` is short enough to be a yes, so the approval store is
 /// not opened for any other message; [`approval::answered_by`] decides.
-fn may_be_yes(question: &str) -> bool {
+/// #14811: [`super::spoken`] reads it to find a spoken yes.
+pub(super) fn may_be_yes(question: &str) -> bool {
     let mut words = answer_words(owner_part(question)).split_whitespace();
     let yes = words
         .next()
@@ -355,6 +360,7 @@ impl AskEngine {
     /// whose question cannot be read back changes nothing, says so and is not
     /// logged.
     /// Test: `super::tests::memory_change_tests::the_yes_deletes_exactly_the_shown_row_and_runs_no_model`,
+    /// `super::tests::memory_change_tests::a_spoken_yes_to_a_memory_change_forgets_nothing`,
     /// `super::tests::memory_change_tests::an_unreadable_store_forgets_nothing_and_says_so`,
     /// `super::tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`.
     pub(super) async fn answered_without_model(
@@ -362,12 +368,17 @@ impl AskEngine {
         question: &str,
         asked_at: &str,
     ) -> Option<Result<String, AskError>> {
+        // #14811: a spoken yes is answered first, and grants nothing.
+        if let Some(reply) = self.spoken_yes(question, asked_at).await {
+            return Some(reply);
+        }
         let declined = crate::handoff::decline_reply(&self.home, self.origin, question).await;
         if declined.is_some() {
             return declined;
         }
         let key = self.thread_key.as_deref();
-        let turn = turn_for(self.home.id(), None, key, question, self.origin);
+        // #14811: only a typed mark grants a chat yes with no prompt.
+        let turn = self.turn_of(None, key, question);
         if self.thread.is_some() || !turn.owner_channel() || !may_be_yes(question) {
             return None;
         }
@@ -409,9 +420,12 @@ impl AskEngine {
 ///
 /// What: every drawer is read again and must hold the shown text, and the
 /// memory service must answer, before [`approval::permission`] uses up the
-/// yes; a typed yes is enough on every owner channel. Then [`run`] changes the
-/// memory.
+/// yes; a typed yes is enough on every owner channel. #12453: so must the
+/// manifest's grants ([`change_guard`]); a refusal leaves the yes unused,
+/// since no change ran, and every later yes is checked again. Then [`run`]
+/// changes the memory under that one mutation guard.
 /// Test: `super::tests::memory_change_tests::a_fact_changed_since_the_question_is_kept`,
+/// `super::tests::memory_permissions_tests::a_forget_whose_grant_is_revoked_before_the_yes_deletes_nothing`,
 /// `super::tests::memory_change_tests::a_typed_console_yes_is_enough_and_works_once`.
 async fn carry_out(home: &AssistantHome, turn: &AskTurn, id: &str, payload: Value) -> String {
     let assistant = home.id().as_str();
@@ -440,6 +454,19 @@ async fn carry_out(home: &AssistantHome, turn: &AskTurn, id: &str, payload: Valu
         tracing::warn!(error = %e, "ask: the memory service did not answer before a save");
         return reworded(NOTHING_FORGOTTEN, saves, forgets);
     }
+    // #12453: the grants, before the yes is used up; the guard is held across
+    // `run`. The reason is logged; it names no memory text.
+    let _guard = match change_guard(home, saves, forgets).await {
+        Ok(guard) => guard,
+        Err(refused) => {
+            let tool = match forgets {
+                true => MEMORY_FORGET_TOOL_NAME,
+                false => MEMORY_REMEMBER_TOOL_NAME,
+            };
+            let _ = plain_error(tool, NOT_PERMITTED, &refused);
+            return reworded(NOT_PERMITTED, saves, forgets);
+        }
+    };
     let (ctx, action) = (ctx(home, turn, &own), id.to_string());
     let granted = tokio::task::spawn_blocking(move || {
         approval::permission(&ctx, CHANGE_KIND, &action, &payload)

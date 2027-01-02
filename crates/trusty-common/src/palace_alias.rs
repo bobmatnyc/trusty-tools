@@ -504,12 +504,19 @@ impl std::error::Error for LiveAliasError {}
 /// daemon never reads. Centralising the choice here keeps the two in lockstep —
 /// trusty-memory's `resolve_palace_registry_dir` delegates to this.
 /// What: returns `<data_dir>/palaces` when that subdirectory exists, else
-/// `<data_dir>` itself.
+/// `<data_dir>` itself. A `palaces` directory that is itself a palace of a
+/// flat install does not count (#14581).
 /// Test: `palace_registry_dir_prefers_palaces_subdir`,
-/// `palace_registry_dir_falls_back_to_data_dir`.
+/// `palace_registry_dir_falls_back_to_data_dir`,
+/// `a_palace_named_like_the_folder_keeps_the_flat_root`.
 pub fn palace_registry_dir_from(data_dir: PathBuf) -> PathBuf {
-    let nested = data_dir.join("palaces");
-    if nested.is_dir() { nested } else { data_dir }
+    let nested = data_dir.join(crate::palace_reserved::PALACES_DIR);
+    // #14581: a palace with that id must not move the root of a flat install.
+    if nested.is_dir() && !crate::palace_reserved::palaces_dir_is_a_palace(&data_dir) {
+        nested
+    } else {
+        data_dir
+    }
 }
 
 /// Resolve the default trusty-memory palace registry directory for this machine.

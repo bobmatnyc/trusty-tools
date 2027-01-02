@@ -165,6 +165,7 @@ mod tests {
             commit_date: "2026-12-22T06:00:00-05:00".into(),
             dirty: true,
             pid: 77,
+            features: Vec::new(),
         });
         assert_eq!(
             status_line("izzie", Some(&current), false).as_deref(),

@@ -3,4 +3,8 @@
 // way. See Config/Local.xcconfig.example. Refs #13125
 TA_APP_ID_PREFIX = io.trusty.assistants
 TA_SERVICE_ID_PREFIX = io.trusty.assistants
+// The passkey relying-party id. Empty means passkeys are off: the apps offer no
+// passkey and the webcredentials entry names no domain. Set it only in
+// Config/Local.xcconfig.
+TA_PASSKEY_DOMAIN =
 #include? "Local.xcconfig"

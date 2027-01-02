@@ -104,6 +104,8 @@ pub(crate) use ingest::PROGRESS_CHUNK_INTERVAL;
 pub(crate) use search::KG_REFINE_THRESHOLD;
 #[cfg(test)]
 mod bm25_truncation_tests;
+// #13894: no cache outlives the corpus it was built from.
+mod corpus_caches;
 #[cfg(test)]
 mod cost_scaled_threshold_tests;
 #[cfg(test)]
@@ -158,14 +160,15 @@ pub(crate) use ingest::supersede::TEST_FAIL_CHUNK_DELETE;
 #[cfg(test)]
 pub(crate) use ingest::batch_write::TEST_FAIL_BATCH_COMMIT;
 // #9230: a real redb chunk-write failure for `service::reindex::hash_withhold_tests`.
+// #13896: and one a test can undo.
 #[cfg(test)]
-pub(crate) use tests::incremental_stamp_9230::break_chunk_writes;
+pub(crate) use tests::incremental_stamp_9230::{break_chunk_writes, set_batch_writes_fail};
 // #8167: the delete-vs-rehydrate tests in `service::server::tests_8167`.
 #[cfg(test)]
 pub(crate) use idle_evict::TEST_REHYDRATE_DELAY_MS;
 // #10110: the batch-removal race test in `service::server::remove_files_tests`.
 #[cfg(test)]
-pub(crate) use idle_evict::RehydrateScanCounter;
+pub(crate) use idle_evict::{RehydrateScanCounter, RehydrateScanPause};
 pub use migration_state::{IndexMigrationInProgress, MigrationWindow};
 // #8348: the typed error a pinned semantic query raises when its embed fails.
 pub use search::embed_degrade::{EmbedderUnavailable, PrecomputedQueryVector};

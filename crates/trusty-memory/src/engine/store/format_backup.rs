@@ -93,7 +93,7 @@ impl Default for Seams {
 /// Where one palace's format-migration backups live.
 pub fn backup_root(data_root: &Path, palace_id: &str) -> PathBuf {
     data_root
-        .join("backups")
+        .join(trusty_common::palace_reserved::BACKUPS_DIR)
         .join("format-migration")
         .join(palace_id)
 }
@@ -112,7 +112,9 @@ pub fn backup_root(data_root: &Path, palace_id: &str) -> PathBuf {
 pub(crate) fn backup_data_root(palace_dir: &Path) -> PathBuf {
     let palaces = palace_dir.parent().unwrap_or(palace_dir);
     match (palaces.file_name(), palaces.parent()) {
-        (Some(name), Some(data_root)) if name == "palaces" => data_root.to_path_buf(),
+        (Some(name), Some(data_root)) if name == trusty_common::palace_reserved::PALACES_DIR => {
+            data_root.to_path_buf()
+        }
         _ => palaces.join(".trusty-memory"),
     }
 }

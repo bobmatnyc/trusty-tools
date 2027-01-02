@@ -6,8 +6,9 @@ and the text is lost.
 What: a real tmux server on a private socket (`-S` in a temp dir, `-f /dev/null`, no TMUX), two
 sessions that each draw a Claude Code input box and log what is submitted, and one attached client
 per session whose output shows any prompt. While a script or the poller sends, a thread keeps the
-receiving pane in copy mode, so the text and the Enter both meet it. Every wait is bounded, and the
-server is killed at the end of each test.
+receiving pane in copy mode, so the text and the Enter both meet it. A `sleep` first on PATH makes
+each wait of a script SLEEP_S long: short, but real, because tmux and the box need time to draw.
+Every wait is bounded, and the server is killed at the end of each test.
 """
 import os
 import pty
@@ -28,6 +29,7 @@ ARCHITECT, PM = "tm-architect", "tm-scrolled"
 TEXT = "[Ada Architect 13:18Z] Architect answer: get the Fix from the Tag, then stop (basis: gate F)"
 PROMPTS = ("(goto line)", "(jump")
 LIMIT_S = 25   # one send; an unfixed sender blocks on its first prompt
+SLEEP_S = 0.2  # each shell `sleep`; longer than KeepScrolled's 0.1 s, so the Enter still meets copy mode
 
 # Draws a scrollback and an input box; Enter logs and clears the box, BSpace deletes.
 BOX = r'''
@@ -61,6 +63,12 @@ class Server:
         self.root, self.sock = root, os.path.join(root, "s")
         self.env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "TMUX_SOCKET")}
         self.env.update(LC_ALL=UTF8, TERM="xterm-256color")
+        sleep = os.path.join(root, "bin", "sleep")
+        os.mkdir(os.path.dirname(sleep))
+        with open(sleep, "w") as f:
+            f.write(f"#!/bin/sh\nexec /bin/sleep {SLEEP_S}\n")
+        os.chmod(sleep, 0o755)
+        self.env["PATH"] = os.path.dirname(sleep) + os.pathsep + self.env.get("PATH", os.defpath)
         self.panes, self.seen, self.clients = {}, {}, []
         box = os.path.join(root, "box.py")
         with open(box, "w") as f:

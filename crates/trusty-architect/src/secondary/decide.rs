@@ -329,7 +329,8 @@ fn pm_rules(tool: &str, inp: &PyValue, g: &Guard<'_>) -> Result<Decision, PyErr>
 }
 
 /// Reads `burst.json` as `_decide_architect` does: `Some(reason)` denies.
-fn burst_denies(d: &Path, user: &str, owner: &str) -> Option<String> {
+// #13886: `run` asks it too.
+pub(super) fn burst_denies(d: &Path, user: &str, owner: &str) -> Option<String> {
     let f = d.join("burst.json");
     if !exists(&f) {
         return None;

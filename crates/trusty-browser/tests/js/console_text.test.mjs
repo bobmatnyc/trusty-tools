@@ -20,6 +20,7 @@ function masks(values) {
   headers.add("t", values);
   const list = headers.watch();
   headers.remove("t");
+  list.end(); // Else a later call's values join this list.
   return list;
 }
 

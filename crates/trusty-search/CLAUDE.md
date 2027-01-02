@@ -1020,8 +1020,9 @@ Add or replace one file in the index.
     that produced no chunks answers `200` with `indexed: false`, `chunks: 0`,
     and `reason`: `empty_file` (blank content), `too_large` (a `.json` file
     above the 50-window ceiling of 10,000 lines; owner ruling item 232, Q1(b)),
-    or `no_chunks` (non-blank content the chunker could not split; also logged
-    at WARN). A reindex keeps the content hash of an `empty_file` or
+    `no_chunks` (non-blank content the chunker could not split; also logged
+    at WARN), or `minified` (JavaScript content read as minified, skipped as
+    the reindex and the watcher skip it, #14864; nothing is written). A reindex keeps the content hash of an `empty_file` or
     `too_large` file, so it is not re-read on every run.
   - Tombstone exemption (owner ruling item 232, Q2): a tombstone write removes
     the file's chunks and answers `indexed: true`, `chunks: 0`,

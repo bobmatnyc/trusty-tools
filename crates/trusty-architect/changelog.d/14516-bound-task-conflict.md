@@ -1,0 +1,3 @@
+Fixed
+
+- `trusty-architect-mcp reply` and `forward` now refuse a `--task` or `--done` that conflicts with the task a non-IL asking message names in a line of its own (`Task: X@MMDD`, the fleet's legacy header, or `task: X`); before, only an all-field IL request was checked, so a wrong flag bound the reply and its header (Refs #14516). A flag binds only when it is every task the message names; an unstamped name is compared by its id. A `Task:` or `task:` line that names no task that can be read (a quoted id, a bad stamp, prose) refuses every flag and names the line. A message with no task line still takes the flag. Without a flag the reply is refused as before.

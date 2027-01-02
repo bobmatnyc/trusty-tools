@@ -22,6 +22,7 @@ signer port from the signer log and refuses a signer another live run uses;
 build (`guard.check_node`) before the agent starts, so a stale binary starts
 no session. `send --after-event KIND[:TOOL]` waits in `events.jsonl` for that
 event (e.g. the coder's `tool_started:bash`) before it sends.
+#14197: `start --template <folder>` takes options and the PM's instructions from a session template (`template`).
 Test: `tests.test_flow`, `tests.test_nodes.CliTest`, `tests.test_concurrent`, `tests.test_mock_guard`.
 """
 # #14140: command line.
@@ -38,8 +39,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import completion, ctl, guard, metrics, ops, records, recovery
-from .args import DEFAULT_SIGNER_PORT, MAX_DEADLINE_MIN, parser as _parser
+from . import completion, ctl, guard, metrics, ops, records, recovery, stops, template
+from .args import DEFAULT_SIGNER_PORT, MAX_DEADLINE_MIN, parser as _parser, resolve
 from .nodes import EvoNode, LINK_MODELS, NodeError, check_evo_start, make_node
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
 from .signers import identify, last_start, other_signers
@@ -62,8 +63,9 @@ def read_text(text: str | None, path: str | None, what: str) -> str:
     return text
 
 
-def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
-    """The initial `run.json` of a run."""
+def new_state(args: argparse.Namespace, run_id: str, chosen: template.Template | None = None) -> dict[str, Any]:
+    """The initial `run.json` of a run, from the `chosen` session template when there is one."""
+    sources, signer = resolve(args, chosen.values if chosen else {}), None
     if args.model in LINK_MODELS and not args.signer_url:
         raise UsageError(f"--model {args.model} needs --signer-url")
     if args.node == "evo" and not args.image:
@@ -93,11 +95,14 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         raise UsageError("--pm-max-turns must be at least 1 and below 2^32")
     signer_port = args.signer_port or DEFAULT_SIGNER_PORT
     if args.model in LINK_MODELS and args.signer_log:
-        logged = check_signer_upstream(args.signer_log, fake=args.model == "fake-upstream").get("port")
+        signer = check_signer_upstream(args.signer_log, fake=args.model == "fake-upstream")
+        logged = signer.get("port")
         if logged is not None:                                  # #14140: each run's own signer, on its own port
             if args.signer_port is not None and args.signer_port != logged:
                 raise UsageError(f"--signer-port {args.signer_port} is not the port in the signer log ({logged})")
             signer_port = logged
+    if chosen:
+        template.check_budget(args, signer)
     args.task = read_text(args.task, args.task_file, "task")
     model_id = args.model_id
     pm_model = model_id if model_id.startswith("bedrock/") else f"bedrock/{model_id}"
@@ -108,6 +113,7 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         "upstream": {"live": "bedrock", "fake-upstream": "fake"}.get(args.model, "none"),  # #14140
         "signer_url": args.signer_url, "signer_port": signer_port,
         "signer_log": os.path.abspath(args.signer_log) if args.signer_log else None,
+        "signer_held": False, "signer_other": None,                 # #14692: whose signer it is; see `signer_end.claim`
         "fwd_image": args.fwd_image, "fwd_idle_s": args.fwd_idle_s, "region": args.region, "cpus": args.cpus, "memory": args.memory,
         "deadline_s": int(args.deadline_min * 60), "budget_usd": args.budget_usd,
         "pm_max_turns": args.pm_max_turns, "follow_up_wait_s": args.follow_up_wait_s,
@@ -117,6 +123,8 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         "patch": None, "copy": None, "copy_error": None, "test_run": None, "teardown": None, "finalized_at": None, "agent_pid": None,
         "records": {"format": records.FORMAT, "state": "open"},     # #14192: only the agent's last save says complete
     }
+    if chosen:
+        state.update(template=chosen.record(sources), signer_checked=stops.signer_id(signer) if signer else None)
     node = make_node(state, RunDir(Path("/nonexistent")))  # AwsNode raises here
     state.update(node_provider=node.provider, node_instance_type=node.instance_type, node_region=node.region)
     return state
@@ -186,9 +194,12 @@ def register(args: argparse.Namespace) -> tuple[str, RunDir, dict[str, Any]]:
     """
     if args.node == "local" and args.model in LINK_MODELS:      # #14192: no link there that a stop could cut
         raise UsageError(f"--node local runs mock models only; --model {args.model} needs --node evo")
+    chosen = None if args.template is None else template.load(args.template)
     run_id, rd = claim_run_dir()
     try:
-        state = new_state(args, run_id)
+        state = new_state(args, run_id, chosen)
+        if chosen:
+            chosen.save(rd)
         if state["model"] in LINK_MODELS and state["signer_log"]:
             state["signer_process"] = identify(state)           # #14626: the one process this run may end
         rd.save(state)
@@ -330,8 +341,10 @@ def cmd_stop(args: argparse.Namespace) -> int:
     """End the run and wait for its agent's end. With no live agent, remove what carries the run's name in-process."""
     rd, record = _existing(args.run_id), None
     up = _agent_up(rd)
-    if up:
-        record = _ask(rd, "stop")["result"]
+    if up and (answer := ctl.ask_to_end(rd.ctl_sock, "stop")):
+        if not answer.get("ok"):
+            raise UsageError(answer.get("error", "the agent refused"))
+        record = answer["result"]
         for error in record.get("errors") or []:            # e.g. the agent could not save run.json
             print(f"tc-run: {error}", file=sys.stderr)
     if not _wait_agent_gone(rd, cut=True, asked=up):
@@ -391,19 +404,11 @@ def _no_patch(state: dict[str, Any]) -> int:
     return 1
 
 
-def _patch_held(rd: RunDir) -> str | None:
-    """#14187: why a finished run does not end. From its agent, as run.json cannot be written on a full disk."""
-    try:
-        return ctl.request(rd.ctl_sock, "ping", timeout=5).get("patch_held") if rd.ctl_sock.exists() else None
-    except (OSError, ValueError):
-        return None                             # no agent
-
-
 def cmd_status(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
     lives = records.agent_lives(rd)             # before the load: an agent that is ending can still change the result
     state, _ = records.load(rd)
-    held = None if not lives or state.get("stop") or metrics.work_status(state) == "running" else _patch_held(rd)
+    held = None if not lives or state.get("stop") or metrics.work_status(state) == "running" else ctl.patch_held(rd.ctl_sock)
     doc = metrics.build(state, rd.read_events(), ops.load_transcript(rd))
     print(f"run.work_status={doc['run']['work_status']}")
     print(f"records={metrics.records_state(state)}")
@@ -459,7 +464,7 @@ def cmd_teardown(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
     up = _agent_up(rd)
     if up:
-        ctl.request(rd.ctl_sock, "shutdown")
+        ctl.ask_to_end(rd.ctl_sock, "shutdown")
     if not _wait_agent_gone(rd, cut=True, asked=up):
         return 1
     state, _ = records.load(rd)

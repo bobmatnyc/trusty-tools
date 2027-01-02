@@ -5,13 +5,17 @@ READ-ONLY PROMISE: this script never stops, restarts, kills or signals a
 process, installs anything, changes a daemon config, or runs cargo. It only
 reads: `launchctl list`, `ps -axo pid,rss,etime,command`, `sysctl
 vm.swapusage`, `sysctl kern.memorystatus_vm_pressure_level` (read, optional),
-`memory_pressure -Q`, `vm_stat`, and its own history files.
+`memory_pressure -Q`, `vm_stat`, the process counters of
+lib/perf_proc_footprint.py, and its own history files.
 
 Writes (skipped with --dry-run, which prints to stdout and writes nothing):
   <repo>/.trusty-mpm/perf/proc-mem/<YYYY-MM>.ndjson   one sample (append)
   <repo>/.trusty-mpm/perf/proc-mem/findings.ndjson      warn/alert findings (append)
+  <repo>/.trusty-mpm/perf/proc-mem/shims-<YYYY-MM-DD>.ndjson  one row per shim
+      process (append); key pid + start_s, because pids are reused. No rule
+      reads this file.
 The timer (perf_timer.sh) prunes this directory: it keeps the newest 6 monthly
-files and trims findings.ndjson to its last 2000 lines over 1 MiB. A missing
+and 14 daily files and trims findings.ndjson to its last 2000 lines over 1 MiB. A missing
 command (OSError) or a non-zero exit from one fails the run (exit 20) with no
 row written.
 
@@ -21,13 +25,15 @@ Why: item 5 of the performance-monitoring inventory (memory usage trend). The
 What: roles come from a fixed map (launchd label, else the executable name);
 command lines, paths and session names are read for classification only and
 never reach any output. Per-process rows, one row per shim tool (count, total
-RSS, oldest etime, largest single RSS), one host row. Rules (inventory sec. 4):
+RSS, oldest etime, largest single RSS), one host row. Process and shim rows
+also carry the physical footprint, which no rule reads (#12742). Rules (inventory sec. 4):
   B  absolute RSS caps per role (warn / alert)
   D  host: swap > 3 GB or free% < 30 warn; swap > 3.5 GB or pressure level
      warn/critical alert
   E  more than 200 shims of one tool: warn
   A  role RSS >= 1.5x (warn) / 2x (alert) the trailing 14-day median for 3
-     consecutive samples; needs >= 7 days and >= 200 baseline samples
+     consecutive samples; needs >= 7 days and >= 200 baseline samples, and
+     a current RSS >= 200 MiB (#14231; for shims, the tool's total)
   C  one pid, no restart, 24 h of samples rising monotonically (1% noise
      tolerance) by > 20% (and > 10 MiB): leak candidate, warn
 Findings repeat-suppression: an identical (rule, role, pid, level) finding is
@@ -44,10 +50,14 @@ import os
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+sys.path.append(str(Path(__file__).resolve().parent / "lib"))  # python3 -I leaves it out
+import perf_proc_footprint as footprint  # noqa: E402
 
 # --- fixed role map -------------------------------------------------------
 # launchd label -> role. Names match the existing 2026-12.ndjson lines.
@@ -92,6 +102,7 @@ CAP_DEFAULT_MB = (150, 400)
 SWAP_WARN_MB, SWAP_ALERT_MB, FREE_WARN_PCT = 3072, 3584, 30
 SHIM_COUNT_LIMIT = 200
 A_WARN, A_ALERT, A_SAMPLES = 1.5, 2.0, 3
+A_MIN_RSS_KB = 200 * 1024
 A_MIN_BASE, A_MIN_SPAN_S, A_WINDOW_S = 200, 7 * 86400, 14 * 86400
 C_RISE, C_MIN_SPAN_S, C_MIN_POINTS, C_MIN_RISE_KB = 1.2, 23 * 3600, 12, 10240
 DEDUP_S = 6 * 3600
@@ -115,7 +126,7 @@ Point = Tuple[int, int, Optional[int], Optional[int], str]  # epoch,rss,pid,etim
 
 def run(argv: List[str]) -> str:
     try:
-        out = subprocess.run(argv, capture_output=True, text=True,
+        out = subprocess.run(argv, capture_output=True, text=True, errors="replace",
                              timeout=CMD_TIMEOUT_S, check=True)
     except (OSError, subprocess.SubprocessError) as exc:
         raise SampleError("%s failed: %s" % (argv[0], type(exc).__name__))
@@ -256,6 +267,11 @@ def build_rows(ts: str, procs: List[Proc], launchd: Dict[int, str], host: dict) 
     return rows
 
 
+def listed_procs(procs: List[Proc], launchd: Dict[int, str]) -> List[footprint.Listed]:
+    named = ((classify(p, launchd), p) for p in procs)
+    return [footprint.Listed(role, p.pid, p.rss_kb, p.etime_s) for role, p in named if role is not None]
+
+
 def finding(ts: str, level: str, rule: str, role: str, row: Optional[dict],
             threshold: str, rss_kb: Optional[int] = None) -> dict:
     row = row or {}
@@ -346,7 +362,7 @@ def pid_series(rows: List[dict]) -> Dict[int, List[Point]]:
 def eval_a(ts: str, now: int, series: Dict[str, List[Point]]) -> List[dict]:
     out: List[dict] = []
     for role, pts in series.items():
-        if not pts or pts[-1][0] != now or len(pts) < A_SAMPLES + A_MIN_BASE:
+        if not pts or pts[-1][0] != now or len(pts) < A_SAMPLES + A_MIN_BASE or pts[-1][1] < A_MIN_RSS_KB:
             continue
         recent = pts[-A_SAMPLES:]
         if recent[-1][0] - recent[0][0] > 3 * 3600:
@@ -423,12 +439,13 @@ def selftest() -> int:
     assert parse_etime("5-14:00:01") == 5 * 86400 + 14 * 3600 + 1
     now = 1_800_000_000
     ts = "t"
-    # Rule A: 8 days of flat 100 MB, then 3 samples at 160 MB -> warn; 210 MB -> alert.
-    flat = [(now - 900 * i - 3 * 900, 100000, 1, 5000 + i, "r") for i in range(800)]
-    for level_mult, want in ((1.6, "warn"), (2.1, "alert"), (1.2, None)):
-        tail = [(now - 900 * k, int(100000 * level_mult), 1, 9, "r") for k in (2, 1, 0)]
+    # Rule A: 8 days flat, then 3 samples at a multiple of it; under 200 MiB, no finding (#14231).
+    for base_kb, level_mult, want in ((200000, 1.6, "warn"), (200000, 2.1, "alert"), (200000, 1.2, None),
+                                      (10000, 4.0, None), (100000, 2.047, None), (100000, 2.048, "alert")):
+        flat = [(now - 900 * i - 3 * 900, base_kb, 1, 5000 + i, "r") for i in range(800)]
+        tail = [(now - 900 * k, round(base_kb * level_mult), 1, 9, "r") for k in (2, 1, 0)]
         got = eval_a(ts, now, {"r": sorted(flat + tail)})
-        assert (got[0]["level"] if got else None) == want, (level_mult, got)
+        assert (got[0]["level"] if got else None) == want, (base_kb, level_mult, got)
     # Rule C: 96 samples over 24 h rising 100 -> 130 MB, pid stable -> warn; with a restart -> none.
     pts = [(now - 900 * (95 - i), 100000 + i * 316, 7, 10000 + 900 * i, "r") for i in range(96)]
     assert eval_c(ts, now, {7: pts})[0]["rule"] == "C"
@@ -441,6 +458,25 @@ def selftest() -> int:
     got = {(f["rule"], f["role"], f["level"]) for f in eval_bde(ts, rows)}
     assert got == {("B", "search-daemon", "warn"), ("E", "memory-shim", "warn"),
                    ("D", "host", "alert"), ("D", "host", "warn")}, got
+    # One process with a non-UTF-8 command line must not fail the tick (#12742).
+    assert run([sys.executable, "-c", "import os; os.write(1, b'a\\xff')"]) == "a\ufffd"
+    footprint.selftest()
+    # #12742: the footprint fields change no rule result, and no rule reads the daily file.
+    procs = [Proc(1, 7 << 20, 90000, "x"), Proc(2, 200 << 10, 90000, "trusty-memory serve")]
+    host = {"swap_used_mb": 0, "free_pct": 90}
+    plain = build_rows(ts, procs, {1: "search-daemon"}, host)
+    full = build_rows(ts, procs, {1: "search-daemon"}, host)
+    shims = footprint.add_footprints(ts, full, listed_procs(procs, {1: "search-daemon"}),
+                                     lambda pid: footprint.Counters(now - 90000, 1, 9 << 30, 9 << 30), now, now)
+    assert [r["footprint_kb"] for r in full[:2]] == [9 << 20] * 2 and [r["pid"] for r in shims] == [2]
+    assert [{k: v for k, v in r.items() if not k.startswith("footprint")} for r in full] == plain
+    assert [f["rule"] for f in eval_bde(ts, plain)] == ["B", "B"] and eval_bde(ts, full) == eval_bde(ts, plain)
+    old, new = ([dict(r, _e=now - 900 * k, rss_kb=r["rss_kb"] * (1000 - k) // 1000, etime_s=90000 - 900 * k)
+                 for k in range(1000) for r in rs[:2]] for rs in (plain, full))
+    assert role_series(new) == role_series(old) and pid_series(new) == pid_series(old)
+    with tempfile.TemporaryDirectory() as tmp:
+        footprint.append_shim_rows(Path(tmp), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), shims)
+        assert len(list(Path(tmp).iterdir())) == 1 and load_history(Path(tmp), now) == []
     print("selftest ok")
     return 0
 
@@ -456,7 +492,9 @@ def main() -> int:
     try:
         out_dir = Path(args.out_dir) if args.out_dir else find_repo_root() / ".trusty-mpm/perf/proc-mem"
         launchd = parse_launchctl(run(["launchctl", "list"]))
+        ps_from = time.time()
         procs = parse_ps(run(["ps", "-axo", "pid,rss,etime,command"]))
+        ps_to = time.time()
         host = host_info()
     except SampleError as exc:
         print("proc_mem_sample: failed: %s" % exc, file=sys.stderr)
@@ -467,6 +505,8 @@ def main() -> int:
     if not any(r["role"] not in ("host",) for r in rows):
         print("proc_mem_sample: failed: no trusty process found", file=sys.stderr)
         return 20
+    shim_rows = footprint.add_footprints(ts, rows, listed_procs(procs, launchd),
+                                         footprint.system_reader(), ps_from, ps_to)
     history = load_history(out_dir, now)
     cur = [dict(r, _e=now) for r in rows if r["role"] != "host"]
     all_rows = [h for h in history if h["_e"] != now] + cur
@@ -476,7 +516,7 @@ def main() -> int:
     warn = sum(f["level"] == "warn" for f in findings)
     alert = sum(f["level"] == "alert" for f in findings)
     if args.dry_run:
-        for r in rows:
+        for r in rows + shim_rows:
             print(json.dumps(r))
         for f in findings:
             print(json.dumps(f))
@@ -490,6 +530,7 @@ def main() -> int:
         if fresh:
             with open(fpath, "a") as fh:
                 fh.write("".join(json.dumps(f) + "\n" for f in fresh))
+        footprint.append_shim_rows(out_dir, ts, shim_rows)
     tags = ",".join(sorted({"%s:%s" % (f["rule"], f["role"]) for f in findings})[:5])
     print("proc_mem_sample: rows=%d warn=%d alert=%d%s%s" % (
         len(rows), warn, alert, " " + tags if tags else "", " (dry-run)" if args.dry_run else ""))
