@@ -1341,6 +1341,16 @@ assert_eq "live: paths no crate reads -> nothing" "" "$(live_run LICENSE install
   .claude-mpm/INSTRUCTIONS.md assistants-app/server.py deploy/systemd/trusty-search.service \
   docker/sled/launch.sh python/trusty-browser/pyproject.toml testdata/drift/mem-search/baseline.json \
   testdata/rust-review/README.md tests/test-install-path.sh vmtest-harness/vmtest workers/okf-extract/src/main.rs)"
+# See #14961, #14840. Exit status too: a hold also prints nothing on stdout.
+new_out="$(live_run .gitleaks.toml assets/README.md assets/brand/trusty-robot/avatar.png \
+  assets/brand/trusty-robot/icon.svg)"
+new_rc=$?
+assert_eq "live: the gitleaks config and the brand assets -> nothing" \
+  "exit 0, stdout ''" "exit ${new_rc}, stdout '${new_out}'"
+HOLD_DIR="${REPO_ROOT}"
+hold_case "live: neighbours of those rules stay held" \
+  ".gitleaksignore assets/brand-old/a.png assets/other.png assets/other/x foo.unknown" \
+  --classify-only --files .gitleaksignore assets/other.png assets/other/x assets/brand-old/a.png foo.unknown
 assert_eq "live: Makefile names a launchd label -> trusty-common" "trusty-common" "$(live_run Makefile)"
 while read -r p want; do
   assert_eq "live: ${p} -> its readers" "${want}" "$(live_run "${p}" | paste -s -d ' ' -)"

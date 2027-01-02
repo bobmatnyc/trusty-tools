@@ -23,7 +23,7 @@ use crate::core::bounded_io::run_bounded;
 use crate::core::cloud_file::is_dataless;
 use crate::core::registry::IndexHandle;
 use crate::service::deletion_proof::{for_key, Presence};
-use crate::service::index_admission::{admits, configured_file, Admission};
+use crate::service::index_admission::{admits, configured_file, Admission, RootsWalk};
 use crate::service::walker::WalkResult;
 use crate::service::watch_roots::WatchedRoot;
 
@@ -31,6 +31,19 @@ use crate::service::watch_roots::WatchedRoot;
 pub(super) const WAY_OUT: &str = "Make the location readable, or exclude it with \
      `exclude_globs`; delete a dead link; if a root is gone for good or empty on purpose, remove \
      the index and register it again";
+
+/// #13873: `paths` for a report, the first five and a count of the rest.
+pub(super) fn locations(paths: &[PathBuf]) -> String {
+    let shown: Vec<String> = paths
+        .iter()
+        .take(5)
+        .map(|p| p.display().to_string())
+        .collect();
+    match paths.len().saturating_sub(shown.len()) {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
+}
 
 /// What a reindex may do with one stored file (#13873).
 #[derive(Debug, PartialEq, Eq)]
@@ -217,11 +230,12 @@ pub(super) async fn check_forced_walk(
 /// `an_incremental_reindex_over_an_unreadable_subdirectory_prunes_nothing`,
 /// `an_incremental_reindex_still_prunes_when_every_file_was_deleted`; the prune
 /// keeps the files of an empty root (#13873),
-/// `an_incremental_reindex_over_an_empty_root_keeps_its_files`.
+/// `an_incremental_reindex_over_an_empty_root_keeps_its_files`; the named
+/// locations by `a_zero_file_refusal_names_the_unread_folder`.
 pub(super) async fn check_zero_walk(
     handle: &IndexHandle,
     force: bool,
-    walk: &WalkResult,
+    walk: &RootsWalk,
 ) -> Result<(), String> {
     let root_error = primary_root_error(handle).await;
     let unread = root_error.is_some() || walk.unreadable > 0;
@@ -233,10 +247,12 @@ pub(super) async fn check_zero_walk(
             "the index root {} cannot be read ({e})",
             handle.root_path.display()
         ),
+        // #13873: name each location, and the setting that skips one.
         None if unread => format!(
-            "the walk found zero files under {} and could not read {} of its entries",
+            "the walk found zero files under {} and could not read {} (exclude a folder with \
+             `exclude_globs` to skip it)",
             handle.root_path.display(),
-            walk.unreadable
+            locations(&walk.unread_paths)
         ),
         None => zero_files_reason(&handle.root_path, 0, walk.cloud_only.len(), false)
             .unwrap_or_default(),
