@@ -18,6 +18,7 @@ sys.path.append(str(Path(__file__).resolve().parent))  # the worker runs this fi
 from speech_pauses import ABBREVIATIONS, pause_parts, without_quotes  # noqa: E402, F401
 from spoken_numbers import (AMOUNT, CLOCK, MONEY, ORDINAL, ORDINALS, OUTSIDE, PLAIN, TENS, UNITS,  # noqa: E402, F401
                             cardinals, number_phrases, simple_pieces, spoken_number, with_unit)
+from marin_usage import UsageTally, add_usage, admit, count_use, drained  # noqa: E402 - #14837
 
 MODEL = "gpt-realtime-2.1-mini"
 TM = Path.home() / ".cargo/bin/tm"
@@ -329,7 +330,8 @@ def worker(fd):
                     return
                 request = json.loads(raw)
                 threading.Thread(target=watch_peer, daemon=True).start()
-                for event in render(ws, request["text"], request.get("controls")):
+                # #14837: the usage of each response goes to the relay as soon as the provider reports it.
+                for event in render(UsageTally(ws, channel), request["text"], request.get("controls")):
                     channel.sendall(line(event))
                     produced = True
             channel.sendall(line({"done": True}))
@@ -493,20 +495,26 @@ def serve(handler, body):
             return response(handler, 400, BAD_CONTROLS, "bad_controls", len(text))
         if controls:
             request["controls"] = controls
+    # #14837: the daily limit refuses a request outside a live conversation, before any speech work.
+    refusal = admit(handler, value.get("conversation"))
+    if refusal is not None:
+        log_end(refusal[1]["code"], refusal[0], characters=len(text))
+        return send_json(handler, *refusal)
 
     started = done = False
     proc = None
     begun = time.monotonic()
-    reason, status, frames, audio_bytes, skipped = "other", None, 0, 0, 0
+    reason, status, frames, audio_bytes, skipped, usage = "other", None, 0, 0, 0, {}
     try:
         prepared = getattr(handler.server, "prepared_voice", None)
         relay, proc = (prepared.take() if prepared else None) or open_worker()
-        with relay:
+        buffer = bytearray()
+        # #14837: however the session ends, usage frames still queued are counted before the relay closes.
+        with relay, drained(relay, buffer, usage):
             relay.setblocking(False)
             # Sending in the select loop also permits cancellation before the
             # worker is ready to read a large reply from the local socket.
             pending = memoryview(line(request))
-            buffer = bytearray()
             deadline = time.monotonic() + 45
             handler.connection.settimeout(20)
             while True:
@@ -534,6 +542,9 @@ def serve(handler, body):
                     frame = bytes(buffer[:end + 1])
                     del buffer[:end + 1]
                     event = json.loads(frame)
+                    if "usage" in event:
+                        add_usage(usage, event["usage"])  # #14837: counted here, never sent to the client
+                        continue
                     if not handler.may_deliver():
                         return
                     if event.get("error"):
@@ -576,6 +587,7 @@ def serve(handler, body):
         if not done:
             log_end(reason, status, begun, len(text), frames, audio_bytes, skipped)
         if proc is not None:
+            count_use(handler, audio_bytes, usage)  # #14837: also a session that failed midway
             # Peer EOF releases the worker (including its live provider socket).
             # Give tm time to close the grant before terminating a stuck launcher.
             try:

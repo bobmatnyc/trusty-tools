@@ -89,7 +89,8 @@ pub(crate) struct RenameOutcome {
 /// later, server fault — so each class is its own variant.
 /// What: `NotFound`; the conflict class (`SourceIsAlias`, `InvalidTarget`,
 /// `TargetIsAlias`, `TargetExists`, `TargetNotEmpty`); `Busy`; `Io`. See
-/// `Self::is_conflict` (test-only, so no doc link).
+/// `Self::is_conflict` (test-only, so no doc link). `SourceHoldsPalaces`
+/// (#14581) is in the conflict class too.
 /// Test: `rename_palace_refuses_a_missing_source`,
 /// `rename_palace_refuses_an_alias_source`,
 /// `rename_palace_refuses_a_nonempty_target`,
@@ -119,6 +120,19 @@ pub enum PalaceRenameError {
         new: String,
         /// Why it was refused.
         reason: String,
+    },
+    /// The source folder holds other palaces, which the move would take along.
+    #[error(
+        "palace {palace:?} cannot be renamed while other palaces lie inside its folder: {}; \
+         move them out first (trusty-memory doctor names the way)",
+        .inside.join(", ")
+    )]
+    #[non_exhaustive]
+    SourceHoldsPalaces {
+        /// The palace to rename.
+        palace: String,
+        /// The ids of the palaces inside its folder.
+        inside: Vec<String>,
     },
     /// The new id is a live alias of a palace other than the source.
     #[error("{new:?} is an alias of palace {target:?}; remove that alias first")]
@@ -174,6 +188,7 @@ impl PalaceRenameError {
         matches!(
             self,
             Self::SourceIsAlias { .. }
+                | Self::SourceHoldsPalaces { .. }
                 | Self::InvalidTarget { .. }
                 | Self::TargetIsAlias { .. }
                 | Self::TargetExists { .. }
@@ -203,7 +218,8 @@ impl PalaceRegistry {
     /// Why (#9544): see the module docs. The old id must keep answering, so the
     /// rename leaves `old -> new` in the alias map; every alias of `old` follows.
     /// What: resolves strictly — an unreadable alias file is an error, never
-    /// "no alias". Refuses `new == old` or an invalid `new`, a missing `old`
+    /// "no alias". Refuses `new == old`, an invalid or reserved `new` (#14581),
+    /// an `old` whose folder holds other palaces (#14581), a missing `old`
     /// (`NotFound`), an `old` that is an alias, a `new` that is a live alias of
     /// a palace other than `old` (`new` aliasing `old` — a reversed rename — is
     /// allowed), and an existing `new` that is not empty, or that is empty
@@ -231,6 +247,8 @@ impl PalaceRegistry {
     /// locks, chat-session handles) drops it first.
     /// Test: `rename_palace_moves_dir_and_rewrites_palace_json`,
     /// `rename_palace_refuses_a_nonempty_target`,
+    /// `rename_palace_refuses_a_reserved_target`,
+    /// `rename_palace_refuses_a_source_that_holds_palaces`,
     /// `rename_palace_refuses_an_alias_source`,
     /// `rename_palace_refuses_a_missing_source`,
     /// `rename_palace_replace_empty_trashes_the_target`,
@@ -277,6 +295,10 @@ impl PalaceRegistry {
                 new,
                 "not a valid palace id ([a-z0-9][a-z0-9-]{0,62})",
             ));
+        }
+        // #14581: checked before any lock, alias write or move.
+        if let Err(e) = trusty_common::palace_reserved::check_new_palace_id(new) {
+            return Err(invalid(new, &e.to_string()));
         }
         // #9544: `open_palace` locks the id a request resolves to, so holding
         // the resolved ids of `old` and `new` makes a concurrent open of either
@@ -379,6 +401,15 @@ impl PalaceRegistry {
             });
         }
         outcome.resumed = aliased_to_new;
+        // #14581: palaces inside the folder would move along and be lost to view.
+        let inside = trusty_common::palace_reserved::palace_ids_in(&old_dir)
+            .map_err(|e| PalaceRenameError::io(format!("list {}", old_dir.display()), e))?;
+        if !inside.is_empty() {
+            return Err(PalaceRenameError::SourceHoldsPalaces {
+                palace: old.to_string(),
+                inside,
+            });
+        }
         // #9544: `save_palace` refuses a newer-format palace, so check before
         // anything moves; otherwise the rename sticks half-done.
         mirror_to_preserve(&old_dir, old)

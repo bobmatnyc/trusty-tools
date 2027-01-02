@@ -28,6 +28,8 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d)" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 cp "${REPO}/scripts/ci-affected-test-plan.sh" "${WORK}/ci-affected-test-plan.sh"
+mkdir "${WORK}/lib"
+cp "${REPO}/scripts/lib/require_full.sh" "${WORK}/lib/"
 
 fails=0
 pass() { echo "ok   - $1"; }

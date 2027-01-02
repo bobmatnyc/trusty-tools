@@ -140,24 +140,16 @@ mod tests {
             .expect("test client")
     }
 
-    /// A port with nothing listening on it.
-    async fn dead_base() -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind loopback");
-        let addr = listener.local_addr().expect("local addr");
-        drop(listener);
-        format!("http://{addr}/api/v1/crates")
-    }
-
     /// Why (#12480): every failure used to read as "no newer version".
     /// What: a refused connection, a 503, an unreadable body and a body with
     /// no version each return `Err`, never `Ok(None)`.
     /// Test: This is the test.
     #[tokio::test]
     async fn lookup_failures_are_errors() {
+        // #4930: a released `:0` port can become one of the servers below.
+        let refused = format!("http://{}/api/v1/crates", crate::test_harness::REFUSED_ADDR);
         let cases = [
-            ("refused", dead_base().await),
+            ("refused", refused),
             ("503", serve_once("503 Service Unavailable", "{}").await),
             ("bad json", serve_once("200 OK", "not json").await),
             ("no version", serve_once("200 OK", r#"{"crate":{}}"#).await),

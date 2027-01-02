@@ -333,6 +333,11 @@ where
     if let Some(kept) = self_pin.keep_pinned(&m.crate_name, have.as_ref()) {
         return Ok(kept);
     }
+    // #14979: an unchanged browser stays, so its running broker stays current.
+    let macos = cfg!(target_os = "macos");
+    if let Some(kept) = super::install_keep::keep_current(macos, m, place, have.as_ref()).await {
+        return Ok(kept);
+    }
     let seen = have.clone();
     // #14085: what no placement may go below.
     let least = floor.as_ref().map(|f| &f.build).or(have.as_ref());

@@ -16,11 +16,12 @@ use serde_json::Value;
 
 use super::profile::ProfileField;
 use super::{
-    SettingsError, indexes, instance_home, memory, profile, project, projects, sign_ins, skills,
+    SettingsError, channels, indexes, instance_home, memory, profile, project, projects, sign_ins,
+    skills,
 };
 
 /// The one-line usage a refused command line prints after its reason.
-pub const SETTINGS_USAGE_SHORT: &str = "usage: ta settings project|profile|search-indexes|skills|sign-ins get|set …, memory list|get, or projects list|get|set; `ta settings --help` prints the details";
+pub const SETTINGS_USAGE_SHORT: &str = "usage: ta settings project|profile|search-indexes|skills|sign-ins|channels get|set …, memory list|get, or projects list|get|set; `ta settings --help` prints the details";
 
 /// `ta settings --help`.
 pub const SETTINGS_USAGE: &str = concat!(
@@ -35,6 +36,10 @@ pub const SETTINGS_USAGE: &str = concat!(
     " settings skills get --assistant <id>\n  ",
     env!("TA_BIN_NAME"),
     " settings sign-ins get --assistant <id>\n  ",
+    env!("TA_BIN_NAME"),
+    " settings channels get --assistant <id>\n  ",
+    env!("TA_BIN_NAME"),
+    " settings channels set --assistant <id> --revision <rev> < bindings.json (a JSON array on stdin)\n  ",
     env!("TA_BIN_NAME"),
     " settings memory list --assistant <id>\n  ",
     env!("TA_BIN_NAME"),
@@ -119,12 +124,16 @@ pub(crate) async fn dispatch(args: &[String]) -> Result<Value, SettingsError> {
     }
     if !matches!(
         family.as_str(),
-        "project" | "search-indexes" | "skills" | "sign-ins" | "memory"
+        "project" | "search-indexes" | "skills" | "sign-ins" | "memory" | "channels"
     ) {
         return Err(SettingsError::Usage(format!("no family `{family}`")));
     }
     let root = crate::assistants::assistants_root()
         .map_err(|e| SettingsError::Failed(format!("assistant homes: {e}")))?;
+    if family == "channels" {
+        // #14066: `set` refuses the generic instance before its home is read.
+        return channels::run(&root, verb, &mut flags).await;
+    }
     let home = instance_home(&root, &required(&mut flags, "--assistant")?)?;
     match (family.as_str(), verb.as_str()) {
         ("project", "get") => no_more(&flags).and_then(|()| project::view(&root, &home)),

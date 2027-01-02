@@ -1,0 +1,14 @@
+# The settings of a trusty-cloud session template (#14197). See "Session templates" in scripts/trusty-cloud/README.md.
+# Every line is off, so the run uses the driver's own values, which are the ones shown here (`image` has none).
+# Take away a leading "# " to set an option. A flag of `tc-run start` wins over this file.
+
+# The Bedrock model of the PM and the coder. The signer signs calls for one model only.
+# model_id = "us.amazon.ergo-1.0"
+# Minutes until the run is stopped; at most 30.
+# deadline_min = 30
+# USD, a hard cap: `start` refuses when the signer allows more.
+# budget_usd = 3.0
+# The most model turns of the PM in one task.
+# pm_max_turns = 1000
+# The coding image.
+# image = "trusty-cloud-node:0123456789ab"

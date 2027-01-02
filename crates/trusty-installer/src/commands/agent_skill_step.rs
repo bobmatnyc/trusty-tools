@@ -493,13 +493,15 @@ fn command_line(tm: &Path) -> String {
 /// from source only when that binary is absent.
 /// Test: `the_browser_opt_in_line_names_tm_install_12488`,
 /// `the_browser_opt_in_line_names_the_install_mcp_servers_flag_13504`,
-/// `the_browser_opt_in_line_says_tctl_places_the_binary_13675`.
+/// `the_browser_opt_in_line_says_tctl_places_the_binary_13675`,
+/// `the_browser_opt_in_line_claims_nothing_about_an_existing_entry_14847`.
 pub fn browser_opt_in_line(tm: &Path) -> String {
     // #13675: tctl installs trusty-browser now; tm only builds it when absent.
+    // #14847: an entry from an earlier run stays, so this never says "not set up".
     format!(
-        "browser MCP: not set up (a separate opt-in that registers the trusty-browser MCP \
+        "browser MCP: not changed (a separate opt-in that registers the trusty-browser MCP \
          server tctl installs, and builds it from source only when it is absent); \
-         to set it up, run `{} {}`",
+         to connect it, run `{} {}`",
         tm.display(),
         // #13504: a bare `tm install` builds nothing.
         BROWSER_OPT_IN_ARGS.join(" ")

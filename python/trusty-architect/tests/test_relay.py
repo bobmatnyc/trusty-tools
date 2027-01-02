@@ -1,5 +1,6 @@
 """Tests for scripts/relay.sh and scripts/posted.sh (#9997 AC3) against a
-stub `tmux` first on PATH, so no tmux server is reached.
+stub `tmux` first on PATH, so no tmux server is reached, and a stub `sleep`
+(logs, returns at once): the tmux stub answers by call number, not by time.
 
 The stub logs each call, one argv per line. `capture-pane` prints the next
 numbered capture file (`capture.1`, `capture.2`, ...; the last one repeats)
@@ -32,6 +33,9 @@ esac
 exit 0
 """
 
+# #14264: relay.sh sleeps after typing and before each re-read; `sleep.log` keeps each request.
+SLEEP_STUB = '#!/bin/sh\necho "$*" >> "{dir}/sleep.log"\nexit 0\n'
+
 # A python3 that fails from its Nth call on (N in "{dir}/py_fail_from"), or on
 # its Nth call only (N in "{dir}/py_fail_only"); other calls run the real
 # interpreter. Tests the error arms of relay.sh.
@@ -57,9 +61,10 @@ class Stub:
     def __init__(self, tmp_path, captures):
         self.dir = tmp_path / "stub"
         (self.dir / "bin").mkdir(parents=True)
-        tmux = self.dir / "bin" / "tmux"
-        tmux.write_text(STUB.format(dir=self.dir, rule=RULE))
-        tmux.chmod(0o755)
+        for name, body in (("tmux", STUB.format(dir=self.dir, rule=RULE)), ("sleep", SLEEP_STUB.format(dir=self.dir))):
+            path = self.dir / "bin" / name
+            path.write_text(body)
+            path.chmod(0o755)
         for i, text in enumerate(captures, 1):
             (self.dir / f"capture.{i}").write_text(text)
         self.cwd = tmp_path / "elsewhere"  # never the project root

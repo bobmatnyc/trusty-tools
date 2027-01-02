@@ -8,7 +8,9 @@
 //! Test: this file IS the test module for `flow`.
 
 use super::*;
-use crate::api::constants::{OAUTH_SCOPES, READONLY_CALENDAR_SCOPES, READONLY_SCOPES};
+use crate::api::constants::{
+    GMAIL_SETTINGS_BASIC_SCOPE, OAUTH_SCOPES, READONLY_CALENDAR_SCOPES, READONLY_SCOPES,
+};
 
 #[test]
 fn scope_string_matches_constant_set() {
@@ -624,4 +626,185 @@ async fn assert_no_scope_refused(token: TokenResponse, label: &str) {
         "store must be unchanged"
     );
     check_granted_scopes(ScopePreset::Full, token.scope.as_deref()).unwrap();
+}
+
+// #14744: the personal preset's consent checks and new-host consent.
+/// Why: the personal preset must never store `gmail.settings.basic`, the one
+/// scope it drops from the full set.
+/// What: Google grants the full default set under `personal`; the consent is
+/// refused naming that scope, and the token file is byte-identical.
+/// Test: this test.
+#[tokio::test]
+async fn personal_grant_with_settings_basic_is_refused_and_store_unchanged() {
+    let token = granted_token(Some(&OAUTH_SCOPES.join(" "))).await;
+    let (storage, path) = seeded_storage("personal-settings");
+    let before = std::fs::read(&path).unwrap();
+
+    let err = store_consent(&storage, "p", ScopePreset::Personal, None, &token, false)
+        .unwrap_err()
+        .to_string();
+
+    assert!(err.contains("personal consent refused"), "{err}");
+    assert!(err.contains(GMAIL_SETTINGS_BASIC_SCOPE), "{err}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "store must be unchanged"
+    );
+}
+
+/// Why: a personal profile that lost a scope at the consent screen is not
+/// the exact set the preset promises.
+/// What: the preset without `drive` is refused naming `drive`; nothing is
+/// written.
+/// Test: this test.
+#[tokio::test]
+async fn personal_grant_missing_a_scope_is_refused_and_store_unchanged() {
+    let drive = "https://www.googleapis.com/auth/drive";
+    let partial: Vec<&str> = ScopePreset::Personal
+        .scopes()
+        .iter()
+        .copied()
+        .filter(|s| *s != drive)
+        .collect();
+    let token = granted_token(Some(&partial.join(" "))).await;
+    let (storage, path) = seeded_storage("personal-missing");
+    let before = std::fs::read(&path).unwrap();
+
+    let err = store_consent(&storage, "p", ScopePreset::Personal, None, &token, false)
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        err.contains("did not grant scopes the personal preset needs"),
+        "{err}"
+    );
+    assert!(err.contains(drive), "{err}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "store must be unchanged"
+    );
+}
+
+/// Why: an unreadable (absent) granted-scope list must fail closed, not be
+/// stored as the requested set.
+/// What: the token response omits `scope`; the personal consent is refused
+/// and the token file is byte-identical.
+/// Test: this test.
+#[tokio::test]
+async fn absent_scope_personal_grant_is_refused() {
+    let token = granted_token(None).await;
+    let (storage, path) = seeded_storage("personal-absent");
+    let before = std::fs::read(&path).unwrap();
+
+    let err = store_consent(&storage, "p", ScopePreset::Personal, None, &token, false)
+        .unwrap_err()
+        .to_string();
+
+    assert!(err.contains("Google returned no granted scopes"), "{err}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "store must be unchanged"
+    );
+}
+
+/// Why: the exact personal grant is the normal consent.
+/// What: stored with the preset's scopes; the default profile stays.
+/// Test: this test.
+#[tokio::test]
+async fn exact_personal_grant_is_stored() {
+    let scopes = ScopePreset::Personal.scopes();
+    let token = granted_token(Some(&scopes.join(" "))).await;
+    let (storage, _path) = seeded_storage("personal-exact");
+
+    store_consent(&storage, "p", ScopePreset::Personal, None, &token, false).unwrap();
+
+    let all = storage.load().unwrap();
+    assert_eq!(all["p"].token.scopes, scopes);
+    assert!(all.contains_key(DEFAULT_PROFILE));
+}
+
+/// Why: with no profile, a personal consent would replace the default
+/// profile's full-scope token with a narrower one.
+/// What: no, blank and default profile names are refused naming `--profile`;
+/// an explicit profile passes.
+/// Test: this test.
+#[test]
+fn personal_without_profile_is_refused() {
+    for missing in [None, Some("  "), Some(DEFAULT_PROFILE)] {
+        let err = consent_profile(missing, ScopePreset::Personal)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("a personal consent needs its own profile"),
+            "{missing:?}: {err}"
+        );
+        assert!(err.contains("--profile"), "{missing:?}: {err}");
+    }
+    assert_eq!(
+        consent_profile(Some("personal"), ScopePreset::Personal).unwrap(),
+        "personal"
+    );
+}
+
+/// Why: on a new host the preset must produce one browser consent for its
+/// exact scopes, and mint its own token rather than copy one (#14744).
+/// What: an isolated HOME holds only a fake per-profile OAuth client and no
+/// token store. `run_consent_with` runs without a browser and a short
+/// timeout; the consent URL is handed out once, carries exactly the personal
+/// scope string, the run times out with no redirect, and no token file exists
+/// afterwards. No request leaves the loopback interface.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn personal_consent_on_new_host_asks_once_and_copies_no_token() {
+    use crate::api::auth::test_support::{EnvGuard, fresh_temp_home};
+
+    let _sandbox = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let _guard = EnvGuard::capture(&[
+        "HOME",
+        "GOOGLE_OAUTH_CLIENT_ID",
+        "GOOGLE_OAUTH_CLIENT_SECRET",
+    ]);
+    let home = fresh_temp_home("personal-new-host");
+    // SAFETY: #[serial]; the guard restores every var on drop.
+    unsafe {
+        std::env::remove_var("GOOGLE_OAUTH_CLIENT_ID");
+        std::env::remove_var("GOOGLE_OAUTH_CLIENT_SECRET");
+        std::env::set_var("HOME", &home);
+    }
+    let client = crate::api::auth::oauth::profile_client_path("personal").unwrap();
+    std::fs::create_dir_all(client.parent().unwrap()).unwrap();
+    std::fs::write(
+        &client,
+        r#"{"client_id":"fake-id","client_secret":"fake-secret"}"#,
+    )
+    .unwrap();
+    let tokens = home.join(".gworkspace-mcp").join("tokens.json");
+    let storage = TokenStorage::with_path(tokens.clone());
+
+    let urls = std::cell::RefCell::new(Vec::<String>::new());
+    let err = run_consent_with(
+        &storage,
+        "personal",
+        DefaultMode::Never,
+        false,
+        ScopePreset::Personal,
+        std::time::Duration::from_millis(200),
+        |url| urls.borrow_mut().push(url.to_string()),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+
+    let urls = urls.into_inner();
+    assert_eq!(urls.len(), 1, "one consent URL: {urls:?}");
+    let scope = ScopePreset::Personal.scope_string();
+    assert!(urls[0].contains(&format!("scope={}", pkce::percent_encode(&scope))));
+    assert!(urls[0].contains("prompt=consent"));
+    assert!(!urls[0].contains("gmail.settings.basic"), "{}", urls[0]);
+    assert!(err.contains("timed out"), "{err}");
+    assert!(!tokens.exists(), "no token may be written or copied");
 }

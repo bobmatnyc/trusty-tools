@@ -197,14 +197,6 @@ mod tests {
         );
     }
 
-    /// An address with nothing listening: bind port 0, read it, release it.
-    fn dead_addr() -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind to free a port");
-        let addr = listener.local_addr().expect("dead addr").to_string();
-        drop(listener);
-        addr
-    }
-
     /// Set `HTTP_PROXY`, run `body`, restore the previous value, and hold
     /// `ENV_LOCK` for the whole call (#6575).
     ///
@@ -252,7 +244,7 @@ mod tests {
     /// Both halves are asserted so that deleting `.no_proxy()` as "hygiene"
     /// fails loudly: a bare builder must be diverted to the dead proxy, and
     /// [`loopback_client`] must still reach the stub.
-    /// What: exports `HTTP_PROXY` pointing at a released ephemeral port, builds
+    /// What: exports `HTTP_PROXY` pointing at a port that refuses, builds
     /// both clients under it, and issues the same loopback GET with each.
     /// Serialized because `HTTP_PROXY` is process-global — both serial keys,
     /// per [`with_http_proxy`] (#6575).
@@ -266,7 +258,8 @@ mod tests {
     async fn loopback_client_ignores_exported_http_proxy() {
         let addr = stub_server().await;
         let url = format!("http://{addr}/health");
-        let proxy = format!("http://{}", dead_addr());
+        // #4930: a released `:0` port can become another test's server.
+        let proxy = format!("http://{}", crate::test_harness::REFUSED_ADDR);
 
         let (leaky, guarded) = with_http_proxy(&proxy, || {
             let leaky = reqwest::Client::builder()
@@ -304,7 +297,8 @@ mod tests {
     async fn blocking_loopback_client_ignores_exported_http_proxy() {
         let addr = stub_server().await;
         let url = format!("http://{addr}/health");
-        let proxy = format!("http://{}", dead_addr());
+        // #4930: a released `:0` port can become another test's server.
+        let proxy = format!("http://{}", crate::test_harness::REFUSED_ADDR);
 
         let (leaked, reached) = tokio::task::spawn_blocking(move || {
             with_http_proxy(&proxy, || {

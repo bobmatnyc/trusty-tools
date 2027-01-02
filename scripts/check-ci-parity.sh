@@ -28,6 +28,7 @@
 # Exit: 0 green; 1 anything else.
 
 set -uo pipefail
+bash "$(dirname "${BASH_SOURCE[0]}")/lib/require_full.sh" "$(dirname "${BASH_SOURCE[0]}")" || exit 2 # #14249
 
 # Exact ci.yml job `name:` values; the selftest fails if one drifts.
 REQUIRED_JOBS=("Rust tests (pre-publish gate)" "Clippy" "MSRV check" "Format check")

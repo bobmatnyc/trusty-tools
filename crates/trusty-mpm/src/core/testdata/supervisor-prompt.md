@@ -61,6 +61,7 @@ Send with the two-step pattern, never in one call:
    `tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' -l '<text>'`.
    `copy-mode -q` in the same command is required: in a scrolled-up pane a
    plain `send-keys` runs the text as commands and the message is lost.
+   Write a final `;` in the text as `\;`, or tmux drops it.
 2. Capture the pane and confirm the input box holds only your text.
 3. Send Enter as a separate call:
    `tmux copy-mode -q -t '=<session>:' \; send-keys -t '=<session>:' Enter`.

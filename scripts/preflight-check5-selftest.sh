@@ -631,7 +631,7 @@ check_raw "record/(r4) unresolved crate dir still permits" 0 "[PASS] semver:" \
 #          left byte-identical. The final summary must list the breaks.
 PREPO="$(mktemp -d "${TMPDIR:-/tmp}/preflight-check5-repo.XXXXXX")"
 mkdir -p "${PREPO}/scripts/semver-accepted-breaks" "${PREPO}/scripts/lib" "${PREPO}/crates/trusty-mpm/changelog.d"
-cp "${REPO_TOP}/scripts/lib/crate_lookup.sh" "${PREPO}/scripts/lib/"
+cp "${REPO_TOP}/scripts/lib/crate_lookup.sh" "${REPO_TOP}/scripts/lib/require_full.sh" "${PREPO}/scripts/lib/"
 cp "${SCRATCH}/scripts/check_semver.sh" "${SCRATCH}/scripts/check_semver_types.sh" "${PREPO}/scripts/"
 cp "${REPO_TOP}/scripts/check-changelog-assembled.sh" "${PREPO}/scripts/"
 printf '[package]\nname = "trusty-mpm"\nversion = "1.6.4"\n' > "${PREPO}/crates/trusty-mpm/Cargo.toml"
@@ -859,7 +859,7 @@ run_exec() {
   rm -rf "$d"; mkdir -p "$d/scripts/lib" "$d/crates/fake"
   cp "$UNDER_TEST" "$d/scripts/preflight-publish.sh"
   cp "$LIB_UNDER_TEST" "$d/scripts/lib/semver_accepted_breaks.sh"
-  cp "${REPO_TOP}/scripts/lib/crate_lookup.sh" "$d/scripts/lib/"
+  cp "${REPO_TOP}/scripts/lib/crate_lookup.sh" "${REPO_TOP}/scripts/lib/require_full.sh" "$d/scripts/lib/"
   printf '[package]\nname = "fake"\nversion = "%s"\n\n[dependencies.dep]\nversion = "1.0.200"\n' \
     "$1" > "$d/crates/fake/Cargo.toml"
   git -C "$d" init -q

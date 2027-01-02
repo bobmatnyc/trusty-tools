@@ -929,3 +929,70 @@ async fn update_memory_rewrites_the_whole_chunk_group() {
         .expect("short rewrite");
     assert_eq!(rows(&sink), Some((1, 0)), "no stale chunk row survives");
 }
+
+// ── reserved palace ids (#14581) ────────────────────────────────────────
+
+/// One `import kuzu --from <store> --palace <id>` run over fakes.
+async fn import_into(data_root: &Path, tmp: &Path, id: &str, dry_run: bool) -> StoreReport {
+    let store = store_on_disk(tmp, "proj");
+    let runner = FakeRunner::writing(&fixture());
+    let daemon = FakeDaemon(None);
+    run_import(
+        &args_for(&store, id, dry_run),
+        std::slice::from_ref(&store),
+        &env(&runner, &daemon, data_root),
+    )
+    .await
+    .expect("run")
+    .pop()
+    .expect("one report")
+}
+
+/// Why (#14581): an import makes the palace it writes to, and a dry run must
+/// not promise an import that the real run refuses.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn import_refuses_a_reserved_palace_id() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let data_root = tmp.path().join("data");
+    for id in trusty_common::palace_reserved::RESERVED_PALACE_IDS {
+        for dry_run in [true, false] {
+            let report = import_into(&data_root, tmp.path(), id, dry_run).await;
+            match &report.status {
+                StoreStatus::Failed(e) => assert!(e.to_string().contains("is reserved"), "{e}"),
+                other => panic!("{id} dry_run={dry_run}: {other:?}"),
+            }
+            assert!(!data_root.exists(), "nothing may be written");
+        }
+    }
+}
+
+/// Why (#14581): a palace that already has the id stays writable.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn import_into_an_existing_palace_with_a_reserved_id_proceeds() {
+    crate::engine::retrieval::seed_shared_embedder_with_mock();
+    let tmp = tempfile::tempdir().expect("tmp");
+    let data_root = tmp.path().join("palaces");
+    let existing = Palace::new(PalaceId::new("logs"), "logs", data_root.join("logs"));
+    crate::engine::store::PalaceStore::save_palace(&existing).expect("palace.json");
+    let report = import_into(&data_root, tmp.path(), "logs", false).await;
+    assert!(
+        matches!(report.status, StoreStatus::Imported),
+        "{:?}",
+        report.status
+    );
+}
+
+/// Why (#14581): a probe that cannot answer is an error, not "absent".
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn check_target_id_reports_a_probe_that_cannot_answer() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let dir = tmp.path().join("logs");
+    std::fs::create_dir(&dir).expect("mkdir");
+    std::os::unix::fs::symlink("palace.json", dir.join("palace.json")).expect("link");
+    let err = super::palace_io::check_target_id(tmp.path(), "logs").expect_err("no answer");
+    assert!(err.to_string().contains("look up palace logs"), "{err}");
+}

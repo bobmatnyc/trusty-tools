@@ -15,6 +15,8 @@
 //! runs at once only for words the owner typed in his current message; any
 //! other text waits for his yes ([`super::memory_change`]).
 //! #13439: every error reaches the model as a [`plain_error`].
+//! #12453 G3: a tool is registered, and a call runs, only where the agent
+//! manifest grants it ([`checked_call`]).
 //! Test: `super::tests::memory_write_tests` — the whole module.
 
 use std::future::Future;
@@ -32,6 +34,7 @@ use super::memory_change::source::typed_by_owner;
 use super::memory_change::{RETRY_OF, hold};
 use super::memory_read::{MEMORY_UNAVAILABLE, OwnPalace, READ_FAILED, plain_error};
 use super::owner_turns::{AskOrigin, AskTurn};
+use super::tools::memory_permissions::checked_call;
 use super::tools::{ToolScope, scope_for_turn};
 use crate::assistants::{AssistantHome, memory_policy};
 use crate::tools::assistant_memory::{check_in_palace, own_palace_schema, try_in_palace};
@@ -381,13 +384,15 @@ impl ToolExecutor for OwnMemoryTool {
         }
     }
 
-    /// Refuse off the engine's owner-channel turn or without an own palace;
-    /// else run the operation held to the own palace. #13600: a save of text
+    /// Refuse off the engine's owner-channel turn, without an own palace or
+    /// without the manifest's grant ([`checked_call`], #12453 G3); else run
+    /// the operation held to the own palace. #13600: a save of text
     /// the owner did not type is held ([`OwnMemoryTool::held_back`]). #13439:
     /// every error, a forget's included, is a [`plain_error`] whose lead
     /// follows how far the call got ([`Reached`]).
     /// Test: `super::tests::memory_write_tests::a_turn_off_the_owner_channel_cannot_write_memory`,
-    /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`.
+    /// `super::tests::memory_write_tests::a_failed_or_refused_memory_write_leads_plainly_and_logs_the_details`,
+    /// `super::tests::memory_permissions_tests::a_forced_call_to_a_refused_memory_tool_writes_nothing`.
     async fn execute(&self, args: Value) -> ToolResult {
         let turn = AskTurn::current_or(String::new());
         // #12453 M47: checked per call too, as `approval::propose` does.
@@ -403,6 +408,16 @@ impl ToolExecutor for OwnMemoryTool {
                      memory writes are unavailable"
                 );
                 return plain_error(&self.name, MEMORY_UNAVAILABLE, &detail);
+            }
+        };
+        // #12453 G3: the manifest grants, read again; a write holds the
+        // mutation guard to the end of the call. A refusal runs nothing.
+        let replaces = args.get("replaces").is_some();
+        let _guard = match checked_call(&self.home, &self.name, replaces).await {
+            Ok(guard) => guard,
+            Err(refused) => {
+                let lead = failed_lead(&self.name, Reached::NotRun);
+                return plain_error(&self.name, lead, &refused);
             }
         };
         let assistant = self.home.id().as_str();

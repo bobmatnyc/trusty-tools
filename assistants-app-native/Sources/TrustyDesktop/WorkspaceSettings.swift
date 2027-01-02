@@ -15,7 +15,7 @@ enum SettingScope: Equatable {
         case .allAssistants: "All assistants"
         case .thisMac: Self.device
         case .project: "One project and its assigned assistants"
-        case .assistant(let name): "Only " + name
+        case .assistant(let name): "Only " + AssistantName.display(name)
         }
     }
 }
@@ -66,7 +66,9 @@ struct WorkspaceSettings: View {
     @ViewBuilder var body: some View {
         #if os(macOS)
         ZStack {
-            profile.opacity(showingDevices ? 0 : 1).allowsHitTesting(!showingDevices).accessibilityHidden(showingDevices)
+            // #14909: disabled under the devices page, whose Done holds Escape.
+            profile.opacity(showingDevices ? 0 : 1).disabled(showingDevices)
+                .allowsHitTesting(!showingDevices).accessibilityHidden(showingDevices)
             if showingDevices { PairedDevicesView(api: store.api, assistants: store.assistants) { showingDevices = false } }
         }
         .sheet(isPresented: $showingUsage) { DesktopUsage(api: store.api) }
@@ -112,7 +114,7 @@ struct WorkspaceSettings: View {
                     if let activeAssistant {
                         let options = Set(store.assistants + [activeAssistant]).sorted()
                         Picker("Assistant", selection: Binding(get: { activeAssistant }, set: { chosenAssistant = $0 })) {
-                            ForEach(options, id: \.self) { Text($0).tag($0) }
+                            ForEach(options, id: \.self) { Text(AssistantName.display($0)).tag($0) }
                         }
                         AssistantSignIns(api: store.api, assistant: activeAssistant).id(activeAssistant)
                     }
@@ -309,7 +311,7 @@ struct AssistantProjectEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            WorkspaceHeader(title: "Project configuration", subtitle: assistant) {
+            WorkspaceHeader(title: "Project configuration", subtitle: AssistantName.display(assistant)) {
                 guard !saving else { return }
                 if dirty { confirmClose = true } else { close() }
             } actions: { EmptyView() }

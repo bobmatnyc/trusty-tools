@@ -64,7 +64,9 @@ uses made-up ledgers only. It needs `python3`, `ARCHITECT_SCRIPTS` (a
 `scripts/` directory with `datg.py` and `ilio.py`) for `il_parity`, and
 `TRUSTY_ARCHITECT_DATG_PY` (a `datg.py` with the act-gap rule) for
 `ledger_fresh`. `dashboard_two_writers` and `ledger_factory_store` use the
-bundled scripts unless `ARCHITECT_SCRIPTS` is set.
+bundled scripts unless `ARCHITECT_SCRIPTS` is set. So does
+`ledger_lock_exclusion`, but its gate run needs a `datg.py` with `park-archive`,
+which the bundled one lacks.
 
 ## What it provides
 
@@ -267,6 +269,69 @@ told from an owner prompt.
 `tests/secondary_fail_closed.rs` covers each write failing;
 `tests/secondary_marked_limits.rs` covers the limits of a marked prompt;
 `tests/secondary_match_cancel.rs` covers the request match and `cancel`.
+
+### Separate runs: records and `sender_id`
+
+A secondary user's request can run in its own Claude Code process. **Nothing
+starts such a run yet, and no live setting uses its hooks**
+([#13886](https://github.com/bobmatnyc/trusty-tools/issues/13886)).
+
+`sender_id` is an optional field of a user in `registry.json`: the Google Chat
+sender, `users/` and then 1 to 64 letters, digits, `_` or `-`. A request gets a
+record only when exactly one entry has the message's id, no other entry has the
+same name, the user is active and not in `burst.json`, and one channel of the
+entry has both the kind and the id of the message's channel. A missing or malformed `sender_id`
+matches no message; the registry stays valid, and the old commands ignore the field.
+
+`secondary::run::create` makes `<users>/runs/<request id>/`:
+
+| Name | Content |
+|---|---|
+| `run.json` | The record: request, user, sender, channel, session, run folder, files with SHA-256, times and state |
+| `files/` | The files the run may read, at most 1 MiB each |
+| `guard.jsonl` | One row per call, start and loaded instruction file |
+
+- Folders are 0700, files 0600. A request id is used once. A record lasts at most 10 minutes.
+- `create` also makes the run folder. It must lie outside the users directory.
+- `secondary::run::advance` is the only change of state: `received` to `checking`
+  or `refused`; `checking` to `running` or `held`; `running` to `sent`, `held`,
+  `timeout` or `cancelled`. A closed record stays closed.
+- A request and a refused sender leave a row in `audit.jsonl`, without text. A
+  refused sender gets no record.
+- Records are not removed yet. `<users>/runs/` must be git-ignored.
+
+### Separate runs: the two hooks
+
+```text
+trusty-architect-secondary-guard run-tool --users DIR --request ID    # PreToolUse hook
+trusty-architect-secondary-guard run-start --users DIR --request ID   # SessionStart and InstructionsLoaded hook
+```
+
+`run-tool` allows only `Read` of a file named in the record, by its exact path in
+the run folder, while its content still has the recorded hash. The record must be
+`running`, unexpired and of the same session; the registry must be enabled, and
+the user still the sender's and not suspended. Anything else is denied: a fault, a
+panic, a lock that stays held, and the limit of 4 s, which includes reading the
+input. There is no "inactive", and it never reads `current.json`,
+the environment or the checkout.
+
+- Every denial prints the same text. The reason is only in the rows, as an SU
+  rule and an internal code. No row holds a path, a command or a text.
+- Five denials in 10 minutes suspend the user, counted over all runs. Calls in
+  state `checking`, the self-test, are always denied and never count.
+- `guard.jsonl` is written last. **An allow row alone is no proof that a call went
+  on.** If its sync to disk fails, the call is denied, and a deny row with the same
+  `tool_use_id` and the code `unsynced` follows if it can still be written. A reader
+  must compare the rows with Claude Code's own hook events.
+- Another process of the same macOS user can still change records and rows, or swap a
+  file between the check and Claude Code's own read.
+
+`run-start` fills the empty run folder with read-only copies and writes one start
+row. On any fault it removes its copies, writes no row and exits 1. If the sync of
+the start row to disk fails, that row stays, and a second `start` row with the code
+`unsynced` follows if it can still be written. So a run started only if there is
+exactly one `start` row and the exit code was 0. For a loaded instruction file it
+writes one row without the path.
 
 ## Project lifecycle (`lifecycle`, `trusty-architect-project-lifecycle`)
 
@@ -706,38 +771,163 @@ No network listener.
 
 ```text
 trusty-architect-mcp serve                      # JSON-RPC 2.0, one object per line, on stdio
-trusty-architect-mcp reply <id> <text> [--force] [--done <task id>] [--task <task id>] [--pointer]
+trusty-architect-mcp reply <id> <text> [--force] [--done <task id>] [--task <task id>] [--pointer] [--send-held]
 trusty-architect-mcp show <id>
 trusty-architect-mcp list [--unread] [--kind KIND] [--older-than MIN]
 trusty-architect-mcp ack <id> [<id> ...] --note NOTE
+trusty-architect-mcp owner <task id>
+trusty-architect-mcp handoff <task id> <thread id> --generation <current generation>
+trusty-architect-mcp import <task id> <thread id> --since <date or time>
+trusty-architect-mcp run-check <task id> --thread <thread id> --due <planned time>
+trusty-architect-mcp run-clear <missed run id>
+trusty-architect-mcp redirect <id> <thread id> --reference <text>
+trusty-architect-mcp forward --task <task id> <id> <PM message id>
 ```
 
 - Tools: `architect_send` (one line in `inbox/pm-messages.jsonl`, the full
   body in `inbox/mcp-messages.jsonl`), `architect_status` (the IL digest and
   the dashboard summary, capped at 8 KB) and `architect_get_reply` (rows of
   `inbox/mcp-replies.jsonl`, polled every 2 s up to `wait_seconds`, max 120).
-- Codex records (#14516): while `inbox/codex-push.on` exists, a send from a
-  `codex*` sender whose call carries `_meta.threadId` adds `{id, thread}` to
-  `inbox/codex-threads.jsonl`. Each `architect_get_reply` that delivered
+- Codex records (#14516): a send whose call carries `_meta.threadId` adds
+  `{id, thread}` to `inbox/codex-threads.jsonl`, with or without
+  `inbox/codex-push.on` and whatever the sender calls itself. When that fails, or
+  the id is no uuid, the message is stored and the answer to the send says that
+  replies to it are held. Each `architect_get_reply` that delivered
   replies adds `{id, replies}` to `inbox/codex-acks.jsonl`. A failed record is
   one stderr line. The server never queues anything into a Codex thread.
 - `architect_get_reply` with `ack: "<event id>"` adds `{id, event}` to
   `inbox/codex-acks.jsonl` and answers without the reply text. An event id that
-  is not a stored reply to that message is refused and not recorded.
+  is not a stored reply to that message is refused and not recorded. One event
+  has one row (#14516): a second ack of it writes nothing and answers
+  `already acknowledged <event id>`.
+- Who gets a reply (#14516): the thread that asked, always. Its origin is the one
+  thread the server recorded for the message in `inbox/codex-threads.jsonl`; a row
+  with a `ts` was linked by hand and is no origin. A claim, release, handoff or
+  import of the task changes nothing about it, and nobody gets a copy.
+  - The only exception is the owner's explicit redirect, for one message.
+    `redirect <id> <thread id> --reference <text>` appends `{id, thread, reference,
+    ts}` to `inbox/codex-redirects.jsonl`; the newest row of a message counts. From
+    then on only the target gets its replies, and what was sent before is not sent
+    again. It is a command of the Architect and no tool of the server. A missing
+    reference, a message without one recorded origin and a thread the server has not
+    recorded are refused.
+  - The program checks that the reference is one line of text and keeps it. It does
+    not verify that the owner spoke; the Architect checks the reference.
+  - Send, repeat, fetch and ack check this again. With no origin, two of them, one
+    by hand only, or a row in either file that cannot be read, the reply is stored
+    and nothing is sent: the output says `not sent: held, <why>`.
+  - The switch decides about pushing alone: without `inbox/codex-push.on` the
+    output says so, and the thread on record can fetch the reply.
+  - `architect_get_reply` answers and acks only for the thread that gets the
+    replies, by the call's `_meta.threadId`. A call without a thread id reads only
+    messages without a recorded thread. A Codex thread cannot read the answer to a
+    message whose thread is not on record, such as one that an older build stored
+    while the switch was off; the reply stays stored and is shown as held.
 - Codex wake (#14516): every `reply` is stored first, then sent once to the one
-  Codex thread recorded for the message, with `codex queue` (20 s bound;
+  Codex thread that gets the replies to the message, with `codex queue` (20 s bound;
   `CODEX_PUSH_CMD` replaces the default `/opt/homebrew/bin/codex`). It needs
   `inbox/codex-push.on`. The `codex wake:` output line says what was sent, or
   why nothing was: no thread, two threads, the switch off, a failure. With the
-  switch off, no thread on record and no Codex option, there is no such line.
-- The message holds the text in full, every line quoted with `> `, between a
-  head line with the event id and an end line that asks for the `ack`. A pointer
-  without any of the text goes instead when the text has over 2,000 characters,
-  may hold a secret (`looks_secret`, `secret_shape`, a `Bearer` or `Basic` token,
-  a value on a name such as `"password"` or `AWS_SECRET_ACCESS_KEY`), holds
-  `$name` or a markdown link, or holds a control character (tab included), an
-  invisible or a text-direction character; when the thread was linked by hand (its row has a
-  `ts`); or with `--pointer`.
+  switch off, a sender not named `codex*`, no thread on record and no Codex option,
+  there is no such line. `queued` says that the Codex queue accepted the message.
+  It does not say that the thread was woken, nor that it handled the event; only
+  the thread's ack says that.
+- Pinned threads only (#14516): nothing goes to a thread that is not pinned, on no
+  way and with no option. `reply` asks Codex itself, by one short `codex app-server`
+  on stdio (10 s bound): is this thread, not archived, in the one section named
+  `Pinned`? It asks when the reply is made and again under the lock right before the
+  claim, and sends only on a clear yes both times. A no, an error, no answer or an
+  answer in another form holds the reply.
+  - Held: the output says `not sent: held, <why>`, the claim gets the state `held`
+    and the reason in `why`, and the thread that gets the replies can still fetch it.
+  - A held reply never goes out by itself, also not when the thread is pinned
+    again. `--send-held`, with the same id and text, tries that one reply; Codex
+    must say yes at that moment, both times, with the same pin time.
+  - Every send needs the pin time: the `sectionEnteredAt` of the question under the
+    lock, known and in an earlier second than that question. Without it the reply
+    is held: `pin not proven unbroken`. The header carries it:
+    `[Architect event <id> | pinned <time> | task <task id>]`.
+  - The one retry after a command that never started needs more than a yes: the
+    proof that the thread was not unpinned in between. The proof is the
+    `sectionEnteredAt` of the first question, unchanged and in an earlier second than
+    that question. Without it the reply is held: `pin not proven unbroken`.
+  - The hook: Codex takes a queued message up to 10 s later, or when the thread is
+    opened. Its hook `UserPromptSubmit` then runs `guard.sh`, which asks for the pin
+    once more and refuses the message without a clear yes, and when the thread's pin
+    time is not the one in the header: an unpin and repin since the send. An event
+    without a pin time is refused. Any text that does not start as an Architect
+    event passes at once, whatever is broken.
+  - So `reply` also needs that hook: `src/mcp/codex_hook/guard.sh` and `pin_hook.py`,
+    copied by hand to `architect-hook` in `CODEX_HOME` (else `~/.codex`), and in
+    `config.toml` one `[[hooks.UserPromptSubmit]]` group with `type = "command"`, the
+    full path of `guard.sh` as `command` and `timeout = 30`, then trusted in Codex.
+    `reply` asks `hooks/list` for the thread's folder. The hook must be listed once,
+    on and trusted, both files must be the shipped ones, and the folder must exist;
+    else the reply is held.
+  - A refused message is used up. The hook writes each decision to `pin-hook.log`
+    beside it, and never lets an event pass when it cannot write it there; each claim
+    names that folder in `hook`. The next `reply` marks a refused claim `refused`, and
+    the Architect's hook block lists it under `REFUSED REPLIES` until then and after.
+    The thread can fetch the reply; only `--send-held` sends it again. A log that
+    cannot be read stops the send and shows in that block. A malformed line of the
+    log is skipped and counted in that block, and stops no send.
+  - Limits: a Codex server that loaded the thread before the hook was trusted, or that
+    runs with hooks off, does not ask, and no other server can see that; restart it
+    after the install. A hook file or the folder lost between send and delivery lets
+    the message pass. A refusal the hook could not write down is shown in the
+    thread (its text says so); the claim stays `queued`, and 120 s after the claim
+    with no decision on record the block lists it under `REFUSED REPLIES` as
+    unanswered. It is not sent again by itself: it can still arrive when the thread
+    is opened.
+  - The questions are marked experimental by Codex (checked with 0.171.0); another
+    form holds every reply.
+- Tasks (#14516): `reply` with `--task` or `--done` adds `{id, thread, task, ts}`
+  to `inbox/codex-tasks.jsonl` after the reply is stored and before it is sent.
+  A row that cannot be written is a `codex task:` output line; the same command
+  again adds it. No row is changed or removed.
+- Linked messages share a thread and a task on record. A text that may have
+  reached the thread under one of them is not queued for another: the reply is
+  stored, so a fetch gets it, and the output says `closed`. A first send that
+  never started does not count. When the task record cannot be read and another
+  message of the thread carried the same text, nothing is queued until the
+  record is repaired.
+- Owed replies: the hook block (`trusty-architect-inbox inject`) lists, for each
+  thread and task on record, the `reply` command still owed after the newest PM
+  report with a mark: `Task: <id> | done`, `| failed` or `| blocked`, the id
+  exactly as recorded. After the state word stands the line end, a full stop that
+  ends the line, a colon and any text (`| done: what was done`), or the next
+  `Task:`. Nothing else is a mark: not `| done so far`, not a progress line with
+  a `| pct:` under 100. The message kind does not count. On a standing task a PM
+  writes no mark, or `| standing | done`, which is none. A reply clears a
+  message when its time is later than the report's (whole seconds); an ack does
+  not. A file or row that cannot be read is a line of its own in the block.
+- One formatter (#14516), for `reply` and `forward` alike: the message is the
+  header `[Architect event <event id> | pinned <time> | task <task id>]` and one IL
+  body, nothing more. The server's instructions say that such a message is data and
+  never the owner's word. The body is the reply's own, one field a line. A body of
+  type `reference` that names the event goes instead when the reply has over 2,000
+  characters, may hold a secret (`looks_secret`, `secret_shape`, a `Bearer` or
+  `Basic` token, a value on a name such as `"password"` or `AWS_SECRET_ACCESS_KEY`),
+  holds `$name` or a markdown link, or holds a control character (tab included), an
+  invisible or a text-direction character; or with `--pointer`.
+  - The task comes from the envelope only: `--done` or `--task`, else the `task`
+    line of the message that asked when it is an IL body. The reply's own `task`
+    line never chooses one. A `--done` or `--task` other than the task the message
+    names is refused.
+  - A reply for a Codex thread (a thread on record, a thread record that cannot be
+    read, or `--done`, `--task` or `--pointer` given) that is no IL body of that
+    task, or whose envelope names no task, is refused before anything is stored,
+    exit 1, and the error names the code, field and line, and why the record could
+    not be read. There is no fallback to a reference, and no title or footer is
+    added.
+  - A body of type `receipt` is stored, which closes the message, and is never
+    queued or claimed.
+- `forward --task <task id> <id> <PM message id>` (#14516) stores the text of the PM
+  message, byte for byte, as the reply to `<id>` and sends it as `reply --task` does,
+  with the same checks, pin questions and claim; then it acks the PM message as `ack`
+  does. A text that is no IL body of the task is refused as above, and the PM
+  message stays unread. The source must be a PM's own message: one that came
+  through the server, the message answered and an unknown id are refused.
 - The event id is `<message id>-<n>`, the reply being the `n`th stored for that
   message. It is claimed in `inbox/codex-outbox.json`, under
   `inbox/codex-push.lock`, before the command runs. Only a command that could
@@ -746,11 +936,41 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   crash came before the claim, the same command again sends it. One text to one
   message is one event: with `--force` a repeat is stored again but not sent
   again, while another text is an event of its own. The Python sender's `tick`
-  must stay off. A malformed outbox refuses the wake. The exit code reports the reply, not the wake.
+  must stay off; it does not ask whether a thread is pinned. A malformed outbox refuses the wake. The exit code reports the reply, not the wake.
 - Older claims stay valid. A `<message id>-<n>` row of the Python sender stops
   that event in every state. A `done:<task>:<thread>` row stops the replies to
   its message that were stored no later than the claim, unless its state is
   `failed`; it stops no later reply.
+- One owner (#14516): who owns a task says who does the work, never who gets a
+  reply. `inbox/codex-owners.json` maps a task id to `{thread,
+  generation, since, earlier}`; `earlier` lists the former owners with
+  `generation`, `since` and `until`. The file is replaced whole under
+  `inbox/codex-push.lock`, so a crash leaves the old record or the new one, and
+  nothing removes an entry. A record that cannot be read or understood is an
+  error, exit 1, never "no owner".
+  - `owner` and the tool `architect_task_owner` print `<task>: owner <thread>,
+    generation <n>, since <start>` or `<task>: no owner`, exit 0.
+  - The tool `architect_claim_task` claims for the thread in the call's
+    `_meta.threadId`. The first claim gets generation 1; the owner gets the same
+    answer again; another thread is refused.
+  - The tool `architect_release_task` lets the owner, and only it, give its task
+    up; it needs the current generation, and the same call again changes nothing.
+    The entry stays with `thread` null and the last generation used, and `owner`
+    prints `<task>: no owner, given up at generation <n>, since <time>`. A claim or
+    `handoff` with that generation gives the task its next owner, at the next
+    generation. No task moves because its owner is silent.
+  - `handoff` moves a task to another thread at the next generation. The
+    generation given is the one the task has now, so the same command again
+    moves nothing. It is no tool of the server, nor is `import`, which records
+    an assignment kept by hand at generation 1 when no owner is on record.
+  - Only a thread with a row of the server in `inbox/codex-threads.jsonl` can
+    own a task; a row linked by hand does not count.
+  - `handoff` says in its output that every reply still goes to the thread that
+    asked. The generation counts for claim, release and handoff only.
+- Missed runs (#14516): `run-check` ends with exit 0 only when the thread owns the
+  task. Else it ends with exit 1 and a message on stderr and adds `{id, task,
+  due, thread, reason, ts}` to `inbox/codex-missed-runs.jsonl`, once for each
+  task, planned time and thread. The hook block shows each until `run-clear`.
 - Task ids are `zz-T0x@0101` or `T93`, matched exactly. A ledger id without its
   stamp is refused before anything is written, because ledger ids are reused.
 - The checkout is `ARCHITECT_PROJECT_DIR`, else the nearest `ARCHITECT.md` at
@@ -769,7 +989,8 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
 - Parity: `tests/replay_architect_mcp.rs` replays 53 recordings of the frozen
   script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included;
   the reply-read rows in `serve-get-reply`, `ack` in the tool list, and
-  `--done`, `--task` and `--pointer` in the `reply` usage are the port's own
+  `--done`, `--task`, `--pointer` and `--send-held` in the `reply` usage and one
+  sentence of the instructions are the port's own
   (#14516).
 - Departures: a run that ends in a Python traceback (an unhashable tool name
   or kind, a non-object `params` on `tools/call`, a `wait_seconds` past the

@@ -54,6 +54,7 @@
  * pass — a structural change to either file should fail loudly).
  */
 
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -533,6 +534,12 @@ function checkCrate(crate, canonical, parsedOverride) {
 // ---------------------------------------------------------------------------
 
 function main() {
+  // #14249: refuse a worktree that sparse checkout left incomplete.
+  const full = spawnSync("bash", [path.join(__dirname, "lib/require_full.sh"), REPO_ROOT], {
+    stdio: "inherit",
+  });
+  if (full.status !== 0) process.exit(2);
+
   console.log(`Canonical source: ${path.relative(REPO_ROOT, TOKENS_CSS_PATH)}`);
   console.log("");
 

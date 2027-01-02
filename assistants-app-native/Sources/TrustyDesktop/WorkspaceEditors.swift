@@ -1,5 +1,12 @@
 import SwiftUI
 
+/// Why: Settings > Assistant > Channels had no way out (see #14909). The page replaces the
+/// sidebar and its "Back to chat", ⌘, was off outside the chat, Escape did nothing, and a plain
+/// button takes clicks only on its glyph, so the Back target was the 8-point chevron alone.
+/// What: Back takes clicks on its whole 32 by 36 frame, and Escape presses it. A layer that
+/// covers a header disables it (`.disabled`), so exactly one Escape is live.
+/// Test: `SettingsTrapTests.testChannelsPageBackTakesItsWholeFrame`,
+/// `SettingsTrapTests.testEscapeLeavesTheChannelsPage`.
 struct WorkspaceHeader<Actions: View>: View {
     let title: String
     var subtitle: String? = nil
@@ -8,8 +15,11 @@ struct WorkspaceHeader<Actions: View>: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button(action: close) { Image(systemName: "chevron.left").frame(width: 32, height: 36) }
-                .buttonStyle(.plain).accessibilityLabel("Back").help("Back")
+            Button(action: close) {
+                Image(systemName: "chevron.left").frame(width: 32, height: 36).contentShape(Rectangle())
+            }
+                .buttonStyle(.plain).accessibilityLabel("Back").help("Back (Esc)")
+                .keyboardShortcut(.cancelAction)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline).lineLimit(1)
                 if let subtitle, !subtitle.isEmpty {

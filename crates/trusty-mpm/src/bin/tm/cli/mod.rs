@@ -570,9 +570,10 @@ pub(crate) enum Command {
         /// a skill whose name matches nothing bundled.
         #[arg(long)]
         reconcile_skills: bool,
-        /// Build a missing trusty-browser MCP server with `cargo install`
-        /// (#13504). Without it `tm install` builds nothing and says so; it
-        /// still registers a server binary that is already installed.
+        /// Connect the trusty-browser MCP server: register it, and build it
+        /// with `cargo install` when it is missing (#13504, #14847). Without
+        /// the flag `tm install` does neither and says so. An existing entry
+        /// is never changed.
         #[arg(long)]
         install_mcp_servers: bool,
     },
@@ -668,8 +669,9 @@ pub(crate) enum Command {
         /// Run the minimal pm-guard in shadow mode (#11431): judge a
         /// `PreToolUse` call on parsed facts (rules 1-3, 5) and log each
         /// hit to `~/.trusty-mpm/guard/shadow.jsonl`. Rule 1 (trust-anchor
-        /// writes) and a call it cannot judge are refused (#10690); rules
-        /// 2, 3 and 5 only log. Always exits 0.
+        /// writes) and a call it cannot judge are refused (#10690), and so are
+        /// a subagent's by-name kill (#12505) and a wildcard `rm` under a
+        /// shared temp root (#13814); rules 2, 3 and 5 only log. Always exits 0.
         #[arg(long)]
         pm_guard_shadow: bool,
         /// Run in completion-evidence mode (#10575): on `Stop`, warn when the

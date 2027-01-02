@@ -105,50 +105,12 @@ pub const PERSISTED_ENV_VARS: &[&str] = &[
     "TRUSTY_SEARCH_FANOUT_CONCURRENCY",
 ];
 
-/// Write memory-limit env vars from the current process environment to
-/// `daemon.env` so launchd restarts inherit them.
-///
-/// Why: called by `trusty-search start` to snapshot whatever the operator set
-/// in their shell; the file is sourced by `load_daemon_env` at daemon startup.
-/// What: iterates `PERSISTED_ENV_VARS`; writes only vars that are currently
-/// set so the file stays minimal and the daemon's compiled-in defaults win for
-/// anything absent. Uses `key=value\n` lines (POSIX dotenv subset).
-/// Test: call `save_daemon_env()` after setting `TRUSTY_MEMORY_LIMIT_MB=1024`
-/// in the process env; then read the file and assert it contains that line.
-pub fn save_daemon_env() {
-    let Some(path) = daemon_env_path() else {
-        tracing::warn!("could not resolve daemon.env path — memory limits will not persist");
-        return;
-    };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let mut lines = Vec::new();
-    for key in PERSISTED_ENV_VARS {
-        if let Ok(val) = std::env::var(key) {
-            lines.push(format!("{key}={val}\n"));
-        }
-    }
-    // Only write the file when at least one memory-limit var is present.
-    // This prevents a launchd restart (which inherits no shell vars) from
-    // overwriting a previously-saved daemon.env with an empty file, which
-    // would lose the operator's configured limits on the next restart.
-    if lines.is_empty() {
-        tracing::debug!("no memory-limit env vars set — daemon.env unchanged");
-        return;
-    }
-    let content = lines.concat();
-    match std::fs::write(&path, &content) {
-        Ok(()) => tracing::debug!("wrote memory limits to {}", path.display()),
-        Err(e) => tracing::warn!("could not write daemon.env: {e}"),
-    }
-}
-
 /// Source `daemon.env` into the current process environment, skipping vars
 /// that are already set (env > file > compiled-in default precedence).
 ///
 /// Why: launchd restarts the daemon without the operator's shell env; this
-/// function restores memory-limit knobs from the file written by `save_daemon_env`.
+/// function restores memory-limit knobs from the file written by
+/// `daemon_env_save::save_daemon_env`.
 /// What: reads `daemon.env` (silently ignores missing file), parses `key=value`
 /// lines, calls `std::env::set_var` only when the var is not already present.
 /// Test: write `daemon.env` with `TRUSTY_MEMORY_LIMIT_MB=512`; unset the var;

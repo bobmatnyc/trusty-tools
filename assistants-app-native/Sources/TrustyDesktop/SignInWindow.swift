@@ -99,11 +99,14 @@ struct SignInWindow: Equatable, Sendable {
 /// Test: `testSavedConversationsNeedAFreshSignIn`, `testConversationsGoTwelveHoursAfterASignInThatAnEarlierLockEnded`.
 struct SignInRecord: Sendable {
     let root: URL
+    /// The Keychain service of the transcript keys that `discard` deletes (#14728).
+    let service: String
     private let wall: @Sendable () -> Date
-    private var file: URL { root.appending(path: "TrustyConversationCache/signed-in") }
+    var file: URL { root.appending(path: "TrustyConversationCache/signed-in") }
 
-    init(clock: SignInClock = .live, root: URL = .cachesDirectory) {
+    init(clock: SignInClock = .live, root: URL = .cachesDirectory, service: String = ConversationCache.defaultService) {
         self.root = root
+        self.service = service
         wall = clock.wall
     }
 
@@ -125,7 +128,7 @@ struct SignInRecord: Sendable {
         discard()
     }
 
-    func discard() { ConversationCache.discardTranscripts(root: root) }
+    func discard() { ConversationCache.discardTranscripts(root: root, service: service) }
 }
 
 /// Why: the check must run inside the signing path so no caller can skip it (#13125 B-3.1).

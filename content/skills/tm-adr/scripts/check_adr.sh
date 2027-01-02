@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # trusty-adr-check
-# adr-check-version: 1.0.0
-# body-sha256: 79ea0a03cd892495dc757746928ae88aaf9e42bd62e14c380a75093bccad2233
+# adr-check-version: 1.1.0
+# body-sha256: de802cf61fb49334ca41574dfe10354ddda658f7d7520f6700fe6ab315537de5
 #
 # check_adr.sh — structural consistency gate for the ADRs under docs/adr/.
 #
@@ -35,7 +35,12 @@
 #   body edit, bump adr-check-version and paste the output of
 #   `check_adr.sh --body-sha256 check_adr.sh` into the body-sha256 line.
 #
-# Exit: 0 consistent; 1 violations; 2 usage, bash < 4 or no docs/adr/;
+# Where lib/require_full.sh is a file of the repository beside this script, a
+# worktree that sparse checkout left incomplete is refused; elsewhere no such
+# check runs.
+#
+# Exit: 0 consistent; 1 violations; 2 usage, bash < 4, no docs/adr/ or a
+#   refused worktree;
 #   3 no sha256 tool (shasum, sha256sum or openssl).
 
 set -euo pipefail
@@ -230,10 +235,15 @@ check_extra_dir() {
 }
 
 run_check() {
-  local files file dir dirs_scanned=1 number
+  local files file dir dirs_scanned=1 number script_dir="${this_script%/*}"
   root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
   adr_dir="$root/docs/adr"
   index="$adr_dir/INDEX.md"
+  # #14249: a rule that is tracked but absent refuses too; bash fails on it.
+  if [[ -f "$script_dir/lib/require_full.sh" ]] ||
+     git -C "$script_dir" ls-files --error-unmatch lib/require_full.sh >/dev/null 2>&1; then
+    bash "$script_dir/lib/require_full.sh" "$root" || return 2
+  fi
   if [[ ! -d "$adr_dir" ]]; then
     printf 'adr-check: %s has no docs/adr/ directory\n' "$root" >&2
     return 2

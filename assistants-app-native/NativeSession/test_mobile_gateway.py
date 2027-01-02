@@ -359,6 +359,39 @@ class MobilePairing(GatewayHarness):
         )
 
 
+class SpokenPassThrough(GatewayHarness):
+    """#14811: the phone server forwards the marker and the features list byte for byte."""
+
+    def test_a_spoken_turn_body_and_the_features_list_pass_unchanged(self):
+        seen, listed = [], b'{"assistants":[{"id":"izzie","features":["spoken_turn_v1","later"]}]}'
+
+        def answer(handler, data):
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/json")
+            handler.end_headers()
+            handler.wfile.write(data)
+
+        class Recording(Upstream):
+            def do_GET(handler):
+                answer(handler, listed)
+
+            def do_POST(handler):
+                seen.append(handler.rfile.read(int(handler.headers["Content-Length"])))
+                answer(handler, b"{}")
+
+        self.backend.RequestHandlerClass = Recording
+        self.enroll()
+        session = self.unlock()
+        path = "/api/assistants/assistant/chat/turn"
+        payload = {"text": "yes", "spoken": True}
+        body = json.dumps(payload).encode()
+        self.assertEqual(self.request("POST", path, payload, self.headers(session, path, "POST", body))[0], 200)
+        self.assertEqual(seen, [body])
+        with closing(http.client.HTTPConnection(*self.server.server_address, timeout=4)) as conn:
+            conn.request("GET", "/api/assistants", headers=self.headers(session, "/api/assistants"))
+            self.assertEqual(conn.getresponse().read(), listed)
+
+
 class SignInCap(GatewayHarness):
     """#13125 Part B: the 12 h cap, renew, retire and the per-phone session limit."""
 

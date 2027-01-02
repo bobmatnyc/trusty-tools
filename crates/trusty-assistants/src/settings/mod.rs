@@ -6,8 +6,8 @@
 //! (ruling Df0), so it runs `ta settings …` as a subprocess, as it does for
 //! `ta plan`, and serves the one JSON object the verb prints.
 //! What: one file per family: [`project`], [`profile`], [`indexes`],
-//! [`skills`], [`sign_ins`] and [`memory`] (#14068), and [`projects`] for the
-//! owner-made project list (#14069); [`cli`] parses the command line. A refused
+//! [`skills`], [`sign_ins`] and [`memory`] (#14068), [`projects`] for the
+//! owner-made project list (#14069), and [`channels`] (#14066); [`cli`] parses the command line. A refused
 //! request is a [`SettingsError`] whose message starts with its
 //! [`SettingsError::kind`], and exits [`EXIT_REFUSED`]; the console maps the
 //! kind to a status. A failure that a retry may fix exits 1. No error path
@@ -15,6 +15,8 @@
 //! Test: `tests` — the whole module; `tests/assistants_config.rs` in
 //! trusty-console drives the routes over a fake `ta`.
 
+// #14066: one assistant's channel bindings, read and saved.
+pub mod channels;
 pub mod cli;
 pub mod indexes;
 // #14068: the drawers of the assistant's own palace, read only.

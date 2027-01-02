@@ -103,20 +103,25 @@ pub(crate) fn reconcile_disabled_for_value(val: Option<&str>) -> bool {
 /// `old_sha` is unknown to local history (history rewrite / forced push) —
 /// callers fall back to a full reindex on `None`.
 /// What: shells out asynchronously to
-/// `git diff --name-only --diff-filter=ACDMRT <old_sha>..HEAD` in `root_path`.
+/// `git diff --relative --name-only --diff-filter=ACDMRT <old_sha>..HEAD` in
+/// `root_path`.
 /// Uses `tokio::process::Command` so the Tokio worker thread is not blocked
 /// while git runs (fix #1671 reviewer finding — was `std::process::Command`).
 /// The `--diff-filter` keeps Added, Copied, Deleted, Modified, Renamed, and
 /// Type-changed files; Unmerged (U) and Unknown (X) are excluded.
-/// Returns the non-empty lines as a `Vec<String>` of repo-root-relative paths.
+/// Returns the non-empty lines as a `Vec<String>` of `root_path`-relative
+/// paths; a change outside `root_path` is not listed.
 /// Test: `changed_files_between_returns_none_outside_git_repo`,
 ///       `changed_files_between_finds_modified_file`,
-///       `changed_files_between_returns_none_for_unknown_sha`
+///       `changed_files_between_returns_none_for_unknown_sha`,
+///       `subfolder_root_delta_indexes_the_changed_file`
 ///       in reconcile_tests.rs.
 pub(crate) async fn changed_files_between(root_path: &Path, old_sha: &str) -> Option<Vec<String>> {
     let out = tokio::process::Command::new("git")
         .args([
             "diff",
+            // #14328: paths relative to the index root, which may be a repo subfolder.
+            "--relative",
             "--name-only",
             "--diff-filter=ACDMRT",
             &format!("{old_sha}..HEAD"),
@@ -697,7 +702,8 @@ fn trigger_full_reindex(handle: &Arc<IndexHandle>) {
 /// `purge_file_committed` (its chunks and content hash; a delete that left
 /// redb stamps `reindexed_unix` once, #9230; a delete redb refused counts as
 /// failed and leaves the file's chunks in place); an undetermined answer
-/// touches nothing and counts as failed.
+/// touches nothing and counts as failed. #14328: a read error other than
+/// non-text content, or a purge without [`purge_proven`], also counts as failed.
 /// The indexer read-lock is acquired and dropped per-file so concurrent HTTP
 /// reindex requests (which need a write lock) are not blocked for the entire
 /// batch duration. This mirrors the locking discipline in
@@ -715,7 +721,9 @@ fn trigger_full_reindex(handle: &Arc<IndexHandle>) {
 ///       `boot_reconcile_delta_honours_the_walker_policy`,
 ///       `boot_reconcile_delta_leaves_an_undetermined_file_alone`,
 ///       `every_ingest_path_refuses_a_held_index`,
-///       `boot_reconcile_delta_indexes_a_windows_1252_pascal_source` and
+///       `boot_reconcile_delta_indexes_a_windows_1252_pascal_source`,
+///       `apply_delta_does_not_stamp_over_an_unreadable_file`,
+///       `apply_delta_keeps_chunks_when_the_root_is_lost_after_the_diff` and
 ///       `a_delete_only_reconcile_after_the_others_full_reindex_resolves_to_it`.
 pub(super) async fn apply_delta(
     handle: &Arc<IndexHandle>,
@@ -758,12 +766,25 @@ pub(super) async fn apply_delta(
             // reindex and watch time; every other type is read_to_string.
             let content = match crate::core::extract::read_text(&abs_path).await {
                 Ok(s) => s,
-                Err(e) => {
-                    tracing::debug!("reconcile[{index_id}]: skip unreadable {rel_path_str}: {e}");
+                // Not text: the full reindex skips it too (#13035).
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                    tracing::debug!("reconcile[{index_id}]: skip non-text {rel_path_str}: {e}");
                     skipped += 1;
                     continue;
                 }
+                // #14328: a read error leaves the file missing or stale, so the
+                // SHA must not be stamped.
+                Err(e) => {
+                    tracing::warn!("reconcile[{index_id}]: cannot read {rel_path_str}: {e}");
+                    failed += 1;
+                    continue;
+                }
             };
+            // #14864: minified content is skipped, as the full reindex skips it.
+            if crate::service::walker::skip_minified_content("reconcile", &abs_path, &content) {
+                skipped += 1;
+                continue;
+            }
             // Acquire and drop per-call: gives writers a window between files.
             let result = {
                 // #3049: teardown-lock read side, per call. Reconcile
@@ -785,6 +806,11 @@ pub(super) async fn apply_delta(
                     );
                 }
             }
+        } else if !purge_proven(root, &abs_path) {
+            // #14328: no proof the file is gone (root lost after the diff, or
+            // the path could not be stat'ed): remove nothing, count it failed.
+            tracing::warn!("reconcile[{index_id}]: no proof {rel_path_str} is gone; kept");
+            failed += 1;
         } else {
             // Deleted: remove all chunks for this file.
             // Acquire and drop per-call so write-lock contention is bounded.
@@ -847,6 +873,23 @@ pub(super) async fn apply_delta(
     );
 
     true
+}
+
+/// May `apply_delta` purge the chunks of a path it did not index?
+///
+/// Why (#14328): `admits` answers a missing path as gone, and a path under a
+/// root whose volume went away after `git diff` is missing too; purging it
+/// dropped live chunks and stamped the SHA.
+/// What: true when the path still exists (a policy exclusion or a non-file) or
+/// is `NotFound` while the index root is still a directory; false otherwise.
+/// Test: `apply_delta_keeps_chunks_when_the_root_is_lost_after_the_diff`,
+/// `apply_delta_total_failure_does_not_stamp`.
+fn purge_proven(root: &Path, abs_path: &Path) -> bool {
+    match abs_path.symlink_metadata() {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => root.is_dir(),
+        Err(_) => false,
+    }
 }
 
 /// Stamp `indexed_head_sha = new_sha` and `last_indexed_at = now` on the handle.

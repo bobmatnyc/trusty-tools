@@ -358,6 +358,10 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
         "Whether `~/.trusty-mpm/session-manager/sessions.json` still LOADS — validated against the same type the daemon deserializes, so this check can never call a store healthy that the daemon rejects. A store the daemon cannot read blocks every write (each write path reloads before it saves) while `tm ls` keeps serving the daemon's in-memory copy, so the condition is otherwise invisible until someone attempts a mutation. Fails with the byte offset where the valid document ends, and names `tm repair session-store` only when truncating there would actually leave a loadable store. An absent store is `Ok` (a machine that has never run a managed session has none); an unreadable one is UNKNOWN, never `Ok`. Read-only — it never truncates or writes (issue #5007).", // path-literal: allow (display text)
     ),
     (
+        "resume_breaker",
+        "Whether `~/.trusty-mpm/session-manager/resume-breaker.json` — the automatic-resume counter (#14317) — is one the daemon can read and write, parsed as the daemon's own type. An unreadable or corrupt file, or one in a directory this user cannot write, stops automatic resume for every session of the daemon; a resume by hand still works. Warns — never `Ok` — naming the file, the failure, and each auto-resumable session it holds with its `tm session resume <id>` command. An absent file is `Ok` (nothing has been counted yet). Read-only: it never writes, creates or repairs the file (issue #14317).", // path-literal: allow (display text)
+    ),
+    (
         "session_claudes",
         "Whether `~/.trusty-mpm/session-claudes.json` — the first-`SessionStart` registry that binds each session id to its `claude` process (#8531) — is a file the daemon trusts, read through the daemon's own rules. A file that is unreadable, corrupt, owned by another uid, or open to other users SEALS the registry: no session may repair its own delegation records, `PATCH /sessions/{id}/pid` is refused for every session, and the session reaper skips every session. Warns — never `Ok` — naming the refusal. The daemon reads the file only at start, so it stays sealed until restart even after the file is fixed: fix or remove the file, then `tm restart`. An absent file is `Ok` (no session has announced itself over the socket yet). Read-only (issue #8980).", // path-literal: allow (display text)
     ),
@@ -463,6 +467,10 @@ pub(crate) fn render() -> String {
 }
 
 #[cfg(test)]
+#[path = "doctor_home_child_tests.rs"]
+mod home_child;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use trusty_mpm::daemon::doctor::run_doctor;
@@ -508,8 +516,20 @@ mod tests {
     /// "unit test asserting the generator's doctor list length == the
     /// doctor's actual check count" the issue #2913 brief requires — and
     /// goes further by also asserting name equality, not just length.
-    #[tokio::test]
-    async fn doctor_checks_match_run_doctor_names() {
+    /// #14697: the battery runs in a child process under a temp home, because
+    /// its manifest walk reads the whole home directory and can block there.
+    /// The child is killed at the limit, far above the 15 s a doctor run has.
+    #[test]
+    fn doctor_checks_match_run_doctor_names() {
+        if !super::home_child::in_child() {
+            let limit = std::time::Duration::from_secs(120);
+            super::home_child::run_in_temp_home(
+                "tests::doctor_checks_match_run_doctor_names",
+                limit,
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            return;
+        }
         // #8415 owner rule: the bin builds the library without `cfg(test)`, so
         // point the `launchd_process_type` row at a temp path that does not
         // exist, never the operator's real `~/Library/LaunchAgents`. An
@@ -520,7 +540,11 @@ mod tests {
                 std::process::id()
             )),
         );
-        let report = run_doctor(None, None, &[], None).await;
+        let report = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(run_doctor(None, None, &[], None));
         let actual: Vec<&str> = report.checks.iter().map(|c| c.name.as_str()).collect();
         let expected: Vec<&str> = DOCTOR_CHECKS.iter().map(|(name, _)| *name).collect();
         assert_eq!(

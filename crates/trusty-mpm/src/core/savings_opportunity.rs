@@ -247,6 +247,82 @@ pub fn append_day_line<T: Serialize>(
     })
 }
 
+/// Append every row of `rows` to the day file of `ts`, in one write, or none.
+///
+/// Why: #14808 — the turns ledger writes a turn as several rows; a cap check
+/// per row could store part of a turn.
+/// What: [`append_day_line`]'s rules, checked once for the whole batch: a day
+/// at its cap drops the batch and counts one drop; otherwise all rows leave in
+/// one buffer, so the batch may pass the cap by its own size, as one row can.
+/// The write holds an exclusive lock on the day file (`lock_day_file`); a
+/// file another writer keeps locked past [`DAY_FILE_LOCK_WAIT`] is an error and
+/// nothing is written. A write that fails partway cuts the file back to its
+/// length before the batch (`write_batch`), so a retry of the same rows never
+/// counts them twice.
+/// Test: `a_full_day_drops_every_row_of_a_turn`,
+/// `a_failed_batch_write_leaves_no_partial_rows_and_a_retry_writes_them_once`,
+/// `a_day_file_locked_by_another_writer_is_never_written`.
+pub fn append_day_lines<T: Serialize>(
+    dir: &Path,
+    ts: &str,
+    rows: &[T],
+    day_cap: u64,
+    keep_days: usize,
+) -> std::io::Result<OpportunityAppend> {
+    append_day_lines_with(
+        dir,
+        ts,
+        rows,
+        day_cap,
+        keep_days,
+        &|p| std::fs::remove_file(p),
+        &write_chunk,
+    )
+}
+
+/// One `write` of a batch's remaining bytes; a parameter so a test can fail it.
+// #14808: `+ 'a`, so a test closure borrowing a local coerces (default is 'static).
+type WriteChunk<'a> = dyn Fn(&mut std::fs::File, &[u8]) -> std::io::Result<usize> + 'a;
+
+/// Longest a writer waits for another writer's lock on a day file.
+///
+/// Why: #14808 — writers hold the lock only for one append, so a longer wait
+/// means a stuck holder; the hook then reports the row as not written.
+pub const DAY_FILE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Take the exclusive lock on `file`, waiting at most [`DAY_FILE_LOCK_WAIT`].
+///
+/// Why: #14808 — the length noted before a batch, the batch and its cut-back
+/// must see no other writer's append in between.
+/// What: `File::try_lock` (std, stable since 1.89) every 10 ms until the wait
+/// runs out, then an `ErrorKind::WouldBlock` error; any other lock error is
+/// returned as it is. The lock is advisory: it orders writers that take it.
+/// Test: `a_day_file_locked_by_another_writer_is_never_written`.
+fn lock_day_file(file: &std::fs::File) -> std::io::Result<()> {
+    let deadline = std::time::Instant::now() + DAY_FILE_LOCK_WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    "day file is locked by another writer",
+                ));
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+}
+
+/// The real [`WriteChunk`]: one `write(2)` on the append-mode file.
+fn write_chunk(file: &mut std::fs::File, buf: &[u8]) -> std::io::Result<usize> {
+    use std::io::Write as _;
+    file.write(buf)
+}
+
 fn append_day_line_with<T: Serialize>(
     dir: &Path,
     ts: &str,
@@ -254,6 +330,26 @@ fn append_day_line_with<T: Serialize>(
     day_cap: u64,
     keep_days: usize,
     remove: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<OpportunityAppend> {
+    append_day_lines_with(
+        dir,
+        ts,
+        std::slice::from_ref(row),
+        day_cap,
+        keep_days,
+        remove,
+        &write_chunk,
+    )
+}
+
+fn append_day_lines_with<T: Serialize>(
+    dir: &Path,
+    ts: &str,
+    rows: &[T],
+    day_cap: u64,
+    keep_days: usize,
+    remove: &dyn Fn(&Path) -> std::io::Result<()>,
+    write: &WriteChunk<'_>,
 ) -> std::io::Result<OpportunityAppend> {
     let day = ts.get(..10).filter(|d| is_day(d)).unwrap_or("unknown-day");
     let path = dir.join(format!("{day}.jsonl"));
@@ -269,12 +365,82 @@ fn append_day_line_with<T: Serialize>(
         }
         Err(e) => return Err(e),
     }
+    // #14808: serialize the whole batch first, so a bad row writes nothing.
+    let mut batch = Vec::new();
+    for row in rows {
+        write_row_line(&mut batch, row)?;
+    }
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&path)?;
-    write_row_line(&mut file, row)?;
+    // #14808: no write without the lock; it spans the length, the batch and any cut.
+    lock_day_file(&file)?;
+    // #14808: a failed write never leaves part of a turn behind.
+    let written = write_batch(&mut file, &batch, write);
+    if let Err(e) = file.unlock() {
+        // Closing the file below releases the lock as well.
+        tracing::warn!(error = %e, path = %path.display(), "#14808: day file not unlocked");
+    }
+    written?;
     Ok(OpportunityAppend::Written)
+}
+
+/// Write all of `batch` to `file`; on failure, remove the part that landed.
+///
+/// Why: #14808 — a batch is a whole turn. A write that fails partway used to
+/// leave its first rows on disk while the caller saw an error and kept its
+/// fold offset, so the next stop wrote those rows a second time.
+/// What: notes the file length, then writes in a loop (retrying
+/// `Interrupted`). On an error, or a write of zero bytes, it cuts the file back
+/// to the noted length with `set_len`. The caller holds the day file's lock,
+/// so no locking writer appends in between; the cut still runs only when the
+/// file is exactly that length plus the bytes this batch wrote. Best effort:
+/// the returned error says whether the part was removed.
+/// Test: `a_failed_batch_write_leaves_no_partial_rows_and_a_retry_writes_them_once`.
+fn write_batch(
+    file: &mut std::fs::File,
+    batch: &[u8],
+    write: &WriteChunk<'_>,
+) -> std::io::Result<()> {
+    let before = file.metadata()?.len();
+    let mut done = 0;
+    while let Some(rest) = batch.get(done..).filter(|rest| !rest.is_empty()) {
+        match write(&mut *file, rest) {
+            Ok(0) => {
+                let error = std::io::Error::from(std::io::ErrorKind::WriteZero);
+                return Err(undo_partial(file, before, done, error));
+            }
+            Ok(n) => done += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(undo_partial(file, before, done, e)),
+        }
+    }
+    Ok(())
+}
+
+/// Cut `file` back to `before` after a failed batch, and say so in the error.
+fn undo_partial(
+    file: &std::fs::File,
+    before: u64,
+    done: usize,
+    error: std::io::Error,
+) -> std::io::Error {
+    if done == 0 {
+        return error;
+    }
+    let landed = before + done as u64;
+    let outcome = match file.metadata().map(|meta| meta.len()) {
+        Ok(len) if len == landed => match file.set_len(before) {
+            Ok(()) => format!("partial batch of {done} byte(s) removed"),
+            Err(e) => format!("partial batch of {done} byte(s) left: {e}"),
+        },
+        Ok(len) => {
+            format!("partial batch of {done} byte(s) left: the file is {len} bytes, not {landed}")
+        }
+        Err(e) => format!("partial batch of {done} byte(s) left: {e}"),
+    };
+    std::io::Error::new(error.kind(), format!("{error}; {outcome}"))
 }
 
 /// Count one dropped row for `day`; the day's first drop also writes the sentinel.

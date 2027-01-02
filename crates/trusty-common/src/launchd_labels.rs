@@ -171,6 +171,13 @@ pub const COMPUTER: &str = agent!("computer");
 /// import this constant, and the drift scan accepts only a [`SERVICES`] label.
 pub const PERF_MONITORING: &str = agent!("perf-monitoring");
 
+/// The Mac app autobuild job, installed from
+/// `scripts/launchd/com.trusty.ta-mac-autobuild.plist` to run
+/// `scripts/ta-mac-autobuild.sh`.
+///
+/// See #14911: registered so that plist may name it, as [`PERF_MONITORING`] is.
+pub const TA_MAC_AUTOBUILD: &str = agent!("ta-mac-autobuild");
+
 /// A launchd-managed service: its member name, canonical label, and the labels
 /// earlier installs used for the same service.
 ///
@@ -265,6 +272,14 @@ pub const SERVICES: &[Service] = &[
         member: "perf-monitoring",
         sub_unit: None,
         label: PERF_MONITORING,
+        legacy: &[],
+    },
+    // See #14911: a scripts/ job, not a workspace crate; the member is the
+    // bare stem so `canonical_label` reproduces the label.
+    Service {
+        member: "ta-mac-autobuild",
+        sub_unit: None,
+        label: TA_MAC_AUTOBUILD,
         legacy: &[],
     },
 ];

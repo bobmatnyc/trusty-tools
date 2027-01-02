@@ -88,7 +88,6 @@ fn args() -> PrMergeArgs {
         no_cleanup: false,
         allow_failing: Vec::new(),
         allow_no_checks: false,
-        allow_single_merge: false,
         repo: Some("o/r".to_string()),
     }
 }

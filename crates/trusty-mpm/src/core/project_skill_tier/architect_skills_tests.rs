@@ -330,8 +330,8 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "trusty-tools",
-            // #13970: the index and a section name trusty-markdown.
-            "f28d955fd4041dc05903b36f34ab2d6ef6cf41e912245d5632058a02af658105",
+            // #14734: the index names trusty-filer.
+            "eab5646db14a4ba3c661281360827211a4f7fe6cab5ebb8ea8aca3c157ba220b",
         ),
     ];
     // #9997: a skill on its first release has no earlier text; its first

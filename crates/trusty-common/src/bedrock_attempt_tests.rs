@@ -205,9 +205,8 @@ fn dialling_tests_reach_loopback_with_a_dead_proxy_exported() {
         !names.is_empty(),
         "no dialling test is compiled in this build"
     );
-    let dead = std::net::TcpListener::bind("127.0.0.1:0").expect("bind to free a port");
-    let proxy = format!("http://{}", dead.local_addr().expect("dead addr"));
-    drop(dead);
+    // #4930: a released `:0` port can become a server in this process or the child.
+    let proxy = format!("http://{}", crate::test_harness::REFUSED_ADDR);
 
     let exe = std::env::current_exe().expect("the test binary's own path");
     let mut child = Command::new(exe);

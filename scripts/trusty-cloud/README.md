@@ -14,7 +14,7 @@ tc-run start --node evo --repo <path|url> --sha <sha> (--task "<text>" | --task-
              --image <ref> --test-image <ref> [--model mock|live|fake-upstream] [--model-id us.amazon.ergo-1.0]
              [--mock-mode echo] [--signer-url <url>] [--cpus N] [--memory SIZE]
              [--deadline-min 30 (at most 30)] [--budget-usd 3] [--pm-max-turns 1000]
-             [--follow-up-wait-s 60 (0 to 600)]
+             [--follow-up-wait-s 60 (0 to 600)] [--template <folder> (see 'Session templates')]
              live on the node also: --fwd-image <ref> --signer-log <path> [--signer-port <port>] [--fwd-idle-s 300]
 tc-run watch <run-id> [--after-seq N] [--follow] [--json]
 tc-run send <run-id> ("<text>" | --text-file <path>)       # session.send; prints queued:true|false
@@ -79,7 +79,7 @@ the patch is saved, with the `NOT SAVED` text below, so none is accepted and los
     delay comes on top: they can outlive the deadline by about 10 s plus that delay.
 - The test container's limit is the run's deadline for every test step, also for a `finalize` after the run has ended (#14479). So
   it holds when nothing else removes the container: the driver gave up on a test after 30 min, was interrupted or killed, or its
-  agent was killed. Until then the container can still run although `cleanup` in `run.json` says `clean` from the run's own end;
+  agent was killed. The end of the agent does not end it (#14692). Until then the container can still run although `cleanup` in `run.json` says `clean` from the run's own end;
   `tc-run teardown` or `tc-run cleanup` removes it at once. With less than 2 s left, or after the deadline, no test starts:
   `finalize` says so, exits 1 and leaves `test.log` and `test_run` as they were. See 'Test a saved patch by hand'.
 - A test that this limit ended has no exit code, whatever it printed: `test_run.error` in `run.json`, `test.log` and the
@@ -108,18 +108,58 @@ recorded, e.g. on a full disk (`stop.by` is `events`).
 `teardown` and `cleanup` of a live run go through it too (`stop.by` is `operator`). With no live agent, `stop`, `teardown`
 and `cleanup` share `ops.end_without_agent`: end the run's own tunnel and wait for its end, remove, list, record the stop.
 
+A model call that is already open when a run stops may still be billed. The first step of a stop cuts the link to the signer, and
+after that no new call gets through.
+
 Every process of a run starts through one gate (`tc_run/gate.py`). A stop closes it first: the tunnel and the forwarder
 end, a node command that boot, checkout or `finalize` has open is killed, and nothing new can start. A `finalize` cut
 this way records no test result. When a command was cut, or boot had not ended, the agent removes and lists the
 containers a second time before it exits. `stop`, `teardown` and `cleanup` wait up to 30 s
 for an agent that is just starting, so that their request reaches it. `stop` exits 1 when the agent has not ended after 30 s. After a SIGKILL of
-the agent nothing runs its stop: the tunnel, the sidecar, the node directory and the signer stay until the next `stop`,
-`teardown` or `cleanup <run-id>`; until then the sidecar's own `timeout` and the signer's deadline and budget limit them.
+the agent nothing runs its stop, and the parts of the run end by themselves: see "When the driver crashes".
 A failure during a stop (e.g. a full disk) is listed in `run.json` `stop.errors` and never prevents the removal; an
 old `metrics.json` or `measurements.json` that cannot be replaced is renamed `*.stale.json`. A second stop during a stop returns the
 first one's record. Each stop has its own test in
 `tests/test_stops.py`, `tests/test_stop_paths.py`, `tests/test_live_fixes.py`, `tests/test_flow.py`, `tests/test_no_reply.py` or `tests/test_event_loss.py`. After a stop, `finalize` tests the
 saved patch until the run's deadline. A stop by the deadline comes just before it, so then use 'Test a saved patch by hand'.
+
+### When the driver crashes
+
+A SIGKILL, a panic or the out-of-memory killer lets no code of the agent run. The kernel still closes what the agent held, and
+every part of the run hangs on such a connection (#14692). Nobody has to run a command. The table has the limits by design,
+counted from the agent's death. So far they were measured with stand-ins only: on the Mac the real agent and signer with a fake
+node, tcode and model service; on the node only the end of the tunnel and its folder, with no real agent, signer or forwarder.
+
+| Part | How it notices | Ends within |
+|---|---|---|
+| New model calls | the signer reads the end of the connection that the agent held (`signer_end.hold`) | 1 s |
+| Signer | the same; it waits up to 5 s for calls in flight, then logs `stop` with the reason `driver_gone` | 10 s |
+| Tunnel ssh, `signer.sock`, `$HOME/tc-runs/<run-id>/` | the ssh's stdin is a pipe that only the agent held; then the node removes the two files and the folder (`rundir.tunnel_text`) | 15 s |
+| Forwarder container | `uds_forward.py` looks every 0.2 s whether the socket file exists | 15 s |
+| Coding container | tcode reads the end of its pipe | 20 s |
+| Test container | nothing: its own time limit ends it | the run's deadline + about 11 s |
+
+The first five hold in the same way when the tunnel's ssh or the signer is killed with the agent. A call that the signer had
+admitted before the crash can run for about 5 s more, and it is billed.
+
+The coding container goes with the agent, so work that was not saved is lost, as before; `status` says so.
+The next verb finds nothing to remove. `cleanup` proves it with the listing and writes `signer_end.by` = `the signer itself:
+driver gone`. A verb that comes while the signer still ends waits up to 10 s for it and sends no signal.
+
+What does not end this way:
+
+- An agent that is stopped (SIGSTOP), that hangs, or that runs on a sleeping Mac: its connections stay open. Nothing ends until it
+  goes on, or until the time limits: the signer after at most 30 min of an awake Mac, the containers at the run's deadline + about 10 s, the
+  tunnel's text 20 s after the deadline.
+- The Mac loses its power or its network: the node sees no end of any connection, so there only these time limits act. The signer
+  is gone with the Mac, or cannot be reached, so no call is paid. All is gone about 30 s after the run's deadline.
+  An sshd process of that connection can stay on the node until its TCP gives up; its socket file is gone, so it serves nothing.
+- A signer that hangs notices nothing. It signs nothing either while it hangs; `cleanup` ends it.
+- A kill in the first seconds of the boot, after the node folder was made and before the tunnel runs: the folder stays until `cleanup`.
+- A kill before the agent holds its signer, which is the first thing it does in the boot, before it clones the repository: that
+  signer lives until `cleanup` or its own deadline.
+
+`tests/test_crash_end.py` has these ends, without a clean-up command, and `signer/tests/test_tc_signer.py` the signer's own.
 
 The operator starts the signer, and tc-run ends it (#14626): see "The end of the signer".
 Rule: no paid run starts while an old signer lives. `start --model live` lists the processes of this host and refuses
@@ -169,6 +209,7 @@ Run directory: `$TC_RUNS_DIR/<run-id>/` (default
 `run.json`, `events.jsonl`, `transcript.json`, `patch.diff`, `recovered.diff`, `test.log`,
 `metrics.json`, `measurements.json`, `agent.log`, `node.stderr`, `node.argv.log` (the remote
 `docker run` argv of each container, one JSON list per line, `-e` names without values),
+`template/` (only with `--template`, see 'Session templates'),
 `mock-requests.jsonl` (mock runs only, see below), and `ctl.sock` (0600) while the agent lives.
 
 ## The end of the signer
@@ -181,37 +222,124 @@ before it.
 
 - Who: the agent, at every end of a run: `stop`, `teardown` and `cleanup` of a live run, the automatic end, the deadline, a
   signer that refuses, no reply, the mode check, a failed boot, a signal, a lost tunnel, forwarder or node. When the agent was
-  killed, the next `stop`, `teardown`, `cleanup <run-id>`, `cleanup --all` or `finalize` does it. `status`, `watch`, `send`,
-  `cancel` and `follow-up` never do.
+  killed, the signer ends itself ("When the driver crashes"), and the next `stop`, `teardown`, `cleanup <run-id>`, `cleanup --all`
+  or `finalize` proves it, or ends a signer that did not. `status`, `watch`, `send`, `cancel` and `follow-up` never do.
 - Which process: `start` records the pid from the signer's log and that process's start time in `run.json`
   `signer_process`. Right before each signal tc-run reads the process again. It signals only that pid with that start time and
   a signer's command, never by port or name. On another start time it sends nothing. When `ps` gives no answer it looks again
   for 3 s (at least twice), then sends nothing.
 - `start` refuses, before any call is paid, a signer that another run in the same runs directory has recorded, and one whose
-  start time it cannot record: tc-run could never end it. The message says why; run `start` again.
+  start time it cannot record: tc-run could never end it. The boot fails when the signer does not take the agent's connection, as one
+  from before #14692 (HTTP 403) or one that somebody else holds (HTTP 409): it would outlive a crash. The message says why; run `start` again.
+- Whose signer: the agent holds it before anything else, and only the run that holds it, or held it, signals it (`run.json`
+  `signer_held`). One that another run's driver holds (HTTP 409) is not this run's: `signer_other` has its pid and why,
+  `signer_process` is empty, no verb of this run signals it, its calls are not in this run's cost, and the verbs print
+  `signer=none (pid <pid> is another run's: ...)`. When the agent was killed before it asked, the verb asks the signer first.
 - How: SIGTERM. The signer closes its port, waits up to 5 s for calls in flight, and logs them and its `stop` line. After 10 s
   tc-run sends SIGKILL; such a signer has no `stop` line, so the cost total stays `"unknown"`.
 - Proof: no process has the pid, or the pid now has another start time and is no signer with this run's log. Nothing else counts.
-- Record: `run.json` `signer_end` has `result` (`ended` or `incomplete`), `by` (`tc-run agent`, `tc-run <verb>`, or
-  `not tc-run` when it was gone with no signal of tc-run on record), `pid`, `started`, `signals` (name, time, sender), `at` (the time of the
+- Record: `run.json` `signer_end` has `result` (`ended` or `incomplete`), `by` (`tc-run agent`, `tc-run <verb>`,
+  `the signer itself: driver gone` after a crash, or `not tc-run` when it was gone with no signal of tc-run on record), `pid`, `started`, `signals` (name, time, sender), `at` (the time of the
   proof), `proof` or `why`, and `log_stop` (the signer's own `stop` line). An outside check: the pid is not in `ps`, or has
   another start time, and `signals[0].at` <= `log_stop.time` <= `at`.
 - Printed: `signer=ended`, `alive (pid, port, deadline, tunnel)` or `unknown (why)`, then `signer_end=...`. While it is not
   `ended`, `fully_decommissioned=no: <why>` follows, and `stop`, `teardown`, `cleanup` and `finalize` exit 1. `status` prints
   the same and exits 0. A signer that had ended before counts as ended, with exit 0. Run the verb again: it tries again.
-- Not looked at is not ended: when another verb holds the run for more than 30 s, or `run.json` cannot be read or written, the
+- Not looked at is not ended: when another verb holds the run for more than 45 s, or `run.json` cannot be read or written, the
   verb names the run and exits 1. `cleanup --all` then still ends the signers of all other runs. Only a run without a signer, and
   a `finalize` that the living agent answers, need no proof.
 
 What stays with the operator:
 
-- The agent was killed, and nobody runs one of the verbs above: then only the signer's own deadline ends it (at most 30 min
-  after its start). A spent budget signs nothing more, but the signer lives until then.
+- The agent is stopped or hangs, and nobody ends it: then only the signer's own deadline ends it (at most 30 min
+  of an awake Mac after its start). A spent budget signs nothing more, but the signer lives until then.
 - A run directory from before #14626: tc-run sends no signal and says so, with the pid. Look at it with
   `ps -ww -o pid,lstart,command -p <pid>`, then `kill <pid>`. When the log's signer started after that run, it can be a later
   run's, so tc-run names no pid.
+- Another signer that was started into the log of a run: tc-run ends only the one that `start` recorded, and `signer=ended` speaks
+  of that one.
+- A signer that its run never held and that does not say that it is free (it does not answer, or is from before #14692): it
+  can be another run's, so tc-run sends no signal and prints the pid.
 - A refused `start` has no run, so its signer stays: use it for the next `start`, or end it.
 - A signer on another host: the list of processes is this host's only.
+
+## Session templates
+
+`tc-run start --template <folder>` starts a run from a saved setup (#14197, `tc_run/template.py`). A template is a folder on
+this Mac with one settings file, `template.toml`, and optionally one instructions file, `CLAUDE.md`. `templates/default/` is
+the generic one: it sets no option and has short, neutral instructions. Use it as it is, or copy it and edit the copy. From
+the top folder of this repository:
+
+```
+MINE="$HOME/.config/trusty-cloud/templates/mine"
+if [ -e "$MINE" ]; then echo "STOP: that template is there already"
+else mkdir -p "$HOME/.config/trusty-cloud/templates" && cp -R scripts/trusty-cloud/templates/default "$MINE"; fi
+```
+
+Then add `--template "$HOME/.config/trusty-cloud/templates/mine"` to the `start` command. The option takes a path: no name is
+looked up, and no template is used without the option.
+
+- `template.toml` may set `model_id`, `deadline_min`, `budget_usd`, `pm_max_turns` and `image`, each the `start` option of that
+  name. Repository, commit, task, test and everything else stay arguments. A flag wins over the template, the template over
+  `$TC_IMAGE`, and that over the built-in value. The limits of the flags hold for the template too.
+- The budget is a hard cap with `--template`, whether the template, a flag or the built-in value set it: `start` refuses, before
+  the run starts, when the `start` line in the signer's log allows more or names no budget. Start the signer with a `--budget`
+  at or below it. The run ends as at any other end of its signer when another `start` line comes into that log, or when the
+  agent does not find the checked one there: a new signer starts with nothing spent, even with the same budget. `run.json`
+  `signer_checked` names the checked one. tc-run then ends the checked one; the other one is yours to end. A mock run has no signer and spends nothing. Without `--template`, `--budget-usd` is
+  only recorded.
+- `CLAUDE.md` goes to `$HOME/.claude/CLAUDE.md` on the node, outside `/work`, so it is in no patch and no tested tree. It is sent
+  after the checkout and before the first task, over stdin, and read back. When it does not arrive whole, or a file of that
+  name is there already, the start fails and the containers are removed.
+- The instructions reach the PM only: tcode puts that file into the PM's prompt at every task, and it does not put it into the
+  micro coder's. The PM may repeat parts of it when it delegates, and the coder's shell can read the file. `RealTcodeTest` in
+  `tests/test_template.py` checks both prompts with a real tcode; it is skipped unless `TC_REAL_TCODE` names one.
+- The repository's own instruction files come later in that prompt. tcode leaves the template's file out when a
+  `claudeMdExcludes` pattern of the repository matches its path, and cuts or drops it when the repository's `CLAUDE.md` files
+  are so large that all of them pass 128 KiB. The start does not fail for either; only the second is named, in a `log` event of
+  the run.
+- `run.json` `template` has the folder's name (not its path), the SHA-256 of each file, one hash over both, what set each option,
+  and who gets the instructions. `<run-dir>/template/` keeps the bytes that were checked, and the node gets that copy, so a later
+  edit of the template changes neither. The one hash is what `shasum -a 256 CLAUDE.md template.toml | shasum -a 256` prints
+  there (without `CLAUDE.md` when the template has none).
+- `--node local` takes a template in mock runs only, as it takes only those. The file goes to the empty home of that run,
+  never to yours.
+
+`start` refuses a template before any node command, and leaves no run directory, when:
+
+- the folder holds anything but the two files (`.DS_Store` is ignored and never copied). A folder with `agents/` is refused, as
+  agents are not supported yet;
+- a file is a link or no regular file, is no UTF-8 text, or is too large (`template.toml` 4 KiB, `CLAUDE.md` 32 KiB);
+- a file has a control character, a carriage return without a line feed, or a character that is not shown: zero-width,
+  bidirectional and other format characters, and the Unicode line and paragraph separators. An emoji joined from several has one
+  too. The variation selectors, which only choose how a character looks, are allowed;
+- `template.toml` is not valid, or has another key, a table or a wrong type;
+- a file has the known form of a key or token: AWS, Bedrock, Anthropic, `sk-`, GitHub, GitLab, Slack (also a webhook URL),
+  Google (API key, access token, client secret), npm, PyPI, Hugging Face, Stripe live, SendGrid, Telegram, a JSON Web Token, a
+  private key or an age key;
+- a file has a value beside a secret's label. The labels are `key`, `token`, `secret`, `password`, `passwd`, `pwd`, `passphrase`
+  and `credential`, also as the end of a longer word, and each with an `s`. The value may follow `:` or `=`, on that line or
+  the next one that is not empty, also in bold or italics. Between the label and that sign, a bracket or a quote may stand, also with a
+  backslash before it. Stars alone are no value, and `"$PWD":/work` is allowed;
+- a file has an option whose name holds a label anywhere, such as `--password x`, `-token x` or `--dbTokens=x`, with a value after
+  a blank or `=`. The name may have letters, digits, `-`, `_` and `.`. After a blank, what starts with `-` is read as the next
+  option; directly after `=` it is a value;
+- a file has a value in the `value:` next to a `name:` that holds a label. Both may be in either order, on one line or on two with only
+  empty lines between;
+- a file has a sign-in: text before `@` in the host part of a URL (`git@` alone is allowed, as in `ssh://git@host`), `Authorization: Bearer` or
+  `Basic` with a value, `sig=` or `signature=` in a URL, or a name and password after `-u` or `--user` (two numbers, as in
+  `docker run -u 1000:1000`, are allowed);
+- a file names a private path, in any case of its letters: your home folder, `/Users/<name>`, `/home/<name>` other than
+  `/home/agent`, a path from `/home/agent` with `..` in it, `/root/`, `/var/root`, `~/`, `$HOME/`, `%USERPROFILE%` or
+  `C:\Users\`.
+
+These patterns also refuse harmless text of the same form, such as `Key: use tabs`, a list with stars after `Keys:`, or the option
+`--max-tokens 100`: reword it.
+
+The refusal names the file, the rule and the line, never the text. This list is partial, and other forms pass: an unlabelled
+random string, a label with more words before the value (`API_KEY_PROD=`, "the password is"), a key of a service that is not named
+above. The check does not prove that no secret is there. Treat a template as given to the model and readable on the node, and put
+no secret in it. The check covers the template only, not the repository or the task.
 
 ## Copies of the change
 
@@ -493,6 +621,7 @@ No docker, ssh or tcode build is needed; `timeout` (coreutils) is. `tests/test_s
 `tests/test_recovery.py` a save that hangs at five kinds of stop, and the copies;
 `tests/test_test_limit.py` the test container's own limit; `tests/test_signer_end.py` and
 `tests/test_signer_end_guard.py` the end of the signer on each path, and the signals that must not be sent; `tests/test_manual_test.py` the manual test above;
+`tests/test_template.py` the session templates;
 `tests/test_live_fixes.py` proves the fake-upstream refusals, the container deadline (`start.sh` with a
 stand-in `timeout`), the unproven-cleanup stop and `tc-run cleanup` (through `tests/fake_ssh.py`), and that
 no node argv, env, log or run file holds the credential.

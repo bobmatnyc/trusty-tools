@@ -299,7 +299,18 @@ pub async fn run_ta(
     root: &Path,
     args: &[OsString],
 ) -> Result<serde_json::Value, TaFailure> {
-    let output = ta_output(ta, root, args, TA_TIMEOUT, u64::MAX).await?;
+    run_ta_with(ta, root, args, None).await
+}
+
+/// [`run_ta`] with `input` on `ta`'s stdin.
+// #14066: the channels save passes its bindings this way, never as an argument.
+pub(super) async fn run_ta_with(
+    ta: Option<&Path>,
+    root: &Path,
+    args: &[OsString],
+    input: Option<Bytes>,
+) -> Result<serde_json::Value, TaFailure> {
+    let output = ta_output_with(ta, root, args, input, TA_TIMEOUT, u64::MAX).await?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     match output.code {
         Some(0) => json_object(&output.stdout),

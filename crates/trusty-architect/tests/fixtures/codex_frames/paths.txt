@@ -1,0 +1,29 @@
+== full
+[Architect event <mid>-1 | pinned 1000 | task zz-T0x@0101]
+type: result
+task: zz-T0x@0101
+done: The change is merged and released.
+evidence: the release log
+== reference
+[Architect event <mid>-1 | pinned 1000 | task zz-T0x@0101]
+type: reference
+task: zz-T0x@0101
+refs: <mid>-1
+== retry
+[Architect event <mid>-1 | pinned 1000 | task zz-T0x@0101]
+type: result
+task: zz-T0x@0101
+done: The change is merged and released.
+evidence: the release log
+== redirect
+[Architect event <mid>-1 | pinned 1000 | task zz-T0x@0101]
+type: result
+task: zz-T0x@0101
+done: The change is merged and released.
+evidence: the release log
+== send-held
+[Architect event <mid>-1 | pinned 1000 | task zz-T0x@0101]
+type: result
+task: zz-T0x@0101
+done: The change is merged and released.
+evidence: the release log

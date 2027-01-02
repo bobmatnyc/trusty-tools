@@ -807,6 +807,32 @@ pub fn should_skip_content(path: &Path, content: &str) -> bool {
     content.lines().any(|l| l.len() > MAX_LINE_LEN_FOR_MINIFIED)
 }
 
+/// [`should_skip_content`] with the `debug` line every content-indexing path logs.
+///
+/// Why (#14864): only the full reindex skipped minified content, so a restart
+/// over an unchanged tree let the start-up rescan index files the reindex left out.
+/// What: answers [`should_skip_content`]; on `true` logs
+/// `"{op}: skipping minified content in {path}"` at `debug`. Sops-encrypted
+/// content is never skipped, so each caller's own sops purge (#8922) runs
+/// first and removes the file's old plaintext chunks.
+/// Test: `a_rescan_after_a_full_reindex_indexes_no_minified_file`,
+/// `a_dropped_event_rescan_indexes_no_minified_file`,
+/// `a_watcher_save_of_minified_content_indexes_nothing`,
+/// `boot_reconcile_delta_skips_minified_content`,
+/// `an_index_file_push_of_minified_content_indexes_nothing_and_says_so`,
+/// `a_compact_sops_save_over_plaintext_leaves_no_plaintext_chunk`.
+pub(crate) fn skip_minified_content(op: &str, path: &Path, content: &str) -> bool {
+    // #14864: sops content goes to the caller's sops purge, never the skip.
+    if crate::core::sops::is_sops_encrypted(content) {
+        return false;
+    }
+    let skip = should_skip_content(path, content);
+    if skip {
+        tracing::debug!("{op}: skipping minified content in {}", path.display());
+    }
+    skip
+}
+
 /// Helper: return `true` when `stem` ends with `-<8+ alnum chars>`, which is
 /// the naming convention used by Vite, webpack, and Rollup for hashed bundles
 /// (e.g. `index-ahKOasfG`, `vendor-1a2b3c4d5e6f7a8b`).
@@ -847,6 +873,18 @@ fn hides_content(error: &ignore::Error) -> bool {
     error
         .io_error()
         .is_some_and(|e| e.kind() != std::io::ErrorKind::NotFound)
+}
+
+/// #13873: the path a walk error is about, or `None` when it names none.
+fn error_path(error: &ignore::Error) -> Option<&Path> {
+    match error {
+        ignore::Error::WithPath { path, .. } => Some(path.as_path()),
+        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => {
+            error_path(err)
+        }
+        ignore::Error::Partial(errors) => errors.iter().find_map(error_path),
+        _ => None,
+    }
 }
 
 /// Walk `root` recursively and return every source file under it.
@@ -915,8 +953,15 @@ pub fn walk_source_files(root: &Path) -> WalkResult {
 /// `test_walker_honors_dot_ignore`,
 /// `test_walker_still_skips_hardcoded_dirs`.
 pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkResult {
+    walk_noting_unread(root, opts).0
+}
+
+/// #13873: [`walk_source_files_with_options`], plus where each `unreadable`
+/// error was met, so a refusal can name it.
+pub(crate) fn walk_noting_unread(root: &Path, opts: &WalkOptions) -> (WalkResult, Vec<PathBuf>) {
     let mut files = Vec::new();
     let (mut skipped_dirs, mut unreadable) = (0usize, 0usize);
+    let mut unread_paths = Vec::new();
     let (mut oversized, mut cloud_only, mut unsupported_ext) = (Vec::new(), Vec::new(), 0usize);
 
     // Resolve any symlink components so emitted file paths never carry a
@@ -944,7 +989,12 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
             Ok(e) => e,
             Err(e) => {
                 skipped_dirs += 1;
-                unreadable += usize::from(hides_content(&e));
+                if hides_content(&e) {
+                    unreadable += 1;
+                    // #13873: an error with no path is charged to the root.
+                    let at = error_path(&e).unwrap_or(canonical_root.as_path());
+                    unread_paths.push(at.to_path_buf());
+                }
                 continue;
             }
         };
@@ -967,14 +1017,15 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
         }
     }
 
-    WalkResult {
+    let result = WalkResult {
         files,
         skipped_dirs,
         unreadable,
         oversized,
         cloud_only,
         unsupported_ext,
-    }
+    };
+    (result, unread_paths)
 }
 
 /// Shared path checks for walker and live events (#7379).
