@@ -104,9 +104,17 @@ struct SignInRecord: Sendable {
     private let wall: @Sendable () -> Date
     var file: URL { root.appending(path: "TrustyConversationCache/signed-in") }
 
-    init(clock: SignInClock = .live, root: URL = .cachesDirectory, service: String = ConversationCache.defaultService) {
+    /// Deletes the saved conversations under a root and their keys in a Keychain service.
+    typealias Discard = @Sendable (URL, String) -> Void
+    /// The one that the app uses. Only a test gives another one, which leaves the Keychain alone.
+    static let deleteSaved: Discard = { ConversationCache.discardTranscripts(root: $0, service: $1) }
+    private let discardSaved: Discard
+
+    init(clock: SignInClock = .live, root: URL = .cachesDirectory, service: String = ConversationCache.defaultService,
+         discardSaved: @escaping Discard = SignInRecord.deleteSaved) {
         self.root = root
         self.service = service
+        self.discardSaved = discardSaved
         wall = clock.wall
     }
 
@@ -128,7 +136,7 @@ struct SignInRecord: Sendable {
         discard()
     }
 
-    func discard() { ConversationCache.discardTranscripts(root: root, service: service) }
+    func discard() { discardSaved(root, service) }
 }
 
 /// Why: the check must run inside the signing path so no caller can skip it (#13125 B-3.1).
