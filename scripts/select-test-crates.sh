@@ -943,11 +943,14 @@ classify_path() {
     # configuration of repository scripts and git hooks, and legal text. The
     # launchd and added-line rules still apply to them.
     # #14830: testdata/rust-review/* are review fixtures for a recorded live run.
+    # See #14961: .gitleaks.toml is read by gitleaks only (scripts/lib/gate_plan.py).
+    # See #14840: assets/brand/* and assets/README.md are artwork.
     LICENSE | LICENSE-* | Makefile | install.sh | cliff.toml | .pre-commit-config.yaml | .secrets.baseline | \
       .dev-dep-edge-allowlist.tsv | .doc-number-allowlist.tsv | .generation-artifact-allowlist.tsv | \
       .line-cap-allowlist.tsv | .test-pointer-allowlist.tsv | .claude-mpm/* | assistants-app/* | \
       deploy/systemd/* | docker/* | python/trusty-browser/* | testdata/drift/* | \
       testdata/rust-review/* | tests/* | \
+      .gitleaks.toml | assets/README.md | assets/brand/* | \
       vmtest-harness/* | workers/okf-extract/*)
       CLASS="NONE"
       ;;
