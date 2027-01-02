@@ -112,6 +112,13 @@ fn pm_guard_off_warns_a_pm_dispatch_with_no_task_line() {
         assert!(context.starts_with(WARNING), "{tool}: {stdout}");
         assert!(context.contains("Task: <id>"), "{tool}: {stdout}");
         assert!(context.contains(GUARD_OFF), "{tool}: {stdout}");
+        // #13308: no `[pm] task_ref_mode` key means refuse is in force, so the
+        // notice must not claim a "warn" mode; it carries the goal-id note.
+        assert!(!context.contains("in force is"), "{tool}: {stdout}");
+        assert!(
+            context.contains("is not accepted as a task id"),
+            "{tool}: {stdout}"
+        );
     }
 }
 
