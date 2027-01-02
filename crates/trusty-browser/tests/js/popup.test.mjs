@@ -524,3 +524,49 @@ test("a pairing failure, a missing service, a build mismatch and older code keep
     assert.match(buildText(ctx), afterConnect, name + ", after Connect");
   }
 });
+
+// #14996: with the broker stopped the native host exits without a reply. ASSUMPTION: that Chrome then reports one of
+//   these two texts is read from Chromium's source, not recorded from a real Chrome. They are kNativeHostExited and
+//   kHostInputOutputError in extensions/browser/api/messaging/native_message_host.cc (a write that meets the exited
+//   host gives the second); native_message_process_host.cc closes the port with them.
+const BROKER_STOPPED = ["Native host has exited.", "Error when communicating with the native messaging host."];
+test("a stopped broker names the install command of the README, paired or not", async () => {
+  const readme = await readFile(new URL("../../README.md", import.meta.url), "utf8");
+  const command = readme.split("\n## Install\n")[1].split("```sh\n")[1].split("```")[0].trim().split("\n").join(" && ");
+  assert.equal(command, "cargo install trusty-browser --locked && trusty-browser setup");
+  const repair = "Trusty Browser could not reach its local service. To install or repair it, run in Terminal: " + command;
+  for (const message of BROKER_STOPPED) for (const paired of [true, false]) {
+    const name = message + (paired ? " paired" : " not paired");
+    // The real worker: its one-shot native port closes with Chrome's text before any reply.
+    const f = await codeFixture(paired ? {} : {local:{}});
+    f.setBroker(() => "disconnect");
+    f.chrome.runtime.lastError = {message};
+    const ctx = popup({runtime:{getManifest:() => structuredClone(manifest), sendMessage:f.popup},
+      permissions:{contains:async () => true, request:async () => true}});
+    await settle(); await settle();
+    // An unpaired profile asks the broker nothing until Connect.
+    assert.equal(ctx.el("status").textContent, paired ? repair : "", name);
+    assert.equal(ctx.el("retry").hidden, !paired, name);
+    if (paired) continue;
+    await clickConnect(ctx); await settle();
+    assert.equal(ctx.el("status").textContent, repair, name + ", after Connect");
+  }
+});
+
+// #14996: the wider match for a stopped broker takes no other cause: each keeps its own text.
+test("another cause than a stopped broker keeps its own text, and an unknown Chrome message is shown as it is", async () => {
+  const shown = async answer => {
+    const ctx = popup({runtime:{getManifest:() => structuredClone(manifest), sendMessage:async () => answer},
+      permissions:{contains:async () => true}});
+    await settle();
+    return ctx.el("status").textContent;
+  };
+  const failed = (error, more = {}) => shown({ok:false, error, code:CODE_ID, ...more});
+  assert.match(await failed("Specified native messaging host not found."), /could not reach its local service\. .* setup$/);
+  assert.equal(await shown(undefined), "The Trusty Browser extension is out of date. Reload it at chrome://extensions.");
+  assert.equal(await failed("Unauthorized", {reason:"host_codesign"}), "Unauthorized (host_codesign)");
+  assert.match(await failed("Unauthorized", {reason:"host_parent_not_chrome"}), /relaunch Chrome .*\(host_parent_not_chrome\)$/);
+  for (const unknown of ["A later Chrome says something new.", "The native host is unknown.", "AuditUnavailable"]) {
+    assert.equal(await failed(unknown), unknown);
+  }
+});
