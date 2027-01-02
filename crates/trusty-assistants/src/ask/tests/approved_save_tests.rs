@@ -519,3 +519,188 @@ async fn a_refused_duplicate_save_cites_the_existing_file_without_a_no_file_note
     assert!(answer.contains(&format!("`{named}`")), "{answer}");
     assert_eq!(snapshot(&project).len(), 1);
 }
+
+/// Why: the file store — an approved category save lands in the store, so it
+/// is ta's own write: one `who = assistant` row, and the next scan adds none.
+/// Fails before the save was routed through the file store writer: that
+/// save left no row, and the next scan recorded it as `outside`.
+#[tokio::test]
+async fn an_approved_category_save_is_recorded_as_the_assistants() {
+    use crate::filestore::{ChangeKind, FileStore, Options, Record, Who, scan};
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, _project) = project_home(&tmp);
+    let store = FileStore::for_home(&home).expect("store");
+    assert!(
+        scan(&store, &Options::default())
+            .expect("baseline")
+            .baseline
+    );
+
+    let out = approved(&home, brief_args()).await;
+    assert_eq!(out["status"], "saved", "{out}");
+    assert!(out.get("file_store_warning").is_none(), "{out}");
+    let record =
+        Record::open(store.record_dir(), std::time::Duration::from_secs(1)).expect("record");
+    let rows = record.recent(10).expect("rows");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(
+        (rows[0].kind, rows[0].who),
+        (ChangeKind::Add, Who::Assistant)
+    );
+    assert_eq!(rows[0].path, format!("media/briefs/{}.md", brief_id()));
+    assert_eq!(rows[0].sha256, Some(sha(labelled(BRIEF).as_bytes())));
+
+    let after = scan(&store, &Options::default()).expect("scan");
+    assert_eq!((after.changes(), after.hashed), (0, 0), "{after:?}");
+    assert_eq!(record.recent(10).expect("rows").len(), 2);
+}
+
+/// Break the store of `home` one way, or undo that break.
+fn break_store(home: &AssistantHome, how: &str, broken: bool) {
+    let config = home.config_path();
+    let record_dir = home.path().join(crate::filestore::FILESTORE_DIR);
+    match (how, broken) {
+        // Before the lock: `[filestore]` is invalid, so the store cannot be used.
+        ("settings", true) => {
+            let mut raw = std::fs::read_to_string(&config).unwrap();
+            raw.push_str("\n[filestore]\nfull_rehash_every = \"daily\"\n");
+            std::fs::write(&config, raw).unwrap();
+        }
+        ("settings", false) => {
+            let raw = std::fs::read_to_string(&config).unwrap();
+            let (kept, _) = raw.split_once("\n[filestore]\n").unwrap();
+            std::fs::write(&config, format!("{kept}\n")).unwrap();
+        }
+        // At the lock: the record directory is a file, so the record cannot open.
+        ("record", true) => {
+            if record_dir.exists() {
+                std::fs::rename(&record_dir, record_dir.with_extension("aside")).unwrap();
+            }
+            std::fs::write(&record_dir, b"").unwrap();
+        }
+        ("record", false) => {
+            std::fs::remove_file(&record_dir).unwrap();
+            let aside = record_dir.with_extension("aside");
+            if aside.exists() {
+                std::fs::rename(aside, &record_dir).unwrap();
+            }
+        }
+        _ => unreachable!("unknown break `{how}`"),
+    }
+}
+
+/// Why: #14804 — a file store that cannot record the save, found before the
+/// lock or at it, refuses the save before the approval is used; the same
+/// approval then saves once the store works again.
+/// Fails on ff2f43e1a8: the approval was used first, so the retry was refused.
+#[tokio::test]
+async fn a_file_store_failure_before_the_write_leaves_the_approval_unused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, project) = project_home(&tmp);
+    for (how, content) in [
+        ("settings", BRIEF),
+        ("record", "# Q4 brief\n\nRevenue grew 13%.\n"),
+    ] {
+        let args = json!({ "category": "briefs", "title": "Q4 brief", "content": content });
+        let id = proposed(&home, args.clone()).await;
+        let before = snapshot(&project);
+        break_store(&home, how, true);
+        let refused = call(&home, "yes", with_id(&args, &id)).await;
+        assert_ne!(body(&refused)["status"], "saved", "{how}: {refused}");
+        assert!(refused.contains("approval was"), "{how}: {refused}");
+        assert!(!refused.contains("permission was used"), "{how}: {refused}");
+        assert_eq!(snapshot(&project), before, "{how}: nothing was written");
+
+        break_store(&home, how, false);
+        let retried = call(&home, "yes", with_id(&args, &id)).await;
+        assert_eq!(body(&retried)["status"], "saved", "{how}: {retried}");
+    }
+    assert_eq!(snapshot(&project).len(), 2);
+}
+
+/// Why: #14804, the Fail-Open check — a save that lands but whose record
+/// fails is reported in the reply (`file_store_warning`), never silent, and
+/// the next scan records the file as `outside`.
+/// Covers a branch ff2f43e1a8 had no test for; it fails if the warning is dropped.
+#[tokio::test]
+async fn a_save_that_lands_unrecorded_is_reported_in_the_reply() {
+    use crate::filestore::{ChangeKind, FileStore, Options, RECORD_FILE, Record, Who, scan};
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, project) = project_home(&tmp);
+    let store = FileStore::for_home(&home).expect("store");
+    scan(&store, &Options::default()).expect("baseline");
+    // Every `assistant` row now fails, so the write lands and its record does not.
+    rusqlite::Connection::open(store.record_dir().join(RECORD_FILE))
+        .expect("record")
+        .execute_batch(
+            "CREATE TRIGGER no_assistant_rows BEFORE INSERT ON changes \
+             WHEN NEW.who = 'assistant' BEGIN SELECT RAISE(ABORT, 'test: not recorded'); END;",
+        )
+        .expect("trigger");
+
+    let out = approved(&home, brief_args()).await;
+    let warning = out["file_store_warning"].as_str().unwrap_or_default();
+    assert!(warning.contains("did not record"), "{out}");
+    let path = brief_path(&project, "briefs");
+    assert_eq!(std::fs::read(&path).unwrap(), labelled(BRIEF).as_bytes());
+    let record =
+        Record::open(store.record_dir(), std::time::Duration::from_secs(1)).expect("record");
+    assert_eq!(
+        record.recent(10).expect("rows").len(),
+        1,
+        "only the baseline"
+    );
+
+    let after = scan(&store, &Options::default()).expect("scan");
+    assert_eq!(after.added, 1, "{after:?}");
+    let rows = record.recent(10).expect("rows");
+    assert_eq!((rows[0].kind, rows[0].who), (ChangeKind::Add, Who::Outside));
+}
+
+/// Why: #14804 — a save that cannot take the record lock within its 10 s
+/// wait, because a scan's commit or another writer holds it, must fail
+/// without using its approval, so the owner's yes can be retried.
+/// What: holds the record with `BEGIN EXCLUSIVE` through the whole approved
+/// save (about 10 s), which must refuse, write nothing and name the approval
+/// unused; after `ROLLBACK`, the same approval id saves, recorded once.
+/// Test: this test (through the real save path and its 10 s wait).
+#[tokio::test]
+async fn an_approved_save_that_waits_past_the_commit_lock_fails_and_keeps_its_approval() {
+    use crate::filestore::{ChangeKind, FileStore, Options, RECORD_FILE, Record, Who, scan};
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, project) = project_home(&tmp);
+    let store = FileStore::for_home(&home).expect("store");
+    scan(&store, &Options::default()).expect("baseline");
+    let args = brief_args();
+    let id = proposed(&home, args.clone()).await;
+
+    // #14804: the lock is held for longer than the save's 10 s wait.
+    let holder = rusqlite::Connection::open(store.record_dir().join(RECORD_FILE)).expect("holder");
+    holder.execute_batch("BEGIN EXCLUSIVE").expect("lock");
+    let started = std::time::Instant::now();
+    let refused = call(&home, "yes", with_id(&args, &id)).await;
+    let waited = started.elapsed();
+    holder.execute_batch("ROLLBACK").expect("unlock");
+
+    assert!(waited >= std::time::Duration::from_secs(10), "{waited:?}");
+    assert_ne!(body(&refused)["status"], "saved", "{refused}");
+    assert!(refused.contains("the approval was not used"), "{refused}");
+    assert!(!brief_path(&project, "briefs").exists(), "{refused}");
+
+    let retried = call(&home, "yes", with_id(&args, &id)).await;
+    assert_eq!(body(&retried)["status"], "saved", "{retried}");
+    let record =
+        Record::open(store.record_dir(), std::time::Duration::from_secs(1)).expect("record");
+    let rel = format!("media/briefs/{}.md", brief_id());
+    let rows: Vec<_> = record
+        .recent(10)
+        .expect("rows")
+        .into_iter()
+        .filter(|c| c.path == rel)
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        (rows[0].kind, rows[0].who),
+        (ChangeKind::Add, Who::Assistant)
+    );
+}

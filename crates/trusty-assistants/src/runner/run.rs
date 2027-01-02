@@ -143,11 +143,13 @@ async fn run_hosted() -> Result<i32, RunnerError> {
         &format!("runner: pid {pid} hosting {}", ids.join(", ")),
     );
     // #13766: in its own task beside the serves; one instance's index at a time.
-    let homes = instances
+    let homes: Vec<(AssistantHome, Arc<InstanceLog>)> = instances
         .iter()
         .filter_map(|i| Some((AssistantInstanceId::new(&i.id).ok()?, Arc::clone(&i.log))))
         .map(|(id, log)| (AssistantHome::under(&root, id), log))
         .collect();
+    // File store: a scan at start, then every interval, beside the serves.
+    let _scans = crate::filestore::periodic::spawn(homes.clone(), crate::filestore::SCAN_INTERVAL);
     at_start::spawn(homes);
     let shutdown = async move {
         tokio::select! {

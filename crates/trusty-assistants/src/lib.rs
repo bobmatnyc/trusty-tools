@@ -52,6 +52,8 @@ mod cli_verbs;
 // #12453: `ta okg ingest`, a model-free doc-store ingest.
 pub mod env_compat;
 pub mod events;
+// The assistant file store: a hash record of the project_dir's changes.
+pub mod filestore;
 pub mod identity;
 pub mod intent;
 // #12453: the user-confirmed stop and the goals/commitments agenda.

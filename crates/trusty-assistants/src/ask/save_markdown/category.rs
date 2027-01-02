@@ -13,7 +13,9 @@
 //! [`write_new`] creates `media` and the kind directory, refuses a symlink at
 //! either, checks each still sits directly under its parent, and writes the
 //! file create-new with `O_NOFOLLOW`, so an existing file or a symlink is
-//! never written through.
+//! never written through. [`write_new_recorded`] runs that write through the
+//! file store writer when the instance has a store (a `project_dir`), so the
+//! save is recorded as the assistant's, not as an outside change.
 //! Test: `crate::ask::tests::approved_save_tests` — the whole module.
 
 use std::io::Write as _;
@@ -23,6 +25,7 @@ use std::path::{Path, PathBuf};
 use crate::assistants::AssistantHome;
 use crate::assistants::project::read_home_config;
 use crate::attachments::markdown::file_name_for;
+use crate::filestore::{FileStore, FileStoreError, Options, RecordedWriteError, write_recorded};
 
 /// Longest category (kind) name accepted.
 pub const MAX_CATEGORY_CHARS: usize = 64;
@@ -243,6 +246,96 @@ pub fn write_new(target: &ProjectTarget, bytes: &[u8]) -> Result<PathBuf, String
         return Err(format!("`{}` could not be written: {e}", target.relative()));
     }
     Ok(path)
+}
+
+/// The file store an approved save of `target` is recorded in: `None` when
+/// the instance has no `project_dir`.
+///
+/// Why: #14804 — a store that cannot record the save must refuse it before
+/// a proposal is made or an approval is used, never after.
+/// What: [`FileStore::for_home`]; any error but a missing `project_dir`, or a
+/// store whose root is not `target`'s, is a refusal naming that no approval
+/// was used.
+/// Test: `crate::ask::tests::approved_save_tests::a_file_store_failure_before_the_write_leaves_the_approval_unused`.
+pub fn save_store(
+    home: &AssistantHome,
+    target: &ProjectTarget,
+) -> Result<Option<FileStore>, String> {
+    let store = match FileStore::for_home(home) {
+        Ok(store) => store,
+        Err(FileStoreError::NoProjectDir { .. }) => return Ok(None),
+        Err(e) => {
+            return Err(format!(
+                "the file store cannot record this save ({e}); nothing was saved and no approval was used"
+            ));
+        }
+    };
+    if store.root() != target.root {
+        return Err(
+            "the project root is not the file store's root; nothing was saved and no approval was used"
+                .into(),
+        );
+    }
+    Ok(Some(store))
+}
+
+/// Why [`write_new_recorded`]'s closure stopped.
+enum Stage {
+    /// `permit` refused; nothing was written.
+    Permit(String),
+    /// The permission was used, then the write failed.
+    Write(String),
+}
+
+/// `permit` then [`write_new`], recorded in `store` as `who = assistant`.
+///
+/// Why: an approved category save lands in the store; written past the file
+/// store writer, the next scan would record it as an outside change. #14804:
+/// the approval is used only once the record's lock is held, so a store or
+/// lock failure leaves it unused.
+/// What: with no store, `permit` then a plain [`write_new`]. Otherwise
+/// [`write_recorded`] takes the lock, then runs `permit` (which uses the
+/// approval) and the write; a lock not taken runs neither. A save that
+/// landed but was not recorded returns its path and a warning, because the
+/// file is there; the next scan then records it as `outside`.
+/// Test: `crate::ask::tests::approved_save_tests::an_approved_category_save_is_recorded_as_the_assistants`,
+/// `crate::ask::tests::approved_save_tests::a_file_store_failure_before_the_write_leaves_the_approval_unused`,
+/// `crate::ask::tests::approved_save_tests::a_save_that_lands_unrecorded_is_reported_in_the_reply`.
+pub fn write_new_recorded(
+    store: Option<&FileStore>,
+    target: &ProjectTarget,
+    bytes: &[u8],
+    permit: impl FnOnce() -> Result<(), String>,
+) -> Result<(PathBuf, Option<String>), String> {
+    let used = |e: String| format!("{e}; the permission was used; a new approval is needed");
+    let Some(store) = store else {
+        permit()?;
+        return write_new(target, bytes).map(|p| (p, None)).map_err(used);
+    };
+    let rel = target.relative();
+    let write = || {
+        permit().map_err(Stage::Permit)?;
+        write_new(target, bytes).map_err(Stage::Write)
+    };
+    match write_recorded(store, &rel, &Options::default(), write) {
+        Ok((path, _)) => Ok((path, None)),
+        // #14804: no lock, so `permit` never ran and the approval is unused.
+        Err(RecordedWriteError::NotStarted(e)) => Err(format!(
+            "the file store could not record this save ({e}); nothing was saved and the approval was not used"
+        )),
+        Err(RecordedWriteError::Write(Stage::Permit(e))) => Err(e),
+        Err(RecordedWriteError::Write(Stage::Write(e))) => Err(used(e)),
+        // #14804: the Fail-Open check — a landed, unrecorded save is reported.
+        Err(RecordedWriteError::NotRecorded(e)) => {
+            tracing::warn!(file = %rel, error = %e, "ask: a saved category file was not recorded in the file store");
+            Ok((
+                target.path(),
+                Some(format!(
+                    "saved, but the file store did not record it ({e}); its next scan records it as outside"
+                )),
+            ))
+        }
+    }
 }
 
 /// Remove a partly written file, logging a failure.
