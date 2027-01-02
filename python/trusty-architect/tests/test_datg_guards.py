@@ -61,9 +61,14 @@ class Base(unittest.TestCase):
                               capture_output=True, text=True)
 
     def hook(self, prompt):
+        # #13308: the hook runs as a subprocess, past conftest's stand-in config; the default is refuse, so set warn.
+        cfg = os.path.join(self.p, "cfg")
+        os.makedirs(os.path.join(cfg, ".trusty-mpm"), exist_ok=True)
+        with open(os.path.join(cfg, ".trusty-mpm", "config.toml"), "w", encoding="utf-8") as f:
+            f.write('[pm]\ntask_ref_mode = "warn"\n')
         r = subprocess.run([HOOK], input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Agent",
                                                      "tool_input": {"prompt": prompt}}),
-                           capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p))
+                           capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=self.p, TRUSTY_MPM_CONFIG_DIR=cfg))
         return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
 
 

@@ -16,16 +16,17 @@ What: two shapes, one module.
 Structured block (#11133, DOC-89 v1): one fenced `il` block of `key: value` lines; parse_block reads it and
   rejects on the first violation (never repairs, never masks a secret). parse_handback returns the block
   result when a block is present, else parse_pulse: the block wins, the legacy line stays accepted.
-Mode: warn (default) or refuse: `[pm] task_ref_mode` in tm's config.toml, the one setting (#12897); tm's daemon and PM
-  guard read it through the Rust tag_mode::mode_in, whose rules mode_in follows. $TASK_TAG_MODE and local/task-mode
-  are removed: relay-check names each one still present on stderr and ignores it. A config.toml that cannot be read,
-  or a setting mode_in refuses, is warn with one stderr line naming the fault.
+Mode: refuse (default, #13308) or warn: `[pm] task_ref_mode` in tm's config.toml, the one setting (#12897); tm's daemon
+  and PM guard read it through the Rust tag_mode::mode_in, whose rules mode_in follows. $TASK_TAG_MODE and
+  local/task-mode are removed: relay-check names each one still present on stderr and ignores it. A config.toml that
+  cannot be read, or a setting mode_in refuses, is refuse with one stderr line naming the fault; only an explicit
+  "warn" warns.
 Misses are appended to inbox/task-compliance.jsonl. CLI: `relay-check` (scripts/relay.sh calls it before typing),
   `has-tag TEXT`, and `mode` (prints warn or refuse; relay.sh asks it when relay-check itself fails). relay-check passes only a ledger id (`Task: zz-T0x@0101`, `Task: zz-T0x`; not `T93`) and exempts by
   flag only: --urgent, --no-task (a framework cue) and --owner (the owner's own words). No text exempts a relay (#12897).
-#12289: mode() (the Python API datg and the Architect's own relay.sh call) still reads $TASK_TAG_MODE, then
-  local/task-mode, when the setting above is unset; mode_read and relay-check do not. VOICE_RE is the voice-relay tag
-  for those callers; relay_check never reads it (relay.sh exempts only the owner's own tag).
+#13308: mode() (the Python API datg calls) reads only the setting above, as mode_read and relay-check do: the removed
+  sources never lower the refuse default. VOICE_RE is the voice-relay tag for callers that exempt it; relay_check
+  never reads it (relay.sh exempts only the owner's own tag).
 Test: tests/test_task_tag.py, tests/test_il_block.py
 """
 import argparse
@@ -54,7 +55,7 @@ IL_REF_RE = re.compile(rf"(?<![\w-])Task:[ \t]*{IL_ID}(?:@\d{{4}})?(?![\w@-])")
 VOICE_RE = re.compile(r"\[[A-Za-z][A-Za-z -]* via Codex")
 GRAMMAR = "Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>"
 MODES = ("warn", "refuse")
-DEFAULT_MODE = "warn"   # #12897: TaskRefMode's compiled default in trusty-mpm
+DEFAULT_MODE = "refuse"   # #13308: TaskRefMode's compiled default in trusty-mpm (2.0.0 shipped warn)
 SETTING = "[pm] task_ref_mode"
 REFUSE_EXIT = 3   # relay-check exits 3 only for an explicit refusal; on any other failure relay.sh types nothing in refuse mode
 
@@ -258,8 +259,8 @@ def mode_read():
     """(mode, notes): `[pm] task_ref_mode` from tm's config.toml, and the stderr lines the read owes (#12897).
 
     notes holds one line per removed setting present ($TASK_TAG_MODE non-empty, then local/task-mode), then one line
-    for a config dir that does not resolve, a file that cannot be read or a malformed value; each of those is warn.
-    An absent file or key is warn, silently.
+    for a config dir that does not resolve, a file that cannot be read or a malformed value; each of those is refuse.
+    An absent file or key is refuse, silently (#13308).
     """
     notes = []
     if os.environ.get("TASK_TAG_MODE"):
@@ -287,36 +288,12 @@ def config_file():
 
 
 def mode(override=None):
-    """warn (default) or refuse: a caller's override (relay-check passes the mode it already read), else
-    `[pm] task_ref_mode` (mode_read; its notes are dropped here), else $TASK_TAG_MODE, then local/task-mode."""
+    """refuse (default) or warn: a caller's override (relay-check passes the mode it already read), else
+    `[pm] task_ref_mode` (mode_read; its notes are dropped here)."""
     if override in MODES:
         return override
-    legacy = _legacy_mode()   # #12289: the setting wins when set; else the legacy sources, as the live copy read them
-    if legacy and not _config_sets_mode():
-        return legacy
+    # #13308: $TASK_TAG_MODE and local/task-mode are ignored here too; a legacy warn must never lower refuse.
     return mode_read()[0]
-
-
-def _config_sets_mode():
-    """True when tm's config.toml names a valid task_ref_mode; a fault or an absent key is False."""
-    try:
-        with open(config_file(), encoding="utf-8") as f:
-            return mode_in(f.read())[0] is not None
-    except (OSError, ValueError):
-        return False
-
-
-def _legacy_mode():
-    """#12289: $TASK_TAG_MODE, then the one word in local/task-mode, for mode() only; None when neither is a mode."""
-    env = os.environ.get("TASK_TAG_MODE")
-    if env in MODES:
-        return env
-    try:
-        with open(os.path.join(ROOT, "local", "task-mode"), encoding="utf-8") as f:
-            word = f.read().strip()
-    except OSError:
-        return None
-    return word if word in MODES else None
 
 
 def log_miss(kind, reason, who=""):

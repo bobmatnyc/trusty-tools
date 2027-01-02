@@ -143,7 +143,7 @@ pub fn dispatch_mode(st: &Json, now_us: i64) -> PyResult<&'static str> {
 
 /// Why: the task check refuses only when the task mode says so (`datg.task_mode`).
 /// What: `config.task_mode` when it is `warn` or `refuse`, else `ambient`, the
-/// caller's `task_tag.mode()` (`warn` when nothing sets it).
+/// caller's `task_tag.mode()` (`refuse` when nothing sets it, #13308).
 /// Test: `dispatch_golden_replays_against_the_port`.
 pub fn task_mode(st: &Json, ambient: &str) -> PyResult<String> {
     match cfg_get(st, "task_mode")? {

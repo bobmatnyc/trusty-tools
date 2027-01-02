@@ -214,6 +214,8 @@ const TMUX_OPS: ShippedSkill = ShippedSkill {
         "4be6fa1b350ef09a43d49dde96870f496a74caac95d493c78fe37a44fa2b159d",
         // #14264: the text before `copy-mode -q` in the by-hand sends.
         "5147d19e35a954e3ccaa8a87627cac059764855157e3cf6de6fb40fd5548b27d",
+        // #13308: the text that named `warn` the task-ref default.
+        "859ae04bd5e6e68ca1b6bf681b920fbd9e69824e81c35a2fe3856307edb38498",
     ],
 };
 
