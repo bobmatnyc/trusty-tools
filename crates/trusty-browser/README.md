@@ -2,7 +2,7 @@
 
 `trusty-browser` is a broker and MCP server that lets local AI agents drive your own Chrome profile through paired, per-workflow grants.
 
-Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+Install it and set it up with one command, `tctl install trusty-browser`. See [Install](#install).
 
 `trusty-browser` is a local broker that lets AI agents drive your own
 signed-in Google Chrome profiles. A Chrome extension that you pair with each
@@ -20,13 +20,27 @@ re-pairing and can roll back.
 
 ## Install
 
-macOS with Google Chrome Stable in its standard location. Run this outside any
-Cargo workspace so no local `[patch]` applies:
+macOS with Google Chrome Stable in its standard location. Run this in a
+terminal:
+
+```bash
+tctl install trusty-browser
+```
+
+It installs the browser, starts its background service, and opens
+`trusty-browser setup`.
+
+On a Mac without `tctl`, use Cargo instead. Run this outside any Cargo workspace
+so no local `[patch]` applies:
 
 ```sh
 cargo install trusty-browser --locked
 trusty-browser setup
 ```
+
+**Older versions:** trusty-browser 0.13.1 has no `setup`. On a first install,
+`tctl` 0.18.0 does not start the service or open `setup`. See
+[the steps for older versions](../../docs/getting-started/install-and-run-tm.md#optional-connect-chrome-with-trusty-browser-macos).
 
 `setup` starts the broker at login, tells you what to click in Chrome, waits
 for **Connect**, asks whether agents may use the browser, and proves the
@@ -48,15 +62,15 @@ These steps stay with you, because Chrome or your consent needs them:
   has is never changed, and no command appears. For Claude Code, you can always
   run `claude mcp add --scope user trusty-browser-mcp -- "$(which trusty-browser-mcp)"`.
 - After an upgrade, click **Reload** at `chrome://extensions`, then **Connect**,
-  if the popup says that the extension is out of date or that Chrome still runs
-  the older code.
+  then **Allow** if Chrome asks. Do this if the popup says that the extension is
+  out of date or that Chrome still runs the older code.
 
 Keep Chrome running during an upgrade if you can; the extension then reloads
-itself. If Chrome was closed, click **Reload** and then **Connect** in each
-profile, whatever the popup says. Chrome shows the new extension version at its
-next start, but it runs the code of the earlier version until you do this. New
-functions start after that, and the banner has no **Cancel** button if the
-earlier version could not cancel.
+itself. If Chrome was closed, click **Reload**, **Connect**, then **Allow** if
+Chrome asks, in each profile, whatever the popup says. Chrome shows the new
+extension version at its next start, but it runs the code of the earlier version
+until you do this. New functions start after that, and the banner has no
+**Cancel** button if the earlier version could not cancel.
 
 An upgrade restarts a broker of an old build at once. Attached agents lose
 their browser session and must connect again; your Chrome connections stay. A
@@ -79,13 +93,13 @@ program installs. For the extension that is its version and the code that Chrome
 runs, so `check` also names an extension whose older code still runs:
 
 ```text
-alpha@example.com: connected. The broker, the extension and Chrome answered. Extension 0.2.4+0123456789abcdef: current. Broker 0.14.0: current.
+alpha@example.com: connected. The broker, the extension and Chrome answered. Extension <version>+0123456789abcdef: current. Broker <version>: current.
 ```
 
 An outdated extension or broker is a working connection, so `check` names it
 with the action and still exits 0. The action for the extension is **Reload** at
-`chrome://extensions`, then **Connect**; for the broker it is
-`trusty-browser setup`. One from before this question cannot give its version
+`chrome://extensions`, then **Connect** and, if Chrome asks, **Allow**; for the
+broker it is `trusty-browser setup`. One from before this question cannot give its version
 and is named as older. After an upgrade, run `trusty-browser setup` first: a
 reload before it loads the old files again, so the line names `setup` until the
 broker and the extension folder are this program's. With an older broker the extension's version stays
@@ -102,7 +116,7 @@ The single steps remain as verbs:
 Developer ID and refuse without a certificate; `--no-sign` skips that step.
 
 On macOS, never `cp` the installed binary to another path. Always install with
-`cargo install`; a copied binary is killed at its next start for an invalid
+`tctl` or `cargo install`; a copied binary is killed at its next start for an invalid
 signature.
 
 ### The two binaries

@@ -46,7 +46,7 @@ You need macOS, Google Chrome Stable, and a Chrome profile that is signed in to 
 tctl install trusty-browser
 ```
 
-It installs the browser, starts the broker in your login session, and opens `trusty-browser setup`. That tells you what to click: open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, select the folder it names, and click **Connect** in the extension popup. It then asks once whether your agents may use the browser. The default is no. At the end it checks that Chrome answers. If you stop on the way, run `trusty-browser setup` to continue.
+It installs the browser, starts the broker in your login session, and opens `trusty-browser setup`. That tells you what to click: open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, select the folder it names, click **Connect** in the extension popup, and click **Allow** when Chrome asks. It then asks once whether your agents may use the browser. The default is no. At the end it checks that Chrome answers. If you stop on the way, run `trusty-browser setup` to continue.
 
 `trusty-browser grants` lists what you have connected, and `trusty-browser revoke-grants` removes it.
 
@@ -59,7 +59,7 @@ trusty-browser install-service --no-sign
 trusty-browser extension-path
 ```
 
-The first starts the broker, and the second prints the folder to select in `chrome://extensions`. Then click **Connect**, and point your MCP client at the installed `trusty-browser-mcp` binary.
+The first starts the broker, and the second prints the folder to select in `chrome://extensions`. Then click **Connect** and **Allow**, and point your MCP client at the installed `trusty-browser-mcp` binary.
 
 Do not copy an installed binary to another path. macOS stops the copy at its next start.
 
