@@ -19,7 +19,7 @@ struct Draft: Identifiable, Equatable {
     var wasTapped = false
 
     var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    /// The `refusal` of a turn that `SpokenApproval` matches and that came before the answer.
+    /// The `refusal` of a turn that `HeldTurn` matches and that came before the answer.
     static let saidEarly = "Not sent: said before the question"
     /// Whether nothing speaks against sending it without a tap.
     var isCertain: Bool { isComplete && !mayBeEcho && !repeatsReply && canSend }
@@ -52,7 +52,7 @@ struct Message: Identifiable, Equatable {
 /// it to the voice again; the assistant gets no new turn. New speech takes its place.
 /// New speech replaces an answer that has not begun to play: it is shown and not spoken. The next turn still leaves
 /// only after that answer, because the Mac would run both turns and could take them in the other order.
-/// A `SpokenApproval` before that answer is no reply to it: it becomes a card and replaces nothing. The package follows
+/// A `HeldTurn` before that answer is no reply to it: it becomes a card and replaces nothing. The package follows
 /// the same rule (`keepsReply`), because it ends a reply before the app sees the words.
 /// A run may first wait for the wake phrase. One tap starts one wait: after the end of the wait, or of the
 /// conversation that follows it, the microphone stays closed until the next tap.
@@ -424,7 +424,7 @@ final class ConversationModel {
             liveText = ""
             var draft = Draft(text: turn.text, mayBeEcho: turn.mayBeEcho, repeatsReply: turn.repeatsReply,
                               isComplete: turn.isComplete)
-            if awaitsAnswer, SpokenApproval.matches(turn.text) {
+            if awaitsAnswer, HeldTurn.matches(turn.text) {
                 draft.refusal = Draft.saidEarly
                 hold(draft)
                 return
@@ -460,17 +460,20 @@ final class ConversationModel {
             let wasHeard = !hasSilentAnswer
             if activity != .idle { activity = .listening }
             if outcome.end == .replaced { replaceAnswer() }
-            if let text = Self.message(outcome.end) {
+            let isTold = Self.isTold(outcome)
+            if !isTold, let text = Self.message(outcome.end) {
                 notices.append(Notice(text, again: whole.map { Again(answer: $0, wasHeard: wasHeard) }))
             }
             // When the conversation is over, `ended` follows, and what waits is not sent.
             guard outcome.end != .conversationEnded else { return }
             isReplying = false
-            // After any other end the user went on or stopped the answer.
-            if outcome.end == .finished, let failure, !isEnding {
+            // After any other end the user went on or stopped the answer. An answer without any sound does not end as finished.
+            if outcome.end == .finished || isTold, let failure, !isEnding {
                 if failure.again?.restarts == true { end(failure) } else { show(failure) }
             }
             if !isEnding { answerNext() }
+        // Only a `PausingConversation` sends it, and this app has none.
+        case .paused: break
         case .recognitionFailed(let error):
             notices.append(Notice(error))
         case .ended(let outcome):
@@ -508,11 +511,18 @@ final class ConversationModel {
         }
     }
 
+    /// Each part that failed has its own message, so the end without any sound adds nothing. After `gaveUp` it does: the rest
+    /// was skipped.
+    private static func isTold(_ outcome: ReplyOutcome) -> Bool {
+        guard case .playbackFailed = outcome.end, case .noSound = outcome.unheard else { return false }
+        return outcome.failedParts > 0
+    }
+
     /// Nil for an end that the user caused or expects.
     private static func message(_ end: ReplyOutcome.End) -> String? {
         switch end {
         case .finished, .interruptedByUser, .replaced, .stopped, .conversationEnded: nil
-        case .gaveUp: "The reply stopped: too many parts could not be spoken."
+        case .gaveUp: "The reply stopped: too many parts could not be spoken. Any parts after them were skipped."
         case .playbackFailed(let cause): "The reply stopped: \(cause.message)"
         }
     }

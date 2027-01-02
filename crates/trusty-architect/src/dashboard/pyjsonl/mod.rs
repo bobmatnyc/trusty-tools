@@ -14,7 +14,8 @@
 //! Values are [`PyValue`]s, so Python's types survive. Paths join as
 //! `os.path.join` does, so messages name the path the caller gave.
 //! Known gap: a lone surrogate (`"\ud800"`) cannot be held, so the
-//! `render_line` UnicodeEncodeError arm does not exist here.
+//! `render_line` UnicodeEncodeError arm does not exist here; the store has it
+//! for the write commands of `dashboard-db` (#14221).
 //! Test: `dashboard_jsonl_recordings_replay_clean_against_the_port`.
 
 mod cases;
@@ -172,6 +173,15 @@ fn shown(v: Option<&PyValue>) -> String {
 /// # Errors
 /// [`JsonlError::Bad`] with Python's message for the first bad line.
 pub(crate) fn parse_file(blob: &[u8], path: &str) -> Result<Vec<Line>, JsonlError> {
+    parse_file_with(blob, path, &|raw| loads(raw).map_err(|e| e.py_str()))
+}
+
+/// [`parse_file`] with the caller's `json.loads`, whose error is `str(e)`.
+fn parse_file_with(
+    blob: &[u8],
+    path: &str,
+    loads: &dyn Fn(&str) -> Result<PyValue, String>,
+) -> Result<Vec<Line>, JsonlError> {
     let bad = |m: String| JsonlError::Bad(m);
     let text = std::str::from_utf8(blob)
         .map_err(|e| bad(format!("{path}: not UTF-8: {}", decode_error(blob, &e).msg)))?;
@@ -182,7 +192,7 @@ pub(crate) fn parse_file(blob: &[u8], path: &str) -> Result<Vec<Line>, JsonlErro
             continue;
         }
         let at = format!("{path}:{}", n + 1);
-        let line = loads(raw).map_err(|e| bad(format!("{at}: invalid JSON: {}", e.py_str())))?;
+        let line = loads(raw).map_err(|e| bad(format!("{at}: invalid JSON: {e}")))?;
         let (Some(PyValue::Str(id)), Some(data @ PyValue::Dict(_))) =
             (get(&line, "id"), get(&line, "data"))
         else {
@@ -220,9 +230,18 @@ pub(crate) fn coll_path(root: &str, coll: &str) -> String {
 /// # Errors
 /// [`JsonlError::Os`] when it cannot be read; [`parse_file`]'s errors.
 pub(crate) fn read_coll(root: &str, coll: &str) -> Result<Vec<Line>, JsonlError> {
+    read_coll_with(root, coll, &|raw| loads(raw).map_err(|e| e.py_str()))
+}
+
+/// [`read_coll`] with the caller's `json.loads`, whose error is `str(e)`.
+pub(crate) fn read_coll_with(
+    root: &str,
+    coll: &str,
+    loads: &dyn Fn(&str) -> Result<PyValue, String>,
+) -> Result<Vec<Line>, JsonlError> {
     let path = coll_path(root, coll);
     match std::fs::read(&path) {
-        Ok(blob) => parse_file(&blob, &path),
+        Ok(blob) => parse_file_with(&blob, &path, loads),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(JsonlError::Os(os_error(path.as_ref(), &e).msg)),
     }

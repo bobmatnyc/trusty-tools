@@ -21,9 +21,11 @@ import VoiceMacCore
 
     var isKeyboardProtected: Bool { IsSecureEventInputEnabled() }
 
+    /// macOS draws the file panel in another process, so its fields are not fields of this app.
+    private var ownKeyWindow: NSWindow? { NSApplication.shared.keyWindow.flatMap { $0 is NSSavePanel ? nil : $0 } }
+
     func focusedField() -> Field? {
-        // macOS draws the file panel in another process, so its fields are not fields of this app.
-        let window = NSApplication.shared.keyWindow.flatMap { $0 is NSSavePanel ? nil : $0 }
+        let window = ownKeyWindow
         if FocusWay.choose(frontApp: frontApp(), ownApp: getpid(), hasKeyWindow: window != nil) == .ownWindow {
             return ownField(in: window)
         }
@@ -36,8 +38,72 @@ import VoiceMacCore
             || isKeyboardProtected
         let textRoles = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole] as [String]
         return Field(id: id(of: element), isSecure: isSecure,
-                     isEditable: role.map(textRoles.contains) == true || canSetText(element), mark: mark(element),
+                     isEditable: role.map(textRoles.contains) == true || canSet(element, kAXSelectedTextAttribute), mark: mark(element),
                      role: role)
+    }
+
+    func askForSecureField() -> Task<SecureAnswer, Never> {
+        let asked = ContinuousClock.now, inputs = inputCount, window = ownKeyWindow
+        if FocusWay.choose(frontApp: frontApp(), ownApp: getpid(), hasKeyWindow: window != nil) == .ownWindow {
+            let isSecure = ownField(in: window)?.isSecure == true
+            return Task { isSecure ? .password : .noPassword }
+        }
+        guard let front = frontApp() else { return Task { .unknown } }
+        let (answers, answer) = AsyncStream<SecureAnswer>.makeStream()
+        // A thread of its own: a busy engine must not make the first look late.
+        DispatchQueue.global(qos: .userInitiated).async {
+            answer.yield(PasswordCheck.answer(elapsed: { asked.duration(to: .now) }, inputs: { Self.countInputs() - inputs },
+                                              isSame: { CFEqual($0, $1) }, look: { Self.lookAtFocus(front) }))
+            answer.finish()
+        }
+        return Task {
+            // Not `first(where:)`: it runs outside the main actor, and Swift 6 lets no closure of the main actor go there.
+            for await answer in answers { return answer }
+            return .unknown
+        }
+    }
+
+    /// Off the main thread, with elements of its own. The same way as `focusedElement`, but an error is not an empty answer.
+    private nonisolated static func lookAtFocus(_ front: pid_t) -> FocusLook<AXUIElement> {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.5)
+        var (reply, found) = ask(system, kAXFocusedUIElementAttribute)
+        if reply != .value, front != getpid() {
+            let app = AXUIElementCreateApplication(front)
+            AXUIElementSetMessagingTimeout(app, 0.5)
+            (reply, found) = ask(app, kAXFocusedUIElementAttribute)
+        }
+        if reply == .absent { return .nothing }
+        guard let found, CFGetTypeID(found) == AXUIElementGetTypeID() else { return .failed }
+        let place = found as! AXUIElement
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(place, &owner) == .success else { return .failed }
+        // A place of this app, which would wait for its own answer.
+        guard owner != getpid() else { return .nothing }
+        AXUIElementSetMessagingTimeout(place, 0.5)
+        let (kind, subrole) = ask(place, kAXSubroleAttribute)
+        if kind == .absent { return .found(place, isPassword: false) }
+        guard let subrole = subrole as? String else { return .failed }
+        return .found(place, isPassword: subrole == kAXSecureTextFieldSubrole as String)
+    }
+
+    private nonisolated static func ask(_ element: AXUIElement, _ name: String) -> (FocusReply, CFTypeRef?) {
+        var value: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        return (FocusReply(error), value)
+    }
+
+    /// Asks the app in front only, and waits less than `focusedField`, because this runs without a wish of the user. A window of
+    /// this app gets no cue.
+    func focusedPlace() -> FocusedPlace? {
+        guard let app = frontApp(), app != getpid() else { return nil }
+        let front = AXUIElementCreateApplication(app)
+        AXUIElementSetMessagingTimeout(front, 0.2)
+        guard let place = element(front, kAXFocusedUIElementAttribute) else { return nil }
+        AXUIElementSetMessagingTimeout(place, 0.2)
+        guard let role = string(place, kAXRoleAttribute) else { return nil }
+        return FocusedPlace(role: role, isSecure: string(place, kAXSubroleAttribute) == kAXSecureTextFieldSubrole as String,
+                            canSetValue: canSet(place, kAXValueAttribute), canSetSelection: canSet(place, kAXSelectedTextAttribute))
     }
 
     /// The field for a speaker's name, or any other text field of the active window of this app.
@@ -65,11 +131,11 @@ import VoiceMacCore
                        bundleIdentifier: app?.bundleIdentifier)
     }
 
-    func reveal(_ method: FieldSwitch) {
+    func reveal(_ method: FieldSwitch, within seconds: Float) {
         // This app would wait for its own answer.
         guard let app = frontApp(), app != getpid() else { return }
         let element = AXUIElementCreateApplication(app)
-        AXUIElementSetMessagingTimeout(element, 0.5)
+        AXUIElementSetMessagingTimeout(element, seconds)
         switch method {
         case .manual: AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         case .readRole: _ = value(element, kAXRoleAttribute)
@@ -78,7 +144,10 @@ import VoiceMacCore
     }
 
     /// Needs no permission and tells nothing about which key it was.
-    var inputCount: Int {
+    var inputCount: Int { Self.countInputs() }
+
+    /// A number that macOS keeps anyway. Asks no app, so any thread can read it.
+    private nonisolated static func countInputs() -> Int {
         [CGEventType.keyDown, .leftMouseDown, .rightMouseDown].reduce(0) {
             $0 + Int(CGEventSource.counterForEventType(.combinedSessionState, eventType: $1))
         }
@@ -118,9 +187,9 @@ import VoiceMacCore
         return hasher.finalize()
     }
 
-    private func canSetText(_ element: AXUIElement) -> Bool {
+    private func canSet(_ element: AXUIElement, _ name: String) -> Bool {
         var settable: DarwinBoolean = false
-        return AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success
+        return AXUIElementIsAttributeSettable(element, name as CFString, &settable) == .success
             && settable.boolValue
     }
 

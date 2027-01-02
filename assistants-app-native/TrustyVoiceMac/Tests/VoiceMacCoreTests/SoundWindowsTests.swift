@@ -74,7 +74,8 @@ private let cuts: [([Double], [Double])] = [
         let words = [SpokenPart(" One", from: 24, to: 25), SpokenPart(" two", from: 29.8, to: 30.2),
                      SpokenPart(" three", from: 49, to: 50), SpokenPart(" four", from: 51, to: 52),
                      SpokenPart(" five", from: 59.9, to: 60.1), SpokenPart(" six.", from: 89.8, to: 90.2)]
-        #expect(try await WindowedRecognizer(words: words).recognition(of: sound) == Recognition("One two three four five six."))
+        let found = try await WindowedRecognizer(words: words).recognition(of: sound)
+        #expect(found.text == "One two three four five six." && !found.isUncertain && found.doubts.isEmpty)
     }
 
     /// Stops inside a word are shorter than a pause.
@@ -103,7 +104,8 @@ private let cuts: [([Double], [Double])] = [
         let sound = speech(29, 0.9, 0.2)
         #expect(try await cut(sound).edges == samples([29.45]))
         let words = [SpokenPart(" Come on Friday.", from: 0, to: 29), SpokenPart(" Yes.", from: 29.9, to: 30.1)]
-        #expect(try await WindowedRecognizer(words: words).recognition(of: sound) == Recognition("Come on Friday. Yes."))
+        let found = try await WindowedRecognizer(words: words).recognition(of: sound)
+        #expect(found.text == "Come on Friday. Yes." && !found.isUncertain && found.doubts.isEmpty)
     }
 
     /// The first pause is not cut again and again in halves.

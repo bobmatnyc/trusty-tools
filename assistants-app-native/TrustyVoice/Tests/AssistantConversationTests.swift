@@ -178,10 +178,11 @@ struct AssistantConversationTests {
 
     // MARK: Short answers
 
-    @Test func aShortYesStaysACardAlsoAfterATap() async throws {
+    @Test(arguments: ["Yes.", "No pa-3f9c0a12be."])
+    func aYesOrADeclineStaysACardAlsoAfterATap(words: String) async throws {
         try await pair()
         try await listen()
-        say("Yes.", "two")
+        say(words, "two")
         try await until { service.spoken == ["It is noon."] }
         #expect(model.microphone.state == .open)
         #expect(model.notices.isEmpty)

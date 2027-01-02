@@ -75,6 +75,17 @@ public enum MissingField: Equatable, Sendable {
     case lateAfterInput
     case otherApp
 
+    /// For the log, without the role, which comes from the app in front.
+    var cause: NoFieldCause {
+        switch self {
+        case .noElement: .noElement
+        case .notEditable: .notEditable
+        case .tooLate: .tooLate
+        case .lateAfterInput: .lateAfterInput
+        case .otherApp: .otherApp
+        }
+    }
+
     public var line: String {
         switch self {
         case .noElement: "Detail: the app named no focused element."
@@ -92,3 +103,6 @@ public enum MissingField: Equatable, Sendable {
         return role
     }
 }
+
+/// `MissingField` as names only. `noLongerEditable`: the field of the start was found, but takes no text now.
+public enum NoFieldCause: Sendable { case noElement, notEditable, tooLate, lateAfterInput, otherApp, noLongerEditable }

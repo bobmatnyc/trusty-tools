@@ -42,7 +42,7 @@
     "local/owner-queue/questions/Q0a.json",
     "local/owner-queue/questions/Q0b.json"
   ],
-  "stdout": "3 decisions, 1 blockers\n",
+  "stdout": "2 decisions, 1 blockers\n",
   "stderr": "",
   "exit": 0,
   "writes": {},

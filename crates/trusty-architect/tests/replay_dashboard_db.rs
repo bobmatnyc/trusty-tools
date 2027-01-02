@@ -14,12 +14,16 @@
 //! example ([`HELP_EXAMPLE`]). The frozen `schemas/dashboard` the
 //! recordings seeded lives once in [`SCHEMAS`] and is laid back into each
 //! recording it lists. Every write lands under the sandbox root.
+//!
+//! #14221: `fixtures/dashboard-db/awaiting.json` lists the recordings the live
+//! script has outgrown (`stale`) and the cases no run has recorded yet
+//! (`new`). `fixtures/dashboard-db/record.py` records both and empties the list.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 use std::time::Duration;
 
-use trusty_architect::replay::{Recording, Target, load, replay};
+use trusty_architect::replay::{Channel, Recording, Target, load, replay};
 
 mod replay_support;
 
@@ -123,6 +127,7 @@ fn dashboard_db_recordings_replay_clean_against_the_port() {
     };
     let parent = BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap_or_default())]);
     let recs = fixtures();
+    let stale = replay_support::stale(DIR);
     let mut failed = Vec::new();
     for (name, rec) in &recs {
         let rec = if WITH_LEDGER.contains(&name.as_str()) {
@@ -131,12 +136,35 @@ fn dashboard_db_recordings_replay_clean_against_the_port() {
             rec.clone()
         };
         let found = replay(&rec, &target, &parent, Duration::from_secs(120)).unwrap();
-        if !found.is_empty() {
+        if stale.contains(name) {
+            // #14221: only the counts moved; exit, stderr and files still match.
+            if found.len() != 1 || found[0].channel != Channel::Stdout {
+                failed.push(format!("{name} is listed as stale: {found:?}"));
+            }
+        } else if !found.is_empty() {
             failed.push(format!("{name}: {found:?}"));
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
     assert!(recs.len() >= 100, "{} recordings", recs.len());
+}
+
+/// #14221: every listed stale recording exists, and no new case has a
+/// recording yet; `record.py` takes a name off the list as it records it.
+#[test]
+fn the_awaiting_list_names_stale_recordings_and_unrecorded_cases() {
+    let names: Vec<String> = raw_fixtures().into_iter().map(|(n, _)| n).collect();
+    for n in replay_support::stale(DIR) {
+        assert!(names.contains(&n), "{n} is not a recording");
+    }
+    for case in replay_support::awaiting()["new"].as_array().unwrap() {
+        let (name, base) = (
+            case["name"].as_str().unwrap(),
+            case["base"].as_str().unwrap(),
+        );
+        assert!(!names.iter().any(|n| n == name), "{name} is recorded");
+        assert!(names.iter().any(|n| n == base), "{name}: no base {base}");
+    }
 }
 
 /// Each of the 18 sub-commands has a recording, and each exit class

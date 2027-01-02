@@ -73,7 +73,7 @@ struct KeychainSlot: Sendable, Equatable {
 
     func read() throws -> Data? {
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(item.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &result)
+        let status = LoginKeychain.read(item.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw ChatError("Unlock this Mac to read its pairing.") }
         return data
@@ -81,17 +81,17 @@ struct KeychainSlot: Sendable, Equatable {
 
     func write(_ data: Data) throws {
         let values = [kSecValueData as String: data]
-        var status = SecItemUpdate(item as CFDictionary, values as CFDictionary)
+        var status = LoginKeychain.update(item as CFDictionary, values as CFDictionary)
         if status == errSecItemNotFound {
             var fields = item.merging(values) { $1 }
             fields[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            status = SecItemAdd(fields as CFDictionary, nil)
+            status = LoginKeychain.add(fields as CFDictionary)
         }
         guard status == errSecSuccess else { throw ChatError("Couldn’t save this Mac’s pairing.") }
     }
 
     func delete() throws {
-        let status = SecItemDelete(item as CFDictionary)
+        let status = LoginKeychain.delete(item as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw ChatError("Couldn’t remove this pairing.") }
     }
 }
@@ -111,10 +111,14 @@ struct ServiceStorage: Sendable {
     let pairing: KeychainSlot?
     /// Dev only: the sealed key that unlocks the local session.
     let devUnlockKey: URL?
+    /// Deletes this service's saved conversations and their keys. Only a test gives another one.
+    private let discardSaved: SignInRecord.Discard
 
     init(_ target: ServiceTarget, caches: URL = .cachesDirectory, support: URL = .applicationSupportDirectory,
-         info: [String: Any]? = Bundle.main.infoDictionary) {
+         info: [String: Any]? = Bundle.main.infoDictionary,
+         discardSaved: @escaping SignInRecord.Discard = SignInRecord.deleteSaved) {
         self.target = target
+        self.discardSaved = discardSaved
         switch target {
         case .dev:
             cacheRoot = caches
@@ -135,7 +139,9 @@ struct ServiceStorage: Sendable {
         ConversationCache(identity: identity, root: cacheRoot, draftRoot: draftRoot, service: cacheService)
     }
 
-    func record(clock: SignInClock) -> SignInRecord { SignInRecord(clock: clock, root: cacheRoot, service: cacheService) }
+    func record(clock: SignInClock) -> SignInRecord {
+        SignInRecord(clock: clock, root: cacheRoot, service: cacheService, discardSaved: discardSaved)
+    }
 
     var unsentFile: URL { ConversationCache.unsentFile(in: draftRoot) }
 }

@@ -821,6 +821,13 @@ fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, String> {
             dir.display()
         )
     };
+    // #14436: test seam; the next probes fail as a killed probe would.
+    #[cfg(test)]
+    if probe_seam::take_timeout() {
+        return Err(failed(
+            &crate::core::bounded_proc::BoundedError::TimedOut.to_string(),
+        ));
+    }
     // #12689: no unbounded branch; a killed probe is an error, "not observed".
     let out = crate::core::doctor_bounded::run_git_probe(git_command(dir, args))
         .map_err(|e| failed(&e.to_string()))?;
@@ -844,6 +851,21 @@ pub(crate) mod probe_seam {
     thread_local! {
         static COUNT: Cell<usize> = const { Cell::new(0) };
         static FAIL: Cell<bool> = const { Cell::new(false) };
+        static TIMEOUTS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// #14436: make the next `n` probes on this thread time out.
+    pub(crate) fn time_out_next(n: usize) {
+        TIMEOUTS.with(|t| t.set(n));
+    }
+
+    /// Whether this probe is one [`time_out_next`] asked to time out.
+    pub(crate) fn take_timeout() -> bool {
+        TIMEOUTS.with(|t| {
+            let left = t.get();
+            t.set(left.saturating_sub(1));
+            left > 0
+        })
     }
 
     pub(crate) fn observe() -> bool {

@@ -59,7 +59,16 @@ public actor WhisperRecognizer: PartRecognizer {
                                       skipSpecialTokens: true, clipTimestamps: clips,
                                       chunkingStrategy: ChunkingStrategy.none)
         let results: [TranscriptionResult] = try await kit.transcribe(audioArray: samples, decodeOptions: options)
-        return results.flatMap(\.segments).map { SpokenPart($0.text, from: Double($0.start), to: Double($0.end)) }
+        return results.flatMap(\.segments).map { segment in
+            SpokenPart(segment.text, from: Double(segment.start), to: Double(segment.end), window: Self.numbers(of: segment))
+        }
+    }
+
+    /// WhisperKit copies the numbers of a window into each of its segments. A no-speech probability of exactly 0 is the value it
+    /// starts with, before it reads one, and what it gives when it cannot; so here 0 means missing.
+    private static func numbers(of segment: TranscriptionSegment) -> WindowNumbers {
+        WindowNumbers(noSpeech: segment.noSpeechProb == 0 ? nil : segment.noSpeechProb, meanLogProbability: segment.avgLogprob,
+                      compression: segment.compressionRatio, temperature: segment.temperature)
     }
 }
 

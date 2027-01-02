@@ -45,7 +45,7 @@
     "local/owner-queue/questions/Q0a.json",
     "local/owner-queue/questions/Q0b.json"
   ],
-  "stdout": "Dashboard: [local](http://127.0.0.1:7890/) · [tail](https://env.example.com:7890/) — 3 decisions, 1 blockers · questions: 1\n",
+  "stdout": "Dashboard: [local](http://127.0.0.1:7890/) · [tail](https://env.example.com:7890/) — 2 decisions, 1 blockers · questions: 1\n",
   "stderr": "dashboard-db: tailnet link from DASHBOARD_TAILNET_URL only: {ROOT}/local/architect.json: tailnet_url: must be a string\n",
   "exit": 0,
   "writes": {},

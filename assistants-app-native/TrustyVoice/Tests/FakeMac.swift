@@ -2,7 +2,11 @@ import CryptoKit
 import Foundation
 import LocalAuthentication
 import os
+#if os(macOS)
+@testable import GatewayLink
+#else
 @testable import TrustyVoice
+#endif
 
 /// Why: no test may reach a real Mac, so a whole gateway is played inside the app process.
 /// What: `URLProtocol` that answers from `handle` and notes each request with its body. Each test has its own

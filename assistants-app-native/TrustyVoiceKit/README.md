@@ -27,6 +27,12 @@ await conversation.stop()                      // ends everything
 - `turn.mayBeEcho` marks words that may be the end of the reply. The package never sends or drops them.
 - `speak` takes a whole text or a stream of parts. A failed part comes as `.replyPartFailed` and the
   next one is spoken. Three failures in a row, or two time-outs without a spoken part between them, end the reply.
+- A reply that nobody could hear never ends as `.finished`. Its outcome has `unheard`: the output is muted, at volume zero or gone, the voice made
+  no sound, or no end of the sound was reported within its length plus 5 s. `localizedDescription` is a sentence with the name of the output. Call
+  `speak` with the same text for another try; the package sends nothing. It never changes a volume. A speaker lost during a reply is named as the one
+  on which that reply began, also when macOS already uses another one.
+- `output` is the output as it is now, read again at each tick (65 ms). Read it when `.microphone(isOpen: true)` comes. What a device does not tell stays nil
+  and stops nothing. On the iPhone all of it is nil. A speaker that is turned down at its own knob is not known.
 - The user can interrupt: 0.12 s of voice pauses the reply, and words that are not its own end it. The
   first word is kept. Without them the reply goes on after 0.7 s without a voice, at the latest after 2 s.
 - A short word spoken over a reply stops it but has `mayBeEcho`, because it can be the reply itself.
@@ -47,8 +53,13 @@ await conversation.stop()                      // ends everything
   throws `.noVoice`. `AppleVoice.inUse(for:)` names the voice. Novelty and personal voices are never chosen.
 - A voice of your own implements `SpeechSource`.
 - With `session: .appOwned` the app activates `.playAndRecord` with `.voiceChat` before `start()`.
+- On a Mac take `PausingConversation`: it closes the microphone while another app records, sends `.paused(OtherRecorder)`, and
+  hands out no turn for those words. `.listening` ends the pause. When macOS does not say who records, the conversation ends.
+- `sounds()` gives the sound of whoever is heard now, for a picture only.
 - A conversation needs the system's echo cancellation and does not start without it. `echo: .headphones` and
   `echo: .noInterruption` start without it. With the second one the microphone's sound counts as silence while a reply plays.
+- On a Mac both sides of the voice unit get one format after voice processing is on (`VoiceSetup`). A start that fails is tried once more with
+  one channel at the microphone's rate. A failure is logged with the numbers of the formats.
 - Do not run it at the same time as a `Dictation` or a `StreamingCapture`.
 
 Known limit: when a reply ends without a pause, up to 0.3 s of the user's voice just before its end is not
@@ -167,7 +178,7 @@ The conversation derives nothing from Muesli.
 
 The transcript rules in `HeardText` and `DictationTranscript` come from Trusty Assistants, in this
 repository (`assistants-app-native/iPhone/Views/PhoneVoiceTurn.swift`), and so do the rules for turns, echo
-and failed parts. Trusty Assistants is MIT, Copyright (c) 2026 Bob Matsuoka, in [LICENSE](../../LICENSE).
+and failed parts. Trusty Assistants is MIT; the copyright notice is in [LICENSE](../../LICENSE).
 
 `StreamingCapture`, `SpeechResampler`, `MicrophoneSource` and `AudioSessionPolicy` derive from Muesli for iOS:
 

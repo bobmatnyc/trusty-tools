@@ -13,6 +13,7 @@
 //! into the file's own `$defs`. A type mismatch stops the walk of that node,
 //! as in the prototype.
 //! Test: `walk_reports_each_keyword_like_the_prototype`,
+//! `a_non_finite_float_is_checked_as_a_float`,
 //! `walk_refuses_unknown_keywords_and_refs`.
 
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ use serde_json::{Map, Value};
 use super::pattern::Pattern;
 use crate::dashboard::canonical::{py_float, python_dumps, python_dumps_utf8};
 use crate::dashboard::error::DashError;
+use crate::poller::pyfmt::py_float_repr;
 use crate::pystr::py_repr;
 
 /// The keywords this validator implements.
@@ -45,6 +47,41 @@ pub const KNOWN_KEYWORDS: [&str; 18] = [
     "minLength",
     "oneOf",
 ];
+
+/// The floats JSON cannot hold: the value, the bits of the subnormal float
+/// that stands for it in a [`Value`], and its `json.dumps` text.
+const NON_FINITE: [(f64, u64, &str); 3] = [
+    (f64::NAN, 0x0004_e61e_5f10_0001, "NaN"),
+    (f64::INFINITY, 0x0004_e61e_5f10_0002, "Infinity"),
+    (f64::NEG_INFINITY, 0x0004_e61e_5f10_0003, "-Infinity"),
+];
+
+/// Why: Python checks `NaN` and the infinities as floats, never as `None` (#14221).
+/// What: `f` as a [`Value`] that [`check`] reads back as `f`.
+/// Test: `a_non_finite_float_is_checked_as_a_float`.
+pub(crate) fn float_value(f: f64) -> Value {
+    let same = |g: f64| g == f || (g.is_nan() && f.is_nan());
+    let held = NON_FINITE
+        .iter()
+        .find(|(g, _, _)| same(*g))
+        .map_or(f, |(_, bits, _)| f64::from_bits(*bits));
+    Value::from(held)
+}
+
+/// The number `v` holds, [`float_value`]'s stand-ins read back.
+fn real(v: &Value) -> Option<f64> {
+    let f = v.as_f64()?;
+    let held = NON_FINITE.iter().find(|(_, bits, _)| *bits == f.to_bits());
+    Some(held.map_or(f, |(g, _, _)| *g))
+}
+
+/// `json.dumps(value, ensure_ascii=False)`.
+fn shown(value: &Value) -> String {
+    let text = python_dumps_utf8(value);
+    NON_FINITE.iter().fold(text, |t, (_, bits, name)| {
+        t.replace(&py_float(f64::from_bits(*bits)), name)
+    })
+}
 
 /// Compiled `pattern`s, keyed by their source.
 pub type Patterns = HashMap<String, Pattern>;
@@ -183,7 +220,8 @@ fn py_eq(a: &Value, b: &Value) -> bool {
 
 /// Python's `str()` of a number.
 fn num_text(v: &Value) -> String {
-    match v.as_f64() {
+    match real(v) {
+        Some(f) if !f.is_finite() => py_float_repr(f),
         Some(f) if v.is_f64() => py_float(f),
         _ => v.to_string(),
     }
@@ -237,7 +275,7 @@ fn walk(
         .and_then(Value::as_array)
         .filter(|l| !l.iter().any(|e| same(value, e)))
     {
-        let shown = head(&python_dumps_utf8(value), 60);
+        let shown = head(&shown(value), 60);
         errs.push(format!(
             "{at}: {shown} is not one of {}",
             python_dumps(&Value::Array(list.clone()), false)
@@ -277,7 +315,7 @@ fn walk(
             errs.push(format!("{at}: shorter than {}", num_text(min)));
         }
     }
-    if let Some(x) = value.as_f64().filter(|_| value.is_number()) {
+    if let Some(x) = real(value) {
         if let Some(min) = sch
             .get("minimum")
             .filter(|m| m.as_f64().is_some_and(|m| x < m))

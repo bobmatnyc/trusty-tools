@@ -92,7 +92,8 @@ import XCTest
     }
 
     func testTheGateReleasesTheModelOnlyWhenNoConversationDictates() async throws {
-        let gate = SessionGate(model: model), key = ThreadKey(assistant: "sample", thread: "one")
+        let gate = SessionGate(model: model, cache: { _, _ in preconditionFailure("no owner here") })
+        let key = ThreadKey(assistant: "sample", thread: "one")
         let mic = FedDictation(model: model)
         model.answer = nil
         mic.toggle { _ in }
