@@ -1160,3 +1160,95 @@ fn a_malformed_config_is_left_untouched_and_failed_11795() {
     assert!(lines[0].contains("registration FAILED"), "{lines:?}");
     assert!(lines[1].contains("user-scope cleanup FAILED"), "{lines:?}");
 }
+
+/// The sorted file names in `dir`.
+fn dir_names(dir: &Path) -> Vec<std::ffi::OsString> {
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A write another process makes between the check and the removal: the
+/// config no longer parses.
+fn write_malformed_config(config_dir: &Path) {
+    std::fs::write(config_dir.join(".claude.json"), "{ not json, oauth: secret").unwrap();
+}
+
+/// A write another process makes between the check and the removal: the
+/// computer entry is gone.
+fn write_config_without_the_entry(config_dir: &Path) {
+    std::fs::write(config_dir.join(".claude.json"), r#"{"mcpServers":{}}"#).unwrap();
+}
+
+/// A write another process makes between the check and the removal: the
+/// operator replaced the computer entry with their own.
+fn write_config_with_an_operator_entry(config_dir: &Path) {
+    let mine = r#"{"mcpServers":{"trusty-computer-mcp":{"type":"stdio","command":"/opt/mine"}}}"#;
+    std::fs::write(config_dir.join(".claude.json"), mine).unwrap();
+}
+
+/// Why (#11795, code-critic on 0914cb9f7a12): the check and the removal read
+/// the config twice, and the removal's read quarantined a config that stopped
+/// parsing in between, then reported `Removed`.
+/// What: tm's computer entry is in place at the check; `BEFORE_REMOVE` writes
+/// a malformed config before the removal. The outcome is `Failed`, printed as
+/// a cleanup failure, and the file stays byte-identical with no sibling.
+/// Test: This is the test.
+#[test]
+fn a_malformed_write_before_removal_is_failed_not_quarantined_11795() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), None);
+    env.register_opt_in = false;
+    place_bins(&env);
+    let computer = &SERVERS[1];
+    mcp_config::add_server(&env.config_dir, computer.bin, entry(&env, computer)).unwrap();
+    let before = dir_names(&env.config_dir);
+    super::config::BEFORE_REMOVE.set(Some(write_malformed_config));
+    let out = ensure(&env);
+    assert!(super::config::BEFORE_REMOVE.take().is_none(), "the seam never ran");
+    assert!(
+        matches!(out[1].register, Register::Failed(_)),
+        "{:?}",
+        out[1].register
+    );
+    let lines = report_lines(&out);
+    assert!(lines[1].contains("user-scope cleanup FAILED"), "{lines:?}");
+    let file = env.config_dir.join(".claude.json");
+    assert_eq!(std::fs::read(&file).unwrap(), b"{ not json, oauth: secret");
+    assert_eq!(dir_names(&env.config_dir), before, "no quarantine sibling");
+}
+
+/// Why (#11795, code-critic on 0914cb9f7a12): an entry that went or changed
+/// between the check and the removal was reported `Removed`, and a changed
+/// entry, the operator's, was deleted.
+/// What: per case, `BEFORE_REMOVE` rewrites the config before the removal.
+/// The outcome is `NotAdded`, and whatever the other writer left stays.
+/// Test: This is the test.
+#[test]
+fn an_entry_gone_or_changed_before_removal_is_not_added_11795() {
+    let cases: [(&str, fn(&Path), Option<Value>); 2] = [
+        ("gone", write_config_without_the_entry, None),
+        (
+            "changed",
+            write_config_with_an_operator_entry,
+            Some(serde_json::json!({"type":"stdio","command":"/opt/mine"})),
+        ),
+    ];
+    for (case, hook, left) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut env = env_in(tmp.path(), None);
+        env.register_opt_in = false;
+        place_bins(&env);
+        let computer = &SERVERS[1];
+        mcp_config::add_server(&env.config_dir, computer.bin, entry(&env, computer)).unwrap();
+        super::config::BEFORE_REMOVE.set(Some(hook));
+        let out = ensure(&env);
+        assert!(super::config::BEFORE_REMOVE.take().is_none(), "{case}: the seam never ran");
+        assert_eq!(out[1].register, Register::NotAdded, "{case}");
+        let got = mcp_config::get_server(&env.config_dir, computer.bin).unwrap();
+        assert_eq!(got, left, "{case}");
+    }
+}

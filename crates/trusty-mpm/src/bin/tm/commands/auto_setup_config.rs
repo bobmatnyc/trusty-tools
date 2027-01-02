@@ -31,9 +31,31 @@ pub(super) fn drop_tm_entry(env: &Env, s: &Server) -> Register {
         Err(e) => Register::Failed(e),
         Ok(None) => Register::NotAdded,
         Ok(Some(have)) if have != entry(env, s) => Register::KeptExisting(have.to_string()),
-        Ok(Some(_)) => remove_entry(env, s),
+        Ok(Some(_)) => {
+            before_remove(&env.config_dir);
+            remove_entry(env, s)
+        }
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    /// #11795: test seam, run once between the entry check and its removal.
+    pub(super) static BEFORE_REMOVE: std::cell::Cell<Option<fn(&Path)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// #11795: runs and clears [`BEFORE_REMOVE`].
+#[cfg(test)]
+fn before_remove(config_dir: &Path) {
+    if let Some(hook) = BEFORE_REMOVE.take() {
+        hook(config_dir);
+    }
+}
+
+/// No seam outside tests.
+#[cfg(not(test))]
+fn before_remove(_config_dir: &Path) {}
 
 /// `mcp_config::remove_server`, as a [`Register`] outcome.
 fn remove_entry(env: &Env, s: &Server) -> Register {
