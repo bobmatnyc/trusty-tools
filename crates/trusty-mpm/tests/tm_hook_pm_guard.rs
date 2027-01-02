@@ -3900,14 +3900,27 @@ fn pm_guard_denies_a_tilde_commit_without_naming_the_launch_directory() {
         "",
     );
 
+    // #14905: without `HOME` the child's deny record fell back to the real
+    // data dir; pin it to a test-owned one and check the record lands there.
+    let data = tempfile::tempdir().expect("tempdir");
+    let data_dir = data.path().display().to_string();
     let without_home = finish_pm_guard(spawn_pm_guard(
         &payload,
         UNREACHABLE_DAEMON,
         None,
-        &[],
-        &["HOME"],
+        &[("TRUSTY_DATA_DIR_OVERRIDE", &data_dir)],
+        &["HOME", "TRUSTY_NO_BUG_CAPTURE"],
     ));
     assert_denied(&without_home);
+    let denials = data
+        .path()
+        .join("trusty-mpm")
+        .join(trusty_mpm::daemon::bug_report::denials::PM_GUARD_DENIALS_FILE);
+    assert!(
+        denials.is_file(),
+        "#14905: the HOME-less deny must be recorded under the test data dir: {}",
+        denials.display()
+    );
     assert!(
         without_home.contains("unresolvable"),
         "a target the guard cannot place must refuse as unresolvable: {without_home}"

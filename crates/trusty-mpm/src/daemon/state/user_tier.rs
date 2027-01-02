@@ -27,6 +27,21 @@ impl DaemonState {
         )
     }
 
+    /// State under `root` whose user home is pinned to `root/home` (#14905).
+    ///
+    /// Why: an unpinned home is the real `~`, and a test's `SessionStart`
+    /// wrote channel-taint `.seen` markers there. Here, not in `core.rs`,
+    /// which sits at the SLOC cap.
+    /// What: [`Self::with_root`], then `user_home = root/home`, the pin
+    /// `with_root_isolated_managed` also sets.
+    /// Test: `session_start_hook_correlates_claude_id`.
+    #[cfg(test)]
+    pub(super) fn with_root_pinned_home(root: PathBuf) -> Self {
+        let mut state = Self::with_root(root.clone());
+        state.user_home = Some(root.join("home"));
+        state
+    }
+
     /// Pin this state's user home and user-tier config dir (#9999).
     #[cfg(test)]
     pub(crate) fn pin_user_tier(&mut self, home: PathBuf, config_dir: PathBuf) {
