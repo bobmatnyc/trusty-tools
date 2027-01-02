@@ -303,7 +303,8 @@ impl AskEngine {
                     reason: "`[ask] local_only` is on and no local address is set".into(),
                 });
             }
-            return Ok(Arc::clone(&self.llm));
+            // Db3: a Bedrock request waits on a live AWS sign-in, never a lapsed one.
+            return Ok(crate::aws_signin::gate::wrap(Arc::clone(&self.llm)));
         };
         let adapter = route_adapter(base_url, limits.local_only)
             .map_err(|e| AskError::Client(e.to_string()))?;

@@ -60,6 +60,11 @@ pub(crate) fn check_at_start(home: &AssistantHome) -> Result<(), AskError> {
             home.id()
         ),
     }
+    // Db3: with `[aws_signin]`, a Bedrock engine runs only isolated.
+    if bedrock {
+        crate::aws_signin::check_at_start(declared.profile.as_deref())
+            .map_err(|e| AskError::Client(e.to_string()))?;
+    }
     client_for(&declared, bedrock).map(drop)
 }
 

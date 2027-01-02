@@ -117,6 +117,11 @@ pub enum AskError {
     #[error("{0}")]
     Decline(String),
 
+    /// Db3: the AWS sign-in has lapsed; no model was called and the owner
+    /// was asked to sign in. The text starts with `AWS sign-in needed`.
+    #[error("{0}")]
+    SignInNeeded(String),
+
     /// Any other loop failure, including an inference error.
     #[error("the agent loop failed: {0}")]
     Loop(#[source] AgentLoopError),
@@ -165,7 +170,19 @@ impl From<AgentLoopError> for AskError {
                 Self::TurnCapExceeded { max_turns }
             }
             AgentLoopError::Timeout { timeout_secs, .. } => Self::Timeout { timeout_secs },
+            // Db3: a lapsed sign-in is its own state, not a loop failure.
+            AgentLoopError::Llm(e) if crate::aws_signin::gate::is_sign_in_needed(&e) => {
+                Self::SignInNeeded(sign_in_text(&e))
+            }
             other => Self::Loop(other),
         }
+    }
+}
+
+/// The gate's own text of a sign-in refusal, without the provider prefix.
+fn sign_in_text(e: &trusty_code::llm::InferenceError) -> String {
+    match e {
+        trusty_code::llm::InferenceError::Bedrock(inner) => inner.to_string(),
+        other => other.to_string(),
     }
 }

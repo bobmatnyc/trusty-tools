@@ -190,6 +190,8 @@ pub async fn run_daemon(raw_id: &str) -> Result<DaemonExit, AskDaemonError> {
         health_socket,
         own_uid: trusty_common::uds::self_uid(),
         mcp,
+        // #14805: the keeper's flows hold the idle exit.
+        sign_in_flows: crate::aws_signin::flights::Flights::process(),
     };
     let shutdown = async move {
         tokio::select! {

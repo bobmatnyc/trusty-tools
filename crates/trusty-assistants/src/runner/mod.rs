@@ -284,6 +284,7 @@ async fn supervise(
                         health_socket: None,
                         own_uid: options.own_uid,
                         mcp: mcp.clone(),
+                        sign_in_flows: crate::aws_signin::flights::Flights::process(),
                     };
                     let stop_now = std::future::ready(());
                     let _ = daemon
@@ -309,6 +310,8 @@ async fn supervise(
                     health_socket: None,
                     own_uid: options.own_uid,
                     mcp: mcp.clone(),
+                    // #14805: the keeper's flows; this lease never ends anyway.
+                    sign_in_flows: crate::aws_signin::flights::Flights::process(),
                 };
                 let lost = id.clone();
                 let ended_stop = stop.clone();

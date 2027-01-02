@@ -100,6 +100,9 @@ ignore = { workspace = true }
 fs4 = "1.0"
 regex = "1"
 dirs = "5"
+# Db3: the SSO token cache file name is the SHA-1 of the session name, as
+# aws-config names it; 0.10.6 is already in the graph through aws-config.
+sha1 = "0.10"
 sha2 = "0.10"
 # The file store record (`src/filestore/`); the workspace pin, already in Cargo.lock.
 rusqlite = { workspace = true }
@@ -200,6 +203,18 @@ trusty-common = { path = "../trusty-common", version = "0.71.0", features = ["cr
 # #12453: the ask Slack tests run slack-mcp's real handlers against a loopback
 # stub. Dev-only: the unrouted sender must never reach a normal build.
 trusty-channels = { path = "../trusty-channels", version = "0.4.0", features = ["unrouted-slack-mcp"] }
+# Db3 key mode: `aws_signin::tests::sdk_chain_tests` runs the SDK's own
+# profile chain on the isolated files against a fake STS HTTP client
+# (`ProviderConfig::with_http_client`). All four are already in the graph
+# through trusty-common's Bedrock client, so no new crate compiles.
+aws-config = { workspace = true }
+aws-credential-types = { workspace = true }
+aws-smithy-runtime-api = "1.12"
+# The SDK's own profile-file types (`EnvConfigFiles`); aws-config's
+# `profile_file` aliases for them are deprecated. Already in the graph
+# through aws-config, and it has no default features.
+aws-runtime = "1.7"
+aws-smithy-types = { workspace = true }
 
 [lints.clippy]
 doc_lazy_continuation = "allow"

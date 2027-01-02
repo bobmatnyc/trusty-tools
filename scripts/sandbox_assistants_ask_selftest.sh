@@ -26,6 +26,14 @@
 #     aws-files  `--aws-config`/`--aws-credentials` pass exactly those files
 #                and no real ~/.aws path; a config with [default] refuses
 #                (#14745)
+#     aws-sso    `--aws-sso` admits an [sso-session] config, refuses a static
+#                key in either file without printing its value, and seeds
+#                [aws_signin], a 0700 HOME and a 0600 token file (Db3)
+#     (aws-sso also refuses a --aws-sso-cache token from the caller's own
+#     ~/.aws, checked with a fake HOME.)
+#     aws-key-mode  `--aws-key-profile` admits the key pair in that one
+#                credentials section only, refuses it elsewhere and a 0644 key
+#                file, and prints no key value (Db3)
 #     mcp-stubs  `--mcp-stubs` with TCODE_MOCK_LLM=record sets the record log
 #                and writes servers.toml naming three allowlisted stubs, no
 #                Slack; the copied stub answers tools/list (#12655)
@@ -242,6 +250,59 @@ run awsdef --dir "$WORK/s1" --dry-run --aws-config "$WORK/aws.config" \
   --aws-credentials "$WORK/aws.creds" personal hi
 { [ "$RC" -eq 1 ] && grep -q 'has a \[default\] section' "$WORK/awsdef.out"; } \
   || fail "aws-files: a [default] config exit $RC, want 1: $(cat "$WORK/awsdef.out")"
+
+# --- aws-sso (Db3) ------------------------------------------------------
+perm_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+printf '[profile assistants]\nsso_session = s\nsso_account_id = 000000000000\nsso_role_name = r\n[sso-session s]\nsso_start_url = https://portal.example.invalid/start\nsso_region = us-east-1\n' > "$WORK/sso.config"
+: > "$WORK/sso.creds"
+printf '[assistants]\naws_access_key_id = AKIAFAKEVALUE\n' > "$WORK/sso.keyed"
+tok="$WORK/a94a8fe5ccb19ba61c4c0873d391e987982fbbd3.json"
+printf '{"accessToken":"x","expiresAt":"2000-01-01T00:00:00Z"}' > "$tok"
+run ssokey --dir "$WORK/s1" --dry-run --aws-config "$WORK/sso.config" \
+  --aws-credentials "$WORK/sso.keyed" --aws-sso assistants personal hi
+{ [ "$RC" -eq 1 ] && grep -q 'takes no static key' "$WORK/ssokey.out" \
+  && ! grep -q AKIAFAKEVALUE "$WORK/ssokey.out"; } \
+  || fail "aws-sso: a static key exit $RC, want 1 with no value: $(cat "$WORK/ssokey.out")"
+run ssonone --dir "$WORK/s1" --dry-run --aws-config "$WORK/sso.config" \
+  --aws-credentials "$WORK/sso.creds" personal hi
+{ [ "$RC" -eq 1 ] && grep -q 'sets sso_session' "$WORK/ssonone.out"; } \
+  || fail "aws-sso: without --aws-sso an sso config exit $RC, want 1"
+dir="$WORK/s9"
+mkdir -p "$dir"
+run ssook --dir "$dir" --role personal --aws-config "$WORK/sso.config" \
+  --aws-credentials "$WORK/sso.creds" --aws-sso assistants --aws-sso-cache "$tok" personal hi
+cache="$dir/home/.aws/sso/cache/${tok##*/}"
+{ [ "$RC" -eq 0 ] && grep -q '^profile = "assistants"$' "$dir/home/.trusty-agents/config.toml" \
+  && [ -f "$cache" ] && [ "$(perm_of "$dir/home")" = 700 ] \
+  && [ "$(perm_of "$cache")" = 600 ]; } \
+  || fail "aws-sso: exit $RC, no [aws_signin], 0700 home or 0600 token: $(cat "$WORK/ssook.out")"
+fake_owner="$WORK/fake-owner-home"
+mkdir -p "$fake_owner/.aws/sso/cache"
+cp "$tok" "$fake_owner/.aws/sso/cache/${tok##*/}"
+HOME="$fake_owner" run ssoowned --dir "$WORK/s1" --dry-run --aws-config "$WORK/sso.config" \
+  --aws-credentials "$WORK/sso.creds" --aws-sso assistants \
+  --aws-sso-cache "$fake_owner/.aws/sso/cache/${tok##*/}" personal hi
+{ [ "$RC" -eq 1 ] && grep -q "refusing a token from the caller's own ~/.aws" "$WORK/ssoowned.out"; } \
+  || fail "aws-sso: a token from the caller's ~/.aws exit $RC, want 1: $(cat "$WORK/ssoowned.out")"
+
+# --- aws-key-mode (Db3) -------------------------------------------------
+kd="$WORK/key-aws"; mkdir -p "$kd"; chmod 700 "$kd"
+printf '[profile runtime]\nrole_arn = arn:aws:iam::000000000000:role/r\nsource_profile = keyuser\n' > "$kd/config"
+printf '[keyuser]\naws_access_key_id = AKIAFAKEKEYMODE\naws_secret_access_key = fake\n' > "$kd/credentials"
+chmod 600 "$kd/config" "$kd/credentials"
+run keyok --dir "$WORK/s1" --dry-run --aws-config "$kd/config" --aws-credentials "$kd/credentials" \
+  --aws-sso runtime --aws-key-profile keyuser personal hi
+{ [ "$RC" -eq 0 ] && ! grep -q AKIAFAKEKEYMODE "$WORK/keyok.out"; } \
+  || fail "aws-key-mode: the key profile's pair exit $RC, want 0 with no value: $(cat "$WORK/keyok.out")"
+run keyother --dir "$WORK/s1" --dry-run --aws-config "$kd/config" --aws-credentials "$kd/credentials" \
+  --aws-sso runtime --aws-key-profile otheruser personal hi
+{ [ "$RC" -eq 1 ] && grep -q 'takes no static key outside the --aws-key-profile section (otheruser)' "$WORK/keyother.out" && ! grep -q AKIAFAKEKEYMODE "$WORK/keyother.out"; } \
+  || fail "aws-key-mode: a key in another section exit $RC, want 1: $(cat "$WORK/keyother.out")"
+chmod 644 "$kd/credentials"
+run keywide --dir "$WORK/s1" --dry-run --aws-config "$kd/config" --aws-credentials "$kd/credentials" \
+  --aws-sso runtime --aws-key-profile keyuser personal hi
+{ [ "$RC" -eq 1 ] && grep -q 'must be mode 600' "$WORK/keywide.out"; } \
+  || fail "aws-key-mode: a 0644 key file exit $RC, want 1: $(cat "$WORK/keywide.out")"
 
 # --- usage-log (#12453) ------------------------------------------------
 dir="$WORK/s5"
