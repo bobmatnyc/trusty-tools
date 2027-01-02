@@ -286,7 +286,7 @@ extension ChatAPI {
         if missingRoute {
             switch path.last {
             case "profile": return "Your profile is unavailable until the Trusty service is updated."
-            case "sign-ins": return "Trusty needs a service update to check linked accounts for " + (path.first ?? "this assistant") + "."
+            case "sign-ins": return "Trusty needs a service update to check linked accounts for " + (path.first.map(AssistantName.display) ?? "this assistant") + "." // #14907
             default: return "This setting needs a Trusty service update."
             }
         }

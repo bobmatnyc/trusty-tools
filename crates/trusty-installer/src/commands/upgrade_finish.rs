@@ -12,6 +12,9 @@
 use super::{shadow_check, Signer, UpdateCandidate, UpgradeDetail};
 use crate::commands::{browser_service, lifecycle, service_bootstrap, stable_set};
 
+/// #14979: an upgrade never registers a service nobody asked for.
+const UPGRADE: browser_service::Caller = browser_service::Caller::Upgrade;
+
 /// Activate (daemon) or shadow-check (non-daemon) a verified upgrade.
 ///
 /// Why: both install branches of [`upgrade_one`] end the same way once the
@@ -50,7 +53,7 @@ pub(super) async fn finish_member(
         let placed_new = c.installed.as_deref() != Some(applied.as_str());
         signer
             .sign_then_start_attested(&bin_path, &binaries, |signing| {
-                browser_service::restart_broker(&bin_path, placed_new, signing)
+                browser_service::restart_broker(&bin_path, placed_new, signing, UPGRADE)
             })
             .map_err(not_signed)?
     } else {

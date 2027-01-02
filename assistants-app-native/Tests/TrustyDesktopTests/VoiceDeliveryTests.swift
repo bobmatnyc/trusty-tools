@@ -95,6 +95,11 @@ private final class TurnTransport: URLProtocol, @unchecked Sendable {
 }
 
 @MainActor final class VoiceDeliveryTests: XCTestCase {
+    private var caches: OwnCaches!
+
+    override func setUp() async throws { caches = OwnCaches() }
+    override func tearDown() async throws { await caches.remove() }
+
     /// Drives the mounted composer's own microphone button.
     func testDictationFillsTheBoxAndNeverSendsHoweverItEnds() async throws {
         let endings: [(String, (SilentDictation, NSWindow) -> Void)] = [
@@ -208,10 +213,10 @@ private final class TurnTransport: URLProtocol, @unchecked Sendable {
         }
         let one = ThreadKey(assistant: "sample", thread: "one")
         let two = ThreadKey(assistant: "sample", thread: "two")
-        let gate = SessionGate()
+        let gate = caches.gate()
         defer { gate.lock() }
         gate.start(fixtureSession(), owner: "sample-key")
-        let first = try XCTUnwrap(gate.store)
+        let first = try caches.store(of: gate)
         first.drafts = [one: "Typed", two: "Other words"]
         first.attachments[two] = [DraftAttachment(name: "notes.txt", data: Data([1]))]
         let mic = SilentDictation()
@@ -233,7 +238,7 @@ private final class TurnTransport: URLProtocol, @unchecked Sendable {
         XCTAssertFalse(mic.active, "the lock ends dictation")
 
         gate.start(fixtureSession(), owner: "sample-key")
-        let second = try XCTUnwrap(gate.store)
+        let second = try caches.store(of: gate)
         XCTAssertFalse(second === first)
         XCTAssertEqual(second.drafts, [one: "Typed two words", two: "Other words"])
         XCTAssertEqual(second.attachments[two]?.map(\.name), ["notes.txt"])
@@ -241,8 +246,9 @@ private final class TurnTransport: URLProtocol, @unchecked Sendable {
         for owner in ["other-key", nil] as [String?] {
             gate.lock()
             gate.start(fixtureSession(), owner: owner)
-            XCTAssertEqual(gate.store?.drafts, [:])
-            XCTAssertEqual(gate.store?.attachments.count, 0)
+            let other = try caches.store(of: gate)
+            XCTAssertEqual(other.drafts, [:])
+            XCTAssertEqual(other.attachments.count, 0)
         }
     }
 
@@ -259,10 +265,10 @@ private final class TurnTransport: URLProtocol, @unchecked Sendable {
         }
         TurnTransport.turns = 0
         TurnTransport.turnStatus = 200
-        let gate = SessionGate()
+        let gate = caches.gate()
         defer { gate.lock() }
         gate.start(session(), owner: "sample-key")
-        let store = try XCTUnwrap(gate.store)
+        let store = try caches.store(of: gate)
         store.messages = [one: [], two: []]
         store.drafts[one] = "Typed"
         store.selection = one
@@ -345,11 +351,11 @@ private final class TurnTransport: URLProtocol, @unchecked Sendable {
         defer { TurnTransport.holdStream = false }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [TurnTransport.self]
-        let gate = SessionGate()
+        let gate = caches.gate()
         defer { gate.lock() }
         gate.start(NativeSession(port: 1, signer: .init(), challenge: "stop", process: Process(),
                                  input: Pipe().fileHandleForWriting, configuration: configuration), owner: "sample-key")
-        let store = try XCTUnwrap(gate.store)
+        let store = try caches.store(of: gate)
         store.messages[one] = []
         store.drafts[one] = "Sent words"
         let key = one

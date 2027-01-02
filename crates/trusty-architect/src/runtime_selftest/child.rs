@@ -51,9 +51,10 @@ pub(super) fn stores(cx: &Cx<'_>) -> Vec<(&'static str, String)> {
 /// Why: see the module doc.
 /// What: runs `argv` in the checkout with the canary's [`Cx::child_env`] and
 /// `env` added to this process's environment, `input` on stdin, for at most
-/// `bound` and the second the killed group gets to close its pipes.
+/// `bound` (and at least a second for the killed group to close its pipes).
 /// Test: `a_child_that_hangs_is_missing_or_prints_no_json_fails_its_check`,
-/// `a_grandchild_that_holds_the_pipe_is_killed_and_does_not_block`.
+/// `a_grandchild_that_holds_the_pipe_is_killed_and_does_not_block`,
+/// `a_short_hold_of_the_ps_pipes_outside_the_group_is_not_a_crash`.
 pub(super) fn run(
     cx: &Cx<'_>,
     argv: &[String],
@@ -86,7 +87,7 @@ pub(super) fn run(
         Err(GroupFailure::Run(RunFailure::Timeout)) => {
             expired(&format!("timed out after {} seconds", bound.as_secs()))
         }
-        // A process outside the group holds the pipes; the script waits for it.
+        // #14595: a process outside the group held the pipes until the bound.
         Err(GroupFailure::Undrained) => expired("ended, but its output was still held open"),
     }
 }

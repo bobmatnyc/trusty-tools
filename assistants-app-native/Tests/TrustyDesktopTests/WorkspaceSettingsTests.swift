@@ -44,7 +44,9 @@ final class WorkspaceSettingsTests: XCTestCase {
         for agent in ["izzie", "cto-assistant"] {
             let path = [agent, "sign-ins"]
             let issue = try XCTUnwrap(ChatAPI.settingsIssue(path, status: 400, data: body))
-            XCTAssertTrue(issue.contains(agent))
+            // #14907: the message shows the capitalized name, never the raw id.
+            XCTAssertTrue(issue.contains(AssistantName.display(agent)))
+            XCTAssertFalse(issue.contains(agent))
             XCTAssertFalse(issue.contains("No linked accounts"))
             XCTAssertFalse(issue.contains("400"))
             XCTAssertFalse(issue.contains("reserved service key"))

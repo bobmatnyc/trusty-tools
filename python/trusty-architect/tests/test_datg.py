@@ -845,6 +845,16 @@ class TaskTagCase(Base):
     def mmdd(self, t):
         return datg.task_mmdd(t)
 
+    def other_mmdd(self, t):
+        """A stamp that is never the task's own: a hard-coded one equals it on its date (#14920: @0101 on 01-01)."""
+        return "0102" if self.mmdd(t) == "0101" else "0101"
+
+    def assert_reused_id_blocks(self):
+        t = self.add_task()
+        self.task_ref_mode("refuse")
+        dec, msg = datg.check_dispatch(datg.load_state(self.p), f"Goal: th-G01 Task: {t['id']}@{self.other_mmdd(t)}", AFTER)
+        self.assertEqual((dec, "reused id" in msg), ("block", True), msg)
+
     def test_missing_task_warns_even_after_block_date(self):
         st = datg.load_state(self.p)
         dec, msg = datg.check_dispatch(st, "Goal: th-G01 go", AFTER)
@@ -861,9 +871,14 @@ class TaskTagCase(Base):
         dec, msg = datg.check_dispatch(st, "Goal: th-G01 Task: th-T7f", AFTER)
         self.assertEqual(dec, "block")
         self.assertIn("unknown or closed task th-T7f", msg)
-        dec, msg = datg.check_dispatch(st, f"Goal: th-G01 Task: {t['id']}@0101", AFTER)
+        dec, msg = datg.check_dispatch(st, f"Goal: th-G01 Task: {t['id']}@{self.other_mmdd(t)}", AFTER)
         self.assertEqual((dec, "reused id" in msg), ("block", True))
         self.assertEqual(datg.check_dispatch(st, "Goal: th-G01 Task: T93 Task: ms-T12@1110", AFTER)[0], "allow")  # foreign: format only
+
+    def test_reused_id_blocks_on_any_creation_date(self):
+        for now in ("2027-01-01T12:00Z", "2026-12-31T23:59Z"):       # #14920: the test went red on 01-01
+            with self.subTest(now=now), mock.patch("datg_ops.now_iso", return_value=now):
+                self.assert_reused_id_blocks()
 
     def test_closed_task_is_unknown(self):
         t = self.add_task()

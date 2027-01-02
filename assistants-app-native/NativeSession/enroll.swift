@@ -24,5 +24,8 @@ if fm.fileExists(atPath: blob.path) {
     try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: blob.path)
 }
 let enrollment = ["user": NSUserName(), "uid": String(getuid()), "publicKey": key.publicKey.x963Representation.base64EncodedString()]
-let data = try JSONEncoder().encode(enrollment)
+// #14939: sorted keys, so the same enrollment is the same bytes on every run.
+let encoder = JSONEncoder()
+encoder.outputFormatting = .sortedKeys
+let data = try encoder.encode(enrollment)
 FileHandle.standardOutput.write(data)

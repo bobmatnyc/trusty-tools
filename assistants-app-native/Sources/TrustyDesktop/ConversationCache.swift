@@ -13,10 +13,12 @@ actor ConversationCache {
         var projects: [WorkspaceProject]? = nil
     }
 
-    private let folder: URL
-    private let draftFolder: URL
+    nonisolated let folder: URL
+    nonisolated let draftFolder: URL
     private let account: String
     nonisolated let unsentFile: URL
+    /// The Keychain service of this cache's keys; Dev and Prod use different ones (#14728).
+    nonisolated let keychainService: String
     /// One key for every file, from a test.
     private let givenKey: SymmetricKey?
     private var keys: [String: SymmetricKey] = [:]
@@ -26,10 +28,13 @@ actor ConversationCache {
 
     typealias KeychainRead = @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
     private let readKeychain: KeychainRead
+    typealias KeychainDelete = @Sendable (CFDictionary) -> OSStatus
 
     init(identity: String, root: URL = .cachesDirectory, key: SymmetricKey? = nil, draftRoot: URL = .applicationSupportDirectory,
-         readKeychain: @escaping KeychainRead = { SecItemCopyMatching($0, $1) }) {
+         service: String = ConversationCache.defaultService,
+         readKeychain: @escaping KeychainRead = { LoginKeychain.read($0, $1) }) {
         self.readKeychain = readKeychain
+        keychainService = service
         account = Self.account(identity)
         folder = Self.folder(account, in: root)
         draftFolder = draftRoot.appending(path: "Trusty Workspace Drafts/v1").appending(path: account)
@@ -40,9 +45,12 @@ actor ConversationCache {
     private static func account(_ identity: String) -> String { digest("TA-local:47617/" + identity) }
     private static func folder(_ account: String, in root: URL) -> URL { root.appending(path: "TrustyConversationCache/v1/" + account) }
 
-    private static func keyItem(_ name: String) -> [String: Any] {
+    /// The Keychain service of the builds before #14728; Dev keeps it.
+    static var defaultService: String { LocalIdentifiers.service("conversation-cache") }
+
+    private static func keyItem(_ name: String, service: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: LocalIdentifiers.service("conversation-cache"),
+         kSecAttrService as String: service,
          kSecAttrAccount as String: name]
     }
 
@@ -53,12 +61,15 @@ actor ConversationCache {
     /// What: deletes the files of every identity under `root` and each one's transcript key, so a cache made later
     /// cannot open them. Each step runs also when the other fails. Files of the build before #13125, which open with
     /// the drafts key, are in the same folders. Drafts and the unsent message (#14459) are the owner's own words and stay.
-    /// Test: `testCapDeletesTranscriptKeyAndKeepsTheOwnersWords`, `testConversationsOfTheOlderBuildAreDeletedOnce`.
-    static func discardTranscripts(root: URL = .cachesDirectory) {
+    /// Only a test gives `deleteKey`.
+    /// Test: `testCapDeletesTranscriptKeyAndKeepsTheOwnersWords`, `testConversationsOfTheOlderBuildAreDeletedOnce`,
+    /// `testEveryIdentityLosesItsKeyAndFilesAlsoWhenTheKeychainRefuses`.
+    static func discardTranscripts(root: URL = .cachesDirectory, service: String = ConversationCache.defaultService,
+                                   deleteKey: KeychainDelete = { LoginKeychain.delete($0) }) {
         // No folder means that nothing is saved.
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder("", in: root).path)) ?? []
         for name in names {
-            let status = SecItemDelete(keyItem(transcripts(name)) as CFDictionary)
+            let status = deleteKey(keyItem(transcripts(name), service: service) as CFDictionary)
             if status != errSecSuccess, status != errSecItemNotFound {
                 log.error("transcript key not deleted: \(status, privacy: .public)")
             }
@@ -81,7 +92,7 @@ actor ConversationCache {
 
     private func encryptionKey(_ name: String) throws -> SymmetricKey {
         if let key = givenKey ?? keys[name] { return key }
-        let item = Self.keyItem(name)
+        let item = Self.keyItem(name, service: keychainService)
         var result: CFTypeRef?
         let status = readKeychain(item.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &result)
         let material: SymmetricKey
@@ -91,7 +102,7 @@ actor ConversationCache {
             material = SymmetricKey(size: .bits256)
             let attributes = item.merging([kSecValueData as String: material.withUnsafeBytes { Data($0) },
                                            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) { $1 }
-            guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw CocoaError(.fileWriteNoPermission) }
+            guard LoginKeychain.add(attributes as CFDictionary) == errSecSuccess else { throw CocoaError(.fileWriteNoPermission) }
         } else { throw CocoaError(.fileReadNoPermission) }
         keys[name] = material
         return material
@@ -210,4 +221,34 @@ actor ConversationCache {
             Self.log.error("conversation cache write failed: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
         }
     }
+}
+
+/// Why: a Mac unit test that forgets its stand-in must not touch a saved key of whoever runs it (#13499).
+/// What: the only place of the Mac app that calls the system's Keychain. Each function passes its arguments on and
+/// returns the system's status. In a debug build for the Mac, a unit test is stopped before the call; a release build
+/// has no such check, and the iPhone's tests use the Keychain of the simulator.
+/// Test: `testAUnitTestIsStoppedBeforeTheKeychainForDevAndProdNames`, `testOnlyLoginKeychainCallsTheSystem`.
+enum LoginKeychain {
+    static func read(_ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
+        guarded(query, call: { SecItemCopyMatching(query, result) })
+    }
+    static func add(_ item: CFDictionary) -> OSStatus { guarded(item, call: { SecItemAdd(item, nil) }) }
+    static func update(_ item: CFDictionary, _ values: CFDictionary) -> OSStatus {
+        guarded(item, call: { SecItemUpdate(item, values) })
+    }
+    static func delete(_ item: CFDictionary) -> OSStatus { guarded(item, call: { SecItemDelete(item) }) }
+
+    #if DEBUG && os(macOS)
+    static let inTest = NSClassFromString("XCTestCase") != nil
+
+    /// Only the guard's own test gives `stop`.
+    static func guarded(_ item: CFDictionary, call: () -> OSStatus, stop: (String) -> Void = { fatalError($0) }) -> OSStatus {
+        guard inTest else { return call() }
+        let service = (item as NSDictionary)[kSecAttrService as String] as? String ?? "no service"
+        stop("A unit test asked the login Keychain for \(service). Give it FakeKeychain or OwnCaches.")
+        return errSecNotAvailable
+    }
+    #else
+    private static func guarded(_ item: CFDictionary, call: () -> OSStatus) -> OSStatus { call() }
+    #endif
 }

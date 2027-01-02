@@ -23,11 +23,15 @@ private struct HeardSound {
     public nonisolated static let maximumMinutes = 60
 
     private let store: ModelStore
-    private let engine: ModelEngine
+    /// Also for the live text of a meeting, so that the model is in memory once.
+    public let engine: ModelEngine
     private let read: SoundReader
     private let log: any EventLog
     private let maximumSamples: Int
     private let knowsLanguage: Bool
+    /// The app wants the model for dictation. A meeting can have loaded it too, and gives it back after its end.
+    private var isPrepared = false
+    private var prepares = 0
     /// Changes with each begin and cancel.
     private var session = 0
     private var hearing: Task<HeardSound, Never>?
@@ -52,7 +56,8 @@ private struct HeardSound {
         guard knowsLanguage else { return .unsupported }
         await engine.refresh()
         return switch engine.state {
-        case .ready: .ready
+        // Loaded for a meeting only: `prepare` must say that it stays.
+        case .ready: isPrepared ? .ready : .needsPreparing
         case .downloaded, .preparing: .needsPreparing
         default: .needsDownload(bytes: store.manifest.bytes)
         }
@@ -63,15 +68,32 @@ private struct HeardSound {
         try await store.download { fraction in Task { @MainActor in progress(fraction) } }
     }
 
-    public func prepare() async throws { try await engine.prepare() }
+    public func prepare() async throws {
+        isPrepared = true
+        prepares += 1
+        let mine = prepares
+        do {
+            try await engine.prepare()
+        } catch {
+            // Refused or failed. A newer call speaks for itself.
+            if prepares == mine { isPrepared = false }
+            throw error
+        }
+    }
 
-    public func unload() { engine.release() }
+    public func unload() {
+        isPrepared = false
+        engine.release()
+    }
 
-    public func remove() async throws { try await engine.remove() }
+    public func remove() async throws {
+        isPrepared = false
+        try await engine.remove()
+    }
 
     public func begin(_ sound: any Sound, broke: @escaping @MainActor () -> Void) async throws {
         end()
-        guard engine.state == .ready else { throw Failure.notPrepared }
+        guard isPrepared, engine.state == .ready else { throw Failure.notPrepared }
         hearing = Task.detached(priority: .userInitiated) { [read, maximumSamples] in
             var heard = HeardSound()
             let hasEnded = await read(sound) { new in
@@ -98,7 +120,8 @@ private struct HeardSound {
         do {
             let found = try result.get()
             return Transcript(text: found.text, isComplete: heard.isComplete, isTooLong: heard.isTooLong,
-                              isUncertain: found.isUncertain, mayMissWords: found.mayMissWords)
+                              isUncertain: found.isUncertain, mayMissWords: found.mayMissWords, doubts: found.doubts,
+                              numbers: found.numbers)
         } catch {
             log.note(.recognitionFailed(code: (error as NSError).code))
             return Transcript(text: "", isComplete: false)

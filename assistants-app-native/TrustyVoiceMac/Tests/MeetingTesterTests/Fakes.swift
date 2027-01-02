@@ -91,14 +91,14 @@ func newFolder() -> URL { URL.temporaryDirectory.appending(path: "meeting-\(UUID
 
     init(maximumSeconds: Double = 10_800, maximumPieces: Int = 4_000,
          create: @escaping @Sendable (URL) throws -> any ChunkFile = { try WaveFile(creating: $0) },
-         words: [GivenWord] = []) {
+         words: [GivenWord] = [], live: PreviewEngine? = nil) {
         let none = newFolder()
         let text = FileTranscriptModel(checkIn: none, models: none, checksums: none, locale: .current, given: words)
         recorder = MeetingTesterModel(desk: desk, ports: MeetingPorts(
             capture: capture, player: player, microphoneIsAllowed: { [unowned self] in isAllowed },
             freeBytes: { [unowned self] in space }, now: { [unowned self] in clock },
             makeText: { [unowned self] in texts.append($0) }, closeText: { [unowned self] in closed.append($0) },
-            pause: { _ in try? await Task.sleep(for: .seconds(3_600)) }), store: store, text: text, maximumSeconds: maximumSeconds,
+            pause: { _ in try? await Task.sleep(for: .seconds(3_600)) }), store: store, text: text, live: live, maximumSeconds: maximumSeconds,
             maximumPieces: maximumPieces, create: create)
     }
     deinit { try? FileManager.default.removeItem(at: store.root) }

@@ -18,6 +18,7 @@ targets:
       - Sources
       # Pairing, request signing and sign-in window of Trusty Assistants, unchanged. NativeSession.swift says what they need.
       - ../iPhone/Views/MobilePairing.swift
+      - ../Sources/TrustyDesktop/PairingWire.swift
       - ../Sources/TrustyDesktop/RequestSigning.swift
       - ../Sources/TrustyDesktop/SignInWindow.swift
       - ../Sources/TrustyDesktop/LocalIdentifiers.swift

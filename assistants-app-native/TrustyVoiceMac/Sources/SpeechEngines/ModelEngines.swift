@@ -11,6 +11,9 @@ extension ModelTranscriber {
         ModelTranscriber(store: .parakeet(in: models), recognizer: ParakeetRecognizer(.current), log: log, read: read)
     }
 
+    /// Text during a meeting, with the model of this transcriber. Only for the one from `parakeet`.
+    public func parakeetLoop() -> any RollingTranscriber { RollingLoop.parakeet(sharing: engine) }
+
     /// Writes the language of `locale`, and never translates.
     public static func whisper(in models: URL, locale: Locale = .current, log: any EventLog,
                                heard: (@Sendable ([Int], [SpokenPart]) -> Void)? = nil,

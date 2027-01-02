@@ -27,6 +27,8 @@ enum PlaybackError: LocalizedError, Equatable {
 /// Test: `FakeVoiceAudio` stands in for it in `VoiceConversationTests`.
 protocol VoiceAudio: DictationAudio {
     var latency: VoiceLatency { get }
+    /// The last reading of the output. It returns at once and orders a new one.
+    var output: VoiceOutput { get }
     /// Queues audio. `done` runs once, on any thread: with true after it was heard, with false when an
     /// audio change discarded it. It does not run after `stopPlayback`.
     func play(_ samples: [Float], done: @escaping @Sendable (Bool) -> Void) throws

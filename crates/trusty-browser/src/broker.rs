@@ -245,6 +245,8 @@ pub struct Core {
     pub(crate) pages: crate::panel_pages::Pages,
     /// #14813: the process table `panel_page` tells sessions apart by.
     pub(crate) processes: crate::panel_open::Processes,
+    /// #14980: the build this broker says it is.
+    pub(crate) build: Option<String>,
     /// Self, for spawned tasks.
     pub this: Weak<Core>,
     inner: Mutex<Inner>,
@@ -281,7 +283,21 @@ impl Broker {
     /// (a held lock is an error), then each socket. Must run inside a tokio runtime.
     /// Test: `broker_sockets_have_python_paths_and_modes`, `a_second_broker_is_refused_by_the_lock`.
     pub fn start(options: BrokerOptions) -> Result<Broker, BrokerError> {
-        Broker::start_with_io(options, StoreIo::default(), None, live_processes())
+        let build = crate::build_id::own();
+        Broker::start_with_io(options, StoreIo::default(), None, live_processes(), build)
+    }
+
+    /// `start` of a broker that says it is `build` (test builds only, #14980).
+    ///
+    /// Why: a test starts the broker in its own process, whose build is the test's.
+    /// Test: `a_broker_of_the_same_build_is_not_restarted_for_a_new_file_time` in
+    /// `tests/setup.rs`.
+    #[cfg(feature = "test-seams")]
+    pub fn start_with_build(
+        options: BrokerOptions,
+        build: Option<String>,
+    ) -> Result<Broker, BrokerError> {
+        Broker::start_with_io(options, StoreIo::default(), None, live_processes(), build)
     }
 
     /// `start` with injected grant store file operations (test builds only).
@@ -292,7 +308,8 @@ impl Broker {
     /// Test: `a_stale_store_refuses_new_grants_until_a_persist_succeeds`.
     #[cfg(feature = "test-seams")]
     pub fn start_with_store_io(options: BrokerOptions, io: StoreIo) -> Result<Broker, BrokerError> {
-        Broker::start_with_io(options, io, None, live_processes())
+        let build = crate::build_id::own();
+        Broker::start_with_io(options, io, None, live_processes(), build)
     }
 
     /// `start` reading request header values from the secrets service at
@@ -306,7 +323,8 @@ impl Broker {
         options: BrokerOptions,
         socket: PathBuf,
     ) -> Result<Broker, BrokerError> {
-        Broker::start_with_io(options, StoreIo::default(), Some(socket), live_processes())
+        let (io, build) = (StoreIo::default(), crate::build_id::own());
+        Broker::start_with_io(options, io, Some(socket), live_processes(), build)
     }
 
     /// `start` with `processes` as the process table: a process id to its parent
@@ -319,7 +337,8 @@ impl Broker {
         options: BrokerOptions,
         processes: impl Fn(i32) -> io::Result<(i32, Vec<String>)> + Send + Sync + 'static,
     ) -> Result<Broker, BrokerError> {
-        Broker::start_with_io(options, StoreIo::default(), None, Arc::new(processes))
+        let (io, build) = (StoreIo::default(), crate::build_id::own());
+        Broker::start_with_io(options, io, None, Arc::new(processes), build)
     }
 
     fn start_with_io(
@@ -327,6 +346,7 @@ impl Broker {
         store_io: StoreIo,
         secrets_socket: Option<PathBuf>,
         processes: crate::panel_open::Processes,
+        build: Option<String>,
     ) -> Result<Broker, BrokerError> {
         let state = absolute(&options.state)?;
         let registry = Registry::open(&state)?;
@@ -374,6 +394,7 @@ impl Broker {
             panel: crate::panel::Panel::open(&state),
             pages: Default::default(),
             processes,
+            build,
             this: this.clone(),
             inner: Mutex::new(inner),
         });

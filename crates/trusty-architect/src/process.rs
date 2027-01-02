@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 /// How often a running child is polled for exit.
 const POLL: Duration = Duration::from_millis(10);
-/// How long [`Kill::GroupAlways`] waits for the output readers after the
-/// group kill on a normal exit; the run's worst case is `timeout` plus this.
+/// The least time [`Kill::GroupAlways`] waits for the output readers after
+/// the group kill on a normal exit; the run's worst case is `timeout` plus this.
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
 
 /// Which processes a run kills, and when.
@@ -29,7 +29,8 @@ enum Kill {
     /// The child's whole group, at the deadline.
     Group,
     /// The child's whole group, at the deadline and after a normal exit; the
-    /// output readers then get [`DRAIN_GRACE`] or the run is a timeout.
+    /// output readers then get until the deadline, and at least
+    /// [`DRAIN_GRACE`], or the run is a timeout.
     GroupAlways,
 }
 
@@ -57,8 +58,8 @@ pub(crate) enum RunFailure {
 pub(crate) enum GroupFailure {
     /// The run failed as any bounded run can.
     Run(RunFailure),
-    /// #13006: the child exited, but its output was not read to EOF within
-    /// [`DRAIN_GRACE`] after the group kill.
+    /// #13006: the child exited, but its output was not read to EOF by the
+    /// deadline (at least [`DRAIN_GRACE`] after the group kill).
     Undrained,
 }
 
@@ -161,7 +162,8 @@ pub(crate) fn run_bounded_input(
 /// slack), and no member of the child's group is left running. Output not
 /// read to EOF within that bound is [`GroupFailure::Undrained`].
 /// Test: `send_proof_timeout_fails_closed_and_kills_the_child`,
-/// `send_proof_descendant_holding_stdout_is_bounded_and_killed`.
+/// `send_proof_descendant_holding_stdout_is_bounded_and_killed`,
+/// `a_short_hold_of_the_ps_pipes_outside_the_group_is_not_a_crash`.
 pub(crate) fn run_bounded_group_input(
     mut cmd: Command,
     input: Vec<u8>,
@@ -235,7 +237,9 @@ fn run_inner(
         // joins below with no deadline; kill the group, then bound the drain.
         // The child is already reaped, but a live member keeps its pgid in use.
         kill_group(&child);
-        let stop = Instant::now() + DRAIN_GRACE;
+        // #14595: a process outside the group (a sibling thread's child before
+        // its exec) may hold a pipe copy briefly; wait for it until the deadline.
+        let stop = deadline.max(Instant::now() + DRAIN_GRACE);
         while !(out.is_finished() && err.is_finished()) {
             if Instant::now() >= stop {
                 // The readers are detached, as on the deadline path.

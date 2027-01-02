@@ -200,7 +200,21 @@ pub(crate) async fn restart_with(
     probe: impl Fn() -> Option<UnitScope>,
 ) -> Result<()> {
     refuse_under_systemd(probe)?;
-    restart_report(lc::restart_with_table(desc, delivery, table).await)
+    // #14541: the new child's stderr is /dev/null and the stop runs first, so
+    // check its daemon.env before the stop.
+    super::daemon_env_gate::restart_after_preflight(daemon_env_file(desc).as_deref(), || async {
+        restart_report(lc::restart_with_table(desc, delivery, table).await)
+    })
+    .await
+}
+
+/// The `daemon.env` the daemon `desc` spawns reads: its data dir's, which
+/// [`descriptor_for`] records as the `--data-dir` instance path.
+fn daemon_env_file(desc: &DaemonDescriptor) -> Option<PathBuf> {
+    desc.instance_path_args
+        .iter()
+        .find(|(flag, _)| flag == "--data-dir")
+        .map(|(_, dir)| dir.join("daemon.env"))
 }
 
 /// Which systemd scope runs the unit, when one does.

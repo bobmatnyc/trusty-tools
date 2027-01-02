@@ -521,7 +521,8 @@ pub async fn handle_modified(
 /// the chunk cap refused it; `None` otherwise.
 /// Test: `modified_file_under_additional_root_updates_its_root_relative_chunks`,
 /// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
-/// `a_watcher_save_whose_embedding_fails_arms_a_rescan`.
+/// `a_watcher_save_whose_embedding_fails_arms_a_rescan`,
+/// `a_watched_save_redb_refused_is_retried_by_a_rescan`.
 #[doc(hidden)]
 pub async fn handle_modified_in_root(
     path: &Path,
@@ -752,7 +753,8 @@ pub async fn handle_removed(
 /// Test: `a_failed_delete_under_an_additional_root_withholds_its_stamp`,
 /// `a_live_delete_whose_purge_fails_is_retried_by_a_rescan`,
 /// `a_live_delete_whose_store_read_fails_is_retried_by_a_rescan`,
-/// `a_live_delete_of_an_unknown_file_does_not_stop_a_reindex`.
+/// `a_live_delete_of_an_unknown_file_does_not_stop_a_reindex`,
+/// `a_live_delete_of_an_untracked_refused_file_leaves_nothing`.
 #[doc(hidden)]
 pub async fn handle_removed_in_root(
     path: &Path,
@@ -785,8 +787,10 @@ pub async fn handle_removed_in_root(
         // #14284: most deletes are of files the index never held. Read under
         // the lock, so another writer of the file is seen; nothing is written,
         // so it must not count as a live write and stop a running reindex.
+        // #13905: redb has no row for a refused write, but memory holds its chunks.
+        let refused = !idx.unsaved_chunks(|file| file == rel_key).is_empty();
         match idx.chunk_ids_by_file([rel_key.clone()].into()).await {
-            Ok(held) if held.values().all(Vec::is_empty) => {
+            Ok(held) if !refused && held.values().all(Vec::is_empty) => {
                 path_lock.release_unwritten();
                 return None;
             }

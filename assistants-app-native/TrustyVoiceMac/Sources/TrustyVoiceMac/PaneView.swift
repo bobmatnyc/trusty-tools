@@ -2,7 +2,7 @@ import SwiftUI
 import VoiceMacCore
 
 /// Why: a circle has no room for sentences and lists.
-/// What: what the round face cannot say: notices, kept text, the shortcut editor, the engine and past texts. The
+/// What: what the round face cannot say: notices, a kept text while Full is open, the shortcut editor, the engine and past texts. The
 /// background is plain, because this is text; the buttons are glass.
 /// Test: by hand on a Mac; its state is tested in `DictationControllerTests` and `ViewModeTests`.
 struct PaneView: View {
@@ -13,19 +13,18 @@ struct PaneView: View {
     var body: some View {
         GlassEffectContainer {
             VStack(alignment: .leading, spacing: 10) {
-                SessionNotes(app: app, openSettings: openSettings)
+                SessionNotes(app: app, openSettings: openSettings, textHeight: 96, isNotice: true)
                 if showsEngine, app.draft == nil {
                     EngineView(app: app)
                     Button("Open a recording…", action: openRecording)
                 }
-                if app.isHistoryOpen { HistoryView(app: app, height: 220).buttonStyle(.bordered) }
-                if app.phase == .idle || app.phase == .recording, app.draft == nil {
+                if app.isListInPane { HistoryView(app: app, height: 220).buttonStyle(.bordered) }
+                // The notice of a newer build has its own button.
+                if app.phase == .idle || app.phase == .recording || app.heldPlace == .mini, app.draft == nil,
+                   !app.showsUpdateNotice || app.isPaneOpen || app.isHistoryOpen {
                     HStack {
                         Spacer()
-                        Button("Close") {
-                            app.dismiss()
-                            if app.isHistoryOpen { app.toggleHistory() }
-                        }
+                        Button("Close") { app.closePane() }
                     }
                 }
             }
@@ -34,7 +33,10 @@ struct PaneView: View {
         .padding(14)
         .frame(width: 380, alignment: .leading)
         .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.separator))
+        .overlay {
+            let edge = RoundedRectangle(cornerRadius: 16)
+            if app.needsHeldNotice { edge.strokeBorder(.orange, lineWidth: 2) } else { edge.strokeBorder(.separator) }
+        }
         .fixedSize()
         // This window is hardly ever the active one, so each click on it is a first click.
         .allowsWindowActivationEvents()
@@ -44,7 +46,7 @@ struct PaneView: View {
     private var showsEngine: Bool {
         switch app.phase {
         case .notice(.notReady), .notice(.recognitionFailed), .notice(.languageUnsupported): true
-        default: app.isPaneOpen
+        default: app.isEngineInPane
         }
     }
 }
@@ -57,6 +59,8 @@ struct SessionNotes: View {
     let openSettings: @MainActor (SystemPermissions.Page) -> Void
     /// Of a kept text, which scrolls. Full makes it lower when it needs the room.
     var textHeight: CGFloat = 64
+    /// Over another app and not in Full: there the user has to be told more, and can insert the text.
+    var isNotice = false
 
     var body: some View {
         content
@@ -65,7 +69,8 @@ struct SessionNotes: View {
 
     @ViewBuilder private var content: some View {
         switch app.phase {
-        case .idle, .starting, .recording, .transcribing, .inserting: EmptyView()
+        case .idle: if app.showsUpdateNotice, let build = app.updateNotice { updateNotice(build) }
+        case .starting, .recording, .transcribing, .inserting: EmptyView()
         case .preparing:
             HStack {
                 ProgressView().controlSize(.small)
@@ -82,18 +87,50 @@ struct SessionNotes: View {
                 Spacer()
                 Button("Close") { app.dismiss() }
             }
-        case .held(let text, let reason):
+        // Beside Mini, which shows the text itself.
+        case .held where isNotice && !app.needsHeldNotice: EmptyView()
+        case .held(_, let reason):
+            if isNotice {
+                Label { Text(reason.title) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+            }
             line(reason.line)
             if reason == .noField, let missing = app.missingField { line(missing.line).foregroundStyle(.secondary) }
-            ScrollView { Text(text).textSelection(.disabled).frame(maxWidth: .infinity, alignment: .leading) }
-                .frame(height: textHeight)
+            if isNotice, app.canInsertHeldText { line("To insert it now: click your text field, then Insert here.") }
+            if let text = app.heldTextShown {
+                ScrollView { Text(text).textSelection(.disabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(height: textHeight)
+            } else {
+                line("The text is not shown, because a password field is or may have been near.").foregroundStyle(.secondary)
+            }
             HStack {
-                Button("Copy") { app.copyHeldText() }
+                if isNotice, app.canInsertHeldText { Button("Insert") { app.insertHeldText() } }
+                Button("Copy") { app.copyHeldTextAndTell() }
                 Button("Discard") { app.dismiss() }
+                // In the row of the buttons, so that nothing moves below the pointer.
+                if let copy = app.heldCopy { line(copy.line) }
             }
-            if app.isBlockedByHeldText {
-                line("Copy or discard this text first.").foregroundStyle(.orange)
+            if let blocked = isNotice ? app.blockedLine : app.isBlockedByHeldText ? "Copy or discard this text first." : nil {
+                line(blocked).foregroundStyle(.orange)
             }
+            if app.isHeldTextSaved {
+                line("Or press \(app.shortcut.spoken) to speak again. This text stays in Past Transcriptions.").foregroundStyle(.secondary)
+            }
+            if app.hasEarlierText {
+                line("An earlier text was not inserted either. It is in Past Transcriptions; the buttons here do not concern it.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private func updateNotice(_ build: ReadyBuild) -> some View {
+        Text(build.title).font(.headline).accessibilityAddTraits(.isHeader)
+        line(ReadyBuild.restartLine)
+        HStack {
+            Button("Show Where") { app.showUpdatePlace() }
+            Spacer()
+            Button("Put Away") { app.putUpdateNoticeAway() }
         }
     }
 

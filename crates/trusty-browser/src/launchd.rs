@@ -220,6 +220,54 @@ pub fn manage_with(
     ctl: &dyn Launchctl,
     signer: &Signer<'_>,
 ) -> Result<(), LaunchdError> {
+    let sign = || ensure_install_signed(&layout.exe, signer);
+    manage_gated(layout, install, also, ctl, &sign)
+}
+
+/// `install-service` for a binary that is taken as it is: no `codesign` call at all (#14847).
+///
+/// Why: `setup` must never sign, and must not end on a Mac without the certificate.
+/// What: [`manage`] with `install`, without the signing step; the caller says what that means.
+/// Test: `no_certificate_does_not_stop_the_run` in `tests/setup.rs`.
+pub fn register_as_is(layout: &Layout, ctl: &dyn Launchctl) -> Result<(), LaunchdError> {
+    manage_gated(layout, true, &[], ctl, &|| Ok(()))
+}
+
+/// Where the plist of `layout` lives.
+pub fn plist_path(layout: &Layout) -> PathBuf {
+    let agents = layout.home.join("Library/LaunchAgents");
+    agents.join(format!("{LABEL}.plist"))
+}
+
+/// The registration on disk: the plist's [`Presence`], and whether all four host files are ours.
+///
+/// Why: `setup` must see a finished step without a write and without `launchctl` (#14847).
+/// What: reads only. A file we did not write is the error [`installed`] names.
+/// Test: `a_second_run_writes_nothing_and_calls_no_launchctl`,
+/// `a_foreign_host_file_is_named_and_nothing_changes` in `tests/setup.rs`.
+pub fn registration(layout: &Layout) -> io::Result<(Presence, bool)> {
+    let state = &layout.state;
+    let configuration = launch_configuration(&layout.exe, state)?;
+    let plist = installed(&plist_path(layout), &configuration, 0o600, &|t| {
+        python_plist(t, state) || stale_plist(t, state)
+    })?;
+    let manifests = install_host::default_directory(&layout.home)?;
+    let mut ours = true;
+    for r in install_host::registration_files(state, &manifests, &layout.exe) {
+        let legacy = legacy_for(&r, &layout.exe);
+        ours &= installed(&r.path, &r.content, r.mode, &*legacy)? == Presence::Ours;
+    }
+    Ok((plist, ours))
+}
+
+/// [`manage_with`], where `sign` runs after the ownership checks and before the first write.
+fn manage_gated(
+    layout: &Layout,
+    install: bool,
+    also: &[PathBuf],
+    ctl: &dyn Launchctl,
+    sign: &dyn Fn() -> io::Result<()>,
+) -> Result<(), LaunchdError> {
     let also = if install { &[][..] } else { also };
     if !cfg!(target_os = "macos") {
         return Err(io::Error::other("launchd service installation requires macOS").into());
@@ -228,7 +276,7 @@ pub fn manage_with(
     let domain = format!("gui/{}", layout.uid);
     let target = format!("{domain}/{LABEL}");
     let agents = layout.home.join("Library/LaunchAgents");
-    let plist_path = agents.join(format!("{LABEL}.plist"));
+    let plist_path = plist_path(layout);
     let manifests = install_host::default_directory(&layout.home)?;
     let registrations = install_host::registration_files(state, &manifests, &layout.exe);
     let configuration = launch_configuration(&layout.exe, state)?;
@@ -262,7 +310,7 @@ pub fn manage_with(
     }
     if install {
         // #11440: sign (or refuse) before writing anything.
-        ensure_install_signed(&layout.exe, signer)?;
+        sign()?;
         install_host::mkdir_0700(&agents)?;
         install_host::mkdir_0700(state)?;
         crate::assets::extension_path(state)?;

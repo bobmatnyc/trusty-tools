@@ -39,12 +39,13 @@ import Testing
         #expect(texts == ["half", "moved", "no permission", "unconfirmed"])
     }
 
-    @Test func aLockedMacKeepsTheTextInTheList() async {
+    /// Nobody knows then which field had the focus. The login window may protect the keyboard already, or not yet.
+    @Test(arguments: [false, true]) func aLockedMacKeepsTheTextOutOfTheList(isProtected: Bool) async {
         await rig.record()
-        rig.mac.isKeyboardProtected = true
+        rig.mac.isKeyboardProtected = isProtected
         rig.app.interrupt()
         await rig.app.settle()
-        #expect(texts == ["secret words"])
+        #expect(texts.isEmpty && rig.app.lastText == nil)
     }
 
     @Test func cancelledTextsAreNotListed() async {
@@ -91,6 +92,7 @@ import Testing
         rig.mac.focused = 2
         rig.keys.press(13, .option)
         rig.mac.focused = 1
+        rig.mac.inputCount += 1
         await rig.app.settle()
         #expect(texts.isEmpty)
     }
@@ -206,6 +208,42 @@ import Testing
         await dictate("two")
         #expect(rig.mac.fields[1]?.text == "two")
         #expect(rig.mac.clipboardText == "one")
+    }
+
+    /// Our text is not on the clipboard yet, so nothing has to come back first.
+    @Test func aCopyWhileTheFieldIsAskedAgainIsNotLost() async {
+        await dictate("one")
+        await rig.record()
+        rig.mac.emptyLooks = 1_000
+        rig.pauses.isHeld = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.pauses.isWaiting }
+        rig.app.copyLastText()
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.app.phase == .held("one", .focusMoved))
+        #expect(rig.mac.clipboardText == "one")
+        #expect(rig.app.copiedID != nil)
+    }
+
+    /// The user's copy counts as the old content, which comes back after the paste.
+    @Test func aCopyWhileTheFieldIsAskedAgainOutlivesThePaste() async {
+        await dictate("one")
+        rig.mac.fields[1]?.text = ""
+        rig.transcriber.transcript = Transcript(text: "two", isComplete: true)
+        await rig.record()
+        rig.mac.emptyLooks = 5
+        rig.pauses.isHeld = true
+        rig.keys.press(13, .option)
+        await rig.wait { rig.pauses.isWaiting }
+        rig.app.copyLastText()
+        rig.mac.emptyLooks = 0
+        rig.pauses.release()
+        await rig.app.settle()
+        #expect(rig.mac.fields[1]?.text == "two")
+        #expect(rig.mac.presses == 2, "one for each text")
+        #expect(rig.mac.clipboardText == "one")
+        #expect(rig.app.copiedID != nil)
     }
 
     /// The window for recordings copies through the same rule.
