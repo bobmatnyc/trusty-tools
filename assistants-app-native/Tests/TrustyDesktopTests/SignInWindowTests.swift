@@ -330,9 +330,10 @@ final class SignInRecordTests: XCTestCase {
     }
 
     /// Both services keep their files under `root` and no Prod pairing, so a gate keeps its hands off this Mac's own
-    /// saved conversations.
-    private func rooted(_ root: URL, prodOrigin: URL? = nil) -> ServiceConnect {
-        ServiceConnect(storage: { ServiceStorage($0, caches: root, support: root) }, prodOrigin: prodOrigin,
+    /// saved conversations. `info` names the Keychain services; the default is the production names.
+    private func rooted(_ root: URL, prodOrigin: URL? = nil,
+                        info: [String: Any]? = Bundle.main.infoDictionary) -> ServiceConnect {
+        ServiceConnect(storage: { ServiceStorage($0, caches: root, support: root, info: info) }, prodOrigin: prodOrigin,
                        prod: { storage, origin in ProdSignIn(origin: origin, store: .unavailable, unsentFile: storage.unsentFile) })
     }
 
@@ -340,15 +341,46 @@ final class SignInRecordTests: XCTestCase {
         SessionGate(clock: time.clock, record: SignInRecord(clock: time.clock, root: root), connect: rooted(root))
     }
 
+    /// The Keychain service of `target`'s conversation keys in this build, as the app resolves it.
+    private func productionService(_ target: ServiceTarget) -> String {
+        ServiceStorage(target, caches: URL.temporaryDirectory, support: URL.temporaryDirectory).cacheService
+    }
+
+    /// Reads only: whether a transcript key of `account` exists under `target`'s production service.
+    private func productionKeyStatus(_ target: ServiceTarget, account: String) -> OSStatus {
+        SecItemCopyMatching([kSecClass as String: kSecClassGenericPassword,
+                             kSecAttrService as String: productionService(target),
+                             kSecAttrAccount as String: account + "/transcripts"] as CFDictionary, nil)
+    }
+
     /// The service not chosen has no session, but its saved conversations and their key still go twelve hours after
     /// its own sign-in, locked or not; the chosen service keeps a fresh one (#14728). Needs the Keychain (#13218).
     func testTheCapAlsoDeletesTheOtherServicesConversations() async throws {
+        _ = try await capAcrossServices()
+    }
+
+    /// Why: a crashed run must not leave test keys under the names the installed app reads (#13499).
+    /// What: runs the cap scenario, then reads, never deletes, the production services for the accounts it used.
+    func testTheCapTestLeavesNothingUnderTheProductionServiceNames() async throws {
+        let account = try await capAcrossServices()
+        for target in ServiceTarget.allCases {
+            XCTAssertEqual(productionKeyStatus(target, account: account), errSecItemNotFound, "\(target)")
+        }
+    }
+
+    /// Runs the cap across both services and returns the Keychain account it used.
+    private func capAcrossServices() async throws -> String {
         let time = FakeSignInClock(), root = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let suite = "cap-other-service-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let connect = rooted(root, prodOrigin: URL(string: "https://prod.example.invalid"))
+        // #13499: test-only Keychain service, never the production name
+        let info: [String: Any] = ["TAServiceIDPrefix": LocalIdentifiers.service("tests." + UUID().uuidString)]
+        let connect = rooted(root, prodOrigin: URL(string: "https://prod.example.invalid"), info: info)
+        for target in ServiceTarget.allCases {
+            XCTAssertNotEqual(connect.storage(target).cacheService, productionService(target), "\(target)")
+        }
         let account = "cap-" + UUID().uuidString
         func storage(_ target: ServiceTarget) -> ServiceStorage { connect.storage(target) }
         func file(_ target: ServiceTarget) -> URL {
@@ -365,6 +397,7 @@ final class SignInRecordTests: XCTestCase {
             SecItemDelete(key(target) as CFDictionary)
             let added = SecItemAdd(key(target).merging([kSecValueData as String: Data(count: 32)]) { $1 } as CFDictionary, nil)
             XCTAssertEqual(added, errSecSuccess, "the transcript key of \(target)")
+            XCTAssertEqual(productionKeyStatus(target, account: account), errSecItemNotFound, "written under the production name")
         }
         func kept(_ target: ServiceTarget) -> Bool {
             let hasFile = FileManager.default.fileExists(atPath: file(target).path)
@@ -410,6 +443,7 @@ final class SignInRecordTests: XCTestCase {
         XCTAssertNotNil(open.store)
         XCTAssertFalse(kept(.prod), "Prod's old conversations go while Dev is unlocked")
         XCTAssertTrue(kept(.dev))
+        return account
     }
 
     func testMacDeletesSavedConversationsWhileLocked() async throws {
