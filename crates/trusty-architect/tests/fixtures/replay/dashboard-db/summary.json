@@ -45,7 +45,7 @@
     "local/owner-queue/questions/Q0b.json",
     "local/owner-queue/sessions/S0b.json"
   ],
-  "stdout": "user_state: away since 2026-11-26T20:00:00Z\nopen: 7 (D 4, A 1, T 2)\nasked interactively (open until answered): D04\nanswers to relay: 5\n  S14:D02 answered pm-beta 2026-11-26T08:00:00Z Option one\n  S14:D04 interactive - 2026-11-26T09:00:00Z Talk over the layout\n  S14:T01 status_request pm-alpha 2026-11-26T07:00:00Z Ship the sample release\n  S14:S0b owner_command - 2026-11-26T06:00:00Z focus on the notes\n  S14:G01 steer - 2026-11-26T05:00:00Z keep it small\nquestions open: 1\nquestion follow-ups waiting: 1 (Q0b)\ndecisions: 3 to decide, 1 answered, waiting for the Architect\n",
+  "stdout": "user_state: away since 2026-11-26T20:00:00Z\nopen: 6 (D 3, A 1, T 2)\nasked interactively: D04\nanswers to relay: 5\n  S14:D02 answered pm-beta 2026-11-26T08:00:00Z Option one\n  S14:D04 interactive - 2026-11-26T09:00:00Z Talk over the layout\n  S14:T01 status_request pm-alpha 2026-11-26T07:00:00Z Ship the sample release\n  S14:S0b owner_command - 2026-11-26T06:00:00Z focus on the notes\n  S14:G01 steer - 2026-11-26T05:00:00Z keep it small\nquestions open: 1\nquestion follow-ups waiting: 1 (Q0b)\ndecisions: 2 to decide, 2 answered, waiting for the Architect\n",
   "stderr": "",
   "exit": 0,
   "writes": {},

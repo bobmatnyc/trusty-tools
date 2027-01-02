@@ -43,7 +43,7 @@
     "local/owner-queue/questions/Q0a.json",
     "local/owner-queue/questions/Q0b.json"
   ],
-  "stdout": "{\n  \"open\": 7,\n  \"questions\": 4,\n  \"actions\": 1,\n  \"tasks\": 2,\n  \"answered_unrelayed\": 1,\n  \"parked\": 0,\n  \"decisions\": 3,\n  \"blockers\": 1,\n  \"interactive\": 1,\n  \"running\": 0,\n  \"answers_waiting\": 1\n}\n",
+  "stdout": "{\n  \"open\": 6,\n  \"questions\": 3,\n  \"actions\": 1,\n  \"tasks\": 2,\n  \"answered_unrelayed\": 2,\n  \"parked\": 0,\n  \"decisions\": 2,\n  \"blockers\": 1,\n  \"interactive\": 1,\n  \"running\": 0,\n  \"answers_waiting\": 1\n}\n",
   "stderr": "",
   "exit": 0,
   "writes": {},

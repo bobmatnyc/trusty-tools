@@ -34,13 +34,14 @@ use crate::dashboard::pyderive::{ids as rules, stale};
 use crate::dashboard::pyids::{self, Ctx as IdsCtx, IdsError};
 use crate::dashboard::pyqual;
 use crate::dashboard::store::py::{OpOut, PyStoreError};
-use crate::pyjson_load::{PyValue, loads};
+use crate::pyjson_load::PyValue;
 use crate::pystr::strip;
 use crate::pyval::{get, is_str, truthy};
 
 /// `load_json(arg)`: `-` reads stdin, text starting `{` or `[` is the JSON,
 /// anything else is a file path.
-pub(crate) fn load_json(arg: &str, stdin: &mut dyn Read) -> R<PyValue> {
+// #14221: decoded by the store, which refuses what Python cannot store.
+pub(crate) fn load_json(ctx: &Ctx, arg: &str, stdin: &mut dyn Read) -> R<PyValue> {
     let text = if arg == "-" {
         let mut buf = Vec::new();
         stdin
@@ -58,8 +59,9 @@ pub(crate) fn load_json(arg: &str, stdin: &mut dyn Read) -> R<PyValue> {
         })?;
         decode(&bytes, arg)?
     };
-    loads(&text)
-        .map_err(|e| Fail::Store(PyStoreError::Store(format!("invalid JSON: {}", e.py_str()))))
+    ctx.store
+        .loads(&text)
+        .map_err(|e| Fail::Store(PyStoreError::Store(format!("invalid JSON: {e}"))))
 }
 
 /// A text-mode read: UTF-8 and universal newlines; a bad byte is the script's traceback.
@@ -171,7 +173,7 @@ pub(crate) fn set_or_update(
         id.to_owned()
     };
     let idv = s(&id);
-    let mut data = load_json(json, stdin)?;
+    let mut data = load_json(ctx, json, stdin)?;
     match coll {
         "items" => {
             check_steps(&idv, &data)?;
@@ -193,7 +195,7 @@ pub(crate) fn set_or_update(
                     .map_or_else(Vec::new, py_list);
                 data = set(&data, "specs", PyValue::List(keep));
             }
-            data = normalize_specs(data, &ctx.tail_host);
+            data = normalize_specs(data, &ctx.tail_host)?;
             warn_level(ctx, &id, &data);
             data = stamp_task(ctx, cmd, &idv, data)?;
         }
@@ -290,7 +292,7 @@ pub(crate) fn create(
 ) -> R<PyValue> {
     let n = next_id(ctx, prefix)?;
     let nv = s(&n);
-    let mut data = load_json(json, stdin)?;
+    let mut data = load_json(ctx, json, stdin)?;
     if coll == "items" {
         data = default_item_fields(ctx, prefix, data)?;
         check_steps(&nv, &data)?;
@@ -298,7 +300,7 @@ pub(crate) fn create(
         check_task_progress(ctx, "create", &nv, &data)?;
         check_task_goal_projects(ctx, "create", &nv, &data)?;
         warn_no_task(ctx, "create", &nv, &data)?;
-        data = normalize_specs(normalize_subs(normalize_options(data)?)?, &ctx.tail_host);
+        data = normalize_specs(normalize_subs(normalize_options(data)?)?, &ctx.tail_host)?;
         warn_level(ctx, &n, &data);
         check_recommended(ctx, "create", &nv, &mut data)?;
         check_inline_command(ctx, "create", &nv, &data)?; // #12294 C3
@@ -455,7 +457,7 @@ pub(crate) fn append_status_brief(ctx: &Ctx, id: &str, brief_id: &str, brief: &s
 ///
 /// [`check_ops`]: super::checks::check_ops
 pub(crate) fn batch(ctx: &Ctx, file: &str, stdin: &mut dyn Read) -> R<PyValue> {
-    let loaded = load_json(file, stdin)?;
+    let loaded = load_json(ctx, file, stdin)?;
     let mut ops = match get(&loaded, "ops") {
         Some(o) if matches!(loaded, PyValue::Dict(_)) => o.clone(),
         _ => loaded,
@@ -473,7 +475,7 @@ pub(crate) fn batch(ctx: &Ctx, file: &str, stdin: &mut dyn Read) -> R<PyValue> {
             };
             let null = PyValue::Null;
             let id = get(op, "id").unwrap_or(&null).clone();
-            let data = normalize_specs(get(op, "data").unwrap_or(&null).clone(), &ctx.tail_host);
+            let data = normalize_specs(get(op, "data").unwrap_or(&null).clone(), &ctx.tail_host)?;
             let data = stamp_task(ctx, &kind, &id, data)?;
             *op = set(op, "data", data);
         }
