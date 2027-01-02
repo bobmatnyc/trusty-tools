@@ -51,7 +51,7 @@ async fn stages_with_daemons(root: &Path, home: Option<&Path>) -> (Vec<StageOutc
     .await;
     set_env(TRUSTY_SEARCH_SOCKET_ENV, search.socket());
     set_env(TRUSTY_MEMORY_SOCKET_ENV, memory.socket());
-    let out = run_stages(root, home).await;
+    let (_, out) = run_stages(root, home).await;
     clear_env(&[TRUSTY_SEARCH_SOCKET_ENV, TRUSTY_MEMORY_SOCKET_ENV]);
     let mut calls = Vec::new();
     for seen in [&searched, &remembered] {
@@ -64,16 +64,17 @@ async fn stages_with_daemons(root: &Path, home: Option<&Path>) -> (Vec<StageOutc
 /// Why: outside a project the palace stage has no name to create and the index
 /// stage would register an arbitrary folder, so neither may reach its daemon.
 #[tokio::test]
-async fn no_project_folder_skips_both_stages_without_a_daemon_call() {
+async fn no_project_folder_skips_every_stage_without_a_daemon_call() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (out, calls) = stages_with_daemons(dir.path(), None).await;
-    assert_eq!(out.len(), 2);
+    assert_eq!(out.len(), 3);
     for stage in &out {
         assert_eq!(stage.skipped, Some(REASON), "{}", stage.detail);
         assert!(stage.ok && !stage.changed);
         assert!(stage.detail.contains("`tctl ensure`"), "{}", stage.detail);
     }
     assert!(calls.is_empty(), "a skipped stage dialled: {calls:?}");
+    assert!(!dir.path().join(".mcp.json").exists());
 }
 
 /// Why: an empty git repository is a project; the skip must not widen to it.
@@ -93,8 +94,8 @@ async fn an_empty_git_repository_still_runs_both_stages() {
 
 /// Why: a failure must never turn into a skip.
 /// What: a folder that does not exist, a file in place of a folder, and a
-/// marker that cannot be checked (a `.git` link to itself) each fail both
-/// stages, with no daemon call.
+/// marker that cannot be checked (a `.git` link to itself) each fail every
+/// stage, with no daemon call and no `.mcp.json` (#13454).
 #[tokio::test]
 async fn an_unanswerable_folder_test_fails_the_stages() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -106,13 +107,14 @@ async fn an_unanswerable_folder_test_fails_the_stages() {
     std::os::unix::fs::symlink(looped.join(".git"), looped.join(".git")).expect("symlink");
     for root in [&missing, &file, &looped] {
         let (out, calls) = stages_with_daemons(root, None).await;
-        assert_eq!(out.len(), 2);
+        assert_eq!(out.len(), 3);
         for stage in &out {
             assert!(!stage.ok, "{} read as no project", root.display());
             assert_eq!(stage.skipped, None);
             assert!(stage.detail.contains("cannot tell"), "{}", stage.detail);
         }
         assert!(calls.is_empty(), "{calls:?}");
+        assert!(!root.join(".mcp.json").exists(), "{}", root.display());
     }
 }
 
@@ -188,7 +190,7 @@ async fn the_home_folder_is_never_a_project() {
         ] {
             let (out, calls) = stages_with_daemons(start, Some(home)).await;
             let case = format!("{marker}: {} home {}", start.display(), home.display());
-            assert_eq!(out.len(), 2, "{case}");
+            assert_eq!(out.len(), 3, "{case}");
             for stage in &out {
                 assert_eq!(stage.skipped, Some(REASON), "{case}: {}", stage.detail);
             }

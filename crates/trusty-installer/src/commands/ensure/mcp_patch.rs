@@ -1,13 +1,14 @@
 //! The load-bearing, idempotent `.mcp.json` patch stage of `tctl ensure`.
 //!
 //! Why: Claude Code reaches the trusty MCP servers (search, memory, mpm)
-//! via the per-project `.mcp.json`. Patching it is the original, always-on core
-//! of `ensure`: running twice must not duplicate entries or rewrite an unchanged
-//! file — exactly the contract `trusty_common::claude_config::patch_mcp_server`
-//! provides.
+//! via the per-project `.mcp.json`. Patching it is the original core of
+//! `ensure`; only `project_setup::run_stages` calls it, and only inside a project
+//! folder (#13454). Running twice must not duplicate entries or rewrite an
+//! unchanged file — exactly the contract
+//! `trusty_common::claude_config::patch_mcp_server` provides.
 //!
 //! What: a data table of the MCP-serving members and a one-pass upsert loop that
-//! patches each member's `mcpServers.<key>` entry into `./.mcp.json`, returning a
+//! patches each member's `mcpServers.<key>` entry into `<root>/.mcp.json`, returning a
 //! per-member [`EnsureOutcome`].
 //!
 //! Test: `tests::mcp_members_table` pins the member table against the repo's live
@@ -26,7 +27,7 @@ use crate::commands::stable_set::{default_scope_with, is_on_host, stable_set, St
 /// Why: `ensure` patches the per-project `.mcp.json` in the current working
 /// directory (Claude Code discovers it there).
 /// What: the literal `.mcp.json`.
-/// Test: used by [`patch_all`]; the path join is trivial.
+/// Test: used by [`patch_all_in`]; the path join is trivial.
 pub const MCP_FILE: &str = ".mcp.json";
 
 /// One MCP-serving member's `.mcp.json` entry definition.
@@ -80,7 +81,7 @@ fn mcp_members() -> Vec<McpMember> {
 
 /// Patch one member's `.mcp.json` entry, returning its outcome.
 ///
-/// Why: isolating the single-member upsert keeps [`patch_all`] a thin loop and
+/// Why: isolating the single-member upsert keeps [`patch_all_in`] a thin loop and
 /// lets the idempotent primitive (`patch_mcp_server`) own the change detection.
 /// What: builds the stdio entry and upserts it; maps the `bool` (changed) into a
 /// human detail, and any error into a failed outcome.
@@ -109,21 +110,10 @@ fn ensure_member(path: &Path, m: &McpMember) -> EnsureOutcome {
     }
 }
 
-/// Patch every MCP-serving member's entry into `./.mcp.json`.
+/// Patch every MCP-serving member's entry into `<root>/.mcp.json`.
 ///
-/// Why: the always-on core of `ensure`; returns the per-member outcomes the
-/// report aggregates.
-/// What: upserts each member from [`mcp_members`] via [`ensure_member`] against
-/// the project-local [`MCP_FILE`].
-/// Test: side-effecting (filesystem); the member table is unit-tested.
-pub fn patch_all() -> Vec<EnsureOutcome> {
-    patch_all_in(Path::new("."))
-}
-
-/// [`patch_all`] against `<root>/.mcp.json` instead of the cwd.
-///
-/// Why: #10320 — the install tail's root-skip test needs a temp project dir
-/// without changing the process-global cwd.
+/// Why: returns the per-member outcomes the report aggregates. The caller asks
+/// first whether `root` is in a project folder (#13454); this function does not.
 /// What: upserts each member into `root.join(MCP_FILE)`.
 /// Test: `root_install_tail_writes_no_mcp_json` (verify_tail_tests).
 pub fn patch_all_in(root: &Path) -> Vec<EnsureOutcome> {

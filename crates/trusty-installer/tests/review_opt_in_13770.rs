@@ -58,6 +58,8 @@ fn tctl(review: Review, stubs: &[(&str, &str)], args: &[&str]) -> Run {
     for dir in ["home", "cargo/bin", "tmp", "bin", "data", "cwd"] {
         std::fs::create_dir_all(root.join(dir)).expect("mkdir");
     }
+    // #13454: `ensure` patches `.mcp.json` only inside a project folder.
+    std::fs::write(root.join("cwd/.project-root"), "").expect("write marker");
     for (name, body) in stubs {
         stub(&root.join("bin"), name, body);
     }

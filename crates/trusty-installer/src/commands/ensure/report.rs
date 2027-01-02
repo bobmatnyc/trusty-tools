@@ -63,7 +63,8 @@ pub struct EnsureOutcome {
     pub detail: String,
 }
 
-/// One project-setup stage outcome (index-register or palace-create).
+/// One project-setup stage outcome (index-register or palace-create), or the
+/// row of a skipped or refused `.mcp.json` patch (mcp-json, #13454).
 ///
 /// Why: the index-register and palace-create stages each succeed, no-op
 /// (already provisioned), or fail; a typed record makes that tri-state explicit
@@ -75,7 +76,7 @@ pub struct EnsureOutcome {
 /// Test: `tests::report_serialises`, `tests::stage_failure_sets_exit_2`.
 #[derive(Clone, Debug, Serialize)]
 pub struct StageOutcome {
-    /// Stage name (`"index-register"` / `"palace-create"`).
+    /// Stage name (`"index-register"` / `"palace-create"` / `"mcp-json"`).
     pub stage: String,
     /// Whether the stage succeeded or was an idempotent no-op.
     pub ok: bool,
