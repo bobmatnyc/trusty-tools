@@ -95,12 +95,6 @@ pub mod connectors;
 /// exercises the integration path.
 pub mod session_manager;
 
-/// Session binding and per-palace grants, held in the daemon's memory (#14699).
-///
-/// Why: the memory daemon needs a session identity the agent cannot write.
-/// What: the registry, caller resolution, method bodies and wire shapes of
-/// the `scope.*` socket methods.
-/// Test: `scope::tests`.
 pub mod scope;
 
 /// Runtime adapters that launch an agent runtime inside a tmux session.

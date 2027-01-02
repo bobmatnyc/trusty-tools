@@ -54,7 +54,6 @@ pub mod cli_socket;
 /// #6288 step 2a: MCP dispatch, the socket form of `POST /rpc`.
 pub mod mcp;
 
-/// #14699: session binding and per-palace grants, `scope.*`, socket only.
 pub mod scope;
 
 /// #6288 client cutover: the egress verdict and the managed file view.
