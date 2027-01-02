@@ -2,8 +2,9 @@
 //!
 //! Why: a PM's `Agent`/`Task` dispatch must name the Intent Ledger task it
 //! serves on a line starting `Task: <id>`, so the turn ledger can attribute
-//! the agent's work. It warns for one release, then refuses;
-//! `[pm] task_ref_mode` selects which. It lives here, not in
+//! the agent's work. It warned in 2.0 and refuses by default after it
+//! (#13308); `[pm] task_ref_mode = "warn"` is the opt-out for one more release,
+//! and a config fault refuses. It lives here, not in
 //! `pm_guard.rs`, because that file sits at its 500-SLOC cap.
 //! What: [`evaluate`] reads the dispatch's `prompt`; [`gate`] applies the
 //! configured mode to a PM's own dispatch only (not a subagent's, not the
@@ -13,7 +14,8 @@
 //! The notice is never routed through the once-per-agent cost-notice claim: a
 //! PM dispatches many times. Refuse mode denies through the shared refusal
 //! path under [`guard_policy::TASK_REF`].
-//! Fail-open: PM hooks fail open by design (`FailMode::Open` in
+//! Fail-open: a config fault takes the refuse default, never warn. PM hooks
+//! fail open by design (`FailMode::Open` in
 //! `pm_guard_recovery.rs`), so in refuse mode a dispatch still runs when this
 //! hook crashes or times out, and under the operator bypasses
 //! (`TRUSTY_MPM_DISABLE_HOOKS`, `TRUSTY_MPM_PM_UNRESTRICTED`), which return
@@ -49,10 +51,13 @@ const CHECK: &str = "task-ref";
 /// The notice a warn-mode dispatch with no task line carries. It asks for the
 /// stamped form only; an unstamped line still passes (#14486).
 /// Test: `the_warnings_name_the_stamped_form`.
+// #13308: each literal below repeats `task_ref::GOAL_ID_NOTE`; the tests assert it.
 pub(crate) const DISPATCH_WARNING: &str = "Task-id warning (#12897): this dispatch prompt has \
      no line starting `Task: <id>@MMDD` naming its Intent Ledger task, such as \
-     `Task: zz-T0x@0101`. It runs because the task-ref mode in force is \"warn\" ([pm] \
-     task_ref_mode, default \"warn\"); under \"refuse\" the guard refuses it. Put the `Task:` line first in the next dispatch prompt.";
+     `Task: zz-T0x@0101`. A goal id such as `zz-G05` is not accepted as a task id; work \
+     with no task of its own goes under an existing task id, or waits until it has one. \
+     It runs because the task-ref mode in force is \"warn\" ([pm] \
+     task_ref_mode, default \"refuse\"; \"warn\" is an opt-out that a later release removes); under \"refuse\" the guard refuses it. Put the `Task:` line first in the next dispatch prompt.";
 
 /// The sentence the pm-guard-off path appends to its notice; true whatever
 /// `[pm] task_ref_mode` says (#12897 ruling B).
@@ -61,8 +66,27 @@ pub(crate) const GUARD_OFF_SENTENCE: &str = "The guard hook is off ([pm_guard] e
 /// The refusal a refuse-mode dispatch with no task line gets; the policy tag
 /// (`[policy GP-057 task-ref; ...]`) is appended by the deny builder.
 pub(crate) const DISPATCH_REFUSAL: &str = "Dispatch denied (#12897): the prompt has no line \
-     starting `Task: <id>@MMDD` naming its Intent Ledger task, and [pm] task_ref_mode is \
-     \"refuse\". Add the line, such as `Task: zz-T0x@0101`, and re-issue the dispatch.";
+     starting `Task: <id>@MMDD` naming its Intent Ledger task, and the task-ref mode in force is \
+     \"refuse\" ([pm] task_ref_mode, default \"refuse\"). Add the line, such as \
+     `Task: zz-T0x@0101`, and re-issue the dispatch. A goal id such as `zz-G05` is not \
+     accepted as a task id; work with no task of its own goes under an existing task id, \
+     or waits until it has one.";
+
+/// The refusal, naming the config fault when one, not the file, put the
+/// refuse default in force (#13308).
+///
+/// Test: `a_config_fault_is_named_in_the_refusal`.
+pub(crate) fn refusal(fault: Option<&str>) -> String {
+    match fault {
+        None => DISPATCH_REFUSAL.to_owned(),
+        Some(fault) => format!(
+            "Dispatch denied (#12897): the prompt has no line starting `Task: <id>@MMDD` naming \
+             its Intent Ledger task, and {fault}. Fix tm's config.toml, add the line, such as \
+             `Task: zz-T0x@0101`, and re-issue the dispatch. {}",
+            task_ref::GOAL_ID_NOTE
+        ),
+    }
+}
 
 /// What the rule does with one PM dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,9 +202,9 @@ fn is_pm_dispatch(caller_is_subagent: bool, is_architect: impl FnOnce() -> bool)
 /// prints the rules carrier on that call, so it carries the warning too.
 /// What: `None` for any tool but `Agent`/`Task`, and whenever pm-guard is on:
 /// that hook warns itself, so a dispatch is warned once. Otherwise the rules
-/// carrier (if any) plus, for a PM's own dispatch, [`gate_with_mode`]'s notice
-/// under warn mode with [`GUARD_OFF_SENTENCE`] appended — this path never
-/// refuses, whatever `[pm] task_ref_mode` says — as one object,
+/// carrier (if any) plus, for a PM's own dispatch, [`guard_off_notice`],
+/// which carries [`GUARD_OFF_SENTENCE`] — this path never refuses, whatever
+/// `[pm] task_ref_mode` says — as one object,
 /// `updatedInput` kept beside `additionalContext`.
 /// Test: `pm_guard_off_warns_a_pm_dispatch_with_no_task_line`,
 /// `pm_guard_off_is_silent_for_a_dispatch_with_a_task_line`,
@@ -201,17 +225,50 @@ pub(crate) async fn egress_dispatch_output(
     let carrier = pm_guard_accounts::egress_rules_carrier(Some(payload), || false);
     let notice = if is_pm_dispatch(caller_is_subagent(payload), || is_architect(payload)) {
         let (_, fault) = task_ref::mode_default();
-        let refused = DenyContext::from_payload(url, payload);
-        // #12897: warn mode, so `gate_with_mode` cannot refuse here.
-        gate_with_mode(&refused, payload, TaskRefMode::Warn, fault.as_deref())
-            .await
-            .flatten()
-            // #12897 ruling B: the shared text names the mode; this path never refuses.
-            .map(|text| format!("{text} {GUARD_OFF_SENTENCE}"))
+        guard_off_notice(url, payload, fault.as_deref()).await
     } else {
         None
     };
     with_notice(carrier, notice.as_deref())
+}
+
+/// The pm-guard-off notice for a PM dispatch: the missing-line warning, or
+/// the config fault for a dispatch that names its task.
+///
+/// Why (#13308): with refuse the default, this path runs while the mode in
+/// force is usually "refuse", so the warn-mode texts' "It runs because the
+/// mode is warn" / "because the compiled default refuse applies" would give a
+/// false cause. The cause here is the guard being off.
+/// What: a missing line posts the audit row and returns
+/// [`guard_off_warning`]; a named task with a fault returns [`fault_notice`]
+/// plus [`GUARD_OFF_SENTENCE`]; otherwise nothing.
+/// Test: `the_guard_off_warning_names_the_guard_not_the_mode`,
+/// `pm_guard_off_warns_a_pm_dispatch_with_no_task_line`.
+async fn guard_off_notice(url: &str, payload: &Value, fault: Option<&str>) -> Option<String> {
+    match evaluate(payload.get("tool_input"), TaskRefMode::Warn) {
+        Verdict::Pass => fault.map(|fault| format!("{} {GUARD_OFF_SENTENCE}", fault_notice(fault))),
+        Verdict::Warn | Verdict::Refuse => {
+            audit_warning(url, payload).await;
+            Some(guard_off_warning(fault))
+        }
+    }
+}
+
+/// The pm-guard-off warning: the missing line, the goal-id note, and the
+/// guard being off as the reason it runs; any config fault is added (#13308).
+///
+/// Test: `the_guard_off_warning_names_the_guard_not_the_mode`.
+pub(crate) fn guard_off_warning(fault: Option<&str>) -> String {
+    let mut text = format!(
+        "Task-id warning (#12897): this dispatch prompt has no line starting \
+         `Task: <id>@MMDD` naming its Intent Ledger task, such as `Task: zz-T0x@0101`. {} \
+         {GUARD_OFF_SENTENCE} Put the `Task:` line first in the next dispatch prompt.",
+        task_ref::GOAL_ID_NOTE
+    );
+    if let Some(fault) = fault {
+        text.push_str(&format!(" Also, {fault}; fix tm's config.toml."));
+    }
+    text
 }
 
 /// `carrier` with `notice` as its `additionalContext`, or the bare notice.
@@ -250,7 +307,8 @@ async fn gate_with_mode(
             )))
         }
         Verdict::Refuse => {
-            refuse(refused, &guard_policy::TASK_REF, DISPATCH_REFUSAL).await;
+            // #13308: the refuse default a fault put in force is named, too.
+            refuse(refused, &guard_policy::TASK_REF, &refusal(fault)).await;
             None
         }
     }
@@ -271,9 +329,10 @@ pub(crate) fn fault_notice(fault: &str) -> String {
 pub(crate) fn warning_for_fault(fault: &str) -> String {
     format!(
         "Task-id warning (#12897): this dispatch prompt has no line starting \
-         `Task: <id>@MMDD` naming its Intent Ledger task, such as `Task: zz-T0x@0101`. It runs \
-         because {fault}. Fix tm's config.toml, and put the `Task:` line first in the next \
-         dispatch prompt."
+         `Task: <id>@MMDD` naming its Intent Ledger task, such as `Task: zz-T0x@0101`. {} \
+         It runs because {fault}. Fix tm's config.toml, and put the `Task:` line first in the \
+         next dispatch prompt.",
+        task_ref::GOAL_ID_NOTE
     )
 }
 
@@ -382,11 +441,39 @@ mod tests {
     // #14486: both warnings ask for the stamped form and offer no other.
     #[test]
     fn the_warnings_name_the_stamped_form() {
-        for text in [DISPATCH_WARNING.to_string(), warning_for_fault("zz")] {
+        for text in [
+            DISPATCH_WARNING.to_string(),
+            warning_for_fault("zz"),
+            guard_off_warning(None),
+        ] {
             assert!(text.contains("`Task: <id>@MMDD`"), "{text}");
             assert!(text.contains("`Task: zz-T0x@0101`"), "{text}");
             assert!(!text.contains("`Task: zz-T0x`"), "{text}");
         }
+    }
+
+    // #13308: every dispatch warning and refusal says a goal id is no task id
+    // and where task-less work goes; literal phrases, so the old wording fails.
+    #[test]
+    fn every_dispatch_text_says_a_goal_id_is_no_task_id() {
+        let fault = "[pm] task_ref_mode could not be used: zz";
+        for text in [
+            DISPATCH_WARNING.to_owned(),
+            DISPATCH_REFUSAL.to_owned(),
+            refusal(Some(fault)),
+            warning_for_fault(fault),
+        ] {
+            assert!(text.contains(task_ref::GOAL_ID_NOTE), "{text}");
+            assert!(text.contains("is not accepted as a task id"), "{text}");
+            assert!(
+                text.contains("goes under an existing task id, or waits"),
+                "{text}"
+            );
+        }
+        // Goal ids stay rejected in both modes.
+        let goal = input(Value::from("Task: zz-G05@1223\nFix it."));
+        assert_eq!(evaluate(Some(&goal), TaskRefMode::Refuse), Verdict::Refuse);
+        assert_eq!(evaluate(Some(&goal), TaskRefMode::Warn), Verdict::Warn);
     }
 
     // #12897: a missing, null, numeric or array `prompt` is no task line.
@@ -508,7 +595,9 @@ mod tests {
     }
 
     // #12897: a config fault reaches the hook context on both arms, and the
-    // warn-mode text never claims the file says "warn".
+    // warn-mode text never claims the file says "warn". #13308: a fault now
+    // takes refuse, so the warn arm here is reached only with an explicit
+    // `warn`; the pairing is kept so the wording stays mode-independent.
     #[tokio::test]
     async fn a_config_fault_is_named_in_the_context() {
         let fault = "[pm] task_ref_mode could not be used: zz";
@@ -531,5 +620,39 @@ mod tests {
         let tagged = payload("Task: zz-T0x\nFix it.");
         let notice = gate_with_mode(&refused, &tagged, TaskRefMode::Warn, Some(fault)).await;
         assert_eq!(notice, Some(Some(fault_notice(fault))));
+    }
+
+    // #13308: with pm-guard off the dispatch runs because the guard is off;
+    // the text never claims a "warn" mode, an opt-out, or a fault as the cause.
+    #[test]
+    fn the_guard_off_warning_names_the_guard_not_the_mode() {
+        let fault =
+            "[pm] task_ref_mode could not be used: zz; the compiled default \"refuse\" applies";
+        for (text, named) in [
+            (guard_off_warning(None), None),
+            (guard_off_warning(Some(fault)), Some(fault)),
+        ] {
+            assert!(text.starts_with("Task-id warning (#12897)"), "{text}");
+            assert!(text.contains("`Task: <id>@MMDD`"), "{text}");
+            assert!(text.contains(GUARD_OFF_SENTENCE), "{text}");
+            assert!(text.contains(task_ref::GOAL_ID_NOTE), "{text}");
+            assert!(!text.contains("in force is"), "{text}");
+            assert!(!text.contains("opt-out"), "{text}");
+            assert!(!text.contains("It runs because"), "{text}");
+            assert_eq!(named.is_some_and(|f| text.contains(f)), named.is_some());
+        }
+    }
+
+    // #13308: a refusal the fault caused names the fault, not the file's "refuse".
+    #[test]
+    fn a_config_fault_is_named_in_the_refusal() {
+        assert_eq!(refusal(None), DISPATCH_REFUSAL);
+        let fault = "[pm] task_ref_mode could not be used: zz";
+        let text = refusal(Some(fault));
+        assert!(
+            text.contains(fault) && text.contains("Task: <id>"),
+            "{text}"
+        );
+        assert!(!text.contains("in force is"), "{text}");
     }
 }

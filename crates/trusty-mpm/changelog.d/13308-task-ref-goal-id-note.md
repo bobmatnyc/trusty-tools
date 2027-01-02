@@ -1,0 +1,2 @@
+Changed
+- The task-id warning and refusal for a PM `Agent` or `Task` dispatch (GP-057) and for a relay into a Claude Code session (`task_id_missing`) now say that a goal id such as `zz-G05` is not accepted as a task id, and that work with no task of its own goes under an existing task id or waits until it has one. Goal ids are still rejected; only the text changed ([#13308](https://github.com/bobmatnyc/trusty-tools/issues/13308)).

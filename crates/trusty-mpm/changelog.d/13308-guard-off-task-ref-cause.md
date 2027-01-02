@@ -1,0 +1,2 @@
+Fixed
+- With `[pm_guard] enabled = false`, the task-id warning that `tm hook --egress-guard` adds to a PM dispatch with no `Task:` line no longer says the dispatch runs because the task-ref mode in force is "warn" (or because a config fault put the "refuse" default in force). It now says the dispatch runs because the guard hook is off, and names any config fault separately ([#13308](https://github.com/bobmatnyc/trusty-tools/issues/13308)).

@@ -628,11 +628,11 @@ version = "1.0.3"
 
 [[member]]
 path = "skills/tm-cli-operations.md"
-version = "1.2.0"
+version = "1.2.1"
 
 [[member]]
 path = "skills/tm-delegation-patterns.md"
-version = "1.4.0"
+version = "1.4.1"
 
 [[member]]
 path = "skills/tm-doctor.md"
