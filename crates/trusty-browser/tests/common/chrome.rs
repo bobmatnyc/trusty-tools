@@ -54,7 +54,15 @@ impl Service {
     /// What: a relay stands before the agent and operator sockets and hands the
     /// real broker each of those ops under a name that it does not know.
     pub fn start_older(state: &Path) -> Service {
-        let service = Service::start(state);
+        Service::start(state).behind(state, older)
+    }
+
+    /// A broker of `build` from before the id of the extension's code (#15003): it drops the id.
+    pub fn start_without_id(state: &Path, build: Option<String>) -> Service {
+        Service::start_build(state, build).behind(state, without_id)
+    }
+
+    fn behind(self, state: &Path, pass: Pass) -> Service {
         for (name, moved) in [("agent.sock", "a.real"), ("operator.sock", "o.real")] {
             let (front, back) = (state.join(name), state.join(moved));
             fs::rename(&front, &back).expect("move the socket");
@@ -62,11 +70,11 @@ impl Service {
             std::thread::spawn(move || {
                 for client in listener.incoming().map_while(Result::ok) {
                     let back = back.clone();
-                    std::thread::spawn(move || relay(client, &back));
+                    std::thread::spawn(move || relay(client, &back, pass));
                 }
             });
         }
-        service
+        self
     }
 
     fn begin(
@@ -119,20 +127,41 @@ fn recv(s: &mut UnixStream) -> io::Result<Json> {
     Json::parse(&body).map_err(io::Error::other)
 }
 
-/// Passes frames both ways until one side ends; see [`Service::start_older`].
-fn relay(mut client: UnixStream, back: &Path) {
+/// One request through a relay: the real broker's answer, as an earlier one gives it.
+type Pass = fn(&Json, &mut UnixStream) -> io::Result<Json>;
+
+fn older(ask: &Json, broker: &mut UnixStream) -> io::Result<Json> {
+    let op = ask.get("op").and_then(Json::as_str);
+    let body = if matches!(op, Some("link_check" | "version")) {
+        r#"{"op":"from_a_later_release"}"#.to_owned()
+    } else {
+        ask.dumps(false).expect("dump")
+    };
+    put(broker, &body)?;
+    recv(broker)
+}
+
+fn without_id(ask: &Json, broker: &mut UnixStream) -> io::Result<Json> {
+    put(broker, &ask.dumps(false).expect("dump"))?;
+    let answer = recv(broker)?;
+    let asked = ask.get("op").and_then(Json::as_str) == Some("link_check");
+    Ok(match answer.get("version") {
+        Some(version) if asked => {
+            Json::object([("ok", Json::Bool(true)), ("version", version.clone())])
+        }
+        _ => answer,
+    })
+}
+
+/// Passes frames both ways until one side ends; see [`Service::behind`].
+fn relay(mut client: UnixStream, back: &Path, pass: Pass) {
     let Ok(mut broker) = UnixStream::connect(back) else {
         return;
     };
     while let Ok(ask) = recv(&mut client) {
-        let op = ask.get("op").and_then(Json::as_str);
-        let body = if matches!(op, Some("link_check" | "version")) {
-            r#"{"op":"from_a_later_release"}"#.to_owned()
-        } else {
-            ask.dumps(false).expect("dump")
+        let Ok(answer) = pass(&ask, &mut broker) else {
+            return;
         };
-        let answer = put(&mut broker, &body).and_then(|()| recv(&mut broker));
-        let Ok(answer) = answer else { return };
         if put(&mut client, &answer.dumps(false).expect("dump")).is_err() {
             return;
         }
@@ -146,6 +175,16 @@ pub fn once(state: &Path, sock: &str, body: &str) -> Json {
         .expect("timeout");
     put(&mut s, body).expect("send");
     recv(&mut s).expect("reply")
+}
+
+/// The `CODE_ID` of the extension's files, read without the code under test (#15003).
+pub fn code_id() -> &'static str {
+    let worker = include_str!("../../extension/worker.js");
+    let id = worker
+        .split_once("\nconst CODE_ID = \"")
+        .expect("CODE_ID")
+        .1;
+    id.split_once('"').expect("end").0
 }
 
 /// How the extension answers a tab command.
@@ -182,8 +221,9 @@ impl Profile {
             key,
             answer: Arc::new(Mutex::new(Answer::NoSuchTab)),
             version: Arc::new(Mutex::new(Some(format!(
-                r#"{{"version":"{}"}}"#,
-                assets::installed_version().expect("version")
+                r#"{{"version":"{}","code":"{}"}}"#,
+                assets::installed_version().expect("version"),
+                code_id()
             )))),
             ops: Arc::default(),
         }

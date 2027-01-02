@@ -52,8 +52,11 @@ impl CodeIndexer {
     /// Why: the watcher's dropped-event rescan commits here; see the module doc.
     /// What: superseded ids are removed after the embed, so a failed embed
     /// leaves the old rows, and before the commit, as in `index_file`. A
-    /// failed redb delete fails the batch with the old ids still held.
-    /// Test: `a_batch_write_after_an_unsplit_commit_leaves_only_the_windows`,
+    /// failed redb delete fails the batch with the old ids still held. #13896: a
+    /// failed redb write fails it too, with the new chunks left in memory. The
+    /// hashes were forgotten first, so the caller's retry sends the files again.
+    /// Test: `a_failed_redb_batch_write_fails_the_rescan_and_the_next_one_indexes_the_file`,
+    /// `a_batch_write_after_an_unsplit_commit_leaves_only_the_windows`,
     /// `a_line_shift_through_the_batch_writer_leaves_no_old_span_id`,
     /// `a_chunk_the_tokenizer_cannot_split_keeps_its_parent_id`,
     /// `a_rescan_of_a_skip_vector_index_calls_no_embedder_and_leaves_no_stale_vector`.
@@ -114,9 +117,15 @@ impl CodeIndexer {
             .commit_parsed_batch(parsed, defer_graph_rebuild)
             .await?;
         drop(replacing);
+        // #13896: the chunks are in memory only; `Ok` hid that from the rescan.
+        if timings.corpus_write_failed {
+            return Err(self.corpus_write_refused(&format!("{} file(s)", files.len())));
+        }
+        // #13905: a file that parsed to no chunk has nothing left to save.
+        self.clear_unsaved(files.iter().map(|(file, _)| file.as_str()));
         // #9230: the watcher rescan commits here; stamp what reached redb.
         // #12315: a delete of superseded rows is a durable commit too.
-        if (timings.chunks > 0 || !superseded.is_empty()) && !timings.corpus_write_failed {
+        if timings.chunks > 0 || !superseded.is_empty() {
             self.record_incremental_commit("index_files_batch").await;
         }
         if self.corpus.is_none() {
@@ -153,9 +162,9 @@ impl CodeIndexer {
         }
         let mut superseded = Vec::new();
         for (file, keep) in fresh {
+            let held = self.file_chunk_ids(file).await?;
             superseded.extend(
-                self.file_chunk_ids(file)
-                    .await?
+                self.with_unsaved_ids(file, &held) // #13905
                     .into_iter()
                     .filter(|id| !keep.contains(id.as_str())),
             );

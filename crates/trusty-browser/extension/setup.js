@@ -1,10 +1,16 @@
 const $ = id => document.getElementById(id);
 const statusLine = $("status");
 const badge = $("badge");
+// #14662: Chrome loads this file fresh, but after an upgrade it can still run the worker code it kept. The same id
+//   stands in worker.js; a `status` answer with another id, or none (0.2.3), comes from older code.
+// Test: tests/js/assets_status.test.mjs `CODE_ID in worker.js and setup.js is the hash of the extension files`.
+const CODE_ID = "470909c81db2efb8";
+let olderCode = false;
 // #11239 owner ruling 03:37Z: one Connect click, no code. The worker pairs the profile when needed and asks
 // the broker for a standing profile grant; Disconnect revokes it at once. Contract "Popup states".
 async function request(message) {
   const reply = await chrome.runtime.sendMessage(message);
+  if (message.type === "status" && reply) olderCode = reply.code !== CODE_ID;
   if (!reply?.ok) {
     // A missing reply means the worker predates this popup: the profile still runs an older extension.
     const error = new Error(
@@ -56,9 +62,13 @@ const connectButton = $("connect");
 // Why: an owner cannot otherwise tell which extension build the profile loaded, or whether it is stale (#12982).
 // What: names the running manifest's version_name (its version when there is none). While connected, compares
 //   its `+stamp` with the stamp the worker's last handshake received; either one unknown or malformed makes no
-//   claim. Text only, never markup.
+//   claim. #14662: "expected" also needs the worker's own CODE_ID; older code is named, connected or not.
+//   tests/fixtures/check_and_popup.tsv holds each state with what `trusty-browser check` says of it (#15003).
+//   Text only, never markup.
 // Test: tests/js/popup.test.mjs `the popup shows the loaded version_name from the running manifest, connected or not`,
-//   `an unknown expected or loaded build makes no claim of current or of a mismatch`.
+//   `an unknown expected or loaded build makes no claim of current or of a mismatch`,
+//   `the real 0.13.1 worker's answers make the popup say that Chrome runs the older code`,
+//   `the popup says what the table that check shares with it says`.
 const STAMP = /^[0-9a-f]{16}$/;
 function showBuild(state) {
   const manifest = chrome.runtime.getManifest?.() ?? {};
@@ -70,11 +80,14 @@ function showBuild(state) {
   const expected = state?.expected_assets;
   const known = !!state?.connected && STAMP.test(loaded ?? "") && typeof expected === "string" && STAMP.test(expected);
   const build = $("build");
-  build.hidden = !known;
-  build.textContent = !known ? ""
-    : loaded === expected ? "This is the build the Trusty Browser service expects."
-    : "Out of date: this profile runs build " + loaded + ", but the Trusty Browser service expects build "
-      + expected + ". Reload the extension at chrome://extensions.";
+  build.hidden = !known && !olderCode;
+  // #15003: a reload ends the grant, so each text that asks for it asks for Connect too.
+  build.textContent = known && loaded !== expected
+    ? "Out of date: this profile runs build " + loaded + ", but the Trusty Browser service expects build "
+      + expected + ". Reload the extension at chrome://extensions, then click Connect."
+    : olderCode ? "Chrome still runs the older Trusty Browser extension code."
+      + " Reload Trusty Browser at chrome://extensions, then click Connect."
+    : known ? "This is the build the Trusty Browser service expects." : "";
 }
 // #12838: the header badge is the popup's one connection indicator, so the status line carries errors only.
 function render(state) {

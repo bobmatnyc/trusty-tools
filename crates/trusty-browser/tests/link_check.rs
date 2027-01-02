@@ -10,7 +10,7 @@ mod common;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use chrome::{Answer, Profile, Service, once};
+use chrome::{Answer, Profile, Service, code_id, once};
 use trusty_browser::link_check::{LinkError, NO_TAB, check, prove, proven};
 use trusty_browser::mcp_session::CodeSession;
 use trusty_browser::pyjson::Json;
@@ -385,14 +385,140 @@ fn a_version_that_is_none_is_unknown_and_never_printed() {
     let reply = session.call("link_check", vec![]).expect("answer");
     assert_eq!(
         reply.dumps(false).expect("dump"),
-        r#"{"ok":true,"version":"0.2.4"}"#
+        r#"{"ok":true,"version":"0.2.4","code":null}"#
     );
     alpha.tells(Some(r#"{"version":"CANARY"}"#));
     let reply = session.call("link_check", vec![]).expect("answer");
     assert_eq!(
         reply.dumps(false).expect("dump"),
-        r#"{"ok":true,"version":null}"#
+        r#"{"ok":true,"version":null,"code":null}"#
     );
+}
+
+/// #15003: one table for `check` and for the popup, whose half `tests/js/popup.test.mjs` reads.
+#[test]
+fn check_says_what_the_table_that_the_popup_shares_with_it_says() {
+    let table = include_str!("fixtures/check_and_popup.tsv");
+    let rows: Vec<Vec<&str>> = table
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.split('\t').collect())
+        .collect();
+    assert_eq!(rows.len(), 40);
+    let (installed, own) = (assets::installed_version().expect("version"), code_id());
+    let other = Some("0".repeat(32));
+    for broker in ["current", "other", "no_id", "older"] {
+        if !cfg!(target_os = "macos") && matches!(broker, "other" | "no_id") {
+            continue; // No program has a build id there, so no build is another one.
+        }
+        let dir = common::state_dir();
+        let state = dir.path();
+        let _broker = match broker {
+            "current" => Service::start(state),
+            "other" => Service::start_build(state, other.clone()),
+            "no_id" => Service::start_without_id(state, other.clone()),
+            _ => Service::start_older(state),
+        };
+        assets::extension_path(state).expect("published");
+        let alpha = Profile::alpha();
+        alpha.connect(state);
+        for row in rows.iter().filter(|r| r[2] == broker) {
+            let version = match row[1] {
+                "new" => installed.as_str(),
+                _ => "0.2.3+fedcba9876543210",
+            };
+            let told = match row[0] {
+                "own" => Some(format!(r#"{{"version":"{version}","code":"{own}"}}"#)),
+                "older" => Some(format!(
+                    r#"{{"version":"{version}","code":"0123456789abcdef"}}"#
+                )),
+                "none" => Some(format!(r#"{{"version":"{version}"}}"#)),
+                "malformed" => Some(format!(
+                    r#"{{"version":"{version}","code":"{}"}}"#,
+                    "CANARY".repeat(800)
+                )),
+                _ => None,
+            };
+            alpha.tells(told.as_deref());
+            let checked = check(state, None);
+            assert!(proven(&checked), "{row:?}: {checked:?}");
+            let line = checked[0].to_string();
+            assert!(!line.contains("CANARY"), "{row:?}: {line}");
+            let said = line.split_once("answered. ").expect("the versions").1;
+            let (extension, service) = said.split_once(" Broker").expect("the broker");
+            for (kind, is) in [
+                ("current", extension.ends_with(": current.")),
+                ("older", extension.starts_with("Extension: older, ")),
+                (
+                    "other",
+                    extension.contains("not the one this program installs"),
+                ),
+                (
+                    "unknown",
+                    extension.starts_with("Extension: version not known"),
+                ),
+            ] {
+                assert_eq!(is, kind == row[4], "{row:?} is not {kind}: {line}");
+            }
+            for (step, is) in [
+                ("reload", extension.contains("click Reload")),
+                (
+                    "setup",
+                    extension.contains("run `trusty-browser setup` first."),
+                ),
+            ] {
+                assert_eq!(is, step == row[5], "{row:?} {step}: {line}");
+            }
+            let setup = service.contains("run `trusty-browser setup`");
+            assert_eq!(setup, broker != "current", "{row:?}: {line}");
+            let first = if setup { "setup" } else { row[5] };
+            assert_eq!(first, row[6], "{row:?}: {line}");
+        }
+    }
+}
+
+/// #15003: an id that is none is never current and never printed, and the connection still passes.
+#[test]
+fn an_id_that_is_none_is_never_current() {
+    let dir = common::state_dir();
+    let state = dir.path();
+    let _broker = Service::start(state);
+    assets::extension_path(state).expect("published");
+    let alpha = Profile::alpha();
+    alpha.connect(state);
+    let (installed, own) = (assets::installed_version().expect("version"), code_id());
+    let line = check(state, None)[0].to_string();
+    assert!(
+        line.contains(&format!(" Extension {installed}: current.")),
+        "{line}"
+    );
+    for id in [
+        "null".to_owned(),
+        "7".to_owned(),
+        r#""""#.to_owned(),
+        format!(r#"["{own}"]"#),
+        format!(r#"" {own}""#),
+        format!(r#""{own}CANARY""#),
+        format!(r#""{own}\u001b[2J""#),
+        format!(r#""{}""#, &own[..15]),
+    ] {
+        alpha.tells(Some(&format!(r#"{{"version":"{installed}","code":{id}}}"#)));
+        let rows = check(state, None);
+        assert!(proven(&rows), "{id}: {rows:?}");
+        let line = rows[0].to_string();
+        assert!(
+            !line.contains(&format!("{installed}: current")),
+            "{id}: {line}"
+        );
+        assert!(
+            line.contains("click Reload on Trusty Browser"),
+            "{id}: {line}"
+        );
+        assert!(
+            !line.contains(own) && !line.contains("CANARY"),
+            "{id}: {line}"
+        );
+    }
 }
 
 /// #14980: the broker tells its version and build and nothing of a profile.

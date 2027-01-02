@@ -36,6 +36,8 @@ pub mod add;
 pub mod cleanup;
 pub mod config;
 pub mod convert;
+// #14541: the daemon.env preflight before auto-start and restart.
+pub(crate) mod daemon_env_gate;
 pub mod daemon_guard;
 // #10413: launchd-aware branch of the daemon guard.
 pub(crate) mod daemon_guard_launchd;

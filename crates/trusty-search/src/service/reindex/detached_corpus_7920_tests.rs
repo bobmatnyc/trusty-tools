@@ -313,9 +313,9 @@ fn files_in(corpus: &CorpusStore) -> Vec<String> {
 /// Why: #7920 is data lost at shutdown. #13894: a chunk of the discarded run
 /// must not come back through the same flush.
 /// What: live holds `a` and `b`; the run's chunk map also holds `c`. After the
-/// rollback, write `d` while redb refuses the batch: `commit_corpus_to_redb`
-/// only warns, so `d` is in the chunk map alone until the flush. The flush
-/// must write `d` and must not write `c`.
+/// rollback, write `d` while redb refuses the batch. #13905: the write answers
+/// `Err`, yet `d` still reaches the chunk map, so it is there alone until the
+/// flush. The flush must write `d` and must not write `c`.
 /// Test: this function IS the test.
 #[tokio::test]
 #[serial_test::serial]
@@ -338,12 +338,13 @@ async fn owning_daemon_reattaches_and_shutdown_flush_persists() {
         .corpus_store()
         .expect("the live corpus must be re-attached");
     set_batch_writes_fail(&corpus, true);
+    // #13905: a write redb refused is an error to its caller, not a logged skip.
     fx.indexer
         .read()
         .await
         .index_file("src/d.rs", "fn d() {}\n")
         .await
-        .expect("a failed redb batch is only logged; the write answers Ok");
+        .expect_err("a write redb refused answers Err");
     set_batch_writes_fail(&corpus, false);
     assert_eq!(
         files_in(&corpus),

@@ -189,6 +189,17 @@ pub fn installed_version() -> Option<String> {
     version_name(&manifest, &stamp(&files))
 }
 
+/// The `CODE_ID` of the extension this program installs, read from its worker.js (#15003).
+///
+/// Test: `the_programs_code_id_is_the_hash_of_its_extension_files` in `tests/install.rs`.
+pub fn code_id() -> Option<String> {
+    let files = embedded();
+    let worker = std::str::from_utf8(files.get(Path::new("worker.js"))?).ok()?;
+    let mut lines = worker.lines();
+    let id = lines.find_map(|l| l.strip_prefix("const CODE_ID = \"")?.strip_suffix("\";"))?;
+    crate::versions::code(Some(&Json::from(id))).map(str::to_owned)
+}
+
 /// The published manifest: `version_name = "<version>+<stamp>"`, `indent=2` + newline.
 fn stamped_manifest(raw: &[u8], stamp: &str) -> io::Result<Vec<u8>> {
     let mut body = Json::parse(raw).map_err(|e| other(e.to_string()))?;
