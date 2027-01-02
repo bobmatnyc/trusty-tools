@@ -209,7 +209,7 @@ your `tctl` installs the browser but does not open the setup. Run
 3. In a Chrome profile that is signed in to a Google account, open
    `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and
    select that folder.
-4. Click the puzzle icon, **Trusty Browser**, then **Connect**.
+4. Click the puzzle icon, **Trusty Browser**, **Connect**, then **Allow**.
 
 After a later upgrade, `tctl upgrade` restarts the browser service at once.
 Attached agents must connect again; your Chrome connections stay.
