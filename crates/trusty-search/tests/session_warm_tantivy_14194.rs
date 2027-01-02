@@ -54,7 +54,7 @@ fn own_repo(root: &Path, name: &str) {
         let status = std::process::Command::new("git")
             .arg("-C")
             .arg(root)
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "user.name=t", "-c", "user.email=test@example.com"])
             .args(["-c", "commit.gpgsign=false"])
             .args(args)
             .env_remove("GIT_DIR")
