@@ -31,9 +31,10 @@ private func clockText(_ seconds: Double) -> String {
 }
 
 /// Why: the window, both copies and the check tool say the same about a file.
-/// What: the turns of one file, in memory only. The turns come from the join rules of the iPhone app; the overlap
-/// marks are added here. The score of the model is not used: nothing shows what it is worth. The names are part of
-/// the turns, so they end with them and cannot get to the voices of another run.
+/// What: the turns of one file, in memory; only those of a recorded meeting are saved (`SavedTranscript`). The turns come
+/// from the join rules of the iPhone app; the overlap marks are added here. The score of the model is not used: nothing
+/// shows what it is worth. The names are part of the turns, so they end with them and cannot get to the voices of
+/// another run.
 /// Test: `SpokenTurnTests`, `SpeakerNameTests`
 public struct FileTranscript: Equatable, Sendable {
     public private(set) var turns: [SpokenTurn]
@@ -44,6 +45,16 @@ public struct FileTranscript: Equatable, Sendable {
     public internal(set) var seconds = StepSeconds()
     /// How much sound was there, when the file states more. Nil for a complete file.
     public internal(set) var endsEarlyAt: Double?
+    /// In a recorded meeting, for each speaker number: the times of the other track in which only that voice speaks.
+    public private(set) var speech: [Int: [ClosedRange<Double>]] = [:]
+
+    /// A text that was saved.
+    init(turns: [SpokenTurn], overlaps: [ClosedRange<Double>], hasSpeakers: Bool, speech: [Int: [ClosedRange<Double>]]) {
+        self.turns = turns
+        self.overlaps = overlaps
+        self.hasSpeakers = hasSpeakers
+        self.speech = speech
+    }
 
     init(words: [TimedWord], segments: [SpeakerSegment]?) {
         let overlaps = Self.overlaps(of: segments ?? [])
@@ -73,12 +84,19 @@ public struct FileTranscript: Equatable, Sendable {
                 return SpokenTurn(id: index, speaker: found.element.speaker, start: line.start, end: line.end, text: line.text,
                                   isOverlap: overlaps.contains { $0.lowerBound < line.end && $0.upperBound > line.start })
             }
+        speech = Self.speech(of: turns, segments: segments ?? [])
     }
 
     /// Every turn of the speaker gets the name. Without a visible character the number comes back.
     mutating func rename(_ speaker: Int, to typed: String) {
         let name = SpeakerName.cleaned(typed)
         for index in turns.indices where turns[index].speaker == speaker { turns[index].name = name }
+    }
+
+    /// The turns in which a speaker is heard first.
+    public var firstTurns: Set<Int> {
+        var seen: Set<Int> = []
+        return Set(turns.filter { turn in turn.speaker.map { seen.insert($0).inserted } ?? false }.map(\.id))
     }
 
     public var hasNames: Bool { turns.contains { $0.name != nil } }
@@ -145,4 +163,43 @@ public struct FileTranscript: Equatable, Sendable {
 /// How long each step took, for the check tool.
 public struct StepSeconds: Equatable, Sendable {
     public internal(set) var reading = 0.0, words = 0.0, speakers = 0.0
+}
+
+extension FileTranscript {
+    /// The join of words and speakers gives numbers, not the engine's names. A number is the voice that fills most of
+    /// its turns, and each voice gets one number at most.
+    static func speech(of turns: [SpokenTurn], segments: [SpeakerSegment]) -> [Int: [ClosedRange<Double>]] {
+        var shared: [(seconds: Double, number: Int, voice: String)] = []
+        let voices = Dictionary(grouping: segments, by: \.speaker)
+        for (number, own) in Dictionary(grouping: turns.filter { ($0.speaker ?? 0) > 0 }, by: { $0.speaker ?? 0 }) {
+            for (voice, spoken) in voices {
+                var seconds = 0.0
+                for turn in own {
+                    for segment in spoken {
+                        let both: Double = min(turn.end, segment.end) - max(turn.start, segment.start)
+                        seconds += max(0, both)
+                    }
+                }
+                if seconds > 0 { shared.append((seconds, number, voice)) }
+            }
+        }
+        var found: [Int: [ClosedRange<Double>]] = [:]
+        var used: Set<String> = []
+        for match in shared.sorted(by: { ($0.seconds, $1.number) > ($1.seconds, $0.number) })
+        where found[match.number] == nil && !used.contains(match.voice) {
+            used.insert(match.voice)
+            let others = segments.filter { $0.speaker != match.voice }.sorted { $0.start < $1.start }
+            var alone: [ClosedRange<Double>] = []
+            for segment in (voices[match.voice] ?? []).sorted(by: { $0.start < $1.start }) {
+                var start = max(segment.start, alone.last?.upperBound ?? 0)
+                for other in others where other.end > start && other.start < segment.end {
+                    if other.start > start { alone.append(start...other.start) }
+                    start = max(start, other.end)
+                }
+                if start < segment.end { alone.append(start...segment.end) }
+            }
+            found[match.number] = alone
+        }
+        return found
+    }
 }

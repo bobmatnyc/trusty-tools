@@ -11,7 +11,8 @@ struct PublicTypesTests {
             .microphone(isOpen: true), .waiting, .listening, .text("one"), .turn(VoiceTurn(text: "one")), .speaking,
             .replyPaused, .replyResumed, .replyPartFailed(SpeechPartFailure(text: "Two.", reason: .failed(cause))),
             .replyEnded(ReplyOutcome(end: .playbackFailed(cause), failedParts: 1)),
-            .recognitionFailed(.voiceProcessingUnavailable(cause)), .ended(ConversationOutcome(error: .notRunning))
+            .recognitionFailed(.voiceProcessingUnavailable(cause)), .paused(OtherRecorder(name: "Another app")),
+            .ended(ConversationOutcome(error: .notRunning))
         ]
         #expect(Set(conversation.map { "\($0)" }).count == conversation.count)
         #expect(VoiceTurn(text: "one") == VoiceTurn(text: "one", mayBeEcho: false, repeatsReply: false, isComplete: true))

@@ -90,6 +90,8 @@ public enum MeetingMessage: Equatable, Sendable {
     /// A crash left it, and this start of the app found it.
     case recovered
     case playFailed, deleteFailed, listFailed
+    /// The text of a recording. The recording itself is not touched.
+    case textNotSaved, textUnreadable
     /// Only silence; the empty files stay until the user deletes them.
     case onlySilence(MeetingEnd)
 
@@ -109,7 +111,9 @@ public enum MeetingMessage: Equatable, Sendable {
         case .cannotSave: "Nothing was recorded: the file could not be made. Check the free space."
         case .recovered: "A recording that was not finished was found and kept. Its last seconds may be missing."
         case .playFailed: "This recording could not be played."
-        case .deleteFailed: "The recording was not deleted, or not completely. Try again."
+        case .deleteFailed: "The recording and its text were not deleted, or not completely. Try again."
+        case .textNotSaved: "The text could not be saved. Check the free space."
+        case .textUnreadable: "The saved text of this recording cannot be read. Make the text again; the sound is not changed."
         case .listFailed: "The recordings could not be listed, or an unfinished one could not be repaired."
         case .onlySilence(let end):
             Self.join(end, ["Only silence was recorded. The empty recording is in the list until you delete it."])

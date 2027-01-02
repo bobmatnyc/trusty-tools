@@ -1,5 +1,6 @@
 import AppKit
 import FileTranscript
+import MeetingTester
 import Observation
 import SwiftUI
 import VoiceMacCore
@@ -13,6 +14,7 @@ import VoiceMacCore
     private let app: DictationController
     private let file: FileTranscriptModel
     private let presence: Presence
+    private let meeting: MeetingTesterModel
     /// Shows a running meeting while this window is not seen.
     let meetingPanel: MeetingPanel
     private let window: NSWindow
@@ -20,14 +22,15 @@ import VoiceMacCore
     /// As this class left it. The window itself also counts as not visible while the user hides the app.
     private var isOpen = false
 
-    init(app: DictationController, file: FileTranscriptModel, beta: BetaTesters, presence: Presence,
+    init(app: DictationController, file: FileTranscriptModel, beta: BetaTesters, presence: Presence, menu: NSMenu,
          openRecording: @escaping @MainActor () -> Void,
          openSettings: @escaping @MainActor (SystemPermissions.Page) -> Void) {
         self.app = app
         self.file = file
         self.presence = presence
+        meeting = beta.meeting
         meetingPanel = MeetingPanel(app: app, meeting: beta.meeting)
-        let content = NSHostingController(rootView: FullView(app: app, file: file, beta: beta, openRecording: openRecording,
+        let content = NSHostingController(rootView: FullView(app: app, file: file, beta: beta, menu: menu, openRecording: openRecording,
                                                                 openSettings: openSettings))
         content.sizingOptions = [.minSize]
         content.sceneBridgingOptions = [.toolbars]
@@ -118,6 +121,11 @@ import VoiceMacCore
     @objc private func tellPlace() {
         app.fullIs(inDock: window.isMiniaturized, hidden: NSApplication.shared.isHidden, onThisSpace: window.isOnActiveSpace,
                    hasKeyboard: window.isKeyWindow, covered: !window.occlusionState.contains(.visible))
+    }
+
+    /// The picture in the Dock is made once and stays after the meeting, so it must not have its words.
+    func windowWillMiniaturize(_ notification: Notification) {
+        window.miniwindowImage = meeting.isRunning ? NSApplication.shared.applicationIconImage : nil
     }
 
     func windowDidMiniaturize(_ notification: Notification) { tellPlace() }

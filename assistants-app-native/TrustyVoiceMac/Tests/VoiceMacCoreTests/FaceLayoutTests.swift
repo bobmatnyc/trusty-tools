@@ -24,10 +24,31 @@ struct FaceLayoutTests {
         }
     }
 
+    @Test func theCaretOfTheCueIsBesideTheButtonsOnTheFoldedFace() {
+        let caret = FaceLayout.ready
+        for control in controls {
+            #expect(hypot(caret.midX - control.midX, caret.midY - control.midY) >= (caret.width + control.width) / 2 + 4)
+        }
+        #expect(caret.minY > FaceLayout.recordingEdge && hypot(caret.maxX, caret.maxY) < radius - 6)
+        #expect(FaceLayout.readyEdge < FaceLayout.recordingEdge)
+    }
+
     @Test func allIsInsideTheCircle() {
         for control in controls { #expect(hypot(control.midX, control.midY) + control.width / 2 < radius - 6) }
         let words = FaceLayout.words
         for x in [words.minX, words.maxX] { #expect(hypot(x, words.minY) < radius - 2) }
+    }
+
+    @Test func aKeptTextHasFourPlacesInTheUpperHalf() {
+        let rows = [FaceLayout.words, FaceLayout.heldReason, FaceLayout.heldText] + (0..<3).map(FaceLayout.heldButton)
+        for (index, one) in rows.enumerated() {
+            #expect(one.maxY <= FaceLayout.heldEnd)
+            for x in [one.minX, one.maxX] { #expect(hypot(x, one.minY) < FaceLayout.heldRadius, "inside the plate") }
+            for other in rows.dropFirst(index + 1) { #expect(!one.intersects(other)) }
+            for control in controls { #expect(!one.intersects(control)) }
+        }
+        #expect(FaceLayout.heldRadius < radius)
+        #expect((0..<3).allSatisfy { FaceLayout.main.minY - FaceLayout.heldButton($0).maxY >= 24 }, "a second click on Stop meets none")
     }
 
     /// The circle cuts the wave, not its frame: at its middle line the frame reaches over the cut on both sides. The line starts

@@ -122,6 +122,26 @@ import Testing
         #expect(rig.mac.presses == 0)
     }
 
+    /// The role comes from the app in front, so the log has only the kind of the cause.
+    @Test func theLogNamesWhyNoFieldWasFound() async {
+        rig.mac.focused = nil
+        await rig.record()
+        await rig.optionW()
+        #expect(rig.log.events == [.started, .stopped, .held(.noField), .noField(.noElement)])
+        rig.app.dismiss()
+        rig.mac.focused = 1
+        await rig.record()
+        rig.mac.fields[1]?.isEditable = false
+        rig.log.events = []
+        await rig.optionW()
+        #expect(rig.log.events == [.stopped, .held(.noField), .noField(.noLongerEditable)])
+        let causes: [(MissingField, NoFieldCause)] = [
+            (.noElement, .noElement), (.notEditable(role: "my secret"), .notEditable), (.tooLate, .tooLate),
+            (.lateAfterInput, .lateAfterInput), (.otherApp, .otherApp)
+        ]
+        for (missing, cause) in causes { #expect(missing.cause == cause) }
+    }
+
     @Test func theDetailShowsNoTextOfAnApp() {
         #expect(MissingField.notEditable(role: "AXGroup").line.contains("AXGroup"))
         for role in ["my secret", "AXmy secret", "AX" + String(repeating: "a", count: 40)] {

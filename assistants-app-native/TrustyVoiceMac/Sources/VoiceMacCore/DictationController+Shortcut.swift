@@ -100,11 +100,11 @@ extension DictationController {
     }
 
     private func registerToggle(_ key: Shortcut) -> Bool {
-        ports.hotKeys.register(.toggle, keyCode: key.keyCode, modifiers: key.modifiers) { [weak self] in self?.toggle() }
+        ports.hotKeys.register(.toggle, keyCode: key.keyCode, modifiers: key.modifiers) { [weak self] in self?.pressShortcut() }
     }
 
     /// Why: which keys belong to the app follows from its state, in one place.
-    /// What: the shortcut always except while editing; Esc only while recording.
+    /// What: the shortcut always except while editing; Esc only while recording, and not while a quit question is there.
     func syncHotKeys() {
         let isEditing = draft != nil
         if isEditing, registered != nil {
@@ -119,7 +119,7 @@ extension DictationController {
             }
             isShortcutRefused = !accepted
         }
-        let wantsEscape = phase == .recording && !isEditing
+        let wantsEscape = phase == .recording && !isEditing && shownQuitQuestion == nil
         if wantsEscape, !isEscapeRegistered {
             isEscapeRegistered = ports.hotKeys.register(.cancel, keyCode: Shortcut.escapeKeyCode, modifiers: []) {
                 [weak self] in self?.cancel()

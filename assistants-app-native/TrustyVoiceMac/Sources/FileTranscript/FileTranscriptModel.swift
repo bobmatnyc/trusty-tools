@@ -37,6 +37,9 @@ public enum FileState: Equatable, Sendable {
     /// The same file ran again, so its names from before are gone.
     public private(set) var hasClearedNames = false
 
+    /// Gets the text of a recorded meeting when it is complete and after each name that the user gives or changes. Never the
+    /// text of an opened file.
+    @ObservationIgnored public var meetingChanged: (@MainActor (FileTranscript) -> Void)?
     @ObservationIgnored private let sound: SoundCopy
     @ObservationIgnored let words: any WordSource
     @ObservationIgnored let speakers: any SpeakerSource
@@ -91,6 +94,15 @@ public enum FileState: Equatable, Sendable {
         begin(first)
     }
 
+    /// The saved text of a recorded meeting. Nothing is recognized.
+    public func showMeeting(_ transcript: FileTranscript, of tracks: MeetingTracks) {
+        stop()
+        meeting = tracks
+        file = tracks.others ?? tracks.you
+        hasClearedNames = false
+        state = .done(transcript)
+    }
+
     /// Returns at once: an engine that still computes has no say any more.
     public func cancel() {
         switch state {
@@ -111,7 +123,7 @@ public enum FileState: Equatable, Sendable {
         }
     }
 
-    /// The window closes, and the transcript is gone.
+    /// The window closes, and the transcript is gone from the memory.
     public func close() {
         stop()
         meeting = nil
@@ -156,7 +168,22 @@ public enum FileState: Equatable, Sendable {
         cancelNaming()
         copied = nil
         hasClearedNames = false
-        state = .done(transcript)
+        show(transcript)
+    }
+
+    /// Another number after each new run, start or end of a text. Work for one text must not reach another one.
+    public var textNumber: Int { run }
+
+    /// The sound whose speakers were told apart. Nil for an opened file.
+    public var voiceTrack: URL? { meeting?.others }
+
+    /// A name that the user agreed to with a click, for a speaker without one.
+    public func setName(_ speaker: Int, _ name: String) {
+        guard case .done(var transcript) = state,
+              transcript.turns.contains(where: { $0.speaker == speaker && $0.name == nil }) else { return }
+        transcript.rename(speaker, to: name)
+        copied = nil
+        show(transcript)
     }
 
     /// Esc in the field.
@@ -202,6 +229,12 @@ public enum FileState: Equatable, Sendable {
         cancelNaming()
     }
 
+    /// A new text, or one with another name.
+    private func show(_ transcript: FileTranscript) {
+        state = .done(transcript)
+        if meeting != nil { meetingChanged?(transcript) }
+    }
+
     private func wake() {
         waiter?.resume()
         waiter = nil
@@ -218,7 +251,8 @@ public enum FileState: Equatable, Sendable {
             do {
                 let transcript: FileTranscript
                 if let meeting { transcript = try await transcribe(meeting, id) } else { transcript = try await transcribe(url, id) }
-                if id == run { state = .done(transcript) }
+                guard id == run else { return }
+                show(transcript)
             } catch {
                 guard id == run else { return }
                 state = error as? TranscriptError == .notInstalled ? .needsAppleFiles : .failed(FileProblem(error))

@@ -51,6 +51,8 @@ final class ConversationCore {
     private let report: @Sendable (UUID, RecognitionEvent) -> Void
     /// The delays of the current audio route.
     let latency: () -> VoiceLatency
+    /// The output of the last tick, and an order to look again.
+    let output: () -> VoiceOutput
 
     /// True while the audio of the run before this one is still closing.
     private var earlierAudioIsOpen: Bool
@@ -102,6 +104,7 @@ final class ConversationCore {
     init(now: Duration, sampleRate: Double, recognizer: any DictationRecognizer, earlierAudioIsOpen: Bool = false,
          turnSilence: Duration = VoiceConversation.defaultTurnSilence, phrase: WakePhrase? = nil,
          keepsReply: @escaping @Sendable (String) -> Bool = { _ in false },
+         output: @escaping () -> VoiceOutput = { VoiceOutput() },
          latency: @escaping () -> VoiceLatency, report: @escaping @Sendable (UUID, RecognitionEvent) -> Void) {
         phase = .authorizing(since: now)
         self.earlierAudioIsOpen = earlierAudioIsOpen
@@ -111,6 +114,7 @@ final class ConversationCore {
         self.keepsReply = keepsReply
         self.recognizer = recognizer
         self.latency = latency
+        self.output = output
         self.report = report
     }
 
@@ -269,7 +273,7 @@ final class ConversationCore {
         transcript.closeRequest()
         switch phase {
         case .finishing: finishTurn(at: now)
-        case .probing: resumeReply()
+        case .probing: resumeReply(at: now)
         default:
             feed.requestEnded()
             beginRequest(at: now)
@@ -284,7 +288,7 @@ final class ConversationCore {
             finishTurn(failed: true, at: now)
         case .probing:
             send(.recognitionFailed(error))
-            resumeReply()
+            resumeReply(at: now)
         default: fail(error, at: now)
         }
     }
@@ -418,7 +422,7 @@ final class ConversationCore {
         case .speaking:
             break
         case .probing:
-            if bargeIn?.isFalseAlarm(at: now) != false { resumeReply() }
+            if bargeIn?.isFalseAlarm(at: now) != false { resumeReply(at: now) }
         case .releasing(let since):
             if now - since >= DictationCore.Limit.release { released(DictationError.microphoneDidNotStop) }
         case .ended:

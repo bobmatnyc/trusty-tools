@@ -30,6 +30,7 @@ final class FakeVoiceAudio: VoiceAudio, @unchecked Sendable {
     var played: [Int] { state.withLock { $0.played } }
     var isOpen: Bool { state.withLock { $0.output != nil } }
     let latency = VoiceLatency()
+    var output = VoiceOutput()
 
     func send(_ event: DictationAudioEvent) { state.withLock { $0.output }?.yield(event) }
 

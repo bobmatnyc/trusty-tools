@@ -31,7 +31,9 @@ struct EngineVoiceAudio: VoiceAudio {
 
     #if os(macOS)
     var latency: VoiceLatency { engine.latency }
+    var output: VoiceOutput { engine.output }
     #else
+    var output: VoiceOutput { VoiceOutput() }
     var latency: VoiceLatency {
         let session = AVAudioSession.sharedInstance()
         let buffer = Duration.seconds(session.ioBufferDuration)

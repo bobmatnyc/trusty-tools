@@ -1,3 +1,5 @@
+import Darwin
+import FileTranscript
 import Foundation
 
 /// What is known about a recording besides its sound.
@@ -27,11 +29,17 @@ public struct SavedMeeting: Identifiable, Equatable, Sendable {
 }
 
 /// Why: a meeting holds other people's voices, so its files stay on this Mac until the user deletes them.
-/// What: one directory for each recording, with a file for each track and `about.json`. Only the user can read them,
-/// and all are excluded from the backup. `about.json` has no `end` until the recording is closed.
+/// What: one directory for each recording, with a file for each track, `about.json` and, once it is made, the text. Only
+/// the user can read them, all are excluded from the backup, and all go together. `about.json` has no `end` until the recording is closed.
 /// Test: `MeetingStoreTests`
 struct MeetingStore: Sendable {
     private static let about = "about.json"
+    private static let text = "transcript.json"
+    /// The text until it is complete. It never counts.
+    private static let newText = "transcript-new.json"
+    /// One text. Three hours of normal speech, about 30,000 words, need less than 1 MB. If two people speak without a pause,
+    /// twice as fast, and every word is a turn of its own, it is about 15 MB.
+    static let maximumTextBytes = 20_000_000
     let root: URL
 
     static let live = MeetingStore(root: .applicationSupportDirectory.appending(path: "io.trusty.voice.mac/Meetings",
@@ -81,12 +89,14 @@ struct MeetingStore: Sendable {
         .sorted { $0.date > $1.date }
     }
 
-    /// At the start of the app, while nothing is recorded: closes what a crash left open. It deletes nothing. One
+    /// At the start of the app, while nothing is recorded: closes what a crash left open. It deletes no sound. One
     /// that fails does not keep the others open; the first error comes back.
     func recover() -> (found: Int, error: (any Error)?) {
         var found = 0, failure: (any Error)?
         do {
             for meeting in try list() {
+                // Half a text at most.
+                try? FileManager.default.removeItem(at: meeting.directory.appending(path: Self.newText))
                 guard meeting.end == nil else { continue }
                 do {
                     for track in meeting.tracks { _ = try WaveFile.repair(track) }
@@ -101,7 +111,66 @@ struct MeetingStore: Sendable {
         return (found, failure)
     }
 
-    /// The sound of one recording, after the user's answer. Returns only when all is gone.
+    // MARK: Text
+
+    /// Replaces the text of a recording in one step. After an error or a crash the one from before is there, or none. It
+    /// fails without the directory, so a text never comes back after its recording was deleted.
+    func save(_ transcript: FileTranscript, of id: SavedMeeting.ID) throws {
+        let data = try transcript.saved(of: id), files = FileManager.default
+        let directory = root.appending(path: id, directoryHint: .isDirectory)
+        let new = directory.appending(path: Self.newText), path = new.path(percentEncoded: false)
+        // It could not be read again.
+        guard data.count <= Self.maximumTextBytes else { throw CocoaError(.fileWriteUnknown) }
+        do {
+            try? files.removeItem(at: new)
+            guard files.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let handle = try FileHandle(forWritingTo: new)
+            defer { try? handle.close() }
+            try handle.write(contentsOf: data)
+            // The data reaches the disk before the rename, so a power cut cannot leave an empty file under the real name.
+            try handle.synchronize()
+            guard rename(path, textFile(id).path(percentEncoded: false)) == 0 else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        } catch {
+            try? files.removeItem(at: new)
+            throw error
+        }
+    }
+
+    func hasText(_ id: SavedMeeting.ID) -> Bool { FileManager.default.fileExists(atPath: textFile(id).path(percentEncoded: false)) }
+
+    /// Nil when there is none, or when it cannot be read or belongs to another recording. It changes nothing.
+    func text(of id: SavedMeeting.ID) -> FileTranscript? {
+        textData(id).flatMap { FileTranscript(saved: $0, of: id) }
+    }
+
+    /// Only a regular file in the directory itself, up to the limit. A link is not followed, also not in the place of the
+    /// directory. The app waits for this, so a named pipe must not hold it: `O_NONBLOCK`.
+    private func textData(_ id: SavedMeeting.ID) -> Data? {
+        // A slash at the end would follow a link.
+        let directory = open(root.appending(path: id, directoryHint: .notDirectory).path(percentEncoded: false),
+                             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { return nil }
+        defer { close(directory) }
+        let file = openat(directory, Self.text, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard file >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: false)
+        defer { try? handle.close() }
+        var about = stat()
+        guard fstat(file, &about) == 0, about.st_mode & S_IFMT == S_IFREG else { return nil }
+        // Not the size from `fstat`: the file could grow meanwhile.
+        guard let data = try? handle.read(upToCount: Self.maximumTextBytes + 1), data.count <= Self.maximumTextBytes else { return nil }
+        return data
+    }
+
+    private func textFile(_ id: SavedMeeting.ID) -> URL {
+        root.appending(path: id, directoryHint: .isDirectory).appending(path: Self.text)
+    }
+
+    /// The sound of one recording and its text, after the user's answer. Returns only when all is gone.
     func delete(_ directory: URL) throws {
         try FileManager.default.removeItem(at: directory)
         if FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) { throw CocoaError(.fileWriteUnknown) }

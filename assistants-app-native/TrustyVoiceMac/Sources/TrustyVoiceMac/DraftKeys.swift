@@ -17,7 +17,8 @@ import VoiceMacCore
     }
 
     private func take(_ event: NSEvent) -> Bool {
-        guard app.draft != nil, event.window != nil else { return false }
+        // The quit question has its own keys.
+        guard app.draft != nil, app.shownQuitQuestion == nil, event.window != nil else { return false }
         guard event.type == .keyDown, !event.isARepeat else { return true }
         let table: [(NSEvent.ModifierFlags, Shortcut.Modifiers)] = [
             (.control, .control), (.option, .option), (.shift, .shift), (.command, .command)]

@@ -60,7 +60,7 @@ package struct ScopeDrawing: View {
             let path = geometry.path(line)
             if index == 0 {
                 shade(path, in: context)
-                stroke(path, paint, 2 * Geometry.margin, 0.14 + 0.36 * glow, in: context)
+                stroke(path, paint, 2 * StandingWave.margin, 0.14 + 0.36 * glow, in: context)
                 stroke(path, paint, 4, 0.25 + 0.35 * glow, in: context)
             }
             stroke(path, paint, index == 0 ? 2 : 1, 1 / Double(index + 1), in: context)
@@ -93,23 +93,18 @@ package struct ScopeDrawing: View {
 /// Where the places of a wave are in a frame of this size. Nothing leaves the frame.
 private struct Geometry {
     static let places = 241
-    /// Half the width of the widest stroke.
-    static let margin: CGFloat = 4
 
     let size: CGSize
-    /// Left and right of the line.
-    private let side: CGFloat
+    private let form: StandingWave.Form
 
     init(_ size: CGSize, _ form: StandingWave.Form) {
         self.size = size
-        side = CGFloat(StandingWave.sideMargin(form))
+        self.form = form
     }
 
     func points(_ heights: [Double], _ swing: Double) -> [CGPoint] {
-        let width = max(size.width - 2 * side, 0), room = max(size.height / 2 - Self.margin, 0)
-        return heights.indices.map { (index: Int) -> CGPoint in
-            CGPoint(x: side + width * CGFloat(index) / CGFloat(Self.places - 1),
-                    y: size.height / 2 - CGFloat(heights[index] * swing) * room)
+        heights.indices.map { (index: Int) -> CGPoint in
+            StandingWave.point(at: Double(index) / Double(Self.places - 1), height: heights[index] * swing, in: size, form)
         }
     }
 

@@ -3,18 +3,24 @@ import Foundation
 import LocalAuthentication
 import Security
 
+// #14807: TEST_KEYS keeps the pairing key outside the Secure Enclave.
+#if TEST_KEYS && !(DEBUG && os(macOS))
+#error("TEST_KEYS is for macOS debug tests only")
+#endif
+
 // PairingInvitation lives in Sources/TrustyDesktop/PairingWire.swift, shared with the Mac (#14728).
 
+/// TEST_KEYS: only the debug build of Trusty Voice for the Mac, whose tests have no Touch ID (#14807).
 enum PhoneSigningKey: Sendable {
     case enclave(SecureEnclave.P256.Signing.PrivateKey)
-    #if targetEnvironment(simulator)
+    #if targetEnvironment(simulator) || TEST_KEYS
     case simulator(P256.Signing.PrivateKey)
     #endif
 
     func signature(for data: Data) throws -> P256.Signing.ECDSASignature {
         switch self {
         case .enclave(let key): return try key.signature(for: data)
-        #if targetEnvironment(simulator)
+        #if targetEnvironment(simulator) || TEST_KEYS
         case .simulator(let key): return try key.signature(for: data)
         #endif
         }
@@ -31,7 +37,7 @@ struct PairedMac: Codable {
     init(invitation: PairingInvitation, context: LAContext) throws {
         origin = invitation.origin
         pendingToken = invitation.token
-        #if targetEnvironment(simulator)
+        #if targetEnvironment(simulator) || TEST_KEYS
         let key = P256.Signing.PrivateKey()
         keyBlob = key.rawRepresentation
         #else
@@ -52,15 +58,22 @@ struct PairedMac: Codable {
     }
 
     func unlock(context: LAContext) throws -> PhoneSigningKey {
-        #if targetEnvironment(simulator)
+        #if targetEnvironment(simulator) || TEST_KEYS
         return .simulator(try P256.Signing.PrivateKey(rawRepresentation: keyBlob))
         #else
         return .enclave(try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: keyBlob, authenticationContext: context))
         #endif
     }
 
-    private static var item: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: LocalIdentifiers.service("mobile-pairing"),
+    #if TEST_KEYS
+    private static let itemName = "mobile-pairing.tests"
+    #else
+    private static let itemName = "mobile-pairing"
+    #endif
+
+    /// What each Keychain call below names. Not private, for the test of the name under TEST_KEYS.
+    static var item: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: LocalIdentifiers.service(itemName),
          kSecAttrAccount as String: "paired-mac"]
     }
 
