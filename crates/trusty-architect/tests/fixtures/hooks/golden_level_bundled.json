@@ -93,5 +93,600 @@
     "level": "cto"
    }
   }
+ ],
+ "hook": [
+  {
+   "name": "owner-only",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "please check the build"
+     },
+     "context": "TECH LEVEL: cto (risk to production and customers, cost, reversibility, the contract at stake; line detail stays in the brief)"
+    },
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1",
+      "tool_name": "Bash"
+     },
+     "context": null
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"cto\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-registry",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-a via slack req r1] status?"
+     },
+     "context": "TECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list; secondary user testuser-a, not the owner's level)"
+    },
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1",
+      "tool_name": "Bash"
+     },
+     "context": null
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"testuser-a\", \"tl\": \"testuser-a:engineer\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-profile",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-b via slack req r2] hi"
+     },
+     "context": "TECH LEVEL: vibe-coder (product words (app, deploy, repo), what the user sees, 3-4 sentences, no line numbers, SHAs or flags; secondary user testuser-b, not the owner's level)"
+    },
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1",
+      "tool_name": "Bash"
+     },
+     "context": null
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"testuser-b\", \"tl\": \"testuser-b:vibe-coder\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-registry-invalid",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-d via slack req r3] hi"
+     },
+     "context": "TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names; secondary user testuser-d, not the owner's level)"
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"testuser-d\", \"tl\": \"testuser-d:pm\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-registry-null",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-e via chat req r4] hi"
+     },
+     "context": "TECH LEVEL: senior-engineer (design trade-offs, failure modes, rollout and rollback, file:line evidence, blast radius; secondary user testuser-e, not the owner's level)"
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"testuser-e\", \"tl\": \"testuser-e:senior-engineer\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-profile-multiline",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-f via chat req r5] hi"
+     },
+     "context": "TECH LEVEL: non-technical (everyday words, business impact, 2-3 sentences, no paths, SHAs, flags or tool names; secondary user testuser-f, not the owner's level)"
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"testuser-f\", \"tl\": \"testuser-f:non-technical\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-unknown",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-z via chat req r6] hello"
+     },
+     "context": "TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names; secondary user testuser-z, not the owner's level)"
+    },
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1",
+      "tool_name": "Bash"
+     },
+     "context": null
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"testuser-z\", \"tl\": \"testuser-z:pm\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-unnamed",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER ] hello"
+     },
+     "context": "TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names; secondary user (unnamed), not the owner's level)"
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"(unnamed)\", \"tl\": \"(unnamed):pm\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-bracket-before-via",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-a] via slack"
+     },
+     "context": "TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names; secondary user (unnamed), not the owner's level)"
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"(unnamed)\", \"tl\": \"(unnamed):pm\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-bad-name",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER test user via chat req r7] hi"
+     },
+     "context": "TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names; secondary user test user, not the owner's level)"
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"test user\", \"tl\": \"test user:pm\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-long-name",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt via chat req r8] hi"
+     },
+     "context": "TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names; secondary user tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt, not the owner's level)"
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\", \"tl\": \"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt:pm\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-leading-space",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": " \n[SECONDARY USER testuser-a via slack req r9]\nx"
+     },
+     "context": "TECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list; secondary user testuser-a, not the owner's level)"
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"testuser-a\", \"tl\": \"testuser-a:engineer\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "marker-second-line",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "note\n[SECONDARY USER testuser-a via slack req r10] x"
+     },
+     "context": "TECH LEVEL: cto (risk to production and customers, cost, reversibility, the contract at stake; line detail stays in the brief)"
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"cto\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "owner-secondary-owner",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "hello"
+     },
+     "context": "TECH LEVEL: cto (risk to production and customers, cost, reversibility, the contract at stake; line detail stays in the brief)"
+    },
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1",
+      "tool_name": "Bash"
+     },
+     "context": null
+    },
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-a via slack req r1] status?"
+     },
+     "context": "TECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list; secondary user testuser-a, not the owner's level)"
+    },
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1",
+      "tool_name": "Bash"
+     },
+     "context": null
+    },
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "thanks"
+     },
+     "context": "TECH LEVEL: cto (risk to production and customers, cost, reversibility, the contract at stake; line detail stays in the brief)"
+    },
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1",
+      "tool_name": "Bash"
+     },
+     "context": null
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"cto\", \"tl_last\": 1790000000.5, \"tl_who\": \"\"}}"
+  },
+  {
+   "name": "two-secondaries",
+   "owner_level": "cto",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-a via slack req r1] status?"
+     },
+     "context": "TECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list; secondary user testuser-a, not the owner's level)"
+    },
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-b via slack req r11] hi"
+     },
+     "context": "TECH LEVEL: vibe-coder (product words (app, deploy, repo), what the user sees, 3-4 sentences, no line numbers, SHAs or flags; secondary user testuser-b, not the owner's level)"
+    },
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1",
+      "tool_name": "Bash"
+     },
+     "context": null
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"testuser-b\", \"tl\": \"testuser-b:vibe-coder\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-same-level-as-owner",
+   "owner_level": "engineer",
+   "users": {
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n",
+    "testuser-d.md": "Technical level: engineer\n",
+    "testuser-e.md": "notes\nTechnical Level: SENIOR-ENGINEER\r\n",
+    "testuser-f.md": "notes\nTechnical level:\n  non-technical\n",
+    "registry.json": "{\"users\": [{\"name\": \"testuser-a\", \"technical_level\": \"engineer\"}, {\"name\": \"testuser-b\"}, {\"name\": \"testuser-d\", \"technical_level\": \"wizard\"}, {\"name\": \"testuser-e\", \"technical_level\": null}]}"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "hello"
+     },
+     "context": "TECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)"
+    },
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-a via slack req r1] status?"
+     },
+     "context": "TECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list; secondary user testuser-a, not the owner's level)"
+    },
+    {
+     "d": {
+      "hook_event_name": "PostToolUse",
+      "session_id": "s1",
+      "tool_name": "Bash"
+     },
+     "context": null
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"testuser-a:engineer\", \"tl_last\": 1790000000.5, \"tl_who\": \"testuser-a\"}}"
+  },
+  {
+   "name": "secondary-bad-registry",
+   "owner_level": "cto",
+   "users": {
+    "registry.json": "{not json",
+    "testuser-b.md": "# testuser-b\n\n- Technical level: `vibe-coder`\n"
+   },
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-b via slack req r12] hi"
+     },
+     "context": "TECH LEVEL: vibe-coder (product words (app, deploy, repo), what the user sees, 3-4 sentences, no line numbers, SHAs or flags; secondary user testuser-b, not the owner's level)"
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"testuser-b\", \"tl\": \"testuser-b:vibe-coder\", \"tl_last\": 1790000000.5}}"
+  },
+  {
+   "name": "secondary-no-users-dir",
+   "owner_level": "cto",
+   "users": {},
+   "steps": [
+    {
+     "d": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s1",
+      "prompt": "[SECONDARY USER testuser-a via slack req r1] status?"
+     },
+     "context": "TECH LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names; secondary user testuser-a, not the owner's level)"
+    }
+   ],
+   "after": "{\"s1\": {\"fp\": \"\", \"tl_who\": \"testuser-a\", \"tl\": \"testuser-a:pm\", \"tl_last\": 1790000000.5}}"
+  }
+ ],
+ "read_user": [
+  {
+   "name": "testuser-p",
+   "profile": "- Technical level: `cto`\n",
+   "level": "cto"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "* technical LEVEL:engineer",
+   "level": "engineer"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "Technical level: engineer x\nTechnical level: pm\n",
+   "level": "pm"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "Technical level: `engineer\n",
+   "level": "engineer"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "Technical level: ſx\nTechnical level: cto\n",
+   "level": "pm"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "TECHNİCAL level: cto\n",
+   "level": "cto"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "Technıcal level: vibe-coder",
+   "level": "vibe-coder"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "notes\rTechnical level: engineer\r",
+   "level": "engineer"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "  \n\n  -   Technical level:   senior-engineer   \n",
+   "level": "senior-engineer"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "Technical level: engineer   \t",
+   "level": "engineer"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "Technical level:",
+   "level": "pm"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "Technical level: -",
+   "level": "pm"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "x Technical level: cto",
+   "level": "pm"
+  },
+  {
+   "name": "testuser-p",
+   "profile": "﻿Technical level: cto",
+   "level": "pm"
+  },
+  {
+   "name": "testuser-p",
+   "profile": null,
+   "level": "pm"
+  },
+  {
+   "name": "testuser-p\n",
+   "profile": "Technical level: cto\n",
+   "level": "cto"
+  },
+  {
+   "name": "testuser-p\n\n",
+   "profile": "Technical level: cto\n",
+   "level": "pm"
+  },
+  {
+   "name": "-testuser",
+   "profile": "Technical level: cto\n",
+   "level": "pm"
+  },
+  {
+   "name": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+   "profile": "Technical level: cto\n",
+   "level": "cto"
+  },
+  {
+   "name": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+   "profile": "Technical level: cto\n",
+   "level": "pm"
+  }
  ]
 }
