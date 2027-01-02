@@ -500,6 +500,7 @@ trusty-console crates/trusty-secrets/Cargo.toml
 trusty-console crates/trusty-secrets/src
 trusty-crate-contracts crates/trusty-analyze/tests/support/fake_search.rs
 trusty-installer crates/trusty-architect/Cargo.toml
+trusty-installer crates/trusty-browser/src/setup.rs
 trusty-installer crates/trusty-summarizer/Cargo.toml
 trusty-markdown crates/trusty-summarizer/tests/fixtures/stand_in_worker.sh
 trusty-mcp crates/trusty-memory/src/transport/uds.rs
@@ -514,6 +515,7 @@ trusty-console crates/trusty-mpm/src # linux_lifecycle/tests.rs joins a bare cra
 trusty-console crates/trusty-search/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-assistants/src/handoff/architect_requests.rs # assistants_uds/tests.rs names it in a const inside a function (#14492)
 trusty-installer crates/trusty-architect/src/bin # architect_release_12265.rs lists the bins through cargo metadata (#14170)
+trusty-installer crates/trusty-browser/src/cli.rs # browser_setup_tests.rs reaches it with with_file_name (#14979)
 trusty-mpm docs/reference/guard-policies.md # guard_policy_tests.rs compares it with the rendered table at run time (#14170)
 trusty-mpm docs/specs/SPEC-PMINSTR-01-p1-p2-instruction-restructure.md # instruction_safety_core_tests.rs reads its table at run time (#14170)
 trusty-architect docs/specs/DOC-82-portfolio-intent-ledger-dashboard.md # dashboard_hardening.rs reads its method row at run time (#14170)

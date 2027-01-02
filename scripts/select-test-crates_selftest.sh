@@ -1191,6 +1191,12 @@ live_has "live: trusty-memory transport/uds.rs -> trusty-mcp" \
   trusty-mcp crates/trusty-memory/src/transport/uds.rs
 live_has "live: trusty-events src/** (directory read) -> trusty-console" \
   trusty-console crates/trusty-events/src/lib.rs
+# #14979: trusty-installer's `the_broker_lines_are_the_ones_trusty_browser_prints`
+# reads both files; the scan below sees only the first.
+live_has "live: trusty-browser setup.rs -> trusty-installer" \
+  trusty-installer crates/trusty-browser/src/setup.rs
+live_has "live: trusty-browser cli.rs -> trusty-installer" \
+  trusty-installer crates/trusty-browser/src/cli.rs
 # #14170: trusty-installer's `architect_binaries_match_src_bin_and_release_yml`
 # lists trusty-architect's autodiscovered binaries through `cargo metadata`, so
 # any change to a file under src/bin selects trusty-installer. Real ranges in a
