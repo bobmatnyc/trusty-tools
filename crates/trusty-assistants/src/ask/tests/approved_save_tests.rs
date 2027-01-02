@@ -656,3 +656,51 @@ async fn a_save_that_lands_unrecorded_is_reported_in_the_reply() {
     let rows = record.recent(10).expect("rows");
     assert_eq!((rows[0].kind, rows[0].who), (ChangeKind::Add, Who::Outside));
 }
+
+/// Why: #14804 — a save that cannot take the record lock within its 10 s
+/// wait, because a scan's commit or another writer holds it, must fail
+/// without using its approval, so the owner's yes can be retried.
+/// What: holds the record with `BEGIN EXCLUSIVE` through the whole approved
+/// save (about 10 s), which must refuse, write nothing and name the approval
+/// unused; after `ROLLBACK`, the same approval id saves, recorded once.
+/// Test: this test (through the real save path and its 10 s wait).
+#[tokio::test]
+async fn an_approved_save_that_waits_past_the_commit_lock_fails_and_keeps_its_approval() {
+    use crate::filestore::{ChangeKind, FileStore, Options, RECORD_FILE, Record, Who, scan};
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, project) = project_home(&tmp);
+    let store = FileStore::for_home(&home).expect("store");
+    scan(&store, &Options::default()).expect("baseline");
+    let args = brief_args();
+    let id = proposed(&home, args.clone()).await;
+
+    // #14804: the lock is held for longer than the save's 10 s wait.
+    let holder = rusqlite::Connection::open(store.record_dir().join(RECORD_FILE)).expect("holder");
+    holder.execute_batch("BEGIN EXCLUSIVE").expect("lock");
+    let started = std::time::Instant::now();
+    let refused = call(&home, "yes", with_id(&args, &id)).await;
+    let waited = started.elapsed();
+    holder.execute_batch("ROLLBACK").expect("unlock");
+
+    assert!(waited >= std::time::Duration::from_secs(10), "{waited:?}");
+    assert_ne!(body(&refused)["status"], "saved", "{refused}");
+    assert!(refused.contains("the approval was not used"), "{refused}");
+    assert!(!brief_path(&project, "briefs").exists(), "{refused}");
+
+    let retried = call(&home, "yes", with_id(&args, &id)).await;
+    assert_eq!(body(&retried)["status"], "saved", "{retried}");
+    let record =
+        Record::open(store.record_dir(), std::time::Duration::from_secs(1)).expect("record");
+    let rel = format!("media/briefs/{}.md", brief_id());
+    let rows: Vec<_> = record
+        .recent(10)
+        .expect("rows")
+        .into_iter()
+        .filter(|c| c.path == rel)
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        (rows[0].kind, rows[0].who),
+        (ChangeKind::Add, Who::Assistant)
+    );
+}
