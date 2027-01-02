@@ -37,10 +37,12 @@ const FILES: [(&str, &str); 4] = [
     ),
 ];
 
-/// A `UsearchStore` whose removals fail while `fail_removes` is set.
-struct FlakyStore {
+/// A `UsearchStore` whose removals fail while `fail_removes` is set, and whose
+/// batch upserts fail while `fail_upserts` is set.
+pub(super) struct FlakyStore {
     inner: UsearchStore,
     fail_removes: AtomicBool,
+    pub(super) fail_upserts: AtomicBool,
 }
 
 #[async_trait::async_trait]
@@ -61,6 +63,9 @@ impl VectorStore for FlakyStore {
         self.inner.len().await
     }
     async fn upsert_batch(&self, items: &[(String, Vec<f32>)]) -> anyhow::Result<()> {
+        if self.fail_upserts.load(Ordering::SeqCst) {
+            anyhow::bail!("injected vector upsert failure");
+        }
         self.inner.upsert_batch(items).await
     }
     async fn contains(&self, id: &str) -> bool {
@@ -78,10 +83,11 @@ impl VectorStore for FlakyStore {
 }
 
 /// A corpus-backed indexer with vectors, under a test-unique id.
-fn indexer(id: &str, redb: &std::path::Path) -> (CodeIndexer, Arc<FlakyStore>) {
+pub(super) fn indexer(id: &str, redb: &std::path::Path) -> (CodeIndexer, Arc<FlakyStore>) {
     let flaky = Arc::new(FlakyStore {
         inner: UsearchStore::new(DIM).expect("usearch new"),
         fail_removes: AtomicBool::new(false),
+        fail_upserts: AtomicBool::new(false),
     });
     let store: Arc<dyn VectorStore> = flaky.clone();
     let mut idx =
@@ -98,12 +104,12 @@ async fn seed(idx: &CodeIndexer) {
     idx.index_files_batch(&files).await.expect("seed batch");
 }
 
-fn prefix(p: &str) -> PathSelection {
+pub(super) fn prefix(p: &str) -> PathSelection {
     PathSelection::Prefix(BTreeSet::from([p.to_string()]))
 }
 
 /// Chunk ids redb holds for files under `dir/`, sorted.
-fn row_ids_under(idx: &CodeIndexer, dir: &str) -> Vec<String> {
+pub(super) fn row_ids_under(idx: &CodeIndexer, dir: &str) -> Vec<String> {
     let corpus = idx.corpus_store().expect("corpus");
     let mut ids: Vec<String> = corpus
         .load_all_chunks()
@@ -128,7 +134,7 @@ fn entity_files(idx: &CodeIndexer) -> BTreeSet<String> {
 }
 
 /// Chunk ids the in-memory map holds for files under `dir/`.
-async fn map_ids_under(idx: &CodeIndexer, dir: &str) -> Vec<String> {
+pub(super) async fn map_ids_under(idx: &CodeIndexer, dir: &str) -> Vec<String> {
     let chunks = idx.chunks.read().await;
     chunks
         .values()

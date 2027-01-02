@@ -23,10 +23,32 @@ public struct Recognition: Equatable, Sendable {
     public let isUncertain: Bool
     /// The recognition may have lost a word of an uncertain text.
     public let mayMissWords: Bool
+    /// Each reason of the two flags, for a log. Nothing is decided by it.
+    public let doubts: Set<Doubt>
+    /// For a log. Only the rule for quiet speech reads them, before this value is made.
+    public let numbers: RecognitionNumbers
 
-    public init(_ text: String, isUncertain: Bool = false, mayMissWords: Bool = false) {
+    public init(_ text: String, isUncertain: Bool = false, mayMissWords: Bool = false, doubts: Set<Doubt> = [],
+                numbers: RecognitionNumbers = RecognitionNumbers()) {
         self.text = text
         self.isUncertain = isUncertain
         self.mayMissWords = mayMissWords
+        self.doubts = doubts
+        self.numbers = numbers
     }
+}
+
+/// The rule that made a text uncertain. Names only, so that a log can have them.
+public enum Doubt: CaseIterable, Sendable {
+    /// A long stretch without a pause.
+    case noPause
+    /// Nothing in the whole recording is as loud as speech.
+    case quietRecording
+    /// One part of the text is where the sound is quiet.
+    case quietPart
+    /// The same, but the model gave the part no end, so only its start was looked at.
+    case quietPartWithoutEnd
+    /// The model gave a part a time that makes no sense.
+    case partWithoutPlace
+    case roundBrackets
 }

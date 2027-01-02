@@ -658,8 +658,10 @@ impl CodeIndexer {
         } else {
             None
         };
+        let ids = self.with_unsaved_ids(file_path, &ids); // #13905
         self.remove_chunks_from_stores(&ids, mode).await?;
         self.remove_file_entities(file_path).await;
+        self.clear_unsaved([file_path]); // #13905
         Ok(removed)
     }
 

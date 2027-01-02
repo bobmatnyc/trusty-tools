@@ -278,6 +278,9 @@ pub enum Commands {
         /// trusty-review is installed on request only: name it
         /// (`tctl install trusty-review`). A bare run refreshes it only where
         /// it is already installed.
+        ///
+        /// Name trusty-browser on macOS in a terminal to be led through
+        /// `trusty-browser setup`, which connects Chrome (#14979).
         members: Vec<String>,
 
         /// Install binaries only — skip the post-install launchd service

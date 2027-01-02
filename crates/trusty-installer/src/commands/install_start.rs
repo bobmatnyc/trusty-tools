@@ -34,6 +34,8 @@ pub(super) struct StartCtx<'a> {
     pub service_enabled: bool,
     /// `--force` (the supervisor downgrade guard).
     pub force: bool,
+    /// #14979: what this run may do about the browser broker.
+    pub browser: browser_service::Caller,
 }
 
 impl StartCtx<'_> {
@@ -77,7 +79,8 @@ pub(super) fn plans_start(m: &StableMember, service_enabled: bool) -> bool {
 /// daemon gets `<binary> service install` from the CONCRETE path (#2556,
 /// #4964 Phase 0.2), classified by `BootstrapAction::is_failure` (#4470).
 /// #13675: trusty-browser gets `browser_service::restart_broker`, told
-/// whether this run placed a new build and how the sign gate left it; a
+/// whether this run placed a new build, how the sign gate left it and (#14979)
+/// whether the person named the browser; a
 /// not-restarted broker is a `warning:` and `service_ok: false`, which fails
 /// the install (`InstallReport::build`) though the member is optional.
 /// Anything else is `service_not_attempted`.
@@ -89,7 +92,8 @@ pub(super) fn start_member(
 ) -> (bool, String) {
     let installed: &Path = &placed.path;
     if m.crate_name == browser_service::MEMBER && ctx.service_enabled {
-        let step = browser_service::restart_broker(installed, placed.placed_new(), signing);
+        let step =
+            browser_service::restart_broker(installed, placed.placed_new(), signing, ctx.browser);
         if step.ok && !step.line.is_empty() {
             ctx.say(false, &step.line);
         } else if !step.ok {

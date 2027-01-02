@@ -93,6 +93,9 @@ struct Plan {
     rows: SelectedRows,
     /// Selected ids the vector store holds with no redb row left.
     orphan_vectors: Vec<String>,
+    /// #13905: selected `(chunk id, file)` pairs of refused writes. `rows`
+    /// holds them too; `counts` does not, since redb has no row for them.
+    unsaved: Vec<(String, String)>,
     counts: BatchRemoveCounts,
 }
 
@@ -189,12 +192,15 @@ impl CodeIndexer {
     ///    failed vector delete is an error after the memory drop; the retry
     ///    finds the vectors in step 3 (fix-bar 1).
     /// 6. Delete the orphan vectors step 3 found.
+    /// 7. Forget the refused writes the plan covered (#13905). An earlier
+    ///    error keeps them, so a retry still finds those files.
     ///
     /// Test: `batch_remove_fails_closed_on_a_refused_slice_and_a_retry_finishes`,
     /// `a_failed_vector_removal_is_an_error_and_a_retry_removes_the_orphans`,
     /// `batch_remove_refuses_when_the_dirty_mark_cannot_be_stamped`,
     /// `batch_remove_during_a_rehydrate_is_refused_and_leaves_no_orphan_ids`,
-    /// `batch_remove_is_refused_on_a_corpus_closed_for_shutdown`.
+    /// `batch_remove_is_refused_on_a_corpus_closed_for_shutdown`,
+    /// `remove_files_takes_a_file_whose_write_was_refused`.
     pub(crate) async fn remove_files_matching_sliced(
         &self,
         sel: &PathSelection,
@@ -264,12 +270,13 @@ impl CodeIndexer {
         self.try_remove_vectors(&plan.orphan_vectors)
             .await
             .map_err(|e| fail(counts, e))?;
+        self.clear_unsaved(plan.unsaved.iter().map(|(_, file)| file.as_str()));
         Ok(counts)
     }
 
     /// The rows and orphan vectors `sel` names. Reads only.
     async fn plan_batch_remove(&self, sel: &PathSelection) -> Result<Plan> {
-        let rows = match self.corpus.clone() {
+        let mut rows = match self.corpus.clone() {
             Some(corpus) => {
                 let owned = sel.clone();
                 tokio::task::spawn_blocking(move || corpus.rows_under(&owned))
@@ -279,6 +286,20 @@ impl CodeIndexer {
             // No durable corpus (BM25-only / tests): memory is the only store.
             None => self.rows_in_memory(sel).await,
         };
+        let files = rows.chunks.iter().map(|(_, file)| file.as_str());
+        let counts = BatchRemoveCounts {
+            matched_files: files.collect::<HashSet<_>>().len(),
+            matched_chunks: rows.chunks.len(),
+            ..BatchRemoveCounts::default()
+        };
+        // #13905: redb has no row for a refused write, but memory holds its
+        // chunks and entities, and the shutdown flush writes both to redb.
+        let unsaved = self.unsaved_chunks(|file| sel.selects_file(file));
+        rows.entity_files
+            .extend(unsaved.iter().map(|(_, file)| file.clone()));
+        rows.chunks.extend(unsaved.iter().cloned());
+        rows.chunks.sort();
+        rows.chunks.dedup();
         let orphan_vectors = match &self.store {
             Some(store) => {
                 let owned = sel.clone();
@@ -296,15 +317,10 @@ impl CodeIndexer {
             }
             None => Vec::new(),
         };
-        let files: HashSet<&str> = rows.chunks.iter().map(|(_, f)| f.as_str()).collect();
-        let counts = BatchRemoveCounts {
-            matched_files: files.len(),
-            matched_chunks: rows.chunks.len(),
-            ..BatchRemoveCounts::default()
-        };
         Ok(Plan {
             rows,
             orphan_vectors,
+            unsaved,
             counts,
         })
     }

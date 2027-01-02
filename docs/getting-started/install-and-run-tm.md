@@ -181,6 +181,39 @@ Or install a specific member:
 tctl install trusty-search
 ```
 
+### Optional: Connect Chrome with trusty-browser (macOS)
+
+`trusty-browser` lets agents work in a Chrome profile that you connect. Run this
+in a terminal:
+
+```bash
+tctl install trusty-browser
+```
+
+It installs the browser, starts its background service, and opens
+`trusty-browser setup`. That tells you what to click in Chrome, waits for
+**Connect**, asks once whether agents may use the browser (the default is no),
+and checks the connection. If you stop it, run `trusty-browser setup` to
+continue.
+
+A plain `tctl install`, or one without a terminal, asks nothing about Chrome. It
+ends with the command above.
+
+**Older versions:** if `tctl install --help` does not name `trusty-browser setup`,
+your `tctl` installs the browser but does not open the setup. Run
+`trusty-browser setup` yourself. If `trusty-browser setup --help` fails, your
+`trusty-browser` has no guided setup. Connect it by hand:
+
+1. Run `trusty-browser install-service --no-sign`.
+2. Run `trusty-browser extension-path`. It prints a folder.
+3. In a Chrome profile that is signed in to a Google account, open
+   `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and
+   select that folder.
+4. Click the puzzle icon, **Trusty Browser**, then **Connect**.
+
+After a later upgrade, `tctl upgrade` restarts the browser service at once.
+Attached agents must connect again; your Chrome connections stay.
+
 ### Step 3: Verify Installation
 
 Check the status of all daemons:

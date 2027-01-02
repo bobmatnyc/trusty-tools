@@ -19,8 +19,8 @@ import Foundation
 /// `testNothingIsRenewedWhileAway`, `testUnknownHandleOpensOnce`, `testUnreadableOrDeclinedRenewalLocks`,
 /// `testBusyGatewayFailsTheRequestAndExtendsNothing`, `testRenewalThatEndsAfterTheCapIsNotUsed`.
 actor PhoneRenewal {
-    static let renewDomain = "ta-mobile-renew-v1"
-    static let openDomain = "ta-mobile-session-v1"
+    static let renewDomain = PairingWire.renewDomain
+    static let openDomain = PairingWire.openDomain
     /// The gateway names no expiry in its reply. A handle lives 3600 s: `SESSION_LIFETIME` in
     /// NativeSession/mobile_sessions.py. Forty minutes leave 20 to spare. The gateway keeps two rows for a
     /// phone, so a stream runs on through one renewal and ends at the second: at least forty minutes later.
@@ -123,19 +123,11 @@ actor PhoneRenewal {
         return (code, reply)
     }
 
-    /// One POST to the gateway's /mobile routes; the status is returned, not thrown.
+    /// One POST to the gateway's /mobile routes; the status is returned, not thrown. Shared with the Mac (#14728).
     static func post(_ client: SessionTransport, origin: URL, path: String,
                      fields: [String: String]) async throws -> (Int, [String: String]) {
-        var request = URLRequest(url: origin.appending(path: "mobile/" + path), timeoutInterval: 12)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(fields)
-        let (data, response) = try await client.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw ChatError("Unexpected reply from the Mac.") }
-        return (http.statusCode, (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:])
+        try await PairingWire.post(client, origin: origin, path: path, fields: fields)
     }
 
-    static func isHandle(_ value: String) -> Bool {
-        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-    }
+    static func isHandle(_ value: String) -> Bool { PairingWire.isHandle(value) }
 }

@@ -58,6 +58,9 @@ use super::update_engine::{
 };
 use crate::download::installer_floor::InstallPlace;
 use crate::output::render_json;
+// #14979: the broker an interrupted upgrade left on the old version.
+#[path = "upgrade_browser.rs"]
+mod upgrade_browser;
 #[path = "upgrade_finish.rs"]
 mod upgrade_finish;
 #[path = "upgrade_member.rs"]
@@ -341,6 +344,7 @@ pub fn run(
         };
         report.with_skipped(skipped)
     });
+    let report = upgrade_browser::repair(report, &selected, json);
     if json {
         // A failed machine-readable write must not exit 0: automation would
         // read success from the exit code while the JSON never arrived.

@@ -343,44 +343,130 @@ async fn upsert_while_others_publish(store: &mut ProjectStore, root: &std::path:
     }
 }
 
+/// Longest time the contention tests tolerate with no project published.
+// #13796: a bound on the gap between two publishes, not on the whole run. One
+// write took at most 2.6 s on the Linux build host under io avg60 61, so 60 s is a 20x margin
+// that no count of queued writers grows; a leaked guard or a hang stops every
+// publish and still trips it.
+const STALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Run 4 tasks of 10 upserts each, a read after every upsert, in `root`.
+///
+/// Why: the contention tests must prove "completes, never deadlocks" without a
+/// limit on total work, which slow disk writes push past (#13796).
+/// What: each task owns its own `ProjectStore` and upserts through
+/// [`upsert_while_others_publish`]; a watchdog reads the published count every
+/// second and panics once [`STALL_LIMIT`] passes with no new publish.
+/// Test: `store_lock_contention_does_not_deadlock`,
+/// `store_lock_contention_outlasts_a_lock_wait_while_others_publish`.
+async fn contend_without_stalling(root: &std::path::Path) {
+    let mut handles = Vec::new();
+    for task in 0..4u32 {
+        let root = root.to_path_buf();
+        handles.push(tokio::spawn(async move {
+            let mut store = ProjectStore::load(&root).await.expect("load");
+            for i in 0..10u32 {
+                upsert_while_others_publish(&mut store, &root, &format!("c{task}-{i}")).await;
+                // Interleave a read; readers must never block on the writer.
+                let _ = store.all().await.expect("all");
+            }
+        }));
+    }
+    let mut work = std::pin::pin!(async {
+        for h in handles {
+            h.await.expect("task join");
+        }
+    });
+    let mut seen = published(root).await;
+    let mut progressed = std::time::Instant::now();
+    loop {
+        tokio::select! {
+            () = &mut work => return,
+            () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
+                let now = published(root).await;
+                if now > seen {
+                    seen = now;
+                    progressed = std::time::Instant::now();
+                }
+                assert!(
+                    progressed.elapsed() < STALL_LIMIT,
+                    "lock contention deadlocked: no publish for {STALL_LIMIT:?} ({seen} published)"
+                );
+            }
+        }
+    }
+}
+
 /// Repeated contention on the same store must complete, not deadlock.
 ///
 /// Why: an exclusive lock taken on a path that is already held — or taken twice
-/// without release — hangs forever rather than failing. This test would time out
-/// (rather than fail) if `mutate` ever leaked a guard or became reentrant.
-/// What: hammers one directory with interleaved upserts and reads from several
-/// tasks, under a wall-clock timeout that is generous for the work but far
-/// shorter than a hang.
+/// without release — hangs forever rather than failing. This test fails if
+/// `mutate` ever leaked a guard or became reentrant.
+/// What: [`contend_without_stalling`] in one directory; all 40 upserts land.
 /// Test: this IS the test.
 #[tokio::test]
 async fn store_lock_contention_does_not_deadlock() {
     let dir = TempDir::new().expect("tempdir");
-    let work = async {
-        let mut handles = Vec::new();
-        for task in 0..4u32 {
-            let root = dir.path().to_path_buf();
-            handles.push(tokio::spawn(async move {
-                let mut store = ProjectStore::load(&root).await.expect("load");
-                for i in 0..10u32 {
-                    store
-                        .upsert(make_project(&format!("c{task}-{i}")))
-                        .await
-                        .expect("upsert");
-                    // Interleave a read; readers must never block on the writer.
-                    let _ = store.all().await.expect("all");
-                }
-            }));
-        }
-        for h in handles {
-            h.await.expect("task join");
-        }
-    };
-    tokio::time::timeout(std::time::Duration::from_secs(60), work)
-        .await
-        .expect("lock contention deadlocked");
+    contend_without_stalling(dir.path()).await;
 
     let mut store = ProjectStore::load(dir.path()).await.expect("verify load");
     assert_eq!(store.all().await.expect("all").len(), 40);
+}
+
+/// A lock wait that runs out while another writer publishes is not a deadlock.
+///
+/// Why: #13796 — on the Linux build host under io avg60 47 to 61 one upsert in
+/// `store_lock_contention_does_not_deadlock` waited out the product's 10 s lock
+/// timeout while the other writers kept publishing, and the test failed.
+/// What: a holder thread takes the `projects.json` lock and keeps it for 12 s,
+/// publishing one project every 2 s, so every first upsert of
+/// [`contend_without_stalling`] waits longer than
+/// [`trusty_common::file_lock::DEFAULT_LOCK_TIMEOUT`] with publishes during the
+/// wait. All 40 upserts plus the holder's 6 land.
+/// Test: this IS the test.
+#[tokio::test]
+async fn store_lock_contention_outlasts_a_lock_wait_while_others_publish() {
+    const HOLDER_PUBLISHES: u32 = 6;
+    const HOLDER_GAP: std::time::Duration = std::time::Duration::from_secs(2);
+    assert!(
+        HOLDER_GAP * HOLDER_PUBLISHES > trusty_common::file_lock::DEFAULT_LOCK_TIMEOUT,
+        "the holder must outlast one lock wait"
+    );
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("projects.json");
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        trusty_common::file_lock::with_exclusive_lock(&path, || {
+            held_tx.send(()).expect("signal held");
+            for n in 0..HOLDER_PUBLISHES {
+                std::thread::sleep(HOLDER_GAP);
+                publish_under_held_lock(&path, &format!("holder-{n}"));
+            }
+        })
+        .expect("holder lock");
+    });
+    tokio::task::spawn_blocking(move || held_rx.recv().expect("holder took the lock"))
+        .await
+        .expect("join");
+
+    contend_without_stalling(dir.path()).await;
+    holder.join().expect("holder thread");
+
+    let mut store = ProjectStore::load(dir.path()).await.expect("verify load");
+    assert_eq!(store.all().await.expect("all").len(), 46);
+}
+
+/// Add `name` to `path` by atomic rename; the caller holds the file lock.
+fn publish_under_held_lock(path: &std::path::Path, name: &str) {
+    let mut data: StoredData = match std::fs::read_to_string(path) {
+        Ok(raw) => serde_json::from_str(&raw).expect("parse store"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => StoredData::default(),
+        Err(e) => panic!("read store: {e}"),
+    };
+    data.projects.insert(name.to_string(), make_project(name));
+    let tmp = path.with_extension("json.holder-tmp");
+    std::fs::write(&tmp, serde_json::to_vec(&data).expect("serialize")).expect("write tmp");
+    std::fs::rename(&tmp, path).expect("publish");
 }
 
 /// An unacquirable write lock must return an error, never write unlocked.

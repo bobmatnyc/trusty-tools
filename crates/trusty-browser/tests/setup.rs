@@ -49,6 +49,9 @@ fn own_build() -> [u8; 16] {
     own.try_into().expect("16 bytes")
 }
 
+/// The process behind `operator.sock` on a [`FakeMac`].
+const LISTENER: i32 = 4711;
+
 /// A Mac whose every effect is recorded.
 struct FakeMac {
     layout: Layout,
@@ -56,6 +59,10 @@ struct FakeMac {
     /// The file launchd loaded the job from.
     job: RefCell<Option<PathBuf>>,
     started: Cell<SystemTime>,
+    /// The process that launchd names for the job.
+    job_pid: Cell<i32>,
+    /// The kernel does not tell when the listener started.
+    ageless: Cell<bool>,
     /// The brokers that launchd starts cannot tell their version and build (#14980).
     older: Cell<bool>,
     /// launchd accepts the job, but no broker comes up.
@@ -112,6 +119,8 @@ impl FakeMac {
             service: RefCell::new(None),
             job: RefCell::new(None),
             started: Cell::new(UNIX_EPOCH),
+            job_pid: Cell::new(LISTENER),
+            ageless: Cell::new(false),
             older: Cell::new(false),
             broken: Cell::new(false),
             load_fails: Cell::new(false),
@@ -259,7 +268,11 @@ impl Launchctl for FakeMac {
         match args[0] {
             "print" => match &*self.job.borrow() {
                 Some(path) => {
-                    out.stdout = format!("\tpath = {}\n\tstate = running\n", path.display())
+                    out.stdout = format!(
+                        "\tpath = {}\n\tstate = running\n\tpid = {}\n",
+                        path.display(),
+                        self.job_pid.get()
+                    )
                 }
                 None => out.code = 113,
             },
@@ -293,6 +306,12 @@ impl Machine for FakeMac {
             exe: self.layout.exe.clone(),
             started: self.started.get(),
         })
+    }
+    fn listener(&self, _state: &Path) -> io::Result<(i32, SystemTime)> {
+        if self.ageless.get() {
+            return Err(io::Error::other("cannot read the broker's start time"));
+        }
+        Ok((LISTENER, self.started.get()))
     }
     fn interactive(&self) -> bool {
         self.interactive.get()
@@ -697,28 +716,130 @@ fn a_launchctl_failure_is_not_a_success() {
     assert!(err.to_string().contains("Input/output error"), "{err}");
 }
 
-#[test]
-fn a_broker_that_gives_no_usable_answer_is_not_restarted_blindly() {
-    let dir = common::state_dir();
-    let mac = FakeMac::new(dir.path());
-    mac.registered();
+/// A broker that takes one call and gives no usable answer: `ok:false`, or none at all.
+fn stuck(mac: &FakeMac, refuses: bool) -> std::thread::JoinHandle<()> {
     *mac.service.borrow_mut() = None;
     let sock = mac.layout.state.join("operator.sock");
     let listener = UnixListener::bind(&sock).expect("bind");
-    let server = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         let (mut s, _) = listener.accept().expect("accept");
         let mut head = [0u8; 4];
         io::Read::read_exact(&mut s, &mut head).expect("head");
         let mut body = vec![0u8; u32::from_ne_bytes(head) as usize];
         io::Read::read_exact(&mut s, &mut body).expect("body");
-        let reply = br#"{"ok":false,"error":"RevokeFailed"}"#;
-        s.write_all(&(reply.len() as u32).to_ne_bytes()).expect("w");
-        s.write_all(reply).expect("w");
-    });
+        if refuses {
+            let reply = br#"{"ok":false,"error":"RevokeFailed"}"#;
+            s.write_all(&(reply.len() as u32).to_ne_bytes()).expect("w");
+            s.write_all(reply).expect("w");
+        }
+        // Silent until the caller gives up.
+        let _ = io::Read::read(&mut s, &mut [0u8; 1]);
+    })
+}
+
+/// #14979: this broker runs the installed program, so a restart would change nothing.
+#[test]
+fn a_broker_that_gives_no_usable_answer_is_not_restarted_blindly() {
+    let dir = common::state_dir();
+    let mac = FakeMac::new(dir.path());
+    mac.registered();
+    let server = stuck(&mac, true);
     let err = mac.run().expect_err("no answer");
     server.join().expect("join");
     assert!(matches!(err, SetupError::Silent(_)), "{err:?}");
-    assert!(mac.launchctl.borrow().is_empty());
+    assert_eq!(mac.verbs(), ["print"], "a look at the job, no restart");
+    // `setup` alone would end here again, so the message names what restarts it.
+    let text = err.to_string();
+    assert!(
+        text.contains("run `trusty-browser install-service --no-sign`"),
+        "{text}"
+    );
+}
+
+/// #14979: after an upgrade the old broker is replaced also when it cannot answer.
+#[test]
+fn a_stuck_broker_older_than_the_program_is_restarted_once() {
+    // The silent one takes the 15 s that `setup` gives an answer.
+    for refuses in [true, false] {
+        let dir = common::state_dir();
+        let mac = FakeMac::finished(dir.path());
+        let consent = mac.consent();
+        let server = stuck(&mac, refuses);
+        mac.upgraded();
+        mac.run().unwrap_or_else(|e| panic!("{refuses}: {e}"));
+        server.join().expect("join");
+        assert_eq!(mac.verbs(), ["print", "print", "kickstart"], "{refuses}");
+        assert!(mac.said("attached agents lose their browser session"));
+        assert_eq!(mac.consent(), consent, "{refuses}: consent stays");
+        mac.assert_nothing_revoked();
+    }
+}
+
+/// #14979: an old broker that is still stuck after its restart is current now, so it is an error.
+#[test]
+fn a_broker_that_is_stuck_again_is_not_restarted_again() {
+    let dir = common::state_dir();
+    let mac = FakeMac::finished(dir.path());
+    let server = stuck(&mac, true);
+    mac.upgraded();
+    mac.run().expect("restarted");
+    server.join().expect("join");
+    mac.launchctl.borrow_mut().clear();
+    let server = stuck(&mac, true);
+    let err = mac.run().expect_err("stuck again");
+    server.join().expect("join");
+    assert!(matches!(err, SetupError::Silent(_)), "{err:?}");
+    assert_eq!(mac.verbs(), ["print"]);
+}
+
+/// #14979: a job from another file, no job, and a job with another process than the listener.
+#[test]
+fn a_stuck_broker_that_is_not_our_job_is_left_alone() {
+    type Left = fn(&FakeMac);
+    let cases: [(&str, Left, &str); 3] = [
+        (
+            "another file",
+            |m| *m.job.borrow_mut() = Some(PathBuf::from("/elsewhere/browser.plist")),
+            "(/elsewhere/browser.plist)",
+        ),
+        (
+            "no job",
+            |m| *m.job.borrow_mut() = None,
+            "not started by this install",
+        ),
+        (
+            "another process",
+            |m| m.job_pid.set(LISTENER + 1),
+            "not started by this install",
+        ),
+    ];
+    for (name, left, want) in cases {
+        let dir = common::state_dir();
+        let mac = FakeMac::finished(dir.path());
+        let server = stuck(&mac, true);
+        mac.upgraded();
+        left(&mac);
+        let files = mac.files();
+        let err = mac.run().expect_err(name).to_string();
+        server.join().expect("join");
+        assert!(err.contains(want), "{name}: {err}");
+        assert_eq!(mac.verbs(), ["print"], "{name}");
+        assert_eq!(mac.files(), files, "{name}");
+    }
+}
+
+/// #14979: without the age nothing shows that the broker is an old one.
+#[test]
+fn a_stuck_broker_of_unknown_age_is_left_alone() {
+    let dir = common::state_dir();
+    let mac = FakeMac::finished(dir.path());
+    let server = stuck(&mac, true);
+    mac.upgraded();
+    mac.ageless.set(true);
+    let err = mac.run().expect_err("unknown age");
+    server.join().expect("join");
+    assert!(matches!(err, SetupError::Silent(_)), "{err:?}");
+    assert_eq!(mac.verbs(), ["print"]);
 }
 
 #[test]
@@ -826,6 +947,36 @@ fn a_restarted_broker_is_checked_until_chrome_returns() {
         1,
         "one look before the extension was back"
     );
+}
+
+/// #14979: `tctl` restarts the broker in an earlier call; this run finds it current.
+#[test]
+fn a_restart_by_an_earlier_call_is_checked_until_chrome_returns() {
+    for (returns, pauses) in [(true, 1), (false, RECONNECT_TRIES)] {
+        let dir = common::state_dir();
+        let mac = FakeMac::finished(dir.path());
+        mac.upgraded();
+        mac.start_service();
+        mac.returns.set(returns);
+        assert_eq!(mac.run().is_ok(), returns, "{:#?}", mac.lines);
+        assert!(mac.launchctl.borrow().is_empty(), "no second restart");
+        assert_eq!(mac.pauses.get(), pauses, "looks after the first");
+    }
+}
+
+/// #14979: an old broker and a closed Chrome: nothing is on its way back.
+#[test]
+fn a_profile_gone_long_before_is_answered_at_once() {
+    let dir = common::state_dir();
+    let mac = FakeMac::finished(dir.path());
+    mac.start_service();
+    mac.started
+        .set(SystemTime::now() - Duration::from_secs(600));
+    let err = mac.run().expect_err("away");
+    assert!(matches!(err, SetupError::NotProven), "{err:?}");
+    assert!(mac.said("The profile is disconnected"), "{:#?}", mac.lines);
+    assert!(mac.launchctl.borrow().is_empty(), "{:?}", mac.launchctl);
+    assert_eq!(mac.pauses.get(), 0);
 }
 
 #[test]

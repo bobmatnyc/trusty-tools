@@ -13,10 +13,12 @@ actor ConversationCache {
         var projects: [WorkspaceProject]? = nil
     }
 
-    private let folder: URL
-    private let draftFolder: URL
+    nonisolated let folder: URL
+    nonisolated let draftFolder: URL
     private let account: String
     nonisolated let unsentFile: URL
+    /// The Keychain service of this cache's keys; Dev and Prod use different ones (#14728).
+    nonisolated let keychainService: String
     /// One key for every file, from a test.
     private let givenKey: SymmetricKey?
     private var keys: [String: SymmetricKey] = [:]
@@ -28,8 +30,10 @@ actor ConversationCache {
     private let readKeychain: KeychainRead
 
     init(identity: String, root: URL = .cachesDirectory, key: SymmetricKey? = nil, draftRoot: URL = .applicationSupportDirectory,
+         service: String = ConversationCache.defaultService,
          readKeychain: @escaping KeychainRead = { SecItemCopyMatching($0, $1) }) {
         self.readKeychain = readKeychain
+        keychainService = service
         account = Self.account(identity)
         folder = Self.folder(account, in: root)
         draftFolder = draftRoot.appending(path: "Trusty Workspace Drafts/v1").appending(path: account)
@@ -40,9 +44,12 @@ actor ConversationCache {
     private static func account(_ identity: String) -> String { digest("TA-local:47617/" + identity) }
     private static func folder(_ account: String, in root: URL) -> URL { root.appending(path: "TrustyConversationCache/v1/" + account) }
 
-    private static func keyItem(_ name: String) -> [String: Any] {
+    /// The Keychain service of the builds before #14728; Dev keeps it.
+    static var defaultService: String { LocalIdentifiers.service("conversation-cache") }
+
+    private static func keyItem(_ name: String, service: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: LocalIdentifiers.service("conversation-cache"),
+         kSecAttrService as String: service,
          kSecAttrAccount as String: name]
     }
 
@@ -54,11 +61,11 @@ actor ConversationCache {
     /// cannot open them. Each step runs also when the other fails. Files of the build before #13125, which open with
     /// the drafts key, are in the same folders. Drafts and the unsent message (#14459) are the owner's own words and stay.
     /// Test: `testCapDeletesTranscriptKeyAndKeepsTheOwnersWords`, `testConversationsOfTheOlderBuildAreDeletedOnce`.
-    static func discardTranscripts(root: URL = .cachesDirectory) {
+    static func discardTranscripts(root: URL = .cachesDirectory, service: String = ConversationCache.defaultService) {
         // No folder means that nothing is saved.
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder("", in: root).path)) ?? []
         for name in names {
-            let status = SecItemDelete(keyItem(transcripts(name)) as CFDictionary)
+            let status = SecItemDelete(keyItem(transcripts(name), service: service) as CFDictionary)
             if status != errSecSuccess, status != errSecItemNotFound {
                 log.error("transcript key not deleted: \(status, privacy: .public)")
             }
@@ -81,7 +88,7 @@ actor ConversationCache {
 
     private func encryptionKey(_ name: String) throws -> SymmetricKey {
         if let key = givenKey ?? keys[name] { return key }
-        let item = Self.keyItem(name)
+        let item = Self.keyItem(name, service: keychainService)
         var result: CFTypeRef?
         let status = readKeychain(item.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &result)
         let material: SymmetricKey

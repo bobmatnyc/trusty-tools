@@ -349,6 +349,7 @@ pub async fn list_models(base_url: &str) -> Result<Vec<String>, LocalProbeError>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_harness::REFUSED_ADDR; // #4930: never another test's server
 
     /// A loopback stub answering one canned status per connection, forever.
     ///
@@ -378,14 +379,6 @@ mod tests {
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
-    }
-
-    /// An address with nothing listening: bind port 0, read it, release it.
-    fn dead_addr() -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind to free a port");
-        let addr = listener.local_addr().expect("dead addr").to_string();
-        drop(listener);
-        addr
     }
 
     /// Why: a bare host is what `chat::LocalModelConfig::base_url` holds, and
@@ -426,15 +419,14 @@ mod tests {
     /// Test: this test.
     #[tokio::test]
     async fn probe_reports_unreachable_naming_the_endpoint() {
-        let addr = dead_addr();
-        let base = format!("http://{addr}");
+        let base = format!("http://{REFUSED_ADDR}");
         let err = probe_local(&base).await.expect_err("closed port must fail");
         assert!(
             matches!(err, LocalProbeError::Unreachable { .. }),
             "expected Unreachable, got {err:?}"
         );
         assert_eq!(err.endpoint(), format!("{base}/v1/models"));
-        assert!(err.to_string().contains(&addr), "{err}");
+        assert!(err.to_string().contains(REFUSED_ADDR), "{err}");
     }
 
     /// Why: a server that answers but does not serve `/v1/models` is not a
@@ -490,7 +482,7 @@ mod tests {
             let _ = stalled.recv_timeout(Duration::from_secs(10));
             build_probe_client()
         };
-        let url = models_url(&format!("http://{}", dead_addr()));
+        let url = models_url(&format!("http://{REFUSED_ADDR}"));
         let start = std::time::Instant::now();
         let outcome = tokio::time::timeout(
             LOCAL_PROBE_TIMEOUT * 3,

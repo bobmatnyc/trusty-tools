@@ -271,6 +271,12 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
     // #9258: refuse a bad `[search]` config in the parent too, for the same
     // reason as above: the detached child's error would never be seen.
     crate::service::load_user_config()?;
+    // #14541: the save runs only in the detached child, whose stderr is
+    // /dev/null, so check here that it can read and write daemon.env. This
+    // writes nothing to the file; the child's save is the only write.
+    if !foreground {
+        crate::commands::daemon_env_gate::check(crate::service::daemon_env_path().as_deref())?;
+    }
 
     // Background self-spawn path: when invoked without `--foreground`, fork a
     // detached copy of ourselves with `--foreground` and return immediately.
@@ -433,7 +439,12 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
 
     // Persist any memory-limit env vars set in the current shell so that
     // launchd restarts pick them up via `daemon.env`.
-    crate::service::save_daemon_env();
+    // #14541: only the owned keys change, and a failed save refuses the start
+    // instead of running with settings the next restart would not see.
+    // #14541: logged too, so the refusal reaches the service log.
+    crate::service::save_daemon_env()
+        .inspect_err(|e| tracing::error!("could not persist settings to daemon.env: {e}"))
+        .context("could not persist settings to daemon.env")?;
 
     // Source daemon.env into the current environment (env var > file > default).
     crate::service::load_daemon_env();

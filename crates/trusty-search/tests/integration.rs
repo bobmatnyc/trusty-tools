@@ -31,6 +31,7 @@ mod config_mount;
 mod corpus_corruption_quarantine_4227;
 mod corpus_open_quarantine_4122;
 mod daemon_env_precedence;
+mod daemon_env_refusal_14541;
 mod daemon_no_tcp_9214;
 mod data_dir_forward;
 // #9993 G7: sandbox freshness probe (one ignored test + helper tests).
