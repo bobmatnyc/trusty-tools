@@ -9,8 +9,8 @@
 //! version and its [`crate::build_id`]. An older extension or broker refuses the
 //! question it does not know, which names it as older. Anything unclear is
 //! unknown, and only an exact match is ever called current.
-//! No page is asked. The extension's text is untrusted: [`text`] bounds it in
-//! the broker and again before it is printed.
+//! No page is asked. The extension's text is untrusted: its length and
+//! characters are checked in the broker and again before it is printed.
 //! Test: `tests/link_check.rs`; the unit tests below.
 
 use std::fmt;
@@ -60,23 +60,34 @@ pub enum Extension {
     Unknown,
 }
 
-impl fmt::Display for Extension {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const RELOAD: &str = "click Reload on Trusty Browser at chrome://extensions, then Connect.";
+impl Extension {
+    /// The sentence a person reads, with the action.
+    ///
+    /// Why: a reload ends the grant, and while the folder still holds the old files
+    /// it loads the old extension again (#14980).
+    /// What: `set_up` says that `setup` has nothing left to do; without it the
+    /// action is `setup`, not the reload.
+    /// Test: `a_reload_is_not_the_action_before_setup` in `tests/link_check.rs`.
+    pub fn told(&self, set_up: bool) -> String {
+        let action = if set_up {
+            "click Reload on Trusty Browser at chrome://extensions, then Connect."
+        } else {
+            "run `trusty-browser setup` first."
+        };
         match self {
-            Extension::Current(v) => write!(f, "Extension {v}: current."),
-            Extension::Other(v) => write!(
-                f,
-                "Extension {v}: not the one this program installs; {RELOAD}"
-            ),
-            Extension::Older => write!(f, "Extension: older, it cannot give its version; {RELOAD}"),
-            Extension::Unasked => write!(
-                f,
+            Extension::Current(v) => format!("Extension {v}: current."),
+            Extension::Other(v) => {
+                format!("Extension {v}: not the one this program installs; {action}")
+            }
+            Extension::Older => {
+                format!("Extension: older, it cannot give its version; {action}")
+            }
+            Extension::Unasked => {
                 "Extension: version not known, because the older broker cannot ask for it."
-            ),
-            Extension::Unknown => write!(
-                f,
-                "Extension: version not known. Run `trusty-browser check` again; if it repeats, {RELOAD}"
+                    .to_owned()
+            }
+            Extension::Unknown => format!(
+                "Extension: version not known. Run `trusty-browser check` again; if it repeats, {action}"
             ),
         }
     }
@@ -95,6 +106,15 @@ pub enum Running {
     Older,
     /// No usable answer.
     Unknown,
+}
+
+impl Running {
+    /// False when `setup` would restart this broker, or nothing shows that it would not.
+    ///
+    /// What: [`Running::Unsure`] is true, because no `setup` can make it more certain.
+    pub(crate) fn set_up(&self) -> bool {
+        matches!(self, Running::Current(_) | Running::Unsure(_))
+    }
 }
 
 impl fmt::Display for Running {
@@ -172,16 +192,16 @@ fn judged(reply: &Json, own: Option<&str>) -> Running {
     }
 }
 
-/// True when the broker on `state` says that it is the build in the file `exe`.
+/// Whether the broker on `state` says that it is the build in the file `exe`.
 ///
 /// Why: a file's change time moves without a new build (#14980).
-/// What: false for a broker that does not tell its build and for a file without one.
-/// Test: `a_broker_of_the_same_build_is_not_restarted_for_a_new_file_time` in `tests/setup.rs`.
-pub(crate) fn runs_build(state: &Path, exe: &Path) -> bool {
-    let Some(want) = crate::build_id::of_file(exe) else {
-        return false;
-    };
-    ask(state).is_ok_and(|r| r.get("build").and_then(Json::as_str) == Some(want.as_str()))
+/// What: `None` for a broker that does not tell its build and for a file without one.
+/// Test: `a_broker_of_the_same_build_is_not_restarted_for_a_new_file_time`,
+/// `a_broker_of_another_build_is_restarted_whatever_its_start_time` in `tests/setup.rs`.
+pub(crate) fn same_build(state: &Path, exe: &Path) -> Option<bool> {
+    let want = crate::build_id::of_file(exe)?;
+    let reply = ask(state).ok()?;
+    Some(reply.get("build")?.as_str()? == want)
 }
 
 /// The broker's answer to [`VERSION`].

@@ -146,6 +146,13 @@ pub fn published(state: &Path) -> Option<String> {
     value.rsplit_once('+').map(|(_, s)| s.to_owned())
 }
 
+/// True when the folder that Chrome loads is the one this program installs, by its stamp.
+///
+/// Test: `a_reload_is_not_the_action_before_setup` in `tests/link_check.rs`.
+pub fn holds_own(state: &Path) -> bool {
+    published(state) == Some(stamp(&embedded()))
+}
+
 fn hash_name(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }

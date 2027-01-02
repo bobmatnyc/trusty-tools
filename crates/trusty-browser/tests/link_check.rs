@@ -218,6 +218,7 @@ fn old_and_new_sides_work_together() {
         } else {
             Service::start(state)
         };
+        assets::extension_path(state).expect("published, as `setup` does");
         let alpha = Profile::alpha();
         if old_extension {
             alpha.tells(None);
@@ -253,6 +254,7 @@ fn old_and_new_sides_work_together() {
 fn an_outdated_extension_is_named_and_still_passes() {
     let dir = common::state_dir();
     let state = dir.path();
+    assets::extension_path(state).expect("published, as `setup` does");
     let exe = Path::new(env!("CARGO_BIN_EXE_trusty-browser"));
     let broker = Service::start_build(state, build_id::of_file(exe));
     let alpha = Profile::alpha();
@@ -304,6 +306,48 @@ fn an_outdated_extension_is_named_and_still_passes() {
     let line = printed(1);
     assert!(line.contains(&format!(" Broker {OWN}: ")), "{line}");
     assert!(!line.contains(" Extension "), "{line}");
+}
+
+/// #14980: a reload of the old files changes nothing and costs the grant.
+#[test]
+fn a_reload_is_not_the_action_before_setup() {
+    let dir = common::state_dir();
+    let state = dir.path();
+    let broker = Service::start(state);
+    let alpha = Profile::alpha();
+    alpha.connect(state);
+    let old = Some(r#"{"version":"0.2.3+0123456789abcdef"}"#);
+    let says = |case: &str, set_up: bool| {
+        // Another version, no answer to the question, and an answer that is none.
+        for told in [old, None, Some("null")] {
+            alpha.tells(told);
+            let rows = check(state, None);
+            assert!(proven(&rows), "{case}: {rows:?}");
+            let line = rows[0].to_string();
+            let extension = line.split(" Broker ").next().expect("text");
+            assert_eq!(extension.contains("click Reload"), set_up, "{case}: {line}");
+            let first = extension.contains("run `trusty-browser setup` first.");
+            assert_eq!(first, !set_up, "{case}: {line}");
+        }
+    };
+    says("no folder", false);
+    let folder = assets::extension_path(state).expect("published");
+    says("after setup", true);
+    let manifest = folder.join("manifest.json");
+    let ours = std::fs::read_to_string(&manifest).expect("manifest");
+    let installed = assets::installed_version().expect("version");
+    let theirs = ours.replace(&installed, "0.2.3+0123456789abcdef");
+    std::fs::write(&manifest, theirs).expect("the old files");
+    says("the old folder", false);
+    assets::extension_path(state).expect("published");
+    says("after setup again", true);
+
+    if cfg!(target_os = "macos") {
+        drop(broker);
+        let _broker = Service::start_build(state, Some("0".repeat(32)));
+        alpha.wake(state);
+        says("another broker build", false);
+    }
 }
 
 /// #14980: the extension's text is untrusted; what is no version is unknown and never printed.

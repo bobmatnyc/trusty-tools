@@ -116,6 +116,8 @@ pub struct Row {
     pub result: Result<Extension, LinkError>,
     /// The broker that answered; `None` when none did.
     pub broker: Option<Running>,
+    /// The folder that Chrome loads holds this program's extension.
+    pub folder: bool,
 }
 
 impl fmt::Display for Row {
@@ -123,8 +125,9 @@ impl fmt::Display for Row {
         match &self.result {
             Ok(extension) => write!(
                 f,
-                "{}: connected. The broker, the extension and Chrome answered. {extension}",
-                self.who
+                "{}: connected. The broker, the extension and Chrome answered. {}",
+                self.who,
+                extension.told(self.folder && self.broker.as_ref().is_some_and(Running::set_up))
             )?,
             Err(e) => write!(f, "{}: not proven. {e}", self.who)?,
         }
@@ -141,11 +144,13 @@ impl fmt::Display for Row {
 /// What: the connected profiles come from `profiles` on `agent.sock`; none is one failed row.
 /// Test: `several_profiles_are_each_checked`, `without_a_grant_the_check_fails`.
 pub fn check(state: &Path, profile: Option<&str>) -> Vec<Row> {
+    let folder = crate::assets::holds_own(state);
     let failed = |who: &str, e: LinkError, broker: Option<Running>| {
         vec![Row {
             who: who.to_owned(),
             result: Err(e),
             broker,
+            folder,
         }]
     };
     let listed = CodeSession::new(state.join("agent.sock")).profiles();
@@ -167,6 +172,7 @@ pub fn check(state: &Path, profile: Option<&str>) -> Vec<Row> {
             result: prove(state, &id),
             who: email.unwrap_or(id),
             broker: Some(broker.clone()),
+            folder,
         })
         .collect();
     if rows.is_empty() {

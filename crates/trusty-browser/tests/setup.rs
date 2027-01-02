@@ -476,6 +476,17 @@ fn a_broker_of_the_same_build_is_not_restarted_for_a_new_file_time() {
     assert_eq!(mac.verbs(), ["print", "kickstart"]);
 }
 
+/// #14980: an old build that started after the new file was put in place is still the old build.
+#[test]
+fn a_broker_of_another_build_is_restarted_whatever_its_start_time() {
+    let dir = common::state_dir();
+    let mac = FakeMac::finished(dir.path());
+    mac.upgraded();
+    mac.started.set(SystemTime::now() + Duration::from_secs(60));
+    mac.run().expect("finished");
+    assert_eq!(mac.verbs(), ["print", "kickstart"]);
+}
+
 /// #14980: a broker that tells no build, or a file that has none, leaves the start time alone.
 #[test]
 fn a_broker_without_a_build_is_known_by_its_age() {

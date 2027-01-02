@@ -77,7 +77,9 @@ An outdated extension or broker is a working connection, so `check` names it
 with the action and still exits 0. The action for the extension is **Reload** at
 `chrome://extensions`, then **Connect**; for the broker it is
 `trusty-browser setup`. One from before this question cannot give its version
-and is named as older. With an older broker the extension's version stays
+and is named as older. After an upgrade, run `trusty-browser setup` first: a
+reload before it loads the old files again, so the line names `setup` until the
+broker and the extension folder are this program's. With an older broker the extension's version stays
 unknown. `setup` ends with the same lines.
 
 The single steps remain as verbs:
