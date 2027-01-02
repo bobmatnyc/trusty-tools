@@ -1,0 +1,15 @@
+    the scratch folder is untouched.
+  Nothing is running. I'm waiting for your next message.
+  Prompt feedback                                                             
+  - The status list of the task table is not in the brief or
+    the guide, so the agent had to look it up.
+  - The title cap forced the agent to drop true text. The brief   
+    did not say what to drop first.
+✻ Worked for 44s · done 3:46 PM                                               
+❯ /tm-session-pause                                                             
+  ⎿  You've hit your weekly limit · resets Jan 7 at 9am (Area/City)
+────────────────────────────────────────────────────────────── my-session-0002 ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  TM 2.0.2 ● | example/project ⎇ my-session-0002 | @user | ✻accou…
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

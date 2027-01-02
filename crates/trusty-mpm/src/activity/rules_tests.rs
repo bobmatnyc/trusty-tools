@@ -76,6 +76,22 @@ macro_rules! built {
     };
 }
 
+/// REAL: `tests/fixtures/fleet_screens/<name>.txt`, the pane text of a
+/// `capture-pane` of a live fleet session, quoted in a transcript (#14600, A2).
+///
+/// Limits: the quote is trimmed: blank rows were removed and the capture starts
+/// part way down the pane. Names, paths, accounts, message text and dates are
+/// replaced; the session name keeps its length, so the rules keep their width.
+macro_rules! fleet {
+    ($name:literal) => {
+        include_str!(concat!(
+            "../../tests/fixtures/fleet_screens/",
+            $name,
+            ".txt"
+        ))
+    };
+}
+
 /// REAL: a Bash permission dialog.
 const PERMISSION: &str = real!("permission-1");
 
@@ -894,6 +910,13 @@ fn built_usage_limit_without_a_menu_is_errored() {
             "{body}"
         );
     }
+}
+
+/// REAL: `usage-limit-2`, trimmed (blank rows removed). The limit row answers a
+/// slash command after a finished turn; the footer counts nothing.
+#[test]
+fn real_usage_limit_under_a_slash_command_is_errored() {
+    assert_eq!(state(fleet!("usage-limit-2")), ActivityState::Errored);
 }
 
 /// An error or limit message with an open menu waits for a person.
