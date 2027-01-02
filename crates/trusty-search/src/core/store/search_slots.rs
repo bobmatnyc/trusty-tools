@@ -10,15 +10,16 @@
 //! they succeed, and [`restore`] puts it back when they fail.
 //! [`SearchSlots`] admits at most [`query_slots`] queries (filtered ones
 //! included) and one sweep to a store's graph, whatever the daemon's request
-//! limit is; further queries wait for a slot. Adds to the live graph hold its
-//! write lock, so they never overlap a search. A graph being rebuilt is
-//! private to at most [`SWEEP_SLOTS`] threads.
-//! Test: `super::repair_races_14095_tests`.
+//! limit is; further queries wait for a slot. A query's traversal keeps its
+//! slot to its end, also when the caller gave up (#10193). Adds to the live
+//! graph hold its write lock, so they never overlap a search. A graph being
+//! rebuilt is private to at most [`SWEEP_SLOTS`] threads.
+//! Test: `super::repair_races_14095_tests`, `super::tests_10193`.
 
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{anyhow, Result};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use usearch::Index;
 
 /// Most threads of one sweep, and of one rebuild.
@@ -26,7 +27,7 @@ pub(super) const SWEEP_SLOTS: usize = 8;
 
 /// Most queries inside one graph at a time: one per CPU, at least 8. Read
 /// once, so every pool and every [`SearchSlots`] agree on it.
-fn query_slots() -> usize {
+pub(super) fn query_slots() -> usize {
     static SLOTS: OnceLock<usize> = OnceLock::new();
     *SLOTS.get_or_init(|| {
         std::thread::available_parallelism()
@@ -62,22 +63,24 @@ pub(super) fn restore(index: &Index) {
 /// Admission to the search slots of one store's graph.
 /// Test: `super::repair_races_14095_tests::a_sweep_and_a_raised_query_load_fit_the_search_slots`.
 pub(super) struct SearchSlots {
-    queries: Semaphore,
+    queries: Arc<Semaphore>,
     sweep: Arc<Semaphore>,
 }
 
 impl SearchSlots {
     pub(super) fn new() -> Self {
         Self {
-            queries: Semaphore::new(query_slots()),
+            queries: Arc::new(Semaphore::new(query_slots())),
             sweep: Arc::new(Semaphore::new(1)),
         }
     }
 
-    /// One query's slot. Take it before the graph lock; hold it for the search.
-    pub(super) async fn query(&self) -> Result<SemaphorePermit<'_>> {
-        self.queries
-            .acquire()
+    /// One query's slot. Take it before any store lock. Owned, so the blocking
+    /// traversal keeps it to its end when the query is dropped (#10193).
+    /// Test: `super::tests_10193::abandoned_traversals_never_exceed_the_search_slots`.
+    pub(super) async fn query(&self) -> Result<OwnedSemaphorePermit> {
+        Arc::clone(&self.queries)
+            .acquire_owned()
             .await
             .map_err(|e| anyhow!("search slots closed: {e}"))
     }

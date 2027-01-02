@@ -23,6 +23,9 @@ mod tests;
 mod snapshot_publish;
 #[cfg(test)]
 mod snapshot_tests;
+// #10193: the HNSW traversal runs off the async worker.
+#[cfg(test)]
+mod tests_10193;
 // #14484: checks a snapshot file before usearch maps it.
 mod snapshot_view;
 #[cfg(test)]

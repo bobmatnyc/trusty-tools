@@ -52,6 +52,8 @@ mod file_set;
 pub(crate) mod helpers;
 // #8959/#9179: single-file writes mark the symbol graph stale; a ticker rebuilds.
 pub(crate) mod graph_refresh;
+// #10193: read an idle mmap-view snapshot ahead of its first query.
+mod hnsw_prefault;
 mod idle_evict;
 // #9450: the idle persist, detached from the indexer lock.
 pub(crate) use idle_evict::lap_ms;
@@ -310,6 +312,9 @@ pub struct CodeIndexer {
 
     /// #10194: query embeds that missed their deadline and still run.
     pub(super) query_embed_gate: Arc<search::embed_deadline::QueryEmbedGate>,
+
+    /// #10193: one view snapshot prefault at a time; owes one after a load.
+    pub(super) hnsw_prefault: Arc<hnsw_prefault::PrefaultGate>,
 
     /// Call graph derived from the chunk corpus.
     pub(super) symbol_graph: Arc<RwLock<Arc<SymbolGraph>>>,
@@ -842,6 +847,7 @@ impl CodeIndexer {
             bm25: Arc::new(RwLock::new(CodeBm25Index::new())),
             query_cache: Arc::new(Mutex::new(LruCache::new(cap))),
             query_embed_gate: Arc::default(),
+            hnsw_prefault: Arc::default(),
             symbol_graph: Arc::new(RwLock::new(Arc::new(SymbolGraph::new()))),
             graph_refresh: graph_refresh::GraphRefresh::default(),
             path_write_locks: ingest::supersede::PathWriteLocks::default(),

@@ -24,6 +24,49 @@ use crate::service::embed_pool::RequestPriority;
 
 use super::super::{hash_query, CodeIndexer, SearchQuery};
 use super::path_filter;
+use super::timings::StageClock;
+
+/// The env var naming the vector-lane deadline in milliseconds (#10193).
+pub(crate) const VECTOR_LANE_DEADLINE_ENV: &str = "TRUSTY_VECTOR_LANE_DEADLINE_MS";
+
+/// Default vector-lane deadline: 600 ms (#10193). A warm traversal takes
+/// milliseconds; a cold mmap view measured up to 34 s.
+///
+/// #10193: the whole reply must fit 1.5 s. Budget: embed (p95 68 ms) + this
+/// deadline (600 ms) + post-lane lexical and fusion (p95 577 ms measured at
+/// 105k chunks, about 700 ms estimated at 140k) = about 1.37 s.
+pub(crate) const DEFAULT_VECTOR_LANE_DEADLINE_MS: u64 = 600;
+
+/// The deadline from [`VECTOR_LANE_DEADLINE_ENV`], read per query: unset is
+/// the default, `0` turns it off, a malformed value warns and uses the default.
+/// Test: `vector_lane_deadline_env_parses_default_zero_and_garbage`.
+pub(crate) fn resolve_vector_lane_deadline() -> Option<std::time::Duration> {
+    super::embed_deadline::parse_deadline_ms(
+        VECTOR_LANE_DEADLINE_ENV,
+        DEFAULT_VECTOR_LANE_DEADLINE_MS,
+        std::env::var(VECTOR_LANE_DEADLINE_ENV).ok().as_deref(),
+    )
+}
+
+/// The vector lane missed its deadline (#10193).
+///
+/// Why: the reply must say which lane is missing and why, so a caller can
+/// tell a degraded page from a full one.
+/// What: rendered into `meta.embedder_error` beside `meta.vector_unavailable:
+/// true`, the same fields a missed query-embed deadline uses (#10194).
+/// Test: `a_cold_vector_lane_answers_lexically_at_its_deadline`.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "index '{index_id}': the vector lane missed its {deadline_ms} ms deadline \
+     ({VECTOR_LANE_DEADLINE_ENV}) — the HNSW traversal is still running, likely on \
+     cold mmap pages; answering from the lexical lanes (#10193)"
+)]
+pub struct VectorLaneDeadline {
+    /// The index the query was sent to.
+    pub index_id: String,
+    /// The deadline that applied.
+    pub deadline_ms: u128,
+}
 
 /// Bound on the ensure-then-read retry loop in [`CodeIndexer::bm25_search`] /
 /// [`CodeIndexer::grep_fallback_search`] (issue #2846 review; extended to the
@@ -502,6 +545,49 @@ impl CodeIndexer {
         };
         let hits = store.search(embedding, want).await?;
         Ok(hits.into_iter().map(|h| (h.chunk_id, h.score)).collect())
+    }
+
+    /// The hybrid query's vector lane, bounded by the vector-lane deadline.
+    ///
+    /// Why: #10193 — a traversal of a cold mmap view page-faulted for up to
+    /// 34 s, past the 30 s query timeout, while the lexical lanes had their
+    /// answer. A pinned `stage: semantic` query does not come here: it has no
+    /// lexical answer, so it waits up to its query budget instead.
+    /// What: runs [`Self::vector_search_timed`] under
+    /// [`resolve_vector_lane_deadline`]. On expiry the search future is
+    /// dropped (the store's blocking traversal runs on to its end and then
+    /// releases its read guards), the miss is recorded on `clock` for the
+    /// reply, and the lane answers empty. `None` deadline: no bound.
+    /// Test: `a_cold_vector_lane_answers_lexically_at_its_deadline`.
+    pub(crate) async fn vector_lane_bounded(
+        &self,
+        embedding: &[f32],
+        want: usize,
+        query: &SearchQuery,
+        clock: &mut StageClock,
+    ) -> Result<Vec<(String, f32)>> {
+        let Some(deadline) = resolve_vector_lane_deadline() else {
+            return self
+                .vector_search_timed(embedding, want, query, clock)
+                .await;
+        };
+        // The timed future borrows `clock`; it is dropped by the end of this
+        // statement, so the miss below can record on `clock`.
+        let lane = tokio::time::timeout(
+            deadline,
+            self.vector_search_timed(embedding, want, query, clock),
+        )
+        .await;
+        let Ok(hits) = lane else {
+            let miss = VectorLaneDeadline {
+                index_id: self.index_id.clone(),
+                deadline_ms: deadline.as_millis(),
+            };
+            tracing::warn!(index_id = %self.index_id, "search: {miss}");
+            clock.miss_vector_lane(miss.to_string());
+            return Ok(Vec::new());
+        };
+        hits
     }
 
     /// Path/repo-scoped HNSW lane (issue #3401).

@@ -103,6 +103,8 @@ mod batch_remove_10110;
 mod bm25_raw_10498;
 mod branch_and_corpus;
 mod chunk_cap;
+// #10193: an idle mmap-view index reads its snapshot ahead of the query.
+mod cold_hnsw_10193;
 mod corpus_fault;
 mod deferred_commit_8761;
 // #12064: the deferred-embed plan owes what the corpus holds.

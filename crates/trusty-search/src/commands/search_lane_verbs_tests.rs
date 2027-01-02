@@ -171,3 +171,20 @@ fn lines_render_one_hit_per_line() {
     assert_eq!(lines(&body), Some(vec!["a.rs:1-4  (0.500, bm25)".into()]));
     assert_eq!(lines(&json!({})), None);
 }
+
+/// #10193 critic: a `search-kg` reply whose vector lane missed prints a
+/// `partial:` line first. Pre-fix it listed the hits as a full answer.
+#[test]
+fn lane_verb_text_says_a_cold_reply_is_partial() {
+    let body = json!({"results": [{"file": "a.rs", "start_line": 1, "end_line": 4,
+        "score": 0.5, "match_reason": "bm25"}], "meta": {"vector_unavailable": true,
+        "embedder_error": "the vector lane missed its 600 ms deadline",
+        "vector_disabled_by_config": false}});
+    let out = lines(&body).expect("lines");
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert!(
+        out[0].starts_with("partial") && out[0].contains("600 ms"),
+        "{out:?}"
+    );
+    assert_eq!(out[1], "a.rs:1-4  (0.500, bm25)");
+}

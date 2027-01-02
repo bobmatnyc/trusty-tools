@@ -94,7 +94,9 @@ pub(crate) fn lines(verb: &SearchVerb, body: &Value) -> Option<Vec<String>> {
         }
         SearchVerb::Typeahead { .. } => {
             let rows = body.get("hits")?.as_array()?;
-            Some(
+            // #10193: a blended reply without its vector lane says so.
+            Some(super::query::with_degraded_notice(
+                body,
                 rows.iter()
                     .map(|h| {
                         format!(
@@ -107,7 +109,7 @@ pub(crate) fn lines(verb: &SearchVerb, body: &Value) -> Option<Vec<String>> {
                         )
                     })
                     .collect(),
-            )
+            ))
         }
     }
 }

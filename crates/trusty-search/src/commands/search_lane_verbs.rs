@@ -151,10 +151,13 @@ pub(crate) async fn run(client: &DaemonClient, verb: &LaneVerb, index: &str) -> 
     super::daemon_rpc::call(client, METHOD_QUERY, params).await
 }
 
-/// One text line per hit: `file:start-end  (score, match_reason)`.
+/// One text line per hit: `file:start-end  (score, match_reason)`, after a
+/// `partial:` line when the reply lacks its vector lane (#10193).
+/// Test: `lines_render_one_hit_per_line`, `lane_verb_text_says_a_cold_reply_is_partial`.
 pub(crate) fn lines(body: &Value) -> Option<Vec<String>> {
     let rows = body.get("results")?.as_array()?;
-    Some(
+    Some(super::query::with_degraded_notice(
+        body,
         rows.iter()
             .map(|r| {
                 format!(
@@ -167,7 +170,7 @@ pub(crate) fn lines(body: &Value) -> Option<Vec<String>> {
                 )
             })
             .collect(),
-    )
+    ))
 }
 
 /// Execute one of the [`LaneVerb`] subcommands.
