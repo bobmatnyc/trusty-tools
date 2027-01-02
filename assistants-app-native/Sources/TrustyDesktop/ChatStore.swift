@@ -370,6 +370,7 @@ final class ChatStore {
         let files = voiceText == nil ? attachments[key] ?? [] : []
         let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !closed, !text.isEmpty, !editingThreads.contains(key), messages[key] != nil, busy.insert(key).inserted else { return nil }
+        let input = draftBox.input(of: key, voice: voiceText != nil) // #14811: read before the box can change
         if voiceText == nil { draftBox.sends(original, of: key) } // Before the request: its receipt can be lost.
         historyGeneration[key, default: 0] += 1
         streamingReplyText[key] = nil
@@ -397,7 +398,7 @@ final class ChatStore {
             let receipt: ChatAPI.Receipt
             do {
                 if let posting { receipt = try await posting() }
-                else { receipt = try await api.submit(text, to: key, attachments: uploaded.map(\.id)) }
+                else { receipt = try await api.submit(text, to: key, attachments: uploaded.map(\.id), input: input) }
             } catch {
                 // A restarted TA may have lost its in-memory upload receipts.
                 if error.localizedDescription.contains("unknown attachment") {

@@ -99,7 +99,8 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
     turns: (id, limit) => ownerRead(turnsUrl(id, limit)),
     memory: (id) => ownerRead(memoryUrl(id)),
     drawer: (id, drawerId) => ownerRead(drawerUrl(id, drawerId)),
-    ask: (id, question) => postJson(askUrl(id), { question }),
+    // #14811: the page's question box is typed, so a typed yes grants as before, with no Touch ID.
+    ask: (id, question) => postJson(askUrl(id), { question, input: 'typed' }),
     // #12866: the plan routes of #12865; the body is sent as given.
     plans: (id) => send(plansUrl(id), { method: 'GET', headers: { 'X-TA-Console-Read': '1' } }),
     createPlan: (id, body) => postJson(plansUrl(id), body),

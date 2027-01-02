@@ -223,9 +223,10 @@ struct AssistantTurnTests {
         let posts = rig.mac.requests.filter { $0.path == FakeMac.turnPath }
         #expect(posts.count == 2)
         #expect(try JSONDecoder().decode([String: String].self, from: posts[0].body)
-            == ["text": "What time is it?", "thread_id": FakeMac.thread, "client_surface": "ios"])
+            == ["text": "What time is it?", "thread_id": FakeMac.thread, "client_surface": "ios", "input": "spoken"]) // #14811
         // The order of the keys is not fixed, so the length stands for the rest of the bytes.
-        #expect(posts[0].body.count == #"{"text":"What time is it?","thread_id":"\#(FakeMac.thread)","client_surface":"ios"}"#.utf8.count)
+        #expect(posts[0].body.count
+            == #"{"text":"What time is it?","thread_id":"\#(FakeMac.thread)","client_surface":"ios","input":"spoken"}"#.utf8.count)
         let paths = rig.mac.requests.map(\.route)
         let post = try #require(paths.firstIndex(of: FakeMac.turnPath))
         #expect(paths[post + 1] == FakeMac.streamPath, "the stream runs the turn, so it follows the post at once")

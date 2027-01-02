@@ -81,6 +81,8 @@ struct AssistantClient: Sendable {
 
     /// Hands the turn over and returns its id. The assistant starts only when `answer` opens the stream.
     /// With `spoken` the turn is marked, and a receipt without the mark or with another chat throws `Unmarked` (#14811).
+    /// Without it, a turn of the iPhone app still goes as `"input": "spoken"`: every turn of that app is heard words.
+    /// The Mac app's unmarked turn stays as an older console takes it.
     func post(_ text: String, to chat: VoiceChat, spoken: Bool) async throws -> String {
         struct Marked: Encodable { let text: String; let thread_id: String; let client_surface: String; let spoken: Bool }
         struct Reply: Decodable {
@@ -90,10 +92,12 @@ struct AssistantClient: Sendable {
             let spoken: Lenient<Bool>?
         }
         let parts = ["assistants", chat.assistant, "chat", "turn"]
+        var unmarked = ["text": text, "thread_id": chat.thread, "client_surface": surface]
+        if surface == "ios" { unmarked["input"] = "spoken" } // #14811
         let reply: Reply = if spoken {
             try await send(parts, json: JSONEncoder().encode(Marked(text: text, thread_id: chat.thread, client_surface: surface, spoken: true)))
         } else {
-            try await send(parts, body: ["text": text, "thread_id": chat.thread, "client_surface": surface])
+            try await send(parts, body: unmarked)
         }
         guard reply.turn_id.wholeMatch(of: /turn_[0-9a-f]{16}/) != nil else { throw Malformed() }
         let isOfThisChat = reply.thread?.value?.id == chat.thread

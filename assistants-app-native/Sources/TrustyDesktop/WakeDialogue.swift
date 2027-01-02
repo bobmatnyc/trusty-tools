@@ -24,6 +24,8 @@ struct WakeDialogue: View {
     let report: (String) -> Void
     let microphone: DesktopDictation
     var cancelFromEditor: PassthroughSubject<Void, Never>? = nil
+    /// #14811: heard words left in the box make its next send a spoken one.
+    var noteDictated: () -> Void = {}
     @State private var conversationAwake = false
     @State private var voiceTurn = BufferedVoiceTurn()
     @State private var timeout: Task<Void, Never>?
@@ -316,6 +318,7 @@ struct WakeDialogue: View {
     /// Words held for a later send go into the box when interactive mode ends first.
     private func keepHeldWords() {
         for words in [pausedWords, pendingWakeMessage ?? ""] { draft = VoiceDelivery.appending(words, to: draft) }
+        if !pausedWords.isEmpty || pendingWakeMessage?.isEmpty == false { noteDictated() } // #14811: only heard words
         pausedWords = ""
         pendingWakeMessage = nil
     }
@@ -325,6 +328,7 @@ struct WakeDialogue: View {
     private func reset(keep: Bool = true) {
         if keep, !message.isEmpty {
             draft = VoiceDelivery.appending(message, to: draft)
+            noteDictated() // #14811
         }
         timeout?.cancel()
         segments.removeAll()
