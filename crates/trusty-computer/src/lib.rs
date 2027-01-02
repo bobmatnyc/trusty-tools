@@ -26,18 +26,20 @@
 //! #11756 adds [`window_order`], the window-on-top gate that turns drag on.
 //! #12940 adds the operator `abort` verb and #12941 the per-grant [`action_cap`].
 //! #13167 adds [`verify`], the broker's gate on `verify_state` predicates.
+//! #13168 adds [`ax_diff`], the diff mode of `computer_read`.
 //! Test: `tests/spike_policy.rs`, `tests/spike_redact.rs`, `tests/spike_audit.rs`,
 //! `tests/spike_journal.rs`, `tests/spike_supervisor.rs`, `tests/driver_client.rs`,
 //! `tests/broker_spike.rs`, `tests/broker_lease.rs`, `tests/broker_fail_closed.rs`,
 //! `tests/consent_fail_closed.rs`, `tests/mcp_server.rs`, `tests/install.rs`,
 //! `tests/screenshot.rs`, `tests/menu_policy.rs`, `tests/pointer.rs`, `tests/window_mgmt.rs`,
 //! `tests/clipboard.rs`, `tests/app_quit.rs`, `tests/window_order.rs`,
-//! `tests/operator_abort.rs`, `tests/action_cap.rs`.
+//! `tests/operator_abort.rs`, `tests/action_cap.rs`, `tests/ax_diff.rs`.
 
 pub mod action_cap;
 pub mod app_identity;
 pub mod app_quit;
 pub mod audit;
+pub mod ax_diff;
 pub mod broker;
 mod broker_agent;
 mod broker_banner;
