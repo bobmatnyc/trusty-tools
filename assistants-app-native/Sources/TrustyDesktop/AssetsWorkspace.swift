@@ -62,6 +62,7 @@ struct AssetsWorkspace: View {
     @State private var configurationTarget: String?
     @State private var assistantDetail: String?
     @State private var sharing: WorkspaceFile?
+    @State private var mediaPreview = false
     @State private var filing: ThreadItem?
     @State private var creatingProject = false
     @State private var projectDetail: ProjectConfiguration?
@@ -117,7 +118,8 @@ struct AssetsWorkspace: View {
                 }
             } else {
                 ZStack {
-                    directory.opacity(sharing == nil ? 1 : 0)
+                    // #14909: disabled, so the covered sidebar's Escape is off.
+                    directory.opacity(sharing == nil ? 1 : 0).disabled(sharing != nil)
                         .allowsHitTesting(sharing == nil).accessibilityHidden(sharing != nil)
                     if let sharing {
                         MediaSharePane(store: store, file: sharing, close: { self.sharing = nil },
@@ -144,8 +146,10 @@ struct AssetsWorkspace: View {
 
     private var settingsSidebar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(action: close) { Label("Back to chat", systemImage: "chevron.backward") }
+            // #14909: Escape returns to chat, unless an open media preview's Back holds it.
+            Button(action: close) { Label("Back to chat", systemImage: "chevron.backward").contentShape(Rectangle()) }
                 .buttonStyle(.plain).foregroundStyle(Foundry.secondary)
+                .keyboardShortcut(mediaPreview ? nil : KeyboardShortcut.cancelAction).help("Back to chat (Esc)")
             Text("Settings").font(.largeTitle.bold()).padding(.vertical, 12).accessibilityAddTraits(.isHeader)
             ForEach(AssetTab.allCases) { section in
                 Button {
@@ -180,7 +184,7 @@ struct AssetsWorkspace: View {
             Divider()
             ScrollView {
                 if let selectedName {
-                    Text(selectedName).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(AssistantName.display(selectedName)).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 22).padding(.vertical, 12)
                 }
                 VStack(spacing: 1) {
@@ -264,7 +268,8 @@ struct AssetsWorkspace: View {
             case .media:
                 WorkspaceMedia(store: store, threads: filteredThreads, allThreads: store.threads,
                                thread: $thread, search: search,
-                               revision: revision, filters: { scopeMenu }, share: { sharing = $0 }, openCanvas: openCanvas)
+                               revision: revision, filters: { scopeMenu }, share: { sharing = $0 }, openCanvas: openCanvas,
+                               covering: { mediaPreview = $0 })
             }
         }
     }
@@ -289,7 +294,7 @@ struct AssetsWorkspace: View {
                     assistantDetail = name
                 } label: {
                     let count = store.threads.filter { $0.assistant == name }.count
-                    AssetRow(title: name, subtitle: count.formatted() + (count == 1 ? " thread" : " threads"),
+                    AssetRow(title: AssistantName.display(name), subtitle: count.formatted() + (count == 1 ? " thread" : " threads"),
                              icon: "person.crop.circle", disclosure: true)
                 }.buttonStyle(.plain).listRowBackground(Foundry.card)
             }
@@ -311,7 +316,7 @@ struct AssetsWorkspace: View {
                 if !store.assistants.isEmpty {
                     Menu("Assistant folders") {
                         ForEach(store.assistants.sorted(), id: \.self) { name in
-                            Button(name) { configurationTarget = name }
+                            Button(AssistantName.display(name)) { configurationTarget = name }
                         }
                     }
                 }
@@ -326,7 +331,7 @@ struct AssetsWorkspace: View {
                         }
                         ForEach(items) { item in
                             let count = item.roots.count == 1 ? "1 folder" : "\(item.roots.count) folders"
-                            let names = item.assistants.isEmpty ? "No assistants assigned" : item.assistants.sorted().joined(separator: ", ")
+                            let names = item.assistants.isEmpty ? "No assistants assigned" : item.assistants.sorted().map(AssistantName.display).joined(separator: ", ")
                             Button { projectDetail = item } label: {
                                 AssetRow(title: item.title, subtitle: count + " · " + names,
                                          icon: item.hidden ? "eye.slash" : "folder", disclosure: true)
@@ -343,7 +348,7 @@ struct AssetsWorkspace: View {
                                 thread = nil
                                 tab = .threads
                             } label: {
-                                AssetRow(title: name, subtitle: "\(unfiled.filter { $0.assistant == name }.count) unfiled",
+                                AssetRow(title: AssistantName.display(name), subtitle: "\(unfiled.filter { $0.assistant == name }.count) unfiled",
                                          icon: "tray", disclosure: true)
                             }.buttonStyle(.plain)
                         }
@@ -366,8 +371,8 @@ struct AssetsWorkspace: View {
         Menu {
             Picker("Assistant", selection: $assistant) {
                 if tab == .media { Text("All assistants").tag(nil as String?) }
-                else { Text(store.activeAssistant ?? "Current assistant").tag(nil as String?) }
-                ForEach(store.assistants.sorted(), id: \.self) { Text($0).tag(Optional($0)) }
+                else { Text(store.activeAssistant.map(AssistantName.display) ?? "Current assistant").tag(nil as String?) }
+                ForEach(store.assistants.sorted(), id: \.self) { Text(AssistantName.display($0)).tag(Optional($0)) }
             }
             Picker("Project", selection: $project) {
                 Text("All projects").tag(nil as String?)
@@ -395,7 +400,7 @@ struct AssetsWorkspace: View {
         return VStack(spacing: 0) {
             HStack {
                 scopeMenu
-                Text(assistant ?? store.activeAssistant ?? "").fontWeight(.semibold)
+                Text((assistant ?? store.activeAssistant).map(AssistantName.display) ?? "").fontWeight(.semibold)
                 Menu {
                     Picker("Order", selection: Binding(get: { order }, set: { order = $0; hierarchy = false })) {
                         ForEach(ThreadOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -412,7 +417,7 @@ struct AssetsWorkspace: View {
                     ForEach(Set(items.map(\.assistant)).sorted(), id: \.self) { agent in
                         let byProject = Dictionary(grouping: items.filter { $0.assistant == agent }, by: \.project)
                         ForEach(byProject.keys.sorted(), id: \.self) { name in
-                            Section(agent + " · " + projectTitle(name)) {
+                            Section(AssistantName.display(agent) + " · " + projectTitle(name)) {
                                 if hierarchy {
                                     ForEach(ThreadLine.outline(byProject[name] ?? [], collapsed: collapsed)) { line in threadRow(line) }
                                 } else {
@@ -443,7 +448,7 @@ struct AssetsWorkspace: View {
                 Color.clear.frame(width: 24, height: 1).accessibilityHidden(true)
             }
             Button { openChat(item.key) } label: {
-                let parts = [hierarchy || order == .project ? nil : item.assistant + " · " + projectTitle(item.project),
+                let parts = [hierarchy || order == .project ? nil : AssistantName.display(item.assistant) + " · " + projectTitle(item.project),
                              stamp.map { Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .shortened) }]
                 AssetRow(title: item.name, subtitle: parts.compactMap { $0 }.joined(separator: " · "),
                          icon: item.parent == nil ? "bubble.left" : "arrow.triangle.branch", disclosure: true)
