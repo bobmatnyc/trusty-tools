@@ -8,29 +8,7 @@ import Security
 #error("TEST_KEYS is for macOS debug tests only")
 #endif
 
-struct PairingInvitation: Identifiable {
-    let origin: URL
-    let token: String
-    var id: String { token }
-
-    init(_ link: URL) throws {
-        guard let parts = URLComponents(url: link, resolvingAgainstBaseURL: false),
-              parts.scheme == "trustypair", parts.host == "pair", parts.path.isEmpty,
-              parts.user == nil, parts.password == nil, parts.port == nil, parts.fragment == nil,
-              let items = parts.queryItems, items.count == 2,
-              let address = items.first(where: { $0.name == "origin" })?.value,
-              let url = URLComponents(string: address), url.scheme == "https",
-              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-              url.query == nil, url.fragment == nil, ["", "/"].contains(url.path),
-              let origin = url.url,
-              let token = items.first(where: { $0.name == "token" })?.value,
-              (22...256).contains(token.utf8.count),
-              token.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 })
-        else { throw ChatError("Open a pairing link from Trusty on your Mac.") }
-        self.origin = origin
-        self.token = token
-    }
-}
+// PairingInvitation lives in Sources/TrustyDesktop/PairingWire.swift, shared with the Mac (#14728).
 
 /// TEST_KEYS: only the debug build of Trusty Voice for the Mac, whose tests have no Touch ID (#14807).
 enum PhoneSigningKey: Sendable {

@@ -21,7 +21,7 @@
     {
       "name": "native-app",
       "local": "/opt/example/release/Trusty Assistants.app",
-      "install": "/Applications/Trusty Native.app",
+      "install": "/Applications/Trusty Assistants.app",
       "git_sha": "0000000000000000000000000000000000000000"
     },
     {

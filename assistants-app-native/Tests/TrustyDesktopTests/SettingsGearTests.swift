@@ -54,20 +54,23 @@ private final class SettingsTransport: URLProtocol, @unchecked Sendable {
     }
 }
 
-/// #14212: every Mac setting is behind the one gear beside the user's avatar.
+/// #14212, #14907: every Mac setting is behind the avatar menu, rightmost in the toolbar.
 @MainActor final class SettingsGearTests: XCTestCase {
     /// One row per way into a setting: the code that opens it and every file that may hold it.
     /// These read the sources, so they show that an entry exists once, not that a click works.
     private static let entries: [(setting: String, code: String, files: [String])] = [
-        ("gear", "SettingsGear(avatar:", ["TrustyDesktop.swift"]),
-        ("gear at the upper right", "ToolbarItem(placement: .primaryAction) {\n                SettingsGear(avatar:", ["TrustyDesktop.swift"]),
+        // #14907: the avatar, rightmost, holds Settings; no gear is left.
+        ("avatar menu", "AccountMenu(avatar:", ["TrustyDesktop.swift"]),
+        ("avatar at the upper right", "ToolbarItem(placement: .primaryAction) {\n                AccountMenu(avatar:", ["TrustyDesktop.swift"]),
+        ("no gear", "gearshape", []),
         ("New thread, its own button", "Label(\"New thread\", systemImage: \"square.and.pencil\")", ["TrustyDesktop.swift"]),
         ("New thread creates one", "Task { await store.create(id) }", ["TrustyDesktop.swift"]),
-        ("the gear is the only button", "Button(action: open)", ["SettingsGear.swift"]),
+        ("the avatar menu's one Settings item", "Button(\"Settings…\", action: open)", ["SettingsGear.swift"]),
         ("avatar loads the name", "store.loadUserName()", ["TrustyDesktop.swift"]),
-        ("selected assistant in the toolbar", "Text(store.activeAssistant ?? \"Choose assistant\")", ["TrustyDesktop.swift"]),
-        ("gear opens settings", "open: openSettings)", ["TrustyDesktop.swift"]),
-        ("⌘, opens the same place", ".focusedSceneValue(\\.openTrustySettings, openSettings)", ["TrustyDesktop.swift"]),
+        ("selected assistant in the toolbar", "Text(store.activeAssistant.map(AssistantName.display) ?? \"Choose assistant\")", ["TrustyDesktop.swift"]),
+        ("avatar menu opens settings", "open: openSettings)", ["TrustyDesktop.swift"]),
+        ("⌘, from every page, not only the chat", ".focusedSceneValue(\\.openTrustySettings", ["WorkspaceShell.swift"]),
+        ("ids stay the directory's accessibility ids", "\"settings.directory.\" + name", ["AssistantDirectory.swift"]),
         ("⌘, key", ".keyboardShortcut(\",\", modifiers: .command)", ["TrustyDesktop.swift"]),
         ("⌘, menu command", "DesktopSettingsCommands()", ["TrustyDesktop.swift"]),
         ("the chat gets the workspace page", "{ openSettings, _ in", ["NativeSession.swift"]),
@@ -96,7 +99,7 @@ private final class SettingsTransport: URLProtocol, @unchecked Sendable {
         ("project", "projectDetail = item", ["AssetsWorkspace.swift"])
     ]
 
-    func testEverySettingHasOneEntryBehindTheGear() throws {
+    func testEverySettingHasOneEntryBehindTheAvatar() throws {
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appending(path: "Sources/TrustyDesktop")
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".swift") }
@@ -113,6 +116,71 @@ private final class SettingsTransport: URLProtocol, @unchecked Sendable {
         }
         XCTAssertEqual(AssetTab.allCases, [.assistants, .projects, .threads, .media])
         XCTAssertEqual(AssistantSection.available, [.instructions, .channels, .connectors, .hooks, .skills, .memory])
+    }
+
+    /// #14907: names show capitalized; the id is what the store keeps and selects.
+    func testAssistantNamesShowCapitalizedAndIDsStay() {
+        for (id, shown) in [("izzie", "Izzie"), ("assistant", "Assistant"), ("cto-assistant", "Cto Assistant"),
+                            ("max_2", "Max 2"), ("Izzie", "Izzie"), ("-", "-"), ("", "")] {
+            XCTAssertEqual(AssistantName.display(id), shown, id)
+        }
+        let session = Self.session()
+        defer { session.close() }
+        let store = ChatStore(api: .init(session: session))
+        store.assistants = ["izzie", "cto-assistant"]
+        store.chooseAssistant("cto-assistant")
+        XCTAssertEqual(store.activeAssistant, "cto-assistant")
+        store.chooseAssistant(AssistantName.display("izzie"))
+        XCTAssertEqual(store.activeAssistant, "cto-assistant", "a display name is never an id")
+        XCTAssertEqual(store.assistants, ["izzie", "cto-assistant"])
+    }
+
+    /// #14907: every shown or spoken assistant name goes through `AssistantName.display`, as the
+    /// toolbar's does. Reads the sources: a line with a display call (`Text`, `Label`, `Section`,
+    /// `Button`, `LabeledContent`, `.help`, `.accessibilityLabel`, `title:`, `placeholder:`, `value:`)
+    /// must not carry `assistant` or `agent` raw, and the listed raw forms appear nowhere.
+    func testNoShownAssistantNameIsRaw() throws {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appending(path: "Sources/TrustyDesktop")
+        func regex(_ pattern: String) throws -> NSRegularExpression { try NSRegularExpression(pattern: pattern) }
+        let display = try regex(#"\bText\(|\bLabel\(|\bSection\(|\bLabeledContent\(|\bButton\(|\.help\(|\.accessibilityLabel\(|\b(title|subtitle|placeholder|value):"#)
+        let raw = try [
+            #"\\\(\s*(\w+\.)*(assistant|agent)\s*\)"#,
+            #"\+\s*\b(\w+\.)*(assistant|agent)\s*[)+]"#,
+            #"(\bText|\bLabel|\bSection|\bButton|\bLabeledContent)\(\s*\b(\w+\.)*(assistant|agent)\s*[,)+]"#,
+            #"\b(title|subtitle|placeholder|value):\s*\b(\w+\.)*(assistant|agent)\s*[,)]"#
+        ].map(regex)
+        let banned = ["assistants.sorted().joined(", "AssetRow(title: name,", "Label(name, systemImage",
+                      #""Remove \(name)"#, #""Give \(name)"#]
+        func matches(_ expression: NSRegularExpression, _ line: String) -> Bool {
+            expression.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+        }
+        var hits: [String] = []
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".swift") }
+        for name in names {
+            let text = try String(contentsOf: folder.appending(path: name), encoding: .utf8)
+            for (index, line) in text.components(separatedBy: "\n").enumerated()
+            where !line.drop(while: \.isWhitespace).hasPrefix("//") {
+                let code = line.components(separatedBy: " // ")[0]
+                let raws = matches(display, code) && raw.contains { matches($0, code) }
+                let rawPicker = code.contains("assistants") && code.contains("{ Text($0).tag($0) }")
+                if raws || rawPicker || banned.contains(where: { code.contains($0) }) { hits.append("\(name):\(index + 1)") }
+            }
+        }
+        XCTAssertEqual(hits, [], "a raw assistant id is shown")
+        XCTAssertTrue(matches(raw[0], #"Text("Tell \(key.assistant)")"#), "the scan can fail")
+        XCTAssertEqual(ChatAPI.settingsIssue(["cto-assistant", "sign-ins"], status: 400, data: Data("reserved service key".utf8)),
+                       "Trusty needs a service update to check linked accounts for Cto Assistant.")
+    }
+
+    /// #14907: ⌘, opens Settings from chat and leaves every other page where it is.
+    func testCommandCommaOpensSettingsOnlyFromChat() {
+        typealias Shell = WorkspaceShell<EmptyView>
+        XCTAssertEqual(Shell.settingsPage(from: .chat), .assets)
+        XCTAssertEqual(Shell.settingsPage(from: .assets), .assets)
+        XCTAssertEqual(Shell.settingsPage(from: .settings), .settings)
+        XCTAssertEqual(UserAvatar(name: "River Stone").menuLabel, "Account menu, signed in as River Stone")
+        XCTAssertEqual(UserAvatar(name: nil).menuLabel, "Account menu")
     }
 
     func testUserInitialsAndLabels() {
@@ -230,12 +298,12 @@ private final class SettingsTransport: URLProtocol, @unchecked Sendable {
 
     func testScopeAndTextSizeLabels() {
         XCTAssertEqual([SettingScope.allAssistants, .thisMac, .project, .assistant("izzie")].map(\.label),
-                       ["All assistants", "This Mac", "One project and its assigned assistants", "Only izzie"])
+                       ["All assistants", "This Mac", "One project and its assigned assistants", "Only Izzie"])
         XCTAssertEqual(ConversationTextSize.title(0), "Default")
         XCTAssertNotEqual(ConversationTextSize.title(2), ConversationTextSize.title(-2))
     }
 
-    func testGearAndAccountPageFitTheMinimumWindow() async throws {
+    func testAvatarAndAccountPageFitTheMinimumWindow() async throws {
         _ = NSApplication.shared
         let session = Self.session()
         defer { session.close() }
@@ -244,10 +312,10 @@ private final class SettingsTransport: URLProtocol, @unchecked Sendable {
         store.chooseAssistant("izzie")
         let states = [UserAvatar(name: "River Stone"), UserAvatar(name: "lee"), UserAvatar(name: nil)]
         for state in states {
-            let size = NSHostingView(rootView: SettingsGear(avatar: state, open: {})).fittingSize
-            XCTAssertEqual(size, CGSize(width: 62, height: 28), state.label)
+            let size = NSHostingView(rootView: AccountMenu(avatar: state, open: {})).fittingSize
+            XCTAssertEqual(size, CGSize(width: 26, height: 26), state.label)
         }
-        let gears = VStack { ForEach(states, id: \.label) { SettingsGear(avatar: $0, open: {}) } }.padding()
+        let gears = VStack { ForEach(states, id: \.label) { AccountMenu(avatar: $0, open: {}) } }.padding()
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
             try await render(gears.background(Foundry.canvas).environment(\.colorScheme, scheme),

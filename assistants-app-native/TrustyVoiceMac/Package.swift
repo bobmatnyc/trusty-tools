@@ -37,7 +37,7 @@ let package = Package(
         // The assistant behind ConversationLink: this app as a paired device. Its links lead to the iPhone apps and Trusty
         // Assistants; see README.md. TEST_KEYS replaces the Secure Enclave for the tests, so a debug build never pairs.
         .target(name: "GatewayLink", dependencies: ["ConversationTester", .product(name: "TrustyVoiceKit", package: "TrustyVoiceKit")],
-                swiftSettings: [.define("PAIRED_DEVICE"), .define("TEST_KEYS", .when(configuration: .debug))]),
+                swiftSettings: [.define("TEST_KEYS", .when(configuration: .debug))]),
         // The remembered voices: the rules, and the sealed file with its key.
         .target(name: "NamedVoices"),
         .target(name: "MeetingTester", dependencies: [

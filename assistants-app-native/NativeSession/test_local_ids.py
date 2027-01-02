@@ -87,5 +87,22 @@ class MacEntitlements(unittest.TestCase):
             local_ids.expand("$(OTHER)", {"TA_PASSKEY_DOMAIN": "passkeys.example.test"})
 
 
+class ProdHost(unittest.TestCase):
+    def test_environment_then_local_and_placeholder_is_unset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp)
+            (config / "Shared.xcconfig").write_text('TA_APP_ID_PREFIX = io.shared\n#include? "Local.xcconfig"\n')
+            self.assertIsNone(local_ids.prod_host(config, {}))
+            (config / "Local.xcconfig").write_text("TA_PROD_HOST = prod.example.invalid\n")
+            self.assertIsNone(local_ids.prod_host(config, {}))
+            (config / "Local.xcconfig").write_text("TA_PROD_HOST = gateway.example.org // local\n")
+            self.assertEqual(local_ids.prod_host(config, {}), "gateway.example.org")
+            self.assertEqual(local_ids.prod_host(config, {"TA_PROD_HOST": "env.example.org"}), "env.example.org")
+
+    def test_committed_config_names_no_prod_host(self):
+        self.assertNotIn("TA_PROD_HOST", local_ids.settings(local_ids.CONFIG / "Shared.xcconfig"))
+        self.assertNotIn("TA_PROD_HOST", local_ids.settings(local_ids.CONFIG / "Local.xcconfig.example"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -73,7 +73,7 @@ struct AssistantPane: View {
             LocalAssistantPage(api: store.api, name: name, page: page) { self.page = nil }
         } else {
             VStack(spacing: 0) {
-                WorkspaceHeader(title: name, subtitle: "Assistants", close: close) {
+                WorkspaceHeader(title: AssistantName.display(name), subtitle: "Assistants", close: close) {
                     Button("Threads", action: threads)
                 }
                 Divider()
@@ -95,18 +95,24 @@ struct LocalAssistantPage: View {
     let name: String
     let page: AssistantSection
     let close: () -> Void
+    /// #14909: an open memory brings its own header, so this page's header and Escape step aside.
+    @State private var memory: MemoryRow?
 
     var body: some View {
         VStack(spacing: 0) {
-            WorkspaceHeader(title: page.rawValue, subtitle: name, close: close) { EmptyView() }
-            Divider()
+            if memory == nil {
+                WorkspaceHeader(title: page.rawValue, subtitle: AssistantName.display(name), close: close) { EmptyView() }
+                Divider()
+            }
             // #14672: memory loads; every other section says why it shows nothing.
             if page.source == .service {
-                MemoryBrowser(api: api, name: name)
+                MemoryBrowser(api: api, name: name, opened: $memory)
             } else {
                 ContentUnavailableView(page.rawValue + " unavailable", systemImage: page.presentation.0,
-                                       description: Text(page.unavailable(for: name)))
+                                       description: Text(page.unavailable(for: AssistantName.display(name))))
             }
         }
+        // #14909: the page fills its space from the top, so Back sits where the header draws it.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }

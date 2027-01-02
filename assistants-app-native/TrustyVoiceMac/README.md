@@ -219,8 +219,8 @@ its "Try Again" (`tryAgain`) has no button now. Its rules stay, with their tests
 `GatewayLink` makes this app a paired device of the phone gateway, as the iPhone app is. The conversation knows only the
 protocol `ConversationLink`; `PairedGateway` is the real one.
 
-- Nine files are links: six of `TrustyVoice/Sources/Assistant`, `MobilePairing.swift`, `RequestSigning.swift` and
-  `SignInWindow.swift`. A change there changes the other apps too. `StandIns.swift` has what differs on a Mac.
+- Ten files are links: six of `TrustyVoice/Sources/Assistant`, `MobilePairing.swift`, `PairingWire.swift`,
+  `RequestSigning.swift` and `SignInWindow.swift`. A change there changes the other apps too. `StandIns.swift` has what differs on a Mac.
 - The key is made in the Secure Enclave and works only with the fingerprints that this Mac has at that time. There is no way
   with a password. The Keychain item is `io.trusty.voice.mac.mobile-pairing`; Trusty Assistants and the iPhone app have others.
 - A turn is posted once at most. If the connection fails during the post, the app says "Not confirmed" and never sends it again.

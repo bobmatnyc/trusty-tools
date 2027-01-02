@@ -157,10 +157,8 @@ extension NativeSession {
         let signature = try authority.signing { try signer.signature(for: Data(text.utf8)) }
         request.setValue(signature.derRepresentation.base64EncodedString(), forHTTPHeaderField: "X-TA-Signature")
         request.setValue(nonce, forHTTPHeaderField: "X-TA-Nonce")
-        // PAIRED_DEVICE: Trusty Voice for the Mac, which pairs as the iPhone does (#14807).
-        #if os(iOS) || PAIRED_DEVICE
+        // #14728: the Mac's Prod session names its gateway handle as the iPhone does.
         if mobileSession { request.setValue(handle, forHTTPHeaderField: "X-TA-Session") }
-        #endif
         return request
     }
 

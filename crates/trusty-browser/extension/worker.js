@@ -90,6 +90,17 @@ function loadedAssets() {
 //   `a link the worker drops itself keeps no stamp`, `a new handshake drops the earlier stamp before its own
 //   acknowledgement`, `a refused handshake's stamp is kept until the next hello`.
 let expectedAssets = null;
+// Why: #11529 — a handshake that timed out or closed before the acknowledgement was written to storage.session
+//   only, which the popup never reads, so the owner saw an empty popup.
+// What: the text of the last pairing that ended before the acknowledgement without a refusal: a timeout, a close,
+//   a bad broker proof or malformed reply, or a failure before the hello. The acknowledgement, a refusal and a
+//   completed unpair clear it. The popup `status` reply carries it as `pairing_error` (null when none).
+// Test: tests/extension/test_worker_pairing.mjs `the popup status carries a pairing that timed out or closed`,
+//   `a bad broker proof or a failure before the hello is carried in the popup status`,
+//   `an acknowledgement, a refusal and an unpair each clear the pairing failure`.
+let pairingFailure = null;
+// #11529: a failed pairing message names the cause and the remedy.
+const pairingFailed = cause => "Pairing failed (" + cause + "). After an upgrade, reload the extension at chrome://extensions.";
 const keepAssets = stamp => { expectedAssets = typeof stamp === "string" && /^[0-9a-f]{16}$/.test(stamp) ? stamp : null; };
 // Why: Chrome keeps running the code it loaded, so republished assets need a reload (#11363).
 // What: when the broker reports another stamp, reloads the extension at most once per stamp. The guard is
@@ -138,7 +149,11 @@ async function connect() {
     let phase = "challenge";
     // #11529: a handshake that never completes is shown, not silently retried.
     const timeout = setTimeout(() => {
-      if (connection === port) void report("Pairing timed out: the broker did not answer. After an upgrade, reload the extension at chrome://extensions.");
+      if (connection === port) {
+        // #11529: the popup shows this failure too, not only the worker's session status.
+        pairingFailure = "Pairing timed out: the broker did not answer. After an upgrade, reload the extension at chrome://extensions.";
+        void report(pairingFailure);
+      }
       drop();
     }, 5000);
     // Grants recorded after this hello survive the acknowledgement's prune.
@@ -166,8 +181,10 @@ async function connect() {
         lost();
         clearTimeout(timeout);
         // #11529: before the acknowledgement the failure is the pairing's, not an idle port.
-        void report(phase === "active" ? "Disconnected. Retrying…"
-          : "Pairing failed: the broker closed the connection before acknowledging. After an upgrade, reload the extension at chrome://extensions.");
+        if (phase !== "active") { // #11529: the popup shows this failure too.
+          pairingFailure = "Pairing failed: the broker closed the connection before acknowledging. After an upgrade, reload the extension at chrome://extensions.";
+        }
+        void report(phase === "active" ? "Disconnected. Retrying…" : pairingFailure);
         schedule();
       }
     });
@@ -179,6 +196,7 @@ async function connect() {
         if (msg?.ok === false && phase !== "active") {
           keepAssets(msg.assets); // #12982
           phase = "refused"; // #12982: drop() keeps this refusal's stamp until the next hello.
+          pairingFailure = null; // #11529: the broker answered; an earlier silent failure no longer applies.
           await checkAssets(msg.assets);
           throw new Error("Pairing refused");
         }
@@ -199,6 +217,7 @@ async function connect() {
           if (msg.ok !== true || typeof msg.generation !== "string" || !msg.generation ||
               !Array.isArray(msg.live) || !msg.live.every(g => typeof g === "string")) throw new Error("Pairing refused");
           phase = "active";
+          pairingFailure = null; // #11529
           retryMs = 250;
           clearTimeout(timeout);
           await codes.acknowledged(msg.live, fresh);
@@ -223,12 +242,18 @@ async function connect() {
         } else reply = {id:msg.id, ok:false, error:"InvalidOperation"};
         if (valid()) port.postMessage(reply);
       } catch (error) {
-        if (valid()) { void report(error.message); drop(); }
+        if (valid()) {
+          // #11529: a handshake that fails without a refusal (a bad proof, a malformed reply) is shown in the popup.
+          if (phase !== "active" && phase !== "refused") pairingFailure = pairingFailed(error.message);
+          void report(error.message);
+          drop();
+        }
       }
     });
     keepAssets(null); // #12982: a new handshake starts with no expected stamp.
     port.postMessage(hello);
   } catch (error) {
+    pairingFailure = pairingFailed(error.message); // #11529: a failure before the hello is shown in the popup too.
     void report(error.message);
     schedule();
   } finally {
@@ -307,9 +332,14 @@ chrome.runtime.onMessage.addListener((msg,sender,reply) => {
   if (sender.id !== chrome.runtime.id || sender.url !== origin + "/setup.html" || !codeTypes.includes(msg?.type)) return;
   // Owner ruling Dqw 2026-11-16: the broker's reason code reaches the popup.
   const reason = error => /^[a-z_]{1,40}$/.test(error.response?.reason ?? "") ? {reason:error.response.reason} : {};
-  // #12982: `status` also carries the stamp the broker expects (null when unknown).
-  const answer = result => msg.type === "status" ? {...result, expected_assets:expectedAssets} : result;
-  storageReady.then(() => codes.setup(msg)).then(result => reply(answer(result)),
+  // #12982: `status` also carries the stamp the broker expects (null when unknown). #11529: and the last pairing
+  //   failure that had no refusal, so the popup shows it.
+  const answer = result => msg.type === "status"
+    ? {...result, expected_assets:expectedAssets, pairing_error:pairingFailure} : result;
+  storageReady.then(() => codes.setup(msg)).then(result => {
+    if (msg.type === "unpair") pairingFailure = null; // #11529: no earlier pairing's failure outlives the unpair.
+    reply(answer(result));
+  },
     error => reply({ok:false,error:error.message,...reason(error)}));
   return true;
 });

@@ -538,6 +538,107 @@ fn doctor_rows_leave_a_malformed_config_untouched() {
     assert_eq!(names.len(), 1, "no .corrupt sibling: {names:?}");
 }
 
+/// The trusty-computer row of an installed, unregistered server.
+const COMPUTER_UNREGISTERED: &str =
+    "trusty-computer-mcp: installed=true registered=false command-path-exists=false";
+
+/// #14991: an installed browser without an entry is the default since #14977:
+/// an `ok` info row with the command that connects it, in the JSON report too.
+/// The same state of trusty-computer stays a `Warn`.
+#[test]
+fn doctor_shows_an_unconnected_browser_as_information_14991() {
+    use trusty_mpm::core::doctor::DoctorReport;
+    for config in [None, Some("{}"), Some(r#"{"mcpServers":{}}"#)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = env_in(tmp.path(), None);
+        place_bins(&env);
+        if let Some(text) = config {
+            std::fs::create_dir_all(&env.config_dir).unwrap();
+            std::fs::write(env.config_dir.join(".claude.json"), text).unwrap();
+        }
+        let mut rows = doctor_rows(&env);
+        assert_eq!(rows[1].status, CheckStatus::Warn, "{rows:?}");
+        assert_eq!(rows[1].message, COMPUTER_UNREGISTERED);
+        rows.truncate(1);
+        assert_eq!(
+            rows[0].message,
+            "info: trusty-browser-mcp: installed; browser tools are not connected; \
+             to connect them, run `tm install --install-mcp-servers`"
+        );
+        let json = serde_json::to_value(DoctorReport::from_checks(rows)).unwrap();
+        assert_eq!(json["overall"], "ok", "{json}");
+        assert_eq!(json["checks"][0]["status"], "ok", "{json}");
+    }
+}
+
+/// #14991 Fail-Open Check: a config that does not parse, or whose `mcpServers`
+/// is no object, is `Unknown` for the browser and names the file to repair,
+/// never "not registered" or "not connected". The trusty-computer row keeps its
+/// text and level, and the file is not changed.
+#[test]
+fn doctor_names_a_broken_config_to_repair_14991() {
+    for (text, parses) in [
+        ("{ not json", false),
+        (r#"{"mcpServers":"x"}"#, true),
+        (r#"{"mcpServers":[]}"#, true),
+        (r#"{"mcpServers":null}"#, true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = env_in(tmp.path(), None);
+        place_bins(&env);
+        std::fs::create_dir_all(&env.config_dir).unwrap();
+        let file = env.config_dir.join(".claude.json");
+        std::fs::write(&file, text).unwrap();
+        let why = match serde_json::from_str::<Value>(text) {
+            Ok(_) => format!("`mcpServers` in {} is not a JSON object", file.display()),
+            Err(e) => format!("{} is not valid JSON: {e}", file.display()),
+        };
+        let rows = doctor_rows(&env);
+        assert_eq!(rows[0].status, CheckStatus::Unknown, "{text}: {rows:?}");
+        assert_eq!(
+            rows[0].message,
+            format!("trusty-browser-mcp: config unreadable: {why}; the file must be repaired")
+        );
+        let (status, message) = if parses {
+            (CheckStatus::Warn, COMPUTER_UNREGISTERED.to_owned())
+        } else {
+            let message = format!("trusty-computer-mcp: config unreadable: {why}");
+            (CheckStatus::Unknown, message)
+        };
+        assert_eq!(rows[1].status, status, "{text}: {rows:?}");
+        assert_eq!(rows[1].message, message);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    }
+}
+
+/// #14991: an entry whose command path does not exist still warns, with the
+/// server's binary present or absent.
+#[test]
+fn doctor_warns_on_an_entry_whose_command_is_missing_14991() {
+    for installed in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = env_in(tmp.path(), None);
+        if installed {
+            place_bins(&env);
+        }
+        let gone = tmp.path().join("gone");
+        let entry = mcp_config::build_stdio_entry(&gone.to_string_lossy(), &[], &Map::new());
+        for s in SERVERS {
+            mcp_config::add_server(&env.config_dir, s.bin, entry.clone()).unwrap();
+        }
+        for (row, s) in doctor_rows(&env).iter().zip(SERVERS) {
+            assert_eq!(row.status, CheckStatus::Warn, "{row:?}");
+            assert_eq!(
+                row.message,
+                format!(
+                    "{}: installed={installed} registered=true command-path-exists=false",
+                    s.bin
+                )
+            );
+        }
+    }
+}
+
 /// A fake `tctl` that logs its arguments and exits `code`; never the real one.
 fn fake_tctl(tmp: &Path, code: i32) -> PathBuf {
     let path = tmp.join(format!("fake-tctl-{code}"));

@@ -152,7 +152,7 @@ private struct SessionView<Content: View>: View {
 
     func testTheGroupsSayWhatTheyApplyTo() {
         XCTAssertEqual([SettingScope.thisMac, .allAssistants, .assistant("sample")].map(\.label),
-                       ["This device", "All assistants", "Only sample"])
+                       ["This device", "All assistants", "Only Sample"]) // #14907: the name shows capitalized
     }
 
     func testTheGearIsLargeEnoughAndTheAvatarStandsBesideIt() {

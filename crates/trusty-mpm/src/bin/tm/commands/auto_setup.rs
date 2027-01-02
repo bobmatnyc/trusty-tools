@@ -389,6 +389,12 @@ fn register(env: &Env, s: &Server) -> Register {
     }
 }
 
+/// The line for an installed trusty-browser without an entry; names the command.
+/// Test: `tctl_matches_the_browser_failure_text`.
+fn not_connected() -> String {
+    format!("browser tools are not connected; to connect them, run `tm install {OPT_IN_FLAG}`")
+}
+
 /// One report line per outcome, plus the grant line for a registered server.
 ///
 /// Test: `report_lines_never_call_a_failure_registered`,
@@ -407,9 +413,7 @@ pub(crate) fn report_lines(outcomes: &[Outcome]) -> Vec<String> {
             Register::KeptExisting(have) => {
                 format!("NOT changed: an existing entry differs and was kept: {have}")
             }
-            Register::NotConnected => format!(
-                "browser tools are not connected; to connect them, run `tm install {OPT_IN_FLAG}`"
-            ),
+            Register::NotConnected => not_connected(),
             Register::Skipped => "not registered (binary missing)".to_string(),
             Register::Failed(e) => format!("registration FAILED: {e}"),
         };
@@ -613,9 +617,10 @@ fn read_entry_readonly(config_dir: &Path, name: &str) -> Result<Option<Value>, S
 
 /// [`read_entry_readonly`], but an `mcpServers` that is no object is `Err`.
 ///
-/// Why (#14847): read as "no entry" it would be overwritten on the opt-in. Only
-/// the trusty-browser registration uses this; the doctor rows keep their reading.
-/// Test: `a_malformed_config_is_failed_with_or_without_the_binary_14847`.
+/// Why (#14847): read as "no entry" it would be overwritten on the opt-in, and
+/// the doctor would call it "not connected" (#14991). Only trusty-browser uses it.
+/// Test: `a_malformed_config_is_failed_with_or_without_the_binary_14847`,
+/// `doctor_names_a_broken_config_to_repair_14991`.
 fn read_entry_strict(config_dir: &Path, name: &str) -> Result<Option<Value>, String> {
     let root = read_root_readonly(config_dir)?;
     match root.get("mcpServers") {
@@ -651,18 +656,30 @@ fn read_root_readonly(config_dir: &Path) -> Result<Value, String> {
 /// Why: G0b item 3. What: `Ok` when all three hold; `Warn` naming what is
 /// missing; `Unknown` when the config cannot be read. #11909: an unpublished
 /// server with no binary and no entry is an info line (`Ok`, message starting
-/// `info:`) naming how to get it. Read-only.
+/// `info:`) naming how to get it. #14991: so is an installed
+/// [`Server::needs_opt_in`] server without an entry, naming the command that
+/// connects it; its config is read with [`read_entry_strict`]. Read-only.
 /// Test: `doctor_rows_report_each_fact`,
-/// `doctor_lists_an_absent_unpublished_server_as_optional`.
+/// `doctor_lists_an_absent_unpublished_server_as_optional`,
+/// `doctor_shows_an_unconnected_browser_as_information_14991`,
+/// `doctor_names_a_broken_config_to_repair_14991`,
+/// `doctor_warns_on_an_entry_whose_command_is_missing_14991`.
 pub(crate) fn doctor_rows(env: &Env) -> Vec<DoctorCheck> {
     SERVERS
         .iter()
         .map(|s| {
             let installed = env.cargo_bin.join(s.bin).is_file();
-            let entry = match read_entry_readonly(&env.config_dir, s.bin) {
+            // #14991: an `mcpServers` that is no object is not "no entry".
+            let (read, repair) = if s.needs_opt_in {
+                let read = read_entry_strict(&env.config_dir, s.bin);
+                (read, "; the file must be repaired")
+            } else {
+                (read_entry_readonly(&env.config_dir, s.bin), "")
+            };
+            let entry = match read {
                 Ok(e) => e,
                 Err(e) => {
-                    let msg = format!("{}: config unreadable: {e}", s.bin);
+                    let msg = format!("{}: config unreadable: {e}{repair}", s.bin);
                     return DoctorCheck::new(CHECK, CheckStatus::Unknown, msg);
                 }
             };
@@ -674,6 +691,11 @@ pub(crate) fn doctor_rows(env: &Env) -> Vec<DoctorCheck> {
             // #11909: an optional server the host never set up is not a fault.
             if !s.published && !installed && entry.is_none() {
                 let msg = format!("info: {}: not installed ({UNPUBLISHED_HOWTO})", s.bin);
+                return DoctorCheck::new(CHECK, CheckStatus::Ok, msg);
+            }
+            // #14991: not connected is the default since #14977, not a fault.
+            if s.needs_opt_in && installed && entry.is_none() {
+                let msg = format!("info: {}: installed; {}", s.bin, not_connected());
                 return DoctorCheck::new(CHECK, CheckStatus::Ok, msg);
             }
             let msg = format!(
