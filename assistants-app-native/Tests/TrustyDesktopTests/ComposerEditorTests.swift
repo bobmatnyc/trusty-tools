@@ -4,11 +4,14 @@ import XCTest
 @testable import TrustyDesktop
 
 private final class RefusingTransport: URLProtocol, @unchecked Sendable {
+    /// #14811: the mark of each refused turn, in send order.
+    nonisolated(unsafe) static var marks: [String?] = []
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         // Only a turn is refused; every other request stays open, so the fixture's threads stay in place.
         guard request.url!.path.hasSuffix("/chat/turn") else { return }
+        Self.marks.append(turnMark(request))
         let response = HTTPURLResponse(url: request.url!, statusCode: 503, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -38,6 +41,7 @@ private final class RefusingTransport: URLProtocol, @unchecked Sendable {
 
     override func setUp() async throws {
         _ = NSApplication.shared
+        RefusingTransport.marks = []
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [RefusingTransport.self]
         session = NativeSession(port: 1, signer: .init(), challenge: "editor", process: Process(),
@@ -218,6 +222,35 @@ private final class RefusingTransport: URLProtocol, @unchecked Sendable {
         try await settle()
         XCTAssertEqual(try editor.string, "Keep these words")
         XCTAssertEqual(try editor.selectedRange(), NSRange(location: 5, length: 5))
+    }
+
+    /// #14811: words dictated with the composer's microphone go marked spoken, so a dictated "yes" never
+    /// grants with no Touch ID. Drives the wiring of `DesktopView` and `DesktopComposer.keepWords`.
+    func testADictatedTurnKeepsItsSpokenMarkOnSend() async throws {
+        let model = FakeSpeechModel()
+        model.answer = .success("yes")
+        let mic = FedDictation(model: model)
+        let dictations = ThreadDictations()
+        dictations.keep(mic, for: one, shown: true)
+        try await mount(chat: DesktopView(store: store, openSettings: {}, dictations: dictations))
+        let rect = try field()
+        func pressMicrophone() throws { // as `ModelDictationTests` does: the button just right of the box
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: rect.maxX + 25, y: rect.midY),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+            }
+        }
+        try pressMicrophone()
+        XCTAssertTrue(mic.speechEngine.usesModel, "the composer's own microphone records")
+        try mic.hearVoice()
+        try pressMicrophone()
+        for _ in 0..<200 where store.drafts[one] != "yes" { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(store.drafts[one], "yes", "the model's words are in the box")
+        try await settle()
+        try key(36, "\r")
+        for _ in 0..<200 where RefusingTransport.marks.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(RefusingTransport.marks, ["spoken"], "a dictated yes that goes typed skips Touch ID")
     }
 
     /// #13703: an utterance that waits for a reply to stop is not lost when Settings, Assets or a lock closes the chat.

@@ -76,9 +76,27 @@ func tone(seconds: Double, rate: Double) -> [Float] {
     (0..<Int(seconds * rate)).map { Float(0.5 * sin(2 * .pi * 440 * Double($0) / rate)) }
 }
 
+/// #14811: the `input` mark that a turn request carries. A URL protocol sees the body as a stream.
+func turnMark(_ request: URLRequest) -> String? {
+    var body = request.httpBody ?? Data()
+    if let stream = request.httpBodyStream {
+        stream.open()
+        defer { stream.close() }
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            body.append(contentsOf: buffer.prefix(count))
+        }
+    }
+    return (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["input"] as? String
+}
+
 /// Accepts every turn and every file, and counts the turns.
 final class CountingTransport: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var turns = 0
+    /// #14811: the mark of each turn, in send order.
+    nonisolated(unsafe) static var marks: [String?] = []
     /// Requests with this in their path get no answer until it changes.
     nonisolated(unsafe) static var held: String?
     nonisolated(unsafe) static var refusesTurns = false
@@ -87,6 +105,7 @@ final class CountingTransport: URLProtocol, @unchecked Sendable {
 
     static func reset() {
         turns = 0
+        marks = []
         held = nil
         refusesTurns = false
     }
@@ -99,6 +118,7 @@ final class CountingTransport: URLProtocol, @unchecked Sendable {
         var type = "application/json", text = "{}", code = 404
         if path.hasSuffix("/chat/turn") {
             Self.turns += 1
+            Self.marks.append(turnMark(request))
             code = Self.refusesTurns ? 503 : 200
             text = Self.refusesTurns ? #"{"error":"unavailable"}"#
                 : #"{"turn_id":"v","thread":{"id":"one","assistant":"sample","name":"Test","project":"Inbox"}}"#
