@@ -310,3 +310,23 @@ test("a pairing that failed without a refusal is shown in the status line", asyn
     assert.equal(ctx.el("status").textContent, "", String(pairing_error));
   }
 });
+
+// #11529 with #14980: with no service there is no status to read, so the install command is the line; once the
+//   service answers again, a pairing that still fails is.
+test("an unreachable service outranks a pairing failure, which shows once the service answers", async () => {
+  const pairing_error = "Pairing failed: the broker closed the connection before acknowledging.";
+  for (const cause of ["Specified native messaging host not found.", "Enrollment disconnected"]) {
+    let up = false;
+    const ctx = popup({runtime:{getManifest:() => structuredClone(manifest), sendMessage:async () =>
+      up ? {ok:true, connected:null, email:"qa@example.org", pairing_error} : {ok:false, error:cause, pairing_error}},
+    permissions:{contains:async () => true}});
+    await settle();
+    assert.match(ctx.el("status").textContent,
+      /^Trusty Browser could not reach its local service\. .*trusty-browser setup$/, cause);
+    assert.equal(ctx.el("retry").hidden, false);
+    up = true;
+    ctx.el("retry").on.click();
+    await settle();
+    assert.equal(ctx.el("status").textContent, pairing_error, cause);
+  }
+});
