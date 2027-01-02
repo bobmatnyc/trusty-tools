@@ -1,7 +1,7 @@
 importScripts("indicator.js", "pages.js", "codes.js", "panel_page.js", "panel_link.js");
 // #14662: the hash of the extension files this code came from; `status` returns it. The manifest cannot prove it.
 // Test: tests/js/assets_status.test.mjs `CODE_ID in worker.js and setup.js is the hash of the extension files`.
-const CODE_ID = "0f3678bb5ef167df";
+const CODE_ID = "9db5de31917d5be5";
 // #14102: header rules outlive the worker that set them, so each start removes them first; connect waits for it.
 void TrustyHeaders.ready().catch(() => {});
 chrome.tabs?.onRemoved?.addListener(tab => { TrustyCancel.closed(tab); TrustyControlIndicator.forget(tab); void TrustyHeaders.closed(tab); });
@@ -296,7 +296,8 @@ const origins = {
 };
 let pageCommands;
 const pageOps = () => pageCommands ||= TrustyPages.commands({identity, ended:(grant, last) => codes.ended(grant, last),
-  grant:async grant => (await codes.readTable())[grant] || null, ...origins});
+  grant:async grant => (await codes.readTable())[grant] || null, ...origins,
+  code:CODE_ID}); // #15003: `link_check` answers it.
 const codes = TrustyCodes({bootstrap, identity, online, reconnect:() => reconnect()});
 const codeTypes = ["status","connect","pair","unpair","grants","revoke_grant","revoke_grants"];
 chrome.runtime.onMessage.addListener((msg,sender,reply) => {

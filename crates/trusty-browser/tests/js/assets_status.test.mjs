@@ -81,12 +81,31 @@ test("link_check answers the loaded version and asks no tab", async () => {
   const before = [f.queries.length, f.ran.length, f.injected.length, f.cdp.length, f.updates.length];
   const reply = await f.command("link_check", {grant});
   const {email} = f.sent.find(m => m.type === "hello");
-  assert.deepEqual(reply, {id:reply.id, ok:true, email, result:{version:"0.2.0+" + STAMP}});
+  const {code} = await f.popup({type:"status"});
+  assert.match(code, /^[0-9a-f]{16}$/);
+  assert.deepEqual(reply, {id:reply.id, ok:true, email, result:{version:"0.2.0+" + STAMP, code}});
   assert.deepEqual([f.queries.length, f.ran.length, f.injected.length, f.cdp.length, f.updates.length], before);
   assert.deepEqual(f.table()[grant], {scope:"profile", tab:null}, "the grant stays as it was");
   // A folder nobody stamped has the manifest version alone.
   f.chrome.runtime.getManifest = () => ({version:"0.2.0"});
-  assert.deepEqual((await f.command("link_check", {grant})).result, {version:"0.2.0"});
+  assert.deepEqual((await f.command("link_check", {grant})).result, {version:"0.2.0", code});
+});
+
+// #15003: after an upgrade with Chrome closed, the code of the earlier version answers under the new manifest.
+test("older code under the new manifest answers link_check with another id than the current code", async () => {
+  const older = (file, text) => file === "worker.js"
+    ? text.replace(/^const CODE_ID = "[0-9a-f]{16}";$/m, 'const CODE_ID = "0123456789abcdef";') : text;
+  const answers = [];
+  for (const patch of [undefined, older]) {
+    const f = await codeFixture({stamp:STAMP, patch});
+    const {grant} = await connectGrant(f);
+    const {result} = await f.command("link_check", {grant});
+    assert.equal(result.version, "0.2.0+" + STAMP);
+    answers.push({...result, same:result.code === (await f.popup({type:"status"})).code});
+  }
+  assert.notDeepEqual(answers[1], answers[0], "the same answer, so `check` calls the older code current");
+  assert.deepEqual(answers.map(a => a.same), [true, true], "the popup and `check` get one id");
+  assert.equal(answers[1].code, "0123456789abcdef");
 });
 
 test("link_check needs a known grant and no other field", async () => {

@@ -1,0 +1,49 @@
+# What the popup and `trusty-browser check` say of one state (#15003). The folder holds this program's files.
+# code: the code Chrome runs: this program's (own), an earlier one with its id (older), one that sends no id (none) or a
+#   broken one (malformed), or one that does not know `link_check` (unanswered).
+# manifest: the version Chrome shows. broker: current; other = another build; no_id = one that drops the id;
+#   older = one from before `link_check`. Each but current expects the old manifest.
+# popup: the build line: expected, setup (names `trusty-browser setup`), older (older code), outdated ("Out of date").
+# check, action: the extension part of the line, and its step. The broker part names `setup` for each broker but current.
+# Read by tests/js/popup.test.mjs and tests/link_check.rs.
+# code	manifest	broker	popup	check	action
+own	new	current	expected	current	none
+own	new	other	setup	current	none
+own	new	no_id	setup	unknown	none
+own	new	older	setup	unknown	none
+own	old	current	setup	other	reload
+own	old	other	expected	other	setup
+own	old	no_id	expected	other	setup
+own	old	older	expected	unknown	none
+older	new	current	older	older	reload
+older	new	other	outdated	older	setup
+older	new	no_id	outdated	unknown	none
+older	new	older	outdated	unknown	none
+older	old	current	outdated	other	reload
+older	old	other	older	other	setup
+older	old	no_id	older	other	setup
+older	old	older	older	unknown	none
+none	new	current	older	older	reload
+none	new	other	outdated	older	setup
+none	new	no_id	outdated	unknown	none
+none	new	older	outdated	unknown	none
+none	old	current	outdated	other	reload
+none	old	other	older	other	setup
+none	old	no_id	older	other	setup
+none	old	older	older	unknown	none
+malformed	new	current	older	older	reload
+malformed	new	other	outdated	older	setup
+malformed	new	no_id	outdated	unknown	none
+malformed	new	older	outdated	unknown	none
+malformed	old	current	outdated	other	reload
+malformed	old	other	older	other	setup
+malformed	old	no_id	older	other	setup
+malformed	old	older	older	unknown	none
+unanswered	new	current	older	older	reload
+unanswered	new	other	outdated	older	setup
+unanswered	new	no_id	outdated	older	setup
+unanswered	new	older	outdated	unknown	none
+unanswered	old	current	outdated	older	reload
+unanswered	old	other	older	older	setup
+unanswered	old	no_id	older	older	setup
+unanswered	old	older	older	unknown	none

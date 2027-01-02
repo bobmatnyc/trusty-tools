@@ -4,8 +4,10 @@
 //! the old broker; the connection works, and nothing said so.
 //! What: two questions, each new in this release. [`LINK_CHECK`] on
 //! `agent.sock` goes through the broker to the extension, which answers the
-//! `version_name` of the manifest Chrome loaded; that text ends in the stamp of
-//! the extension's files. [`VERSION`] on `operator.sock` answers the broker's
+//! `version_name` of the manifest Chrome loaded, which ends in the stamp of the
+//! extension's files, and the `CODE_ID` of the code that runs. After an upgrade
+//! with Chrome closed the manifest is new and the code is not, so both must match
+//! (#15003). [`VERSION`] on `operator.sock` answers the broker's
 //! version and its [`crate::build_id`]. An older extension or broker refuses the
 //! question it does not know, which names it as older. Anything unclear is
 //! unknown, and only an exact match is ever called current.
@@ -45,6 +47,16 @@ fn text(value: Option<&Json>) -> Option<String> {
     (fits && s.bytes().all(plain)).then(|| s.to_owned())
 }
 
+/// A `CODE_ID` of the extension: 16 lower-case hex digits; anything else is none (#15003).
+///
+/// Test: `only_a_whole_id_is_read`.
+pub(crate) fn code(value: Option<&Json>) -> Option<&str> {
+    let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    value
+        .and_then(Json::as_str)
+        .filter(|s| s.len() == 16 && s.bytes().all(hex))
+}
+
 /// The extension that Chrome has loaded, against the files this program installs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Extension {
@@ -52,9 +64,11 @@ pub enum Extension {
     Current(String),
     /// It names another version or another stamp.
     Other(String),
+    /// The manifest is the one this program installs, and the code that runs is not (#15003).
+    OldCode(String),
     /// It does not know the question.
     Older,
-    /// An older broker did not pass the question on.
+    /// An older broker did not pass the question, or the code's id, on.
     Unasked,
     /// No usable answer.
     Unknown,
@@ -79,6 +93,9 @@ impl Extension {
             Extension::Other(v) => {
                 format!("Extension {v}: not the one this program installs; {action}")
             }
+            Extension::OldCode(v) => format!(
+                "Extension: older, Chrome still runs the earlier code under version {v}; {action}"
+            ),
             Extension::Older => {
                 format!("Extension: older, it cannot give its version; {action}")
             }
@@ -142,15 +159,22 @@ impl fmt::Display for Running {
 /// Ask the extension behind `session`, which has proven its connection.
 ///
 /// What: never a failure, because an outdated extension is a working connection.
-/// Test: `old_and_new_sides_work_together`, `an_outdated_extension_is_named_and_still_passes`.
+/// Only the version and the code's id together are current (#15003).
+/// Test: `old_and_new_sides_work_together`, `an_outdated_extension_is_named_and_still_passes`,
+/// `check_says_what_the_table_that_the_popup_shares_with_it_says`.
 pub(crate) fn extension(session: &mut CodeSession) -> Extension {
     match session.call(LINK_CHECK, Vec::new()) {
         Ok(reply) => match text(reply.get("version")) {
-            Some(v) if Some(&v) == crate::assets::installed_version().as_ref() => {
-                Extension::Current(v)
-            }
-            Some(v) => Extension::Other(v),
             None => Extension::Unknown,
+            Some(v) if Some(&v) != crate::assets::installed_version().as_ref() => {
+                Extension::Other(v)
+            }
+            Some(v) => match (reply.get("code"), crate::assets::code_id()) {
+                // This program's broker always sends the field, null for no usable id.
+                (None, _) => Extension::Unasked,
+                (id, Some(own)) if code(id) == Some(own.as_str()) => Extension::Current(v),
+                _ => Extension::OldCode(v),
+            },
         },
         Err(r) => match r.get("error").and_then(Json::as_str) {
             Some("InvalidOperation") => Extension::Older,
@@ -214,12 +238,14 @@ pub(crate) fn reply(core: &Core) -> Json {
     ])
 }
 
-/// The broker's half of [`LINK_CHECK`]: ask the profile's worker, relay a checked text or null.
+/// The broker's half of [`LINK_CHECK`]: ask the profile's worker, relay a checked version and
+/// id, each null when it is none.
 pub(crate) async fn loaded(core: &Core, grant: &Grant) -> Result<Ran, Refusal> {
     let peer = peer_of(core, grant)?;
     let result = send(core, grant, None, &peer, LINK_CHECK, Vec::new()).await?;
     let version = text(result.get("version")).map_or(Json::Null, Json::from);
-    let reply = Json::object([("ok", Json::Bool(true)), ("version", version)]);
+    let id = code(result.get("code")).map_or(Json::Null, Json::from);
+    let reply = Json::object([("ok", Json::Bool(true)), ("version", version), ("code", id)]);
     Ok((reply, None, None))
 }
 
@@ -255,6 +281,28 @@ mod tests {
         }
         assert_eq!(text(Some(&Json::Int(1))), None);
         assert_eq!(text(None), None);
+    }
+
+    #[test]
+    fn only_a_whole_id_is_read() {
+        let read = |s: &str| code(Some(&Json::from(s))).map(str::to_owned);
+        assert_eq!(
+            read("0123456789abcdef").as_deref(),
+            Some("0123456789abcdef")
+        );
+        for bad in [
+            "",
+            "0123456789abcde",
+            "0123456789abcdef0",
+            "0123456789ABCDEF",
+            "0123456789abcde\n",
+            "0123456789abcdeg",
+            "0123456789abcdé",
+        ] {
+            assert_eq!(read(bad), None, "{bad:?}");
+        }
+        assert_eq!(code(Some(&Json::Int(1))), None);
+        assert_eq!(code(None), None);
     }
 
     #[test]

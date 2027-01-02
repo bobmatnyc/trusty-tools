@@ -384,13 +384,35 @@ test("a missing service, a build mismatch and older code each keep their place w
     ["current code, no service", {...away, code:CODE_ID}, AWAY, NONE],
     ["older code, another build expected", other, NONE, /^Out of date: .*Reload the extension/],
     ["older code, this build expected", same, NONE, OLDER_ONLY],
-    ["current code, another build expected", {...other, code:CODE_ID}, NONE, /^Out of date: /],
+    ["current code, another build expected", {...other, code:CODE_ID}, NONE,
+      /^Not in step: this profile runs build .* run trusty-browser setup/],
     ["current code, this build expected", {...same, code:CODE_ID}, NONE, CURRENT],
   ]) {
     const ctx = answering(LOADED, async () => structuredClone(answer));
     await settle();
     assert.match(ctx.el("status").textContent, status, name);
     assert.match(buildText(ctx), build, name);
+  }
+});
+
+// #15003: one table for the popup and for `trusty-browser check`, whose half tests/link_check.rs reads.
+test("the popup says what the table that check shares with it says", async () => {
+  const text = await readFile(new URL("../fixtures/check_and_popup.tsv", import.meta.url), "utf8");
+  const rows = text.split("\n").filter(l => l && !l.startsWith("#")).map(l => l.split("\t"));
+  assert.equal(rows.length, 40);
+  const [NEW, OLD] = ["deadbeefdeadbeef", "fedcba9876543210"];
+  const code = {own:CODE_ID, older:"0123456789abcdef", none:undefined, malformed:"x".repeat(5000), unanswered:undefined};
+  const says = {expected:CURRENT, older:/^Chrome still runs the older .* Reload .* then click Connect\.$/,
+    outdated:/^Out of date: .* Reload the extension/, setup:/^Not in step: .* service expects build .* run trusty-browser setup/};
+  for (const row of rows) {
+    const [runs, shown, broker, popup, check, action] = row, name = row.join(" ");
+    const ctx = await buildPopup("9.9.9+" + (shown === "new" ? NEW : OLD), {connected:"g-1", email:"qa@example.org",
+      expected_assets:broker === "current" ? NEW : OLD, code:code[runs]});
+    for (const [kind, words] of Object.entries(says)) assert.equal(words.test(buildText(ctx)), kind === popup, `${name}: ${buildText(ctx)}`);
+    // The two never contradict each other.
+    if (check === "current") assert.ok(["expected", "setup"].includes(popup), name);
+    if (popup === "expected") assert.notEqual(action, "reload", name);
+    if (action === "reload") assert.equal(broker, "current", `${name}: with another broker, setup comes first`);
   }
 });
 

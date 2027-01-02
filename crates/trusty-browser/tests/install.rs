@@ -96,8 +96,10 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// held DOM;
 /// #14980: pages.js answers the loaded version, and setup.js names the README's install command;
 /// #14662: worker.js returns its CODE_ID in `status`, and setup.js names a worker that still runs older code;
-/// #14662: indicator.js says that it can cancel, and indicator_content.js draws the button only then.
-const EMBEDDED_SIGNATURE: &str = "cb9ccd344c645034fdda9cc871ecff780be8abae75c1f1bb138c65f942d1ae51";
+/// #14662: indicator.js says that it can cancel, and indicator_content.js draws the button only then;
+/// #15003: pages.js also answers the CODE_ID of the code that runs, which worker.js gives it, and setup.js names `setup`
+/// when the service is the older side.
+const EMBEDDED_SIGNATURE: &str = "be34aaaf5b07fe07b70c1856efa48ed2b7d4dcb799e16b10f0705f77770d831d";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
@@ -187,6 +189,30 @@ fn the_installed_version_is_the_published_version_name() {
     let installed = assets::installed_version().expect("version");
     assert_eq!(common::s(&published, assets::STAMP), installed);
     assert!(installed.ends_with(&format!("+{}", &EMBEDDED_SIGNATURE[..16])));
+}
+
+/// #15003: what `check` compares the running code with cannot drift from the extension's files.
+#[test]
+fn the_programs_code_id_is_the_hash_of_its_extension_files() {
+    let id = assets::code_id().expect("CODE_ID");
+    let line = format!("const CODE_ID = \"{id}\";");
+    let mut files: Vec<(String, Vec<u8>)> = assets::embedded()
+        .into_iter()
+        .map(|(p, data)| (p.to_string_lossy().into_owned(), data))
+        .collect();
+    files.sort();
+    let mut sums = String::new();
+    for (path, data) in files {
+        let data = if matches!(path.as_str(), "worker.js" | "setup.js") {
+            let text = String::from_utf8(data).expect("utf8");
+            assert!(text.lines().any(|l| l == line), "{path} has another id");
+            text.replacen(&line, "", 1).into_bytes()
+        } else {
+            data
+        };
+        sums += &format!("{path}\0{}\n", hex::encode(Sha256::digest(data)));
+    }
+    assert_eq!(id, hex::encode(Sha256::digest(sums))[..16]);
 }
 
 /// #14980: the popup's one-line form of the README's Install commands.

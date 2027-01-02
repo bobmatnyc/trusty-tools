@@ -1867,11 +1867,13 @@ TrustyPages.commands = deps => {
 
   const domRead = doms?.worker({refuse, framesOf, landed}); // #14814
   const run = {
-    // #14980: the version Chrome has loaded, for `trusty-browser check`; asks no tab.
-    // Test: tests/js/assets_status.test.mjs `link_check answers the loaded version and asks no tab`.
+    // #14980: the version Chrome has loaded and the id of the code it runs (#15003: an upgrade with Chrome closed
+    //   changes the first alone), for `trusty-browser check`; asks no tab.
+    // Test: tests/js/assets_status.test.mjs `link_check answers the loaded version and asks no tab`,
+    //   `older code under the new manifest answers link_check with another id than the current code`.
     link_check() {
       const {version, version_name} = chrome.runtime.getManifest();
-      return {version:version_name ?? version};
+      return {version:version_name ?? version, code:deps.code};
     },
     async page_tabs(req, row) {
       let tabs;
