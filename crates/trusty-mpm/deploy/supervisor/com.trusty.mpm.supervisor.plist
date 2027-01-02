@@ -11,7 +11,7 @@
   Edit the env block to taste, then load it (see deploy/supervisor/README.md).
 
   IMPORTANT — replace the placeholders before loading:
-    * __HOME__              your home directory (e.g. `/Users/masa`); do NOT
+    * __HOME__              your home directory (e.g. `/Users/<you>`); do NOT
                             assume `/Users/<user>` — use the real $HOME so
                             non-default home prefixes work. (run `echo $HOME`)
     * __TM_BINARY_PATH__    absolute path to the `tm` binary, e.g.
